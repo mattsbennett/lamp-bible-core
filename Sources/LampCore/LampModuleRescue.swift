@@ -32,13 +32,22 @@ public struct LampRescueNotice: Identifiable, Codable, Equatable, Sendable {
     let destinations: Destinations?
 }
 
-/// An open editor's new copy in My Writing. The old workspace stays with its original ID.
+/// An open editor's saved copy in My Writing. The old workspace stays with its original ID.
 public struct LampWritingRecovery: Sendable {
+    public enum Destination: Sendable {
+        case rescuedCopy
+        case newItem
+        case besideRescuedCopy
+    }
+
+    public let destination: Destination
     public internal(set) var writing: LampDevotional
     public let droppedPictures: Bool
     private let rewrite: @Sendable (String) -> String
 
-    init(writing: LampDevotional, droppedPictures: Bool, rewrite: @escaping @Sendable (String) -> String) {
+    init(writing: LampDevotional, destination: Destination, droppedPictures: Bool,
+         rewrite: @escaping @Sendable (String) -> String) {
+        self.destination = destination
         self.writing = writing
         self.droppedPictures = droppedPictures
         self.rewrite = rewrite
@@ -55,6 +64,7 @@ struct LampModuleRescue {
     let module: LampEditableModule
     var notes: [LampVerseNote] = []
     var writings: [LampDevotional] = []
+    private(set) var writingOrigins: [(id: String, second: Int)] = []
     var droppedPictures = false
     var workspaceStayedUnderOldID = false
 
@@ -65,7 +75,13 @@ struct LampModuleRescue {
                                              using: files, dropped: &droppedPictures)
         }
         for index in writings.indices {
-            let result = try Self.copyWriting(writings[index], using: files)
+            let original = writings[index]
+            // These are stored rows. Keep their identities before rewriting their links.
+            guard let modified = original.lastModified else {
+                throw LampLibraryError.invalidPersonalContent("The writing has no save time.")
+            }
+            writingOrigins.append((original.id, LampLibrary.wholeSecond(modified)))
+            let result = try Self.copyWriting(original, using: files)
             writings[index] = result.writing
             droppedPictures = droppedPictures || result.droppedPictures
         }
@@ -73,9 +89,16 @@ struct LampModuleRescue {
 
     // A draft's old ID may already belong to a different writing. In that
     // case no file in the old folder is ours to copy.
-    static func copyWriting(_ writing: LampDevotional, using files: LampRescueFiles?) throws -> LampWritingRecovery {
-        let id = UUID().uuidString
-        var media = Media(files: files, scope: .devotional, old: writing.id, new: id)
+    static func copyWriting(
+        _ writing: LampDevotional, using files: LampRescueFiles, claimed: Bool = false,
+        rescuedID: String? = nil, follow: Bool = false
+    ) throws -> LampWritingRecovery {
+        let target = follow ? rescuedID : nil
+        let id = target ?? UUID().uuidString
+        let destination: LampWritingRecovery.Destination = target != nil ? .rescuedCopy
+            : rescuedID == nil ? .newItem : .besideRescuedCopy
+        var media = Media(files: files, scope: .devotional, old: writing.id, new: id,
+                          claimed: claimed, rescuedID: rescuedID)
         let json = try media.copyMetadata(writing.mediaJSON)
         let collection = LampPersonalModule.writing
         let recovered = LampDevotional(
@@ -87,7 +110,7 @@ struct LampModuleRescue {
             contentJSON: try media.cleanBlocks(writing.contentJSON),
             footnotes: writing.footnotes.map { media.clean($0) }, mediaJSON: json,
             created: writing.created, isEditable: true)
-        return LampWritingRecovery(writing: recovered, droppedPictures: media.dropped) {
+        return LampWritingRecovery(writing: recovered, destination: destination, droppedPictures: media.dropped) {
             [old = writing.id, copied = media.copied, missing = media.missing] text in
             var replay = Media(files: nil, scope: .devotional, old: old, new: id, copied: copied, missing: missing)
             return replay.clean(text)
@@ -174,6 +197,8 @@ struct LampModuleRescue {
         let scope: LampMediaScope
         let old: String
         let new: String
+        var claimed = false
+        var rescuedID: String?
         var copied: [LampExactID: Bool] = [:]
         var missing = Set<LampExactID>()
         var dropped = false
@@ -183,7 +208,12 @@ struct LampModuleRescue {
         mutating func copy(_ filename: String) -> Bool {
             let key = LampExactID(filename)
             if let kept = copied[key] { return kept }
-            let kept = files?.place(filename, scope: scope, from: old, to: new) == true
+            // A rescue swept the old folder. A file already in the rescued
+            // folder counts as kept there, or supplies a second copy beside it.
+            func place(from owner: String) -> Bool {
+                files?.place(filename, scope: scope, from: owner, to: new) == true
+            }
+            let kept = (!claimed && place(from: old)) || rescuedID.map(place) == true
             copied[key] = kept
             if !kept { dropped = true }
             return kept
@@ -238,7 +268,7 @@ struct LampModuleRescue {
                 title: note.title.map(transform), content: transform(note.content), verseReferences: note.verseReferences,
                 footnotes: note.footnotes.map {
                     LampVerseFootnote(id: $0.id, kind: $0.kind, content: transform($0.content))
-                }, mediaJSON: json)
+                }, mediaJSON: json, lastModified: note.lastModified)
         }
 
         func cleaned(_ note: LampVerseNote, json: String?) -> LampVerseNote {
@@ -354,6 +384,7 @@ final class LampRescueFiles {
     func commit() { placed.removeAll() }
 
     func discardUncommittedCopies() {
+        defer { placed.removeAll() }
         for (url, identity) in placed where LampExclusivePlacement.FileIdentity(of: url) == identity {
             try? FileManager.default.removeItem(at: url)
         }

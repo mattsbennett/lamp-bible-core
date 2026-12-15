@@ -53,7 +53,7 @@ struct LampModuleRescueTests {
             var expected = try await library.personalDeletionLedger()
             let draft = LampDevotional(id: "original", moduleID: "study", moduleName: "Study",
                                        title: "Dawn", content: "After")
-            let result = try #require(try await library.recoverWriting(draft))
+            let result = try #require(try await library.recoverWriting(draft, savedAt: nil))
             let saved = result.writing
             #expect(saved.id != draft.id && UUID(uuidString: saved.id) != nil)
             #expect(saved.moduleID == LampPersonalModule.writing.id && saved.content == "After")
@@ -81,7 +81,7 @@ struct LampModuleRescueTests {
                 content: "![Sun](lamp-media://draft/sun.png) ![Moon](media/m) ![Star](media/s)",
                 footnotes: "[Sun](lamp-media://draft/sun.png)",
                 mediaJSON: #"[{"id":"m","filename":"moon.png"},{"id":"s","filename":"star.png"}]"#)
-            let result = try #require(try await library.recoverWriting(draft))
+            let result = try #require(try await library.recoverWriting(draft, savedAt: nil))
             let saved = result.writing
             #expect(result.droppedPictures)
             #expect(saved.content == "![Sun](lamp-media://\(saved.id)/sun.png) ![Moon](media/m) Star")
@@ -105,9 +105,180 @@ struct LampModuleRescueTests {
             try Data([3]).write(to: folder.appendingPathComponent("photo.png"))
             let draft = LampDevotional(id: "old", moduleID: "study", moduleName: "Study", title: "Draft",
                                        content: "![Caption](lamp-media://old/photo.png)")
-            let result = try #require(try await library.recoverWriting(draft))
+            let result = try #require(try await library.recoverWriting(draft, savedAt: nil))
             #expect(result.droppedPictures && result.writing.content == "Caption")
             #expect(try await library.personalDevotional(id: "old")?.content == "Other")
+        }
+    }
+
+    private func rescueDawn(_ a: Client) async throws -> (held: Date, copy: LampDevotional) {
+        let folder = a.library.rootURL.appendingPathComponent("Media/Devotionals/original")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        try Data([1]).write(to: folder.appendingPathComponent("sun.png"))
+        try await saveWriting(a, "Before ![Sun](lamp-media://original/sun.png)")
+        let held = try #require(try await a.library.heldWriting(id: "original")?.lastModified)
+        try await remove(a, kind: .devotional)
+        try #require(!FileManager.default.fileExists(atPath: folder.path))
+        let copy = try #require(try await a.library.personalDevotionals().first)
+        return (held, copy)
+    }
+
+    private func dawn(_ text: String = "After ![Sun](lamp-media://original/sun.png)") -> LampDevotional {
+        LampDevotional(id: "original", moduleID: "study", moduleName: "Study", title: "Dawn", content: text)
+    }
+
+    @Test func editorFollowsRescuedWritingAndKeepsItsPictures() async throws {
+        try await withClients(.devotional) { a, _ in
+            let (held, copy) = try await rescueDawn(a)
+            let notices = try await a.library.pendingRescueNotices()
+            try #require(notices.count == 1 && notices.first?.writingIDs == [copy.id])
+            var ledger = try await a.library.personalDeletionLedger()
+            let result = try await LampLibrary.$fixedMilliseconds.withValue(deletion + 10_000) {
+                try #require(try await a.library.recoverWriting(dawn(), savedAt: held.addingTimeInterval(0.5)))
+            }
+            #expect(result.destination == .rescuedCopy && !result.droppedPictures)
+            #expect(result.writing.id == copy.id)
+            #expect(result.writing.content == "After ![Sun](lamp-media://\(copy.id)/sun.png)")
+            #expect(try await a.library.personalDevotionals() == [result.writing])
+            #expect(try await a.library.pendingRescueNotices() == notices)
+            let file = a.library.rootURL.appendingPathComponent("Media/Devotionals/\(copy.id)/sun.png")
+            #expect(try Data(contentsOf: file) == Data([1]))
+            let after = try await a.library.personalDeletionLedger()
+            let stamp = try #require(after.entry(.devotional, copy.id)?.presentSince)
+            #expect(stamp > (ledger.entry(.devotional, copy.id)?.presentSince ?? 0))
+            ledger.recordPresence(.devotional, copy.id, at: stamp)
+            #expect(after == ledger)
+        }
+    }
+
+    @Test func editedRescueGetsANeighbourWithPictures() async throws {
+        try await withClients(.devotional) { a, _ in
+            let (held, copy) = try await rescueDawn(a)
+            try await a.library.savePersonalDevotional(LampDevotional(
+                id: copy.id, moduleID: copy.moduleID, moduleName: copy.moduleName, title: "Dawn", content: "Other edit"))
+            let result = try #require(try await a.library.recoverWriting(dawn(), savedAt: held))
+            let id = result.writing.id
+            #expect(result.destination == .besideRescuedCopy && id != copy.id && id != "original")
+            #expect(try await a.library.personalDevotional(id: copy.id)?.content == "Other edit")
+            #expect(try await a.library.personalDevotionals().count == 2)
+            #expect(!result.droppedPictures && result.writing.content == "After ![Sun](lamp-media://\(id)/sun.png)")
+            let file = a.library.rootURL.appendingPathComponent("Media/Devotionals/\(id)/sun.png")
+            #expect(try Data(contentsOf: file) == Data([1]))
+        }
+    }
+
+    @Test func olderHeldWritingDoesNotReplaceTheRescue() async throws {
+        try await withClients(.devotional) { a, _ in
+            let (held, copy) = try await rescueDawn(a)
+            let result = try #require(try await a.library.recoverWriting(dawn(), savedAt: held.addingTimeInterval(-1)))
+            #expect(result.destination == .besideRescuedCopy && result.writing.id != copy.id)
+            #expect(try await a.library.personalDevotional(id: copy.id) == copy)
+        }
+    }
+
+    @Test func editorSweepsOnlyUnclaimedPicturesAfterRecovery() async throws {
+        try await withClients(.devotional) { a, _ in
+            let (held, copy) = try await rescueDawn(a)
+            let media = a.library.rootURL.appendingPathComponent("Media/Devotionals")
+            let folder = media.appendingPathComponent("original")
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            try Data([2]).write(to: folder.appendingPathComponent("moon.png"))
+            let draft = dawn("![Moon](lamp-media://original/moon.png)")
+            let result = try #require(try await a.library.recoverWriting(draft, savedAt: held))
+            #expect(!result.droppedPictures && result.writing.id == copy.id)
+            #expect(try Data(contentsOf: media.appendingPathComponent("\(copy.id)/moon.png")) == Data([2]))
+            #expect(!FileManager.default.fileExists(atPath: folder.path))
+
+            try await a.library.savePersonalDevotional(LampDevotional(
+                id: "original", moduleID: copy.moduleID, moduleName: copy.moduleName, title: "Other", content: "Owner"))
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            let claimed = folder.appendingPathComponent("private.png")
+            try Data([3]).write(to: claimed)
+            let other = dawn("![Private](lamp-media://original/private.png)")
+            let beside = try #require(try await a.library.recoverWriting(other, savedAt: held))
+            #expect(beside.droppedPictures && beside.writing.content == "Private")
+            #expect(try Data(contentsOf: claimed) == Data([3]))
+        }
+    }
+
+    @Test func editorReplacesOnlyWhatTheRescueAppended() async throws {
+        try await withClients { a, _ in
+            try await a.library.setPersonalVerseNote(reference: first, content: "Existing",
+                                                     footnotes: [.init(id: "1", content: "Mine")])
+            try await note(a, 0, "Before")
+            try await note(a, 1, "Before")
+            try await remove(a)
+            #expect(try await a.library.verseNotes(reference: first).first?.content == "Existing\n\n---\n\nBefore")
+            let notice = try #require(try await a.library.pendingRescueNotices().first)
+            try await a.library.acknowledgeRescueNotice(id: notice.id)
+            for text in ["After", "After again"] {
+                for offset in 0...1 {
+                    let draft = LampVerseNote(moduleID: "study", reference: first + offset, content: text)
+                    let result = try #require(try await a.library.recoverNote(draft))
+                    #expect(result.appended == (offset == 0))
+                    #expect(result.note.content == (offset == 0 ? "Existing\n\n---\n\n" + text : text))
+                    #expect(result.note.footnotes.map(\.content) == (offset == 0 ? ["Mine"] : []))
+                    #expect(try await a.library.verseNotes(reference: first + offset) == [result.note])
+                }
+            }
+        }
+    }
+
+    @Test func editorAppendsAfterAnEditToMyNotes() async throws {
+        try await withClients { a, _ in
+            try await note(a, 0, "Before")
+            try await remove(a)
+            try await a.library.setPersonalVerseNote(reference: first, content: "Edited elsewhere")
+            let draft = LampVerseNote(moduleID: "study", reference: first, content: "After")
+            let result = try #require(try await a.library.recoverNote(draft))
+            #expect(result.appended && result.note.content == "Edited elsewhere\n\n---\n\nAfter")
+        }
+    }
+
+    @Test func removingTheSameModuleAgainForgetsItsLink() async throws {
+        try await withClients(.devotional) { a, _ in
+            let (held, copy) = try await rescueDawn(a)
+            try await a.library.createEditableModule(kind: .devotional, name: "Study", id: "study", renamedAt: 2)
+            try await saveWriting(a, "Agreed")
+            try #require(try await a.library.removeEditableModuleDeletedElsewhere(
+                id: "study", kind: .devotional, ifUnchangedSince: nil, moduleExportAgreed: true))
+            let result = try #require(try await a.library.recoverWriting(dawn("After"), savedAt: held))
+            #expect(result.destination == .newItem && result.writing.id != copy.id)
+            #expect(try await a.library.personalDevotional(id: copy.id) == copy)
+            #expect(try await a.library.pendingRescueNotices().count == 1)
+        }
+    }
+
+    private func links(_ db: DatabaseQueue) async throws -> [String] {
+        try await db.read { try String.fetchAll($0, sql: "SELECT item_key FROM rescued_items ORDER BY item_key") }
+    }
+
+    @Test func rescuePrunesMissingDestinations() async throws {
+        try await withClients { a, _ in
+            try await note(a, 0, "Before")
+            try await remove(a)
+            let db = try DatabaseQueue(path: a.library.rootURL.appendingPathComponent("UserData.sqlite").path)
+            try #require(try await links(db) == ["study:\(first)"])
+            let saved = try #require(try await a.library.verseNotes(reference: first).first)
+            try await a.library.deleteVerseNote(id: saved.id)
+            #expect(try await links(db).isEmpty)
+        }
+        try await withClients(.devotional) { a, _ in
+            let (_, copy) = try await rescueDawn(a)
+            let db = try DatabaseQueue(path: a.library.rootURL.appendingPathComponent("UserData.sqlite").path)
+            try #require(try await links(db) == ["original"])
+            try await a.library.deletePersonalDevotional(id: copy.id)
+            #expect(try await links(db).isEmpty)
+            // Even an orphan left by an earlier writer is pruned by the next removal.
+            try await db.write { db in
+                try db.execute(sql: """
+                    INSERT OR REPLACE INTO rescued_items VALUES ('devotional', 'original', 'study', 1, ?, 2, NULL)
+                    """, arguments: [copy.id])
+            }
+            try await a.library.createEditableModule(kind: .notes, name: "Other", id: "other", renamedAt: 2)
+            try #require(try await a.library.removeEditableModuleDeletedElsewhere(
+                id: "other", kind: .notes, ifUnchangedSince: nil))
+            #expect(try await links(db).isEmpty)
         }
     }
 
@@ -141,7 +312,7 @@ struct LampModuleRescueTests {
             let note = LampVerseNote(moduleID: "study", reference: first, title: " ", content: "\n")
             let writing = LampDevotional(id: "draft", moduleID: "gone", moduleName: "Gone", title: "", content: " ")
             #expect(try await library.recoverNote(note) == nil)
-            #expect(try await library.recoverWriting(writing) == nil)
+            #expect(try await library.recoverWriting(writing, savedAt: nil) == nil)
             #expect(try await library.verseNotes(reference: first).isEmpty)
             #expect(try await library.personalDevotionals().isEmpty)
             #expect(try await library.personalDeletionLedger() == before)
@@ -250,6 +421,14 @@ struct LampModuleRescueTests {
     }
 
     @Test func aThirdLibraryGetsOnlyTheRescuedWritingAndSettles() async throws {
+        try await thirdLibrary(openEditor: false)
+    }
+
+    @Test func aThirdLibraryGetsOneDawnAfterEditorRecoveryAndSettles() async throws {
+        try await thirdLibrary(openEditor: true)
+    }
+
+    private func thirdLibrary(openEditor: Bool) async throws {
         try await withClients(.devotional) { a, b in
             let c = try Client(sharing: a.store)
             defer { c.remove() }
@@ -259,12 +438,16 @@ struct LampModuleRescueTests {
             _ = try await c.pass()
             try #require(try await c.library.agreedItems(moduleID: "study")?.seconds.count == 1)
             try await saveWriting(a, "Offline")
+            let held = try await a.library.heldWriting(id: "original")?.lastModified
             try await deleteElsewhere(b, path: "Writing/study.lamp")
             try await LampLibrary.$fixedMilliseconds.withValue(deletion + 10_000) {
                 // C first sees the tombstone together with the new presence.
                 // Reusing the old key would make C's module later than the tombstone.
                 _ = try await a.pass()
                 try #require(a.lastResult?.rescued.count == 1)
+                if openEditor {
+                    _ = try await a.library.recoverWriting(dawn("After"), savedAt: held)
+                }
                 _ = try await a.pass()
                 try #require(a.lastOutcome?.uploaded.contains("Writing/writing.lamp") == true)
                 _ = try await c.pass()
@@ -282,7 +465,9 @@ struct LampModuleRescueTests {
                     #expect(try await client.library.editableModule(id: "study") == nil)
                     #expect(try await client.library.installedModules().allSatisfy { $0.id != "study" })
                     #expect(try await client.library.personalDevotionals().map(\.id) == [rescued.id])
-                    #expect(try await client.library.personalDevotionals().map(\.content) == ["Offline"])
+                    let writings = try await client.library.personalDevotionals()
+                    #expect(writings.map(\.content) == [openEditor ? "After" : "Offline"])
+                    if openEditor { #expect(writings.map(\.title) == ["Dawn"]) }
                 }
                 #expect(try await c.library.pendingRescueNotices().isEmpty)
                 #expect(a.store.body(at: "Writing/study.lamp") == nil)
@@ -476,6 +661,7 @@ struct LampModuleRescueTests {
             try await db.write { db in
                 try db.execute(sql: """
                     CREATE TRIGGER reject_notice BEFORE INSERT ON rescue_notices
+                    WHEN EXISTS (SELECT 1 FROM rescued_items)
                     BEGIN SELECT RAISE(ABORT, 'rescue interrupted'); END
                     """)
             }
@@ -490,10 +676,12 @@ struct LampModuleRescueTests {
             #expect(try await a.library.personalDeletionLedger() == before)
             #expect(try Data(contentsOf: source) == Data([1]))
             #expect(!FileManager.default.fileExists(atPath: destination.path))
+            #expect(try await links(db).isEmpty)
             try await db.write { try $0.execute(sql: "DROP TRIGGER reject_notice") }
             _ = try await a.pass()
             #expect(a.lastOutcome?.deletedLocally == [path])
             #expect(try Data(contentsOf: destination) == Data([1]))
+            #expect(try await links(db) == ["study:\(first)"])
         }
     }
 
@@ -664,9 +852,11 @@ struct LampModuleRescueTests {
         try await withClients { a, _ in
             try await note(a, 0, "Note")
             try await remove(a)
-            try await a.library.createEditableModule(kind: .devotional, name: "Study", id: "study", renamedAt: 2)
-            try await saveWriting(a, "Writing")
-            try await remove(a, kind: .devotional)
+            try await a.library.createEditableModule(kind: .devotional, name: "Talks", id: "talks", renamedAt: 2)
+            try await a.library.savePersonalDevotional(LampDevotional(
+                id: "original", moduleID: "talks", moduleName: "Talks", title: "Dawn", content: "Writing"))
+            try #require(try await a.library.removeEditableModuleDeletedElsewhere(
+                id: "talks", kind: .devotional, ifUnchangedSince: nil))
             let both = try await a.library.pendingRescueNotices()
             try #require(both.map(\.kind) == [.notes, .devotional])
             let db = try DatabaseQueue(path: a.library.rootURL.appendingPathComponent("UserData.sqlite").path)
@@ -682,11 +872,20 @@ struct LampModuleRescueTests {
             } catch is DatabaseError {}
             #expect(try await a.library.verseNotes().count == 1)
             #expect(try await a.library.pendingRescueNotices() == both)
-            try await db.write { try $0.execute(sql: "DROP TRIGGER reject_clear") }
+            #expect(try await links(db) == ["original", "study:\(first)"])
+            try await db.write { db in
+                try db.execute(sql: "DROP TRIGGER reject_clear")
+                // Erasing the kind must clear even a link with no destination row.
+                try db.execute(sql: """
+                    INSERT INTO rescued_items VALUES ('notes', 'missing', 'old', 1, 'gone', 2, NULL)
+                    """)
+            }
             _ = try await a.library.erasePersonalData(kinds: [.notes])
             #expect(try await a.library.pendingRescueNotices() == [both[1]])
+            #expect(try await links(db) == ["original"])
             _ = try await a.library.erasePersonalData(kinds: [.writing])
             #expect(try await a.library.pendingRescueNotices().isEmpty)
+            #expect(try await links(db).isEmpty)
         }
     }
 

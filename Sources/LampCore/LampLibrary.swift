@@ -6148,6 +6148,7 @@ public actor LampLibrary {
     }
 
     /// Save a draft whose notes module disappeared while its editor was open.
+    /// Replace the rescue's append if My Notes has not changed, otherwise append.
     /// Returns nil for an empty draft. Otherwise switch to the returned My Notes
     /// note and tell the reader directly about any append or lost pictures.
     /// Only the destination records a save. No sync notice is queued.
@@ -6162,16 +6163,79 @@ public actor LampLibrary {
         let note = try LampModuleRescue.copyNote(draft, from: Self.noteMediaOwnerID(draft.reference),
                                                 using: files, dropped: &dropped)
         return try openUserDatabase().write { db in
-            let saved = try saveRescuedNote(db, note, dropped: &dropped)
-            return (saved.note, saved.appended, dropped)
+            let current = try myNote(db, reference: note.reference)
+            let key = Self.noteID(moduleID: draft.moduleID, reference: draft.reference)
+            // The pane carries a verse and module, but no held revision or stable draft ID.
+            if let current, let link = try Row.fetchOne(db, sql: """
+                SELECT before_json FROM rescued_items
+                WHERE kind = ? AND module_id = ? AND item_key = ? AND new_key = ? AND new_second = ?
+                """, arguments: [LampModuleKind.notes.rawValue, draft.moduleID, key, current.id,
+                                 Self.wholeSecond(current.lastModified)]) {
+                let json: String? = link["before_json"]
+                let before = json.flatMap(LampSyncConflictPayload.note(from:))
+                // An unreadable snapshot cannot safely replace anything.
+                if json == nil || before != nil {
+                    let saved = try saveRescuedNote(db, note, under: before, dropped: &dropped)
+                    try db.execute(sql: """
+                        UPDATE rescued_items SET new_second = ? WHERE kind = ? AND item_key = ?
+                        """, arguments: [Self.wholeSecond(saved.lastModified), LampModuleKind.notes.rawValue, key])
+                    return (saved, before != nil, dropped)
+                }
+            }
+            return (try saveRescuedNote(db, note, under: current, dropped: &dropped), current != nil, dropped)
         }
     }
 
+    private struct RescuedWriting {
+        let id: String
+        let oldSecond: Int
+        let newSecond: Int
+        let storedSecond: Int
+
+        func matches(_ savedAt: Date?) -> Bool {
+            savedAt.map(LampLibrary.wholeSecond) == oldSecond && storedSecond == newSecond
+        }
+    }
+
+    private static func rescuedWriting(_ db: Database, for draft: LampDevotional) throws -> RescuedWriting? {
+        try Row.fetchOne(db, sql: """
+            SELECT new_key, old_second, new_second, last_modified
+            FROM rescued_items JOIN personal_devotionals ON id = new_key
+            WHERE kind = ? AND item_key = ? AND rescued_items.module_id = ? AND personal_devotionals.module_id = ?
+            """, arguments: [LampModuleKind.devotional.rawValue, draft.id, draft.moduleID, LampPersonalModule.writing.id])
+            .map { RescuedWriting(id: $0["new_key"], oldSecond: $0["old_second"],
+                                  newSecond: $0["new_second"], storedSecond: $0["last_modified"]) }
+    }
+
     /// Save a draft whose writing module disappeared while its editor was open.
-    /// Returns nil for an empty draft. Otherwise switch to the returned writing
-    /// in My Writing, including its fresh ID and rewritten media. Tell the reader
-    /// directly about any lost pictures. No sync notice or old-key save is made.
-    public func recoverWriting(_ draft: LampDevotional) throws -> LampWritingRecovery? {
+    /// Pass the revision the editor held, or nil for a never-stored draft.
+    /// An unchanged rescue of that revision receives the edit. Otherwise both
+    /// copies are kept. Switch to the returned ID and media, and tell the reader
+    /// the destination and any picture loss. An empty draft returns nil.
+    /// Serialize saves with storing pictures and recordings, including registering
+    /// their metadata. Recovery can move the writing and sweep its old folder.
+    /// No sync notice or old-key save is made.
+    public func recoverWriting(_ draft: LampDevotional, savedAt: Date?) throws -> LampWritingRecovery? {
+        try recoverWriting(draft, savedAt: savedAt, mayFollow: { _ in true })
+    }
+
+    /// For clients with one editor per writing. Reserve the rescued ID before
+    /// switching editors. A refusal keeps the edit beside the rescued copy.
+    /// The callback runs outside the module lock. Recheck the link under it.
+    public func recoverWriting(
+        _ draft: LampDevotional, savedAt: Date?, reserving reserve: @Sendable (String) async -> Bool
+    ) async throws -> LampWritingRecovery? {
+        var reserved: String?
+        if let savedAt, let link = try await openUserDatabase().read({ try Self.rescuedWriting($0, for: draft) }),
+           link.matches(savedAt), await reserve(link.id) {
+            reserved = link.id
+        }
+        return try recoverWriting(draft, savedAt: savedAt, mayFollow: { LampExactID.same($0, reserved) })
+    }
+
+    private func recoverWriting(
+        _ draft: LampDevotional, savedAt: Date?, mayFollow: (String) -> Bool
+    ) throws -> LampWritingRecovery? {
         guard Self.hasAuthoredContent(draft) else { return nil }
         let lock = try lockModuleIDs()
         defer { lock.unlock() }
@@ -6184,23 +6248,51 @@ public actor LampLibrary {
             }
             return false
         }
+        let link = try queue.read { try Self.rescuedWriting($0, for: draft) }
         let files = LampRescueFiles(root: rootURL, staging: importStagingURL)
         defer { files.discardUncommittedCopies() }
-        var copy = try LampModuleRescue.copyWriting(draft, using: claimed ? nil : files)
+        func committed(_ copy: LampWritingRecovery) -> LampWritingRecovery {
+            files.commit()
+            if !claimed {
+                removeDeletedWritingFiles([draft.id], keepingWorkspaces: [LampExactID(draft.id)])
+            }
+            return copy
+        }
+        if let link, link.matches(savedAt), mayFollow(link.id) {
+            var copy = try LampModuleRescue.copyWriting(draft, using: files, claimed: claimed,
+                                                        rescuedID: link.id, follow: true)
+            let result = try queue.write { db -> PersonalDevotionalWrite in
+                // A sync can install even an earlier second during the file copy.
+                guard try Int.fetchOne(db, sql: Self.heldWritingRevisionStatement,
+                                       arguments: [link.id]) == link.newSecond else { return .refused }
+                return try writePersonalDevotional(
+                    copy.writing, preserveLastModified: false, condition: nil,
+                    notNewerThan: Date(timeIntervalSince1970: Double(link.newSecond)),
+                    mustBeStored: true, importingIn: db)
+            }
+            if case .written(_, let stored?) = result {
+                copy.writing = stored
+                return committed(copy)
+            }
+            files.discardUncommittedCopies()
+        }
+        var copy = try LampModuleRescue.copyWriting(draft, using: files, claimed: claimed, rescuedID: link?.id)
         copy.writing = try queue.write { try saveRescuedWriting($0, copy.writing) }
-        files.commit()
-        return copy
+        return committed(copy)
+    }
+
+    private func myNote(_ db: Database, reference: Int) throws -> LampVerseNote? {
+        let id = Self.noteID(moduleID: LampPersonalModule.notes.id, reference: reference)
+        return try Row.fetchOne(db, sql: """
+            SELECT * FROM personal_notes WHERE module_id = ? AND verse_id = ? AND id = ?
+            """, arguments: [LampPersonalModule.notes.id, reference, id]).map(makeVerseNote)
     }
 
     private func saveRescuedNote(
-        _ db: Database, _ note: LampVerseNote, dropped: inout Bool
-    ) throws -> (note: LampVerseNote, appended: Bool) {
-        let id = Self.noteID(moduleID: LampPersonalModule.notes.id, reference: note.reference)
-        let existing = try Row.fetchOne(db, sql: """
-            SELECT * FROM personal_notes WHERE module_id = ? AND verse_id = ? AND id = ?
-            """, arguments: [LampPersonalModule.notes.id, note.reference, id]).map(makeVerseNote)
+        _ db: Database, _ note: LampVerseNote, under existing: LampVerseNote?, dropped: inout Bool
+    ) throws -> LampVerseNote {
         let recovered = try LampModuleRescue.recoverNote(note, under: existing, dropped: &dropped)
-        return (try writeVerseNote(db, recovered, preserveLastModified: false), existing != nil)
+        return try writeVerseNote(db, recovered, preserveLastModified: false)
     }
 
     @discardableResult
@@ -6212,14 +6304,38 @@ public actor LampLibrary {
     }
 
     private func saveRescue(_ db: Database, _ rescue: LampModuleRescue) throws -> LampRescueNotice? {
+        // A link outlives its notice, but cannot lead to a missing destination.
+        try db.execute(sql: """
+            DELETE FROM rescued_items WHERE
+                (kind = ? AND NOT EXISTS (SELECT 1 FROM personal_notes WHERE id = new_key AND module_id = ?))
+                OR (kind = ? AND NOT EXISTS (SELECT 1 FROM personal_devotionals WHERE id = new_key AND module_id = ?))
+            """, arguments: [LampModuleKind.notes.rawValue, LampPersonalModule.notes.id,
+                             LampModuleKind.devotional.rawValue, LampPersonalModule.writing.id])
         guard !rescue.notes.isEmpty || !rescue.writings.isEmpty else { return nil }
+        func link(_ key: String, _ second: Int, to newKey: String, at date: Date, before: String? = nil) throws {
+            try db.execute(sql: """
+                INSERT OR REPLACE INTO rescued_items
+                (kind, item_key, module_id, old_second, new_key, new_second, before_json)
+                VALUES (?, ?, ?, ?, ?, ?, ?)
+                """, arguments: [rescue.module.kind.rawValue, key, rescue.module.id, second, newKey,
+                                 Self.wholeSecond(date), before])
+        }
         var appended = false
         var dropped = rescue.droppedPictures
         for note in rescue.notes {
-            let saved = try saveRescuedNote(db, note, dropped: &dropped)
-            appended = appended || saved.appended
+            let existing = try myNote(db, reference: note.reference)
+            let saved = try saveRescuedNote(db, note, under: existing, dropped: &dropped)
+            try link(note.id, Self.wholeSecond(note.lastModified), to: saved.id, at: saved.lastModified,
+                     before: existing.map(LampSyncConflictPayload.encode))
+            appended = appended || existing != nil
         }
-        for writing in rescue.writings { try saveRescuedWriting(db, writing) }
+        for (origin, writing) in zip(rescue.writingOrigins, rescue.writings) {
+            let saved = try saveRescuedWriting(db, writing)
+            guard let date = saved.lastModified else {
+                throw LampLibraryError.invalidPersonalContent("The writing has no save time.")
+            }
+            try link(origin.id, origin.second, to: saved.id, at: date)
+        }
         let notice = LampRescueNotice(
             id: UUID(), moduleName: rescue.module.name, kind: rescue.module.kind,
             noteCount: rescue.notes.count, writingTitles: rescue.writings.map(\.title),
@@ -6287,6 +6403,7 @@ public actor LampLibrary {
     private static func deleteEditableRows(
         _ db: Database, id: String, kind: LampModuleKind, deletedHereAt time: Int64?
     ) throws -> [String]? {
+        try db.execute(sql: "DELETE FROM rescued_items WHERE module_id = ?", arguments: [id])
         var writings: [String]?
         if kind == .notes {
             if let time {
@@ -6526,6 +6643,7 @@ public actor LampLibrary {
             let notes = kind == .notes
             let module: LampModuleKind = notes ? .notes : .devotional
             let item: LampPersonalItemKind = notes ? .note : .devotional
+            try db.execute(sql: "DELETE FROM rescued_items WHERE kind = ?", arguments: [module.rawValue])
             try db.execute(sql: """
                 DELETE FROM rescue_notices
                 WHERE CASE WHEN json_valid(CAST(notice AS TEXT))
@@ -9699,6 +9817,17 @@ public actor LampLibrary {
                 id TEXT PRIMARY KEY,
                 notice BLOB NOT NULL
             );
+            CREATE TABLE IF NOT EXISTS rescued_items (
+                kind TEXT NOT NULL,
+                item_key TEXT NOT NULL,
+                module_id TEXT NOT NULL,
+                old_second INTEGER NOT NULL,
+                new_key TEXT NOT NULL,
+                new_second INTEGER NOT NULL,
+                before_json TEXT,
+                PRIMARY KEY (kind, item_key)
+            );
+            CREATE INDEX IF NOT EXISTS idx_rescued_items_destination ON rescued_items(kind, new_key);
             CREATE TABLE IF NOT EXISTS agreed_module_exports (
                 module_id TEXT PRIMARY KEY REFERENCES editable_modules(id) ON DELETE CASCADE,
                 digest TEXT NOT NULL
@@ -9816,6 +9945,18 @@ public actor LampLibrary {
         try db.execute(sql: """
             CREATE INDEX IF NOT EXISTS idx_personal_devotionals_module
             ON personal_devotionals(module_id, id, last_modified)
+            """)
+        // Forget the link even if the ID is reused before another removal.
+        // All writers, including a pass applying the ledger, delete through SQLite.
+        try db.execute(sql: """
+            CREATE TRIGGER IF NOT EXISTS rescued_note_deleted AFTER DELETE ON personal_notes
+            WHEN OLD.module_id = 'personal-notes' BEGIN
+                DELETE FROM rescued_items WHERE kind = 'notes' AND new_key = OLD.id;
+            END;
+            CREATE TRIGGER IF NOT EXISTS rescued_writing_deleted AFTER DELETE ON personal_devotionals
+            WHEN OLD.module_id = 'personal-devotionals' BEGIN
+                DELETE FROM rescued_items WHERE kind = 'devotional' AND new_key = OLD.id;
+            END;
             """)
         try db.execute(sql: Self.moduleArchiveRevisionsSchema)
         try db.execute(sql: Self.syncConflictsTable)

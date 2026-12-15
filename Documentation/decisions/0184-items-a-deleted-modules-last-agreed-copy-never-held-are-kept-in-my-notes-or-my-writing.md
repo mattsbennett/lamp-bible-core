@@ -16,6 +16,10 @@ agreed copy does not hold as it is now.
   save during a pass can look agreed when it never went up.
 - Keeping the module alive with those items. A deletion could then fail
   whenever another device was offline.
+- Putting old IDs in the notice. An autosave can run before the pass
+  returns, and a reader can dismiss the notice while the editor stays open.
+- Skipping an open item. Closing the editor without typing would lose
+  the unsynced work.
 
 ## Consequences
 
@@ -42,6 +46,16 @@ agreed copy does not hold as it is now.
   the reader where the work went, whether any workspace files stayed
   behind, whether a note was appended and whether any pictures could not
   be kept. Acknowledging a notice or erasing its kind clears it.
-- An open editor saving a draft after its module disappears uses the
-  same destinations and fresh writing ID, tells the reader directly and
-  leaves no pending notice. An empty draft saves nothing.
+- The removal records where each rescued item went in the same write.
+  The link lasts until the same module ID is removed again, the destination
+  is gone or the reader erases that kind of data. Dismissing the notice
+  leaves the link in place.
+- An open editor saves into the rescued copy if its save second is
+  unchanged and, for a writing, the editor held the version rescued.
+  A personal note replaces what the rescue appended by starting from
+  the My Notes text and attachments held before the append. Otherwise
+  both are kept. The note follows a divider, or the writing gets a fresh
+  ID and takes pictures from the original or the rescued copy. The Mac
+  also keeps both when another editor holds the rescued writing. The
+  editor tells the reader directly and leaves no pending notice. An
+  empty draft saves nothing.
