@@ -50,8 +50,9 @@ agreed copy does not hold as it is now.
   The link lasts until the same module ID is removed again, the destination
   is gone or the reader erases that kind of data. Dismissing the notice
   leaves the link in place.
-- An open editor saves into the rescued copy if its save second is
-  unchanged and, for a writing, the editor held the version rescued.
+- An open editor saves into the rescued copy if the rescued copy's
+  save second is unchanged and, for a writing, the editor held the
+  version rescued.
   A personal note replaces what the rescue appended by starting from
   the My Notes text and attachments held before the append. Otherwise
   both are kept. The note follows a divider, or the writing gets a fresh
@@ -59,3 +60,6 @@ agreed copy does not hold as it is now.
   also keeps both when another editor holds the rescued writing. The
   editor tells the reader directly and leaves no pending notice. An
   empty draft saves nothing.
+- When two note panes on the same module verse recover in turn, the
+  later draft replaces the earlier one, just as in ordinary note saves
+  (last writer wins).
