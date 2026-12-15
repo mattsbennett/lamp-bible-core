@@ -3684,7 +3684,7 @@ public actor LampLibrary {
             let rows = try Row.fetchCursor(db, sql: """
                 SELECT w.id, w.last_modified, l.present_since FROM personal_devotionals w
                 LEFT JOIN personal_sync_ledger l ON l.kind = 'devotional' AND l.item_key = w.id
-                WHERE w.module_id = ? ORDER BY w.id
+                WHERE module_id = ? ORDER BY w.id
                 """, arguments: [destination])
             while let row = try rows.next() {
                 let id: String = row["id"]
@@ -5248,7 +5248,7 @@ public actor LampLibrary {
         case writings([LampDevotional])
     }
 
-    private static let moduleNotesScope = "module_id = ? AND id = module_id || ':' || verse_id"
+    private static let moduleNoteKeyMatches = "id = module_id || ':' || verse_id"
 
     /// Read the name and entries in one snapshot, in the phone writer's order.
     private func editableContents(id: String) throws -> (LampEditableModule, EditableItems) {
@@ -5258,7 +5258,7 @@ public actor LampLibrary {
             let module = try Self.editableModule(row)
             if module.kind == .notes {
                 let notes = try Row.fetchAll(db, sql: """
-                    SELECT * FROM personal_notes WHERE \(Self.moduleNotesScope)
+                    SELECT * FROM personal_notes WHERE module_id = ? AND \(Self.moduleNoteKeyMatches)
                     ORDER BY book, chapter, verse, last_modified, id
                     """, arguments: [id]).map(makeVerseNote)
                 return (module, .notes(notes, carriesMedia: true))
@@ -7861,16 +7861,16 @@ public actor LampLibrary {
             }
             importedCount += 1
         }
-        // My Notes exports legacy IDs too. A module exports only its own verse keys.
-        let scope = LampExactID.same(destination, LampPersonalModule.notes.id)
-            ? "module_id = ?" : Self.moduleNotesScope
         var beyond = RowOffers()
         if forSync {
+            // My Notes exports legacy IDs too. A module exports only its own verse keys.
+            let includeLegacyIDs = LampExactID.same(destination, LampPersonalModule.notes.id)
             let rows = try Row.fetchCursor(db, sql: """
                 SELECT n.verse_id, n.last_modified, l.present_since FROM personal_notes n
                 LEFT JOIN personal_sync_ledger l ON l.kind = 'note' AND l.item_key = n.id
-                WHERE \(scope) ORDER BY n.verse_id, n.id
-                """, arguments: [destination])
+                WHERE module_id = ? AND (? OR \(Self.moduleNoteKeyMatches))
+                ORDER BY n.verse_id, n.id
+                """, arguments: [destination, includeLegacyIDs])
             while let row = try rows.next() {
                 let verse: Int = row["verse_id"]
                 guard !answered.contains(verse) else { continue }
