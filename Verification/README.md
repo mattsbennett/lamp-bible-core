@@ -242,17 +242,20 @@ A hand install takes the time of the choice. Downloads and portable restores
 take the epoch, which reports no save (`installedModuleSavedAt`). Under a
 tombstone an agreed copy goes (`aTombstoneDeletesAnAgreedInstall`) and a
 later choice goes back up (`aLaterChoiceSupersedesATombstone`).
+Device clocks still decide the order.
+A tie or a clock behind the deletion loses. Once a choice wins, the pass
+records its upload past the deletion even if the clock has moved back.
+
 For a changed installed module, `prefersLocalInstall` compares the same
 save time with a live member’s manifest write. A pick must be strictly
 later (`aPickWinsExactlyAfterAMembersWrite`). An undated or agreed copy
 cannot win (`anUndatedInstallNeverWins`, `anAgreedInstallNeverWins`).
 The upload time counts even when the other device chose its file earlier.
+Swift checks that the fetched revision names the write whose date was
+compared. If either revision is missing or the server has moved on, the
+pass takes the fetched copy.
 The per-file system checks model merges by value. These whole-archive
 choices are checked separately by the conformance table and Swift passes.
-
-Device clocks still decide the order.
-A tie or a clock behind the deletion loses. Once a choice wins, the pass
-records its upload past the deletion even if the clock has moved back.
 
 ### Deleting a copy here
 

@@ -1246,12 +1246,56 @@ struct LampSyncLibraryPassInstallChecksTests {
         let expected = wins ? local : remote
         #expect(outcome.failures.isEmpty)
         #expect(outcome.reconciled.contains(path))
+        #expect(client.lastResult?.keptLocal == (wins ? [path] : []))
+        #expect(client.lastResult?.broughtDown.contains(path) == !wins)
         #expect(outcome.uploaded.contains(path) == wins)
         #expect(client.store.body(at: path) == expected)
         let installed = try #require(try await client.library.installedModuleFiles().first)
         #expect(try Data(contentsOf: installed.fileURL) == expected)
         #expect(client.record(path)?.uploadedDigest == LampSyncContentRevision.digest(for: expected))
         try await LampLibrary.$fixedMilliseconds.withValue(13_000) { try await client.expectQuietPass() }
+    }
+
+    @Test func aPickCannotReplaceANewerWriteBetweenGatherAndFetch() async throws {
+        let client = try Client()
+        defer { client.remove() }
+        let study = SyncModuleFixture.study
+        let path = study.path
+        let store = client.store
+        _ = try await LampLibrary.$fixedMilliseconds.withValue(11_000) {
+            try await client.library.install(from: study.file(in: client.root, content: "Local"))
+        }
+        var records = LampSyncFileRecords()
+        records.recordInstall(path, in: client.source, revision: "old", digest: "original")
+        try records.save(toLibraryAt: client.library.rootURL)
+        let remote = try Data(contentsOf: study.file(in: client.root, content: "Remote"))
+        let revision = try await store.write(remote, to: path, condition: .ifAbsent)
+        let manifest = try LampSyncLibraryManifest().recordingWrite(
+            path, revision: revision, replacing: nil, at: 10_000
+        )
+        try await store.seed(.init(manifest: manifest))
+        let newer = try Data(contentsOf: study.file(in: client.root, content: "Newer"))
+        store.beforeDownload(path) {
+            let next = try await store.write(newer, to: path, condition: .unconditional)
+            let updated = try manifest.recordingWrite(path, revision: next, replacing: revision, at: 12_000)
+            _ = try await store.write(
+                LampSyncSettingsBundle(manifest: updated).encoded(),
+                to: LampSyncFolderLayout.bundlePath, condition: .unconditional
+            )
+        }
+
+        _ = try await LampLibrary.$fixedMilliseconds.withValue(13_000) { try await client.pass() }
+
+        let outcome = try #require(client.lastOutcome)
+        #expect(!store.isArmed(path))
+        #expect(client.lastResult?.keptLocal == [])
+        #expect(client.lastResult?.broughtDown.contains(path) == true)
+        #expect(outcome.failures.isEmpty)
+        #expect(!outcome.uploaded.contains(path))
+        #expect(store.body(at: path) == newer)
+        let installed = try #require(try await client.library.installedModuleFiles().first)
+        #expect(try Data(contentsOf: installed.fileURL) == newer)
+        #expect(client.record(path)?.uploadedDigest == LampSyncContentRevision.digest(for: newer))
     }
 
     @Test func aModuleChangedDuringTheMergeDownloadIsLeftAlone() async throws {
@@ -1451,8 +1495,7 @@ struct LampSyncLibraryPassInstallChecksTests {
                 ).run()
             }
             lastResult = result
-            let outcome = result.outcome
-            return Set(outcome.installed + outcome.reconciled)
+            return Set(result.broughtDown)
         }
 
         func record(_ path: String) -> LampSyncFileRecords.Record? {

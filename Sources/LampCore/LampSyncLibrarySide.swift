@@ -138,15 +138,6 @@ public struct LampSyncLibrarySide: LampSyncSourceLibrary {
         private var modules: [LampExactID: LampLibrary.PersonalRevision] = [:]
         private var removedWritings: [LampExactID: [String]] = [:]
         private var observedArchives: [LampExactID: LampFileIdentity] = [:]
-        private var preferredArchives: [LampExactID: URL] = [:]
-
-        func preferArchive(_ path: String, at url: URL) {
-            lock.withLock { preferredArchives[LampExactID(path)] = url }
-        }
-
-        func preferredArchive(_ path: String) -> URL? {
-            lock.withLock { preferredArchives[LampExactID(path)] }
-        }
 
         func observedArchive(_ path: String, identity: LampFileIdentity) {
             lock.withLock { observedArchives[LampExactID(path)] = identity }
@@ -816,8 +807,8 @@ public struct LampSyncLibrarySide: LampSyncSourceLibrary {
     }
 
     /// Takes in files both sides changed. Merged collections, editable modules
-    /// and review marks can go back up. An installed archive goes back up
-    /// only when the reader chose it after the manifest's write.
+    /// and review marks can go back up. The engine has already set
+    /// aside any installed archives whose local pick won.
     ///
     /// One call for the group, and the import is by value — `forSync: true` —
     /// so a copy that only differs in how this client spells it is not a
@@ -836,11 +827,7 @@ public struct LampSyncLibrarySide: LampSyncSourceLibrary {
 
         for path in downloaded.keys.sorted() {
             guard let url = downloaded[path] else { continue }
-            if let local = gathered.preferredArchive(path) {
-                // The engine rechecked this archive after fetching and
-                // conditions the upload on the revision it fetched.
-                republish[path] = local
-            } else if LampSyncFolderLayout.kind(of: path) == .writingDocument {
+            if LampSyncFolderLayout.kind(of: path) == .writingDocument {
                 // Both sides changed it: the server's copy under its name,
                 // this device's edits kept beside it, which the next pass sends.
                 // Nothing goes back up at this path, which now holds what
@@ -851,7 +838,7 @@ public struct LampSyncLibrarySide: LampSyncSourceLibrary {
             }
         }
 
-        for path in downloaded.keys.sorted() where republish[path] == nil {
+        for path in downloaded.keys.sorted() {
             guard let kind = LampSyncFolderLayout.kind(of: path) else { continue }
             switch kind {
             case .module(.notes) where Self.mergedIntoTheLibrary(path):

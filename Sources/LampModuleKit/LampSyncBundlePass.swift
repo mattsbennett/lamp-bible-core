@@ -122,6 +122,8 @@ public struct LampSyncBundlePass {
     public struct Outcome {
         public var installed: [String] = []
         public var reconciled: [String] = []
+        /// The subset of reconciled paths that took in no remote changes.
+        package var keptLocal: [String] = []
         public var uploaded: [String] = []
         public var deletedLocally: [String] = []
         public var tombstoned: [String] = []
@@ -215,6 +217,8 @@ public struct LampSyncBundlePass {
     public struct Gathered {
         /// Every local file: its remote path, its kind and its digest.
         public var local: [LampSyncLocalFile] = []
+        /// Each local pick wins only against the manifest revision it postdates.
+        package var preferredOver: [LampExactID: String] = [:]
         /// A module can need an attachment to re-export before its planned
         /// download. Accept the same response once the library has placed it.
         package var fetchedMedia: ((String) -> (url: URL, revision: String?, digest: String)?)?
@@ -605,7 +609,8 @@ public struct LampSyncBundlePass {
         func reconcileGroup(_ paths: [String], label: String) async {
             do {
                 let result = try await reconcile(
-                    paths, local: filesByPath, records: &records, staged: &staged, outcome: &outcome
+                    paths, local: filesByPath, preferredOver: gathered.preferredOver,
+                    records: &records, staged: &staged, outcome: &outcome
                 )
                 republish.merge(result.republish) { _, merged in merged }
                 fetchedRevisions.merge(result.fetchedRevisions) { _, fetched in fetched }
@@ -1201,6 +1206,7 @@ public struct LampSyncBundlePass {
     private func reconcile(
         _ paths: [String],
         local: [String: LampSyncLocalFile],
+        preferredOver: [LampExactID: String],
         records: inout LampSyncFileRecords,
         staged: inout [(path: String, revision: String?, digest: String?)],
         outcome: inout Outcome
@@ -1249,6 +1255,16 @@ public struct LampSyncBundlePass {
                 // revision the plan named, and nothing is merged.
                 if let held = local[path] { ahead[path] = held.url }
             case .merge:
+                // A later write has its own date. Never use the opening
+                // manifest's date to replace a different revision.
+                if let expected = preferredOver[LampExactID(path)],
+                   LampSyncConditionalWrite.namesSameRevision(file.revision, expected),
+                   let held = local[path] {
+                    ahead[path] = held.url
+                    outcome.keptLocal.append(path)
+                    outcome.reconciled.append(path)
+                    continue
+                }
                 downloaded[path] = file.url
                 digests[path] = fetched
             }

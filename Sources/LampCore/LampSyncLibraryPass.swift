@@ -18,6 +18,15 @@ public struct LampSyncLibraryPass {
     /// What the pass did, for the controller to show and keep.
     public struct Result {
         public let outcome: LampSyncBundlePass.Outcome
+        /// Reconciled paths where the local archive won, even if its upload failed.
+        public var keptLocal: [String] { outcome.keptLocal }
+
+        /// Files installed or merged here, excluding picks that stayed local.
+        public var broughtDown: [String] {
+            let kept = Set(keptLocal.map(LampExactID.init))
+            return outcome.installed + outcome.reconciled.filter { !kept.contains(LampExactID($0)) }
+        }
+
         public let gaps: [LampSyncLocalFiles.Unreadable]
         public let skippedHighlightSets: [String]
         public let adoption: [(id: String, kind: LampModuleKind, verdict: LampLibrary.EditableModuleAdoption)]
@@ -107,6 +116,12 @@ public struct LampSyncLibraryPass {
     }
 
     /// A client's part of the bundle for one pass.
+    ///
+    /// The part must join incoming plan progress with its own ledger and
+    /// apply the join locally. Contribute the whole joined ledger on every
+    /// pass, even when nothing changed here. This restores progress after
+    /// an older client writes a bundle without it. Core leaves that work
+    /// to the part and does not add the library’s plan ledger.
     ///
     /// Three things the pass does that a part must allow for:
     /// - It blanks each conflict version's shared preferences before merging
@@ -929,13 +944,9 @@ public struct LampSyncLibraryPass {
                 observed += 1
                 let record = agreed.recordForDatingInstalledModule(file.path, in: source, digest: file.digest)
                 let modified = LampFileModification.date(of: identity)
-                let saved = LampSyncSavedAt.installedModuleSavedAt(
+                times[file.path] = LampSyncSavedAt.installedModuleSavedAt(
                     digest: file.digest, record: record, modified: modified
                 )
-                times[file.path] = saved
-                if LampSyncSavedAt.prefersLocalInstall(savedAt: saved, over: manifest.entry(at: file.path)) {
-                    passLibrary.gathered.preferArchive(file.path, at: file.url)
-                }
                 if agreed.migratedInstalledModuleDates != true, record?.uploadedDigest == file.digest,
                    modified.timeIntervalSince1970 != 0 {
                     arrivals.append((file, identity))
@@ -1288,6 +1299,11 @@ public struct LampSyncLibraryPass {
             },
             editableModules: states.map { ($0.module.id, $0.module.kind, $0.savedAt) }
         )
+        for (path, saved) in installedTimes {
+            guard let entry = manifest.entry(at: path), let revision = entry.revision,
+                  LampSyncSavedAt.prefersLocalInstall(savedAt: saved, over: entry) else { continue }
+            result.gathered.preferredOver[LampExactID(path)] = revision
+        }
         result.gathered.savedAt.merge(installedTimes) { existing, _ in existing }
         result.gathered.savedAt.merge(sourceTimes) { _, source in source }
         // A skill file changed here since it was last agreed with the server
