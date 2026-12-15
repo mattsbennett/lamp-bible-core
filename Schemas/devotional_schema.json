@@ -216,6 +216,7 @@
       "type": "object",
       "description": "Devotional metadata",
       "properties": {
+        "isEditable": { "type": "boolean", "default": true, "description": "Set to false to compile a read-only module." },
         "schemaVersion": { "type": "string", "enum": ["1.0", "1.1"], "description": "Schema version. 1.1 adds media support." },
         "id": { "type": "string", "description": "Unique devotional identifier (UUID recommended)" },
         "type": { "type": "string", "const": "devotional" },

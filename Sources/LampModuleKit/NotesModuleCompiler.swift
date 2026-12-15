@@ -34,13 +34,14 @@ extension LampModuleCompiler {
             try db.execute(sql: """
                 INSERT INTO module_meta (
                     id, name, description, author, version, is_editable
-                ) VALUES (?, ?, ?, ?, ?, 1)
+                ) VALUES (?, ?, ?, ?, ?, ?)
                 """, arguments: [
                     moduleID,
                     JSONSupport.string(meta["name"]) ?? "Notes",
                     JSONSupport.string(meta["description"]),
                     JSONSupport.string(meta["author"]),
                     JSONSupport.string(meta["schemaVersion"]),
+                    JSONSupport.bool(meta["isEditable"]) == false ? 0 : 1,
                 ])
             try db.execute(sql: """
                 INSERT INTO note_book_meta (module_id, book, book_number, media_json)

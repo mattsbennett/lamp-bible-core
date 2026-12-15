@@ -26,6 +26,9 @@ needs translating and no new marker has to reach files already published.
 
 ## Consequences
 
+- A notes or writing source with `meta.isEditable: false` compiles to a
+  read-only file. Neither hand import nor adoption converts it. Omitting
+  the flag or setting it to `true` allows conversion.
 - An arriving file goes by what the library holds under its ID. Held
   editable, it merges item by item whatever the flag says, and the next
   export says editable. Otherwise it installs whole, read-only.

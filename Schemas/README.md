@@ -792,6 +792,7 @@ Module (one file per book)
 ├── meta                        # Module metadata
 │   ├── id                      # Unique identifier (e.g., "user_notes")
 │   ├── type                    # "notes"
+│   ├── isEditable              # Optional boolean, defaults to true
 │   ├── name                    # Display name (e.g., "My Bible Notes")
 │   ├── author                  # Note author's name
 │   └── schemaVersion           # Schema version (1.0)
@@ -813,6 +814,12 @@ Module (one file per book)
                 └── lastModified    # Unix timestamp
 ```
 
+For notes and devotionals (writing), set `meta.isEditable` to `false` to compile a
+read-only file (`module_meta.is_editable = 0`). Hand import and sync adoption
+leave it read-only. If the library already holds that ID as an editable module,
+sync merges the incoming items and publishes an editable file. Omitting the
+field or setting it to `true` writes `1` and allows adoption.
+
 ### Notes vs Commentary vs Devotional
 
 | Feature | Notes | Commentary | Devotional |
@@ -820,7 +827,7 @@ Module (one file per book)
 | Verse-keyed | Yes | Yes | No |
 | Complexity | Simple flat structure | Hierarchical (sections/pericopae) | Block-based |
 | Scope | User notes | Published commentaries | Standalone content |
-| Editing | In-app editable | Read-only | In-app editable |
+| Editing | Editable by default | Read-only | Editable by default |
 | Export | Markdown round-trip | N/A | Markdown round-trip |
 | One file per | Book | Book | Devotional |
 
@@ -884,7 +891,7 @@ The devotional schema supports longer-form content like sermons, devotionals, an
 ### Key Features
 
 - **Block-based content**: Supports paragraphs, lists (bullet and numbered), blockquotes, and headings
-- **User-editable**: Designed for in-app creation and editing
+- **Editable by default**. Set `meta.isEditable` to `false` for a read-only writing module.
 - **Markdown export**: Full round-trip support for external editing
 - **Tagging and filtering**: Date field and tags for organization
 - **Rich annotations**: Scripture references, Strong's numbers, links, emphasis
@@ -897,6 +904,7 @@ Devotional
 │   ├── schemaVersion           # "1.0"
 │   ├── id                      # Unique identifier (UUID recommended)
 │   ├── type                    # "devotional"
+│   ├── isEditable              # Optional boolean, defaults to true
 │   ├── title                   # Devotional title
 │   ├── subtitle                # Optional subtitle
 │   ├── author                  # Author name

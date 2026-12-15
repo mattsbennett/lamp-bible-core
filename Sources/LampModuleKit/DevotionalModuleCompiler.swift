@@ -21,13 +21,14 @@ extension LampModuleCompiler {
             try db.execute(sql: """
                 INSERT INTO module_meta (
                     id, name, description, author, version, is_editable
-                ) VALUES (?, ?, ?, ?, ?, 1)
+                ) VALUES (?, ?, ?, ?, ?, ?)
                 """, arguments: [
                     moduleID,
                     title,
                     JSONSupport.string(meta["subtitle"]),
                     JSONSupport.string(meta["author"]),
                     JSONSupport.string(meta["schemaVersion"]),
+                    JSONSupport.bool(meta["isEditable"]) == false ? 0 : 1,
                 ])
 
             let tags = JSONSupport.array(meta["tags"])?
