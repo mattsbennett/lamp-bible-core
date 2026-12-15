@@ -244,7 +244,9 @@ public actor LampLibrary {
             }
         }
         return databaseURLs
-            .filter { $0.pathExtension.lowercased() == "sqlite" }
+            // Installs and reads use lowercase .sqlite. Accepting other spellings
+            // could list a database the single-path probe misses on a case-sensitive volume.
+            .filter { $0.pathExtension == "sqlite" }
             .compactMap { databaseURL in
                 let name = databaseURL.deletingPathExtension().lastPathComponent
                 let moduleFileURL = modulesURL
@@ -964,10 +966,14 @@ public actor LampLibrary {
         }
     }
 
+    private nonisolated func installedDatabasePath(forKey key: String) -> URL {
+        databasesURL.appendingPathComponent(key + ".sqlite", isDirectory: false)
+    }
+
     private func installedFileURLs(for moduleID: String) -> (database: URL, archive: URL) {
         let key = storageKey(for: moduleID)
         return (
-            databasesURL.appendingPathComponent(key).appendingPathExtension("sqlite"),
+            installedDatabasePath(forKey: key),
             modulesURL.appendingPathComponent(key).appendingPathExtension("lamp")
         )
     }
@@ -7882,10 +7888,28 @@ public actor LampLibrary {
         return (try openReadOnlyDatabase(at: url), CachedModuleKey(moduleID: moduleID, path: url.path))
     }
 
+    /// A failed lookup of a local database entry, with the original POSIX code.
+    public struct InstalledDatabaseLookupError: Error {
+        public let code: Int32
+    }
+
+    /// Whether the local database entry exists, even if unreadable or a dangling link.
+    /// One lstat, independent of the actor. Only ENOENT proves absence at lookup
+    /// time. Other failures throw InstalledDatabaseLookupError.
+    public nonisolated func installedDatabaseExists(moduleID: String) throws -> Bool {
+        let path = installedDatabasePath(forKey: storageKey(for: moduleID)).path
+        var info = stat()
+        if lstat(path, &info) == 0 { return true }
+        let code = errno
+        if code == ENOENT { return false }
+        throw InstalledDatabaseLookupError(code: code)
+    }
+
     /// The derived SQLite database for the one local module with this ID,
     /// whatever its kind. Open it read-only and never write to it.
-    /// Returns nil without a local database, even for a bundled module,
-    /// which lives in the bundle's own database. Never reads the `.lamp`.
+    /// A nil result does not prove absence. `fileExists` also returns false
+    /// when it cannot inspect the file. Use `installedDatabaseExists(moduleID:)`
+    /// to distinguish these cases. Never checks the bundle or reads the `.lamp`.
     ///
     /// It checks only that the file exists, which is looser than the
     /// inventory (a hidden file, or one that doesn't hold that module, is
@@ -7894,9 +7918,7 @@ public actor LampLibrary {
     /// open it and handle failure. A replacement is a whole-file rename, so
     /// the path never names a half-written file.
     public nonisolated func installedDatabaseURL(moduleID: String) -> URL? {
-        let url = databasesURL
-            .appendingPathComponent(storageKey(for: moduleID))
-            .appendingPathExtension("sqlite")
+        let url = installedDatabasePath(forKey: storageKey(for: moduleID))
         return fileManager.fileExists(atPath: url.path) ? url : nil
     }
 

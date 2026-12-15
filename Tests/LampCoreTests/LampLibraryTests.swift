@@ -432,6 +432,96 @@ struct LampLibraryTests {
         return library
     }
 
+    private func withInstalledDatabase(_ check: (LampLibrary, URL) throws -> Void) async throws {
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("lamp-probe-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let library = try await installSelectedDictionary(at: root)
+        let url = try #require(library.installedDatabaseURL(moduleID: "selected"))
+        try check(library, url)
+    }
+
+    @Test func databaseProbeMissingEntry() async throws {
+        try await withInstalledDatabase { library, url in
+            try FileManager.default.removeItem(at: url)
+            #expect(try !library.installedDatabaseExists(moduleID: "selected"))
+        }
+    }
+
+    @Test func databaseProbePresentEntry() async throws {
+        try await withInstalledDatabase { (library, _) throws in
+            #expect(try library.installedDatabaseExists(moduleID: "selected"))
+        }
+    }
+
+    @Test func databaseProbeUnreadableEntry() async throws {
+        try await withInstalledDatabase { library, url in
+            try FileManager.default.setAttributes([.posixPermissions: 0], ofItemAtPath: url.path)
+            defer { try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: url.path) }
+            #expect(try library.installedDatabaseExists(moduleID: "selected"))
+        }
+    }
+
+    @Test func databaseProbeDanglingLink() async throws {
+        try await withInstalledDatabase { library, url in
+            try FileManager.default.removeItem(at: url)
+            try FileManager.default.createSymbolicLink(atPath: url.path, withDestinationPath: "missing")
+            #expect(try library.installedDatabaseExists(moduleID: "selected"))
+        }
+    }
+
+    @Test(.enabled(if: geteuid() != 0, "root can search a directory without execute permission"))
+    func databaseProbeDeniedSearch() async throws {
+        try await withInstalledDatabase { library, url in
+            let folder = url.deletingLastPathComponent().path
+            try FileManager.default.setAttributes([.posixPermissions: 0o400], ofItemAtPath: folder)
+            defer { try? FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: folder) }
+            let error = #expect(throws: LampLibrary.InstalledDatabaseLookupError.self) {
+                try library.installedDatabaseExists(moduleID: "selected")
+            }
+            #expect(error?.code == EACCES)
+        }
+    }
+
+    @Test func databaseProbeNonDirectory() async throws {
+        try await withInstalledDatabase { library, url in
+            let folder = url.deletingLastPathComponent()
+            try FileManager.default.removeItem(at: folder)
+            try Data().write(to: URL(fileURLWithPath: folder.path, isDirectory: false))
+            let error = #expect(throws: LampLibrary.InstalledDatabaseLookupError.self) {
+                try library.installedDatabaseExists(moduleID: "selected")
+            }
+            #expect(error?.code == ENOTDIR)
+        }
+    }
+
+    @Test func databaseProbeMissingFolder() async throws {
+        try await withInstalledDatabase { library, url in
+            let folder = url.deletingLastPathComponent()
+            try FileManager.default.removeItem(at: folder)
+            #expect(try !library.installedDatabaseExists(moduleID: "selected"))
+            #expect(!FileManager.default.fileExists(atPath: folder.path))
+        }
+    }
+
+    @Test func databaseProbeAgreesWithInventory() async throws {
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("lamp-probe-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let library = try await installSelectedDictionary(at: root)
+        let files = try await library.installedModuleFiles()
+        #expect(files.map(\.module.id) == ["selected"])
+        for file in files {
+            #expect(try library.installedDatabaseExists(moduleID: file.module.id))
+        }
+
+        let url = try #require(library.installedDatabaseURL(moduleID: "selected"))
+        let temporary = root.appendingPathComponent("renamed")
+        try FileManager.default.moveItem(at: url, to: temporary)
+        try FileManager.default.moveItem(at: temporary, to: url.deletingPathExtension().appendingPathExtension("SQLITE"))
+        #expect(try await library.installedModuleFiles().isEmpty)
+    }
+
     @Test func installedDatabaseOpensReadOnlyAtItsStorageKey() async throws {
         let root = FileManager.default.temporaryDirectory
             .appendingPathComponent("lamp-database-\(UUID().uuidString)", isDirectory: true)
