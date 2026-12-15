@@ -56,9 +56,11 @@ behind adds up. Before you report your work done, remove what you made for it.
 Remove only what you made: a peer's worktree or folder may be in use. If you
 can't tell whose something is, ask.
 
-- **Settings a test writes.** A test that makes its own `UserDefaults`
-  suite deletes the suite's plist from `~/Library/Preferences` when it ends.
-  `removePersistentDomain(forName:)` empties the suite but leaves the file.
+- **Settings a test writes.** A test that needs its own `UserDefaults`
+  suite takes a `TemporaryDefaults` (core's `LampTestSupport`, or the Mac's
+  test copy), which deletes the suite's plist from `~/Library/Preferences`
+  when the test ends. `removePersistentDomain(forName:)` empties the suite
+  but leaves the file.
   A suite with a fresh name each run then leaves one plist per run. About
   130,000 of these piled up on minitail, and the settings daemon stopped
   saving anything.
