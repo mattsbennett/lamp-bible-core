@@ -428,10 +428,15 @@ A writing's ledger key is its ID wherever it is held. The bounded
 writing or note held elsewhere, leaves its ledger entry alone and records
 the omission locally with the module. The list shows the current holder
 while it still holds the item and the converted module exists without it.
-Deleting the held copy after conversion leaves the deletion in force for
+Deleting the held writing after conversion leaves the deletion in force for
 both dated and undated installs (`deletingTheHolderDoesNotRetryAdoption`).
 Two devices can settle with the writing in different places
 (`aSkippedWritingSurvivesOnTheOtherHolder`).
+When My Notes shows a row stored under another ID, a save lands at the
+verse's own key, dated after that row, and removes it. A blank save
+removes every such row on the verse and dates its deletion of the verse's
+key after them. Neither records anything in the ledger under such a row's
+ID (`renamingAHeldNoteAfterAdoptionReleasesTheModulesKey`).
 
 A device holding a later record cannot agree its own export with an
 older writer's undated file (`aRecordTheFileLacksGoesBackUp`).

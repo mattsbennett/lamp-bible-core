@@ -2384,6 +2384,99 @@ extension LampSyncEditableModulePassTests {
         }
     }
 
+    // Ten seconds ahead of the clock in withClients.
+    private func plantHeldNote(in client: Client) async throws {
+        try await client.library.saveVerseNote(LampVerseNote(
+            id: "study:1001001", moduleID: LampPersonalModule.notes.id, reference: first,
+            title: "Genesis", content: "In the beginning", lastModified: Date(timeIntervalSince1970: 1_800_000_000)
+        ), preserveLastModified: true)
+    }
+
+    private func adoptSkippingNote(in client: Client) async throws {
+        try await install(olderFile(), in: client)
+        try await plantHeldNote(in: client)
+        let result = try await client.library.makeInstalledModulesEditable()
+        try #require(result.map(\.verdict) == [.adopted])
+        try #require(result.flatMap(\.skipped).map(\.key) == ["study:1001001"])
+        try #require(try await items(.notes, in: client.library).isEmpty)
+    }
+
+    @Test func renamingAHeldNoteAfterAdoptionReleasesTheModulesKey() async throws {
+        try await withClients { a, _ in
+            try await adoptSkippingNote(in: a)
+            let held = try await a.library.itemsHeldElsewhere()
+            #expect(held.map(\.key) == ["study:1001001"])
+            #expect(held.first?.holder.key == held.first?.key)
+
+            try await a.library.setPersonalVerseNote(reference: first, title: "Creation", content: "In the beginning")
+            let rows = try await a.library.verseNotes(reference: first)
+            #expect(rows.map(\.id) == ["personal-notes:1001001"])
+            #expect(rows.map(\.title) == ["Creation"])
+            #expect(try await a.library.itemsHeldElsewhere().isEmpty)
+
+            try await a.library.setPersonalVerseNote(reference: first, content: "")
+            #expect(try await a.library.verseNotes(reference: first).isEmpty)
+        }
+    }
+
+    private func publishHeldNote(from a: Client, to b: Client) async throws {
+        try await plantHeldNote(in: a)
+        try await passWithoutFailures(a)
+        try await passWithoutFailures(b)
+        let rows = try await b.library.verseNotes(reference: first)
+        try #require(rows.map(\.id) == ["personal-notes:1001001"])
+        try #require(rows.first?.lastModified == Date(timeIntervalSince1970: 1_800_000_000))
+    }
+
+    @Test func anEditOfAHeldNoteOutrunsThePeersCopy() async throws {
+        try await withClients { a, b in
+            try await publishHeldNote(from: a, to: b)
+            try await a.library.setPersonalVerseNote(reference: first, title: "Creation", content: "In the beginning")
+            try await passWithoutFailures(a)
+            try await passWithoutFailures(b)
+            try #require(try await b.library.verseNotes(reference: first).map(\.title) == ["Creation"])
+            try await settle(a, b)
+            for client in [a, b] {
+                #expect(try await client.library.verseNotes(reference: first).map(\.title) == ["Creation"])
+            }
+        }
+    }
+
+    @Test func emptyingAHeldNoteDeletesThePeersCopy() async throws {
+        try await withClients { a, b in
+            try await publishHeldNote(from: a, to: b)
+            try await a.library.setPersonalVerseNote(reference: first, content: " ")
+            try await passWithoutFailures(a)
+            try await passWithoutFailures(b)
+            try #require(try await b.library.verseNotes(reference: first).isEmpty)
+            try await settle(a, b)
+            for client in [a, b] {
+                #expect(try await client.library.verseNotes(reference: first).isEmpty)
+            }
+        }
+    }
+
+    @Test(arguments: [false, true])
+    func editingAHeldNoteLetsTheModuleNoteArrive(deleting: Bool) async throws {
+        try await withClients { a, b in
+            try await adoptSkippingNote(in: a)
+            try await create(.notes, in: b)
+            try await add("a", kind: .notes, in: b)
+            try await passWithoutFailures(b)
+            try await a.library.setPersonalVerseNote(reference: first, content: deleting ? "" : "Creation")
+            try await passWithoutFailures(a)
+            try await passWithoutFailures(b)
+            try #require(try await items(.notes, in: b.library) == ["a"])
+            try #require(try await items(.notes, in: a.library) == ["a"])
+            try await settle(a, b)
+            for client in [a, b] {
+                #expect(try await items(.notes, in: client.library) == ["a"])
+                let mine = try await client.library.verseNotes(reference: first)
+                #expect(mine.map(\.content) == (deleting ? [] : ["Creation"]))
+            }
+        }
+    }
+
     @Test func aLegacyNoteKeyIsSkippedOnAdoption() async throws {
         try await withClients { a, _ in
             try await install(olderFile(), in: a)

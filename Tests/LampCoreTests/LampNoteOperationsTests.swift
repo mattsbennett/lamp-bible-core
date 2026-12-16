@@ -1,6 +1,6 @@
 import Foundation
 import GRDB
-import LampCore
+@testable import LampCore
 import LampModuleKit
 import Testing
 
@@ -36,6 +36,88 @@ struct LampNoteOperationsTests {
         #expect(notes == chapters)
         let study = try await library.verseNotes(moduleID: "study")
         #expect(study.map(\.content) == ["Another module"])
+    }
+
+    @Test func anEditKeepsTheShownNotesDetailsAndLeavesItsOldKeyAlone() async throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let library = LampLibrary(rootURL: root)
+        let shown = LampVerseNote(
+            id: "study:1001001", moduleID: LampPersonalModule.notes.id, reference: second, content: "Original",
+            verseReferences: [third], footnotes: [.init(id: "f", kind: "note", content: "Aside")],
+            mediaJSON: #"[{"filename":"sun.png"}]"#, lastModified: Date(timeIntervalSince1970: 4_000_000_000)
+        )
+        try await library.saveVerseNote(LampVerseNote(
+            id: "personal-notes:1001001", reference: second, content: "Older",
+            lastModified: Date(timeIntervalSince1970: 100)
+        ), preserveLastModified: true)
+        try await library.saveVerseNote(shown, preserveLastModified: true)
+        // Remove the presence recorded by planting the row so any ledger write here is visible.
+        let database = try DatabaseQueue(path: root.appendingPathComponent("UserData.sqlite").path)
+        try await database.write { db in
+            try db.execute(sql: "DELETE FROM personal_sync_ledger WHERE kind = 'note' AND item_key = ?",
+                           arguments: [shown.id])
+        }
+        #expect(try await library.verseNotes(reference: second).first == shown)
+        try await library.setPersonalVerseNote(reference: second, content: "Creation")
+        let rows = try await library.verseNotes(reference: second)
+        #expect(rows.map(\.id) == ["personal-notes:1001001"])
+        #expect(rows.first?.verseReferences == shown.verseReferences)
+        #expect(rows.first?.footnotes == shown.footnotes)
+        #expect(rows.first?.mediaJSON == shown.mediaJSON)
+        #expect(try await library.personalDeletionLedger().entry(.note, shown.id) == nil)
+    }
+
+    @Test func aBatchMovesOneShownNoteAndDeletesAnotherInOneRevision() async throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let library = LampLibrary(rootURL: root)
+        for verse in [second, third] {
+            try await library.saveVerseNote(LampVerseNote(
+                id: "study:\(verse)", moduleID: LampPersonalModule.notes.id, reference: verse, content: "Original",
+                verseReferences: [first], lastModified: Date(timeIntervalSince1970: 4_000_000_000)
+            ), preserveLastModified: true)
+        }
+        let folder = try #require(LampLibrary.noteMediaFolderURL(rootURL: root, reference: third))
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let ledger = try await library.personalDeletionLedger()
+        let before = try await library.personalRevision(of: .note)
+        try await library.applyVerseNoteOperations([
+            .save(reference: second, edit: .init(content: "Creation")),
+            .delete(reference: third)
+        ])
+        #expect(try await library.personalRevision(of: .note).changes == before.changes + 1)
+        let rows = try await library.verseNotes(moduleID: LampPersonalModule.notes.id)
+        #expect(rows.map(\.id) == ["personal-notes:1001001"])
+        #expect(rows.first?.content == "Creation")
+        #expect(rows.first?.verseReferences == [first])
+        #expect(rows.first?.lastModified == Date(timeIntervalSince1970: 4_000_000_001))
+        #expect(!FileManager.default.fileExists(atPath: folder.path))
+        let after = try await library.personalDeletionLedger()
+        #expect(after.isDeleted(.note, "personal-notes:1001002", itemModified: 4_000_000_000))
+        for verse in [second, third] {
+            let id = "study:\(verse)"
+            #expect(after.entry(.note, id) == ledger.entry(.note, id))
+        }
+    }
+
+    @Test func aSaveLeavesAnOlderStrayButABlankSaveEmptiesTheVerse() async throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let library = LampLibrary(rootURL: root)
+        let older = LampVerseNote(
+            id: "study:1001001", moduleID: LampPersonalModule.notes.id, reference: second,
+            content: "Older", lastModified: Date(timeIntervalSince1970: 100)
+        )
+        try await library.saveVerseNote(older, preserveLastModified: true)
+        try await library.saveVerseNote(LampVerseNote(
+            id: "personal-notes:1001001", reference: second, content: "Shown",
+            lastModified: Date(timeIntervalSince1970: 200)
+        ), preserveLastModified: true)
+        try await library.setPersonalVerseNote(reference: second, content: "Creation")
+        let rows = try await library.verseNotes(reference: second)
+        #expect(rows.map(\.id) == ["personal-notes:1001001", older.id])
+        #expect(rows.first?.content == "Creation")
+        #expect(rows.last == older)
+        try await library.setPersonalVerseNote(reference: second, content: " ")
+        #expect(try await library.verseNotes(reference: second).isEmpty)
     }
 
     @Test func orderedEditsPublishOneRevisionAndRecordEachDeletion() async throws {

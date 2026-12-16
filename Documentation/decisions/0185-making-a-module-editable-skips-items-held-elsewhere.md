@@ -25,6 +25,10 @@ needs translating and no new marker has to reach files already published.
   could otherwise bring back items the reader had deleted.
 - One item held elsewhere left the whole module installed. The owner
   dropped this on 2026-12-15 because one item blocked every other item.
+- Edit a personal note in place under the module's key. A save could
+  cancel a deletion of the module's note elsewhere. A deletion would
+  remove the module's note and leave the other device's My Notes copy
+  free to come back under the verse's own key.
 - Keep the installed file beside the rows. The library would import it
   again on every pass.
 
@@ -64,9 +68,12 @@ needs translating and no new marker has to reach files already published.
   Once the library holds the editable record, retries and later syncs
   apply the ledger.
 - Deleting the module leaves the skipped item with its holder. Deleting
-  the held copy deletes the item everywhere. A writing's ledger entry
+  the held copy of a writing deletes it everywhere. A writing's ledger entry
   names its ID alone. Once conversion has skipped it, even a dated hand
   pick has no installed copy left to bring it back.
+- A personal note held in My Notes under a module's key releases that
+  key on its first save or deletion there. Other devices keep the
+  module's note, which can arrive here on the next merge.
 - After a merge, a library still holding a row the file lacks, or a later
   copy of one, offers its export back in that pass, subject to the
   [once-per-save bound](0180-a-merge-that-kept-something-the-arriving-file-lacks-sends-its-export-back.md).

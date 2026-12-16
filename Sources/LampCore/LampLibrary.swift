@@ -6866,6 +6866,9 @@ public actor LampLibrary {
 
     // MARK: - Verse notes
 
+    // The editor takes the first row the reader shows for a verse.
+    private static let verseNoteOrder = "last_modified DESC, id"
+
     public func verseNotes(reference: Int, moduleID: String = LampPersonalModule.notes.id) throws -> [LampVerseNote] {
         let queue = try openUserDatabase()
         return try queue.read { db in
@@ -6875,7 +6878,7 @@ public actor LampLibrary {
                 FROM personal_notes
                 WHERE verse_id = ? AND module_id = ?
                   AND (module_id = 'personal-notes' OR id = module_id || ':' || verse_id)
-                ORDER BY last_modified DESC, id
+                ORDER BY \(Self.verseNoteOrder)
                 """, arguments: [reference, moduleID]).map(makeVerseNote)
         }
     }
@@ -6959,7 +6962,7 @@ public actor LampLibrary {
                 FROM personal_notes
                 WHERE book = ? AND chapter = ? AND module_id = ?
                   AND (module_id = 'personal-notes' OR id = module_id || ':' || verse_id)
-                ORDER BY verse, last_modified DESC, id
+                ORDER BY verse, \(Self.verseNoteOrder)
                 """, arguments: [bookNumber, chapterNumber, moduleID]).map(makeVerseNote)
         }
     }
@@ -6974,7 +6977,7 @@ public actor LampLibrary {
                 FROM personal_notes
                 WHERE module_id = ?
                   AND (module_id = 'personal-notes' OR id = module_id || ':' || verse_id)
-                ORDER BY book, chapter, verse, last_modified DESC, id
+                ORDER BY book, chapter, verse, \(Self.verseNoteOrder)
                 """, arguments: [moduleID]).map(makeVerseNote)
         }
     }
@@ -7160,6 +7163,7 @@ public actor LampLibrary {
 
     private func writeVerseNotes(_ operations: [VerseNoteOperation], moduleID: String) throws -> LampVerseNote? {
         guard !operations.isEmpty else { return nil }
+        let personal = moduleID == LampPersonalModule.notes.id
         var emptyFolders = Set<String>()
         let last = try openUserDatabase().write { db -> LampVerseNote? in
             // The triggers count individual rows. Only this transaction can see
@@ -7179,18 +7183,43 @@ public actor LampLibrary {
                 case .delete(let verse): (reference, edit) = (verse, nil)
                 }
                 let id = Self.noteID(moduleID: moduleID, reference: reference)
+                let rows = personal ? try Row.fetchAll(db, sql: """
+                    SELECT * FROM personal_notes WHERE module_id = ? AND verse_id = ?
+                    ORDER BY \(Self.verseNoteOrder)
+                    """, arguments: [moduleID, reference]) : []
+                // Other devices hold My Notes by verse. Record nothing under a
+                // stray's ID because a module's note can share it elsewhere.
                 guard let edit, !edit.isEmpty else {
-                    if let owner = try deleteVerseNote(db, id: id, expectedModuleID: moduleID) {
+                    var now = Self.nowMilliseconds()
+                    for row in rows where !LampExactID.same(row["id"], id) {
+                        let floor = LampPersonalSaveStamp.startOfSecond(after: row["last_modified"])
+                        guard floor <= LampPersonalSaveStamp.latest else {
+                            throw LampLibraryError.invalidPersonalContent(
+                                "One copy has a change time Lamp can\u{2019}t date a choice after, so nothing was changed."
+                            )
+                        }
+                        now = max(now, floor)
+                        try Self.deleteNoteRow(db, id: row["id"])
+                    }
+                    if let owner = try deleteVerseNote(db, id: id, expectedModuleID: moduleID, now: now) {
                         emptyFolders.insert(owner)
+                    } else if !rows.isEmpty {
+                        // With only strays there was no row at the verse's key to name the folder.
+                        emptyFolders.insert(Self.noteMediaOwnerID(reference))
                     }
                     saved = nil
                     continue
                 }
-                let existing = try Row.fetchOne(db, sql: """
+                let shown = personal ? rows.first : try Row.fetchOne(db, sql: """
                     SELECT * FROM personal_notes WHERE id = ? AND module_id = ? AND verse_id = ?
-                    """, arguments: [id, moduleID, reference]).map(makeVerseNote)
-                let note = edit.note(id: id, moduleID: moduleID, reference: reference, existing: existing)
-                saved = try writeVerseNote(db, note, preserveLastModified: false)
+                    """, arguments: [id, moduleID, reference])
+                let note = edit.note(id: id, moduleID: moduleID, reference: reference, existing: shown.map(makeVerseNote))
+                if let shown, !LampExactID.same(shown["id"], id) {
+                    saved = try writeVerseNote(db, note, preserveLastModified: false, datedAfter: shown["last_modified"])
+                    try Self.deleteNoteRow(db, id: shown["id"])
+                } else {
+                    saved = try writeVerseNote(db, note, preserveLastModified: false)
+                }
                 // Keep a deleted note's folder only if a later save names a file in it.
                 if !emptyFolders.isEmpty,
                    let files = try? LampPortableDevotionalMedia.filenames(in: note.mediaJSON), !files.isEmpty {
