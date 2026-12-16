@@ -67,6 +67,28 @@ struct LampModuleSearchTests {
         }
     }
 
+    @Test func canonicalTwinsShowTheirOwnNotesModuleNames() throws {
+        let modules = [
+            LampSearchedModule(id: "caf\u{e9}", name: "First"),
+            LampSearchedModule(id: "cafe\u{301}", name: "Second"),
+        ]
+        let queue = try notesDatabase(indexed: false)
+        try queue.write { db in
+            try db.execute(sql: """
+                INSERT INTO note_entries (id, module_id, verse_id, content) VALUES
+                    ('one', ?, 1001001, 'Hope'), ('two', ?, 1001002, 'Hope')
+                """, arguments: [modules[0].id, modules[1].id])
+        }
+        let hits = try queue.read { db in
+            try LampModuleSearch.notes(in: db, modules: modules, query: LampSearchQuery("hope"), limit: 10)
+        }
+        #expect(hits.count == 2)
+        for module in modules {
+            let hit = try #require(hits.first { LampExactID.same($0.moduleID, module.id) })
+            #expect(hit.moduleName == module.name)
+        }
+    }
+
     @Test func aDatabaseOfSeveralModulesAnswersForTheOnesAskedAbout() throws {
         let queue = try database([
             Unit(id: "x1", module: "X", sv: 1_001_001, text: "Hope in the morning."),
