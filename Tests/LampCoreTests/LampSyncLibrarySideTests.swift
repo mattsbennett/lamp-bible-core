@@ -812,6 +812,23 @@ struct LampSyncLibrarySideTests {
         )
     }
 
+    @Test func aLegacyModulePictureCannotReplaceMyNotesPicture() async throws {
+        let (library, root, workspace) = try makeLibrary()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let side = passLibrary(library, workspace: workspace)
+        let incoming = workspace.appendingPathComponent("incoming")
+        let picture = root.appendingPathComponent("Media/Notes/43011035/map.png")
+        try Data([1]).write(to: incoming)
+        try await side.install("NoteMedia/notes/43011035/map.png", from: incoming)
+        #expect(try Data(contentsOf: picture) == Data([1]))
+
+        try Data([2]).write(to: incoming)
+        try await side.install("NoteMedia/study/43011035/map.png", from: incoming)
+        #expect(try Data(contentsOf: picture) == Data([1]))
+        try await side.install("NoteMedia/Notes/43011035/other.png", from: incoming)
+        #expect(!FileManager.default.fileExists(atPath: root.appendingPathComponent("Media/Notes/43011035/other.png").path))
+    }
+
     @Test func aPictureNeverGoesOverOneTheModuleHolds() async throws {
         let (library, root, workspace) = try makeLibrary()
         defer { try? FileManager.default.removeItem(at: root) }

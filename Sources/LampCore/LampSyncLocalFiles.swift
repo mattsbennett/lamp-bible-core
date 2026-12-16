@@ -67,7 +67,7 @@ extension LampSyncLocalFiles {
 
     /// Whether a `NoteMedia/...` path belongs to a notes **module** rather
     /// than to one of the reader's own notes. Three segments to the module's
-    /// own folder, four to a verse's.
+    /// own folder. Only My Notes can use four segments for a verse.
     public static func isNoteModuleMedia(_ path: String) -> Bool {
         path.unicodeScalars.split(separator: "/", omittingEmptySubsequences: false).count == 3
     }

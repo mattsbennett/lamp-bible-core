@@ -1420,6 +1420,29 @@ extension LampSyncEditableModulePassTests {
         }
     }
 
+    @Test func theLibraryPassSkipsLegacyNotePicturesBeforeDownload() async throws {
+        try await withClients { a, _ in
+            try await create(.notes, in: a)
+            let personal = "NoteMedia/notes/1001001/sun.png"
+            let legacy = "NoteMedia/study/1001001/sun.png"
+            var manifest = LampSyncLibraryManifest()
+            for (path, bytes) in [(personal, Data([1])), (legacy, Data([2]))] {
+                let revision = try await a.store.write(bytes, to: path, condition: .ifAbsent)
+                manifest = try manifest.recordingWrite(path, revision: revision, replacing: nil, at: deletion - 1)
+            }
+            try await a.store.seed(.init(manifest: manifest))
+            let picture = a.library.rootURL.appendingPathComponent("Media/Notes/1001001/sun.png")
+            for _ in 0..<2 {
+                _ = try await a.pass()
+                #expect(a.lastOutcome?.failures == [])
+                #expect(a.store.downloads(of: legacy) == 0)
+                #expect(a.store.body(at: legacy) == Data([2]))
+                #expect(a.store.downloads(of: personal) == 1)
+                #expect(try Data(contentsOf: picture) == Data([1]))
+            }
+        }
+    }
+
     private func highlightModules(in client: Client) async throws -> (first: String, second: String) {
         try await client.library.saveHighlightSet(.init(id: "a", name: "First", translationID: "KJVs"))
         try await client.library.saveHighlightSet(.init(id: "b", name: "Second", translationID: "KJVs"))

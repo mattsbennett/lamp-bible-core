@@ -4647,11 +4647,32 @@ public actor LampLibrary {
         }
     }
 
-    /// The files to open read-only for one kind in a module search. Pass the
-    /// module IDs to include, or nil for all. Each file lists only its selected
-    /// modules. For notes and writing, the personal index is refreshed before
-    /// return and editable modules take precedence over leftover installs.
-    /// Request the files again for each search. A URL doesn't pin a revision.
+    /// Open a fresh read-only connection for each search. Close it afterwards
+    /// and never cache it by URL. A rebuilt index can replace the open file.
+    /// Skip nil results. Conversion or a rebuild can remove a listed file
+    /// before it opens.
+    public nonisolated static func openSearchDatabase(at url: URL) throws -> DatabaseQueue? {
+        var configuration = sharedFileConfiguration
+        configuration.readonly = true
+        configuration.defaultTransactionKind = .deferred
+        do {
+            return try DatabaseQueue(path: url.path, configuration: configuration)
+        } catch let error as DatabaseError where error.resultCode == .SQLITE_CANTOPEN {
+            do {
+                _ = try FileManager.default.attributesOfItem(atPath: url.path)
+            } catch CocoaError.fileNoSuchFile, CocoaError.fileReadNoSuchFile {
+                return nil
+            }
+            throw error
+        }
+    }
+
+    /// Files for module searches other than dictionary articles, which have
+    /// separate selection for bundled dictionaries, valid IDs and headwords.
+    /// IDs in `including` match byte for byte. Pass nil for all or [] for none.
+    /// For notes and writing, selected personal indexes are refreshed and
+    /// editable modules take precedence over leftover installs.
+    /// Request files anew each search and use `openSearchDatabase(at:)`.
     public func searchDatabases(
         of kind: LampModuleKind, including moduleIDs: Set<String>? = nil
     ) throws -> [(url: URL, modules: [LampSearchedModule])] {

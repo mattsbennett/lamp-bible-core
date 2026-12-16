@@ -796,10 +796,13 @@ public struct LampSyncLibrarySide: LampSyncSourceLibrary {
     ) throws {
         let scope: LampMediaScope = kind == .noteMedia ? .note : .devotional
         let components = LampPath.components(remotePath)
-        guard components.count == 4,
-              let destination = LampPortableDevotionalMedia.folderURL(
-                  rootURL: library.rootURL, scope: scope, ownerID: components[2]
-              )?.appendingPathComponent(components[3])
+        // A legacy module picture also has a verse segment. Only My
+        // Notes can write to the shared verse folder.
+        guard components.count == 4 else { throw PassError.unsupported(remotePath) }
+        if kind == .noteMedia, !LampExactID.same(components[1], Self.remoteNotesModuleID) { return }
+        guard let destination = LampPortableDevotionalMedia.folderURL(
+            rootURL: library.rootURL, scope: scope, ownerID: components[2]
+        )?.appendingPathComponent(components[3])
         else { throw PassError.unsupported(remotePath) }
         try place(url, at: destination)
     }
@@ -1312,6 +1315,7 @@ public struct LampSyncLibrarySide: LampSyncSourceLibrary {
     }
 
     /// Pictures left on the server for absent notes and writing modules.
+    /// Four-segment note pictures outside My Notes always stay on the server.
     /// Editable modules count as held only for kinds gathered on this side.
     /// After gathering the personal kinds, pass the manifest's live member
     /// paths and the removals still queued here. An arriving module needs
@@ -1340,7 +1344,14 @@ public struct LampSyncLibrarySide: LampSyncSourceLibrary {
             let kind: LampSyncContentKind
             guard let id = LampSyncFolderLayout.remoteModuleID(of: path) else { continue }
             switch LampSyncFolderLayout.kind(of: path) {
-            case .noteMedia where id != Self.remoteNotesModuleID && !heldNotes.contains(LampExactID(id)):
+            case .noteMedia where !LampExactID.same(id, Self.remoteNotesModuleID):
+                // With no matching local path the pass would fetch this
+                // legacy picture again every time, even for a held module.
+                guard LampSyncLocalFiles.isNoteModuleMedia(path) else {
+                    withheld.insert(path)
+                    continue
+                }
+                guard !heldNotes.contains(LampExactID(id)) else { continue }
                 kind = .notes
             case .devotionalMedia where id != Self.remoteWritingModuleID && !heldWritings.contains(LampExactID(id)):
                 kind = .devotionals

@@ -311,10 +311,11 @@ struct LampEditableModuleTests {
         let query = LampSearchQuery("Mustard")
         var hits: [LampModuleSearchResult] = []
         for file in files {
-            var configuration = Configuration()
-            configuration.readonly = true
-            let queue = try DatabaseQueue(path: file.url.path, configuration: configuration)
+            guard let queue = try LampLibrary.openSearchDatabase(at: file.url) else { continue }
+            defer { try? queue.close() }
             hits += try await queue.read { db in
+                #expect(db.configuration.readonly)
+                #expect(try Int.fetchOne(db, sql: "PRAGMA busy_timeout") == 5000)
                 let found = try LampModuleSearch.notes(
                     in: db, modules: file.modules, query: query, limit: 10, snippets: false
                 )
@@ -323,6 +324,34 @@ struct LampEditableModuleTests {
         }
         #expect(hits.map(\.moduleID) == ["personal-notes"])
         #expect(hits.first?.snippet.contains("Mustard") == true)
+    }
+
+    @Test func searchDatabasesLeaveIndexColdForEmptySelection() async throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let library = self.library
+        try await studyAndMine(library)
+        #expect(try await library.searchDatabases(of: .notes, including: []).isEmpty)
+        #expect(await library.personalIndexQueues.isEmpty)
+        let file = try #require(try await library.searchDatabases(of: .notes).first)
+        #expect(await library.personalIndexQueues[file.url.path] != nil)
+    }
+
+    @Test func searchDatabasesSkipShadowedWritingAndMissingInstall() async throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let library = self.library
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        let file = root.appendingPathComponent("booklet.lamp")
+        try LampPersonalWritingFile.archive([writing("one")], moduleID: "booklet", name: "Booklet").write(to: file)
+        _ = try await library.install(from: file)
+        let listed = try #require(try await library.searchDatabases(of: .devotional, including: ["booklet"]).first)
+        let bytes = try Data(contentsOf: listed.url)
+        try await library.makeInstalledModulesEditable()
+        #expect(try LampLibrary.openSearchDatabase(at: listed.url) == nil)
+        try bytes.write(to: listed.url)
+        #expect(try await library.installedModules().contains { $0.id == "booklet" })
+        let files = try await library.searchDatabases(of: .devotional, including: ["booklet"])
+        #expect(files.flatMap { $0.modules.map(\.id) } == ["booklet"])
+        #expect(!files.contains { $0.url == listed.url })
     }
 
     @Test func searchDatabasesSkipOnlyShadowedNotesArchives() async throws {
