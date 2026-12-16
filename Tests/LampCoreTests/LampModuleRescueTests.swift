@@ -570,6 +570,29 @@ struct LampModuleRescueTests {
         }
     }
 
+    private func foreignPass(
+        _ a: Client, records: inout LampSyncFileRecords, digests: [LampExactID: Set<String>]? = nil
+    ) async throws -> (LampSyncBundlePass.Outcome, LampSyncLibrarySide.Learned) {
+        let learned = LampSyncLibrarySide.Learned()
+        let side = LampSyncLibrarySide(
+            library: a.library, workspace: a.root.appendingPathComponent("foreign"), learned: learned,
+            readRemote: { _ in throw CocoaError(.fileReadNoSuchFile) }
+        )
+        let pass = LampSyncBundlePass(
+            store: a.store, library: ForeignLibrary(side: side), source: a.source, now: { self.deletion }
+        )
+        let outcome = try await pass.run(gathering: {
+            let exports = try await side.editableCollections { _ in nil }
+            var gathered = LampSyncBundlePass.Gathered()
+            gathered.local = LampSyncLocalFiles.describe(exports.candidates).files
+            gathered.refused = exports.refused
+            gathered.moduleDigestsByPath = digests
+            return gathered
+        }, records: &records)
+        #expect(outcome.failures.isEmpty)
+        return (outcome, learned)
+    }
+
     @Test func foreignPassUsesRecordedExportWithoutItemList() async throws {
         try await withClients { a, b in
             try await note(a, 0, "A")
@@ -581,26 +604,61 @@ struct LampModuleRescueTests {
             try await db.write { try $0.execute(sql: "DELETE FROM agreed_module_exports") }
             try #require(try await a.library.agreedItems(moduleID: "study") == nil)
             var records = LampSyncFileRecords.load(fromLibraryAt: root)
-            let learned = LampSyncLibrarySide.Learned()
-            let side = LampSyncLibrarySide(
-                library: a.library, workspace: a.root.appendingPathComponent("foreign"), learned: learned,
-                readRemote: { _ in throw CocoaError(.fileReadNoSuchFile) }
-            )
-            let pass = LampSyncBundlePass(store: a.store, library: ForeignLibrary(side: side), source: a.source)
-            let outcome = try await pass.run(gathering: {
-                let exports = try await side.editableCollections { _ in nil }
-                var gathered = LampSyncBundlePass.Gathered()
-                gathered.local = LampSyncLocalFiles.describe(exports.candidates).files
-                gathered.refused = exports.refused
-                return gathered
-            }, records: &records)
-            #expect(outcome.failures.isEmpty)
+            let (outcome, learned) = try await foreignPass(a, records: &records)
             #expect(outcome.deletedLocally == [path])
             #expect(try await a.library.editableModule(id: "study") == nil)
             #expect(try await a.library.verseNotes().isEmpty)
             #expect(learned.rescued.isEmpty)
             #expect(try await a.library.pendingRescueNotices().isEmpty)
         }
+    }
+
+    @Test func foreignPassRescuesOnlyTheConflictWithAgreementElsewhere() async throws {
+        try await foreignRescue(otherPath: "Notes/caf\u{e9}.lamp", expected: ["Here"])
+    }
+
+    @Test func foreignPassRescuesUnsyncedNotesDespiteAPlanningSeed() async throws {
+        try await foreignRescue(otherPath: nil, expected: ["Here", "Unsynced"])
+    }
+
+    @Test func foreignPassRescuesUnsyncedNotesWithOnlyATwinAgreement() async throws {
+        try await foreignRescue(otherPath: "Notes/cafe\u{301}.lamp", expected: ["Here", "Unsynced"])
+    }
+
+    private func foreignRescue(otherPath: String?, expected: [String]) async throws {
+        let a = try Client()
+        defer { a.remove() }
+        let peer = try Client()
+        defer { peer.remove() }
+        let id = "caf\u{e9}"
+        let path = "Notes/\(id).lamp"
+        for (client, text) in [(a, "Here"), (peer, "Other")] {
+            try await client.library.createEditableModule(kind: .notes, name: "Study", id: id, renamedAt: 1_000)
+            try await client.library.setPersonalVerseNote(reference: first, moduleID: id, content: text)
+        }
+        try await a.library.setPersonalVerseNote(reference: first + 1, moduleID: id, content: "Unsynced")
+        let file = a.root.appendingPathComponent("peer.lamp")
+        try await peer.library.editableModuleArchive(id: id).write(to: file)
+        _ = try await a.library.setAsideSyncConflicts(from: file)
+        try #require(try await a.library.pendingSyncConflicts().count == 1)
+        try #require(try await a.library.agreedItems(moduleID: id) == nil)
+
+        let manifest = try LampSyncLibraryManifest().removing(path, at: deletion, revision: "r1")
+        try await a.store.seed(.init(manifest: manifest))
+        let bytes = try await a.library.editableModuleArchive(id: id)
+        let digest = LampSyncContentRevision.digest(for: bytes)
+        var records = LampSyncFileRecords()
+        // The engine plans against just one endpoint. A provisional record
+        // for a local file need never have reached that endpoint.
+        records.recordInstall(path, in: a.source, revision: "r1", digest: otherPath == nil ? digest : "old")
+        var digests: [LampExactID: Set<String>] = [LampExactID(path): ["old"]]
+        if let otherPath { digests[LampExactID(otherPath), default: []].insert(digest) }
+
+        let (outcome, learned) = try await foreignPass(a, records: &records, digests: digests)
+        #expect(outcome.deletedLocally == [path])
+        #expect(try await a.library.editableModule(id: id) == nil)
+        #expect(try await a.library.verseNotes().map(\.content).sorted() == expected)
+        #expect(learned.rescued.first?.noteCount == expected.count)
     }
 
     @Test func missingAgreementKeepsEveryRow() async throws {

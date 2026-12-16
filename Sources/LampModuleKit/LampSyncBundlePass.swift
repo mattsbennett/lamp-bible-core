@@ -69,8 +69,8 @@ public protocol LampSyncPassLibrary {
     func deleteLocally(_ path: String, agreedDigest: String?) async throws
 
     /// `moduleExportAgreed` means the gathered module export matches the
-    /// digest recorded at this path at any source. Forward it to the same
-    /// `LampSyncLibrarySide` that gathered through `editableCollections`,
+    /// digest recorded at this byte-exact path at any source. Forward it
+    /// to the same `LampSyncLibrarySide` that gathered through `editableCollections`,
     /// or the side ignores the flag. When an install answers the file,
     /// keep the library's own export digest in the records as the engine
     /// records it. After saving records, still call `noteAgreed(path:digest:)`
@@ -256,6 +256,12 @@ public struct LampSyncBundlePass {
     public struct Gathered {
         /// Every local file: its remote path, its kind and its digest.
         public var local: [LampSyncLocalFile] = []
+        /// For module rescue only, the recorded `uploadedDigest` values at
+        /// each exact path across all sources, including the active one.
+        /// Supply these from the same snapshot as the pass records, before
+        /// adding any provisional digests used for planning. An omitted path
+        /// then has no agreement. With nil the engine uses its own records.
+        public var moduleDigestsByPath: [LampExactID: Set<String>]?
         /// Each local pick wins only against the manifest revision it postdates.
         package var preferredOver: [LampExactID: String] = [:]
         /// A module can need an attachment to re-export before its planned
@@ -589,10 +595,20 @@ public struct LampSyncBundlePass {
 
         // Compare only bytes for the same path, before this pass changes
         // the records. Both installs and uploads leave their digest here.
-        let agreedModules = Set(plan.deleteLocally.filter { path in
+        let agreedModules = Set(plan.deleteLocally.compactMap { path -> LampExactID? in
             guard case .module = LampSyncLocalDeletion.target(of: path),
-                  let digest = filesByPath[path]?.digest else { return false }
-            return records.sources.values.contains { $0.files[path]?.uploadedDigest == digest }
+                  let file = filesByPath[path], LampExactID.same(file.path, path) else { return nil }
+            let key = LampExactID(path)
+            if let digests = gathered.moduleDigestsByPath {
+                return digests[key]?.contains(file.digest) == true ? key : nil
+            }
+            let agreed = records.sources.values.contains { source in
+                // String lookup can find a canonical twin. Check the stored key too.
+                guard let index = source.files.index(forKey: path) else { return false }
+                let (stored, record) = source.files[index]
+                return LampExactID.same(stored, path) && record.uploadedDigest == file.digest
+            }
+            return agreed ? key : nil
         })
 
         // Read before anything is fetched, since fetching is what records the
@@ -939,11 +955,11 @@ public struct LampSyncBundlePass {
                     try await sourceLibrary.deleteLocally(
                         path, agreedDigest: agreed, gatheredDigest: filesByPath[path]?.digest,
                         attachment: gathered.sourceAttachments?[path],
-                        moduleExportAgreed: agreedModules.contains(path)
+                        moduleExportAgreed: agreedModules.contains(LampExactID(path))
                     )
                 } else {
                     try await library.deleteLocally(
-                        path, agreedDigest: agreed, moduleExportAgreed: agreedModules.contains(path)
+                        path, agreedDigest: agreed, moduleExportAgreed: agreedModules.contains(LampExactID(path))
                     )
                 }
                 if case .module = LampSyncLocalDeletion.target(of: path) {

@@ -458,8 +458,8 @@ public struct LampSyncLibrarySide: LampSyncSourceLibrary {
     /// Set `removedHere` if the queue contains the exact, case-sensitive path
     /// from `LampInstalledModuleFile.syncPath()`. Ignore the value and map old
     /// `Devotionals/<id>.lamp` keys to `Writing/<id>.lamp` before looking up
-    /// the path. `deleteEditableModule` queues the path only in core's removal
-    /// file. If you keep your own queue, record the path there too.
+    /// the path. If you keep your own queue, record the path there and
+    /// pass `recordingRemoval: false` to `deleteEditableModule`.
     public func noteInstalledArchive(
         _ file: LampSyncLocalFile, identity: LampFileIdentity, records: LampSyncFileRecords?,
         source: String, removedHere: Bool

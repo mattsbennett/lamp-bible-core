@@ -874,6 +874,25 @@ struct LampSyncBundlePassTests {
         .init(confirm: Array(repeating: .zero, count: 5), retry: [.zero])
     }
 
+    @Test func aCanonicalTwinAtAnotherSourceDoesNotAgreeToDeletion() async throws {
+        let path = "Notes/caf\u{e9}.lamp"
+        let twin = "Notes/cafe\u{301}.lamp"
+        let store = try seeded(path: path, revision: "r1", deletedAt: 5_000)
+        let url = try makeFile("mine")
+        defer { try? FileManager.default.removeItem(at: url) }
+        let file = local(path, url, "mine")
+        var records = LampSyncFileRecords()
+        records.recordInstall(path, in: source, revision: "r1", digest: "old")
+        records.recordInstall(twin, in: "other", revision: "r2", digest: file.digest)
+        let library = StubLibrary()
+        let outcome = try await LampSyncBundlePass(
+            store: store, library: library, source: source, now: { 6_000 }
+        ).run(gathering: { gathered([file]) }, records: &records, patience: immediate)
+
+        #expect(outcome.deletedLocally == [path])
+        #expect(library.moduleExportAgreed == false)
+    }
+
     /// R9. A highlight set saved here after another device deleted it
     /// survives the deletion and goes back up; saved before it, it goes.
     /// Without the save time the plan cannot tell, and deleted the later edit.
@@ -3103,6 +3122,12 @@ final class StubLibrary: LampSyncPassLibrary, @unchecked Sendable {
         reconcileCalls += 1
         if reconcileFails { throw ReconcileFailed() }
         return reconciled(downloaded)
+    }
+
+    var moduleExportAgreed: Bool?
+    func deleteLocally(_ path: String, agreedDigest: String?, moduleExportAgreed: Bool) async throws {
+        self.moduleExportAgreed = moduleExportAgreed
+        try await deleteLocally(path)
     }
 
     var deleteFails = false

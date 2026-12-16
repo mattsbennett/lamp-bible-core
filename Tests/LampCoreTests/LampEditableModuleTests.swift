@@ -610,6 +610,29 @@ struct LampEditableModuleTests {
         }
     }
 
+    @Test func deletingAModuleWithAClientQueueStillRecordsItemDeletions() async throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let library = self.library
+        try await studyAndMine(library)
+        try await library.deleteEditableModule(id: "study", recordingRemoval: false)
+
+        #expect(try await library.editableModule(id: "study") == nil)
+        let ledger = try await library.personalDeletionLedger()
+        #expect(ledger.entry(.note, "study:1001001")?.deletedAt != nil)
+        #expect(!FileManager.default.fileExists(atPath: LampSyncRemovedModules.url(inLibraryAt: root).path))
+    }
+
+    @Test func deletingAModuleByDefaultQueuesItsPathPastTheRename() async throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let library = self.library
+        try await library.createEditableModule(kind: .notes, name: "Study", id: "study", renamedAt: 100)
+        try await LampLibrary.$fixedMilliseconds.withValue(50) {
+            try await library.deleteEditableModule(id: "study")
+        }
+
+        #expect(LampSyncRemovedModules.load(fromLibraryAt: root).removedAt == ["Notes/study.lamp": 101])
+    }
+
     @Test func deletingAModuleRecordsEveryNote() async throws {
         defer { try? FileManager.default.removeItem(at: root) }
         let library = self.library

@@ -5212,9 +5212,9 @@ public actor LampLibrary {
     /// Key `removedHere` by the exact, case-sensitive paths returned by
     /// `LampInstalledModuleFile.syncPath()`. Adoption ignores the values and
     /// maps old `Devotionals/<id>.lamp` keys to `Writing/<id>.lamp`.
-    /// `deleteEditableModule` queues the path only in core's removal file.
-    /// If you keep your own queue, record the path there too. Cancel each
-    /// adopted module's removal in your queue even if cleanup is pending.
+    /// If you keep your own queue, use `recordingRemoval: false` when deleting
+    /// and cancel each adopted module's removal in your queue even if cleanup
+    /// is pending.
     @discardableResult
     public func makeInstalledModulesEditable(
         kinds: Set<LampModuleKind> = [.notes, .devotional], records: LampSyncFileRecords?,
@@ -6084,7 +6084,9 @@ public actor LampLibrary {
         try remove(moduleID: id)
     }
 
-    public func deleteEditableModule(id: String) throws {
+    /// Records each item's deletion in the personal ledger. Pass false
+    /// only if the client queues the module path for sync itself.
+    public func deleteEditableModule(id: String, recordingRemoval: Bool = true) throws {
         // Keep the ID unavailable until the old pictures are gone.
         let lock = try lockModuleIDs()
         defer { lock.unlock() }
@@ -6100,7 +6102,9 @@ public actor LampLibrary {
         // A failed transaction must never queue a tombstone. Even a failed
         // queue write leaves the local removal committed and due for cleanup.
         defer { finishModuleRemoval(id: id, writings: writings) }
-        try LampSyncRemovedModules.record(module, inLibraryAt: rootURL, at: time, fileManager: fileManager)
+        if recordingRemoval {
+            try LampSyncRemovedModules.record(module, inLibraryAt: rootURL, at: time, fileManager: fileManager)
+        }
     }
 
     @TaskLocal static var logUnreadableRescueNotice: @Sendable (String) -> Void = { NSLog("%@", $0) }
