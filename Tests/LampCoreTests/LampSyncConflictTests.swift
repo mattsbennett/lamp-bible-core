@@ -1013,6 +1013,10 @@ extension LampSyncConflictTests {
         let edit = LampLibrary.VerseNoteEdit(
             title: " ", content: "\n", footnotes: [.init(id: "a", content: " \t")]
         )
+        #expect(edit.isEmpty)
+        #expect(!LampLibrary.VerseNoteEdit(title: "Title", content: "").isEmpty)
+        #expect(!LampLibrary.VerseNoteEdit(content: "Text").isEmpty)
+        #expect(!LampLibrary.VerseNoteEdit(content: "", footnotes: [.init(id: "a", content: "Text")]).isEmpty)
         await #expect(throws: LampLibraryError.invalidPersonalContent(
             "A merged note cannot be blank. Delete the note to keep neither copy."
         )) {
@@ -1371,25 +1375,92 @@ extension LampSyncConflictTests {
         }
     }
 
-    @Test func sweepingNotesPreventsAConflictReturningOnTheSameVerse() async throws {
+    @Test(arguments: ["direct", "batch", "blank"])
+    func deletingANoteFreesItsVerseWithoutASweep(path: String) async throws {
         let devices = try Devices()
         defer { devices.remove() }
         let library = devices.a
-        let file = try await collideNotes(devices, here: "Here", there: "There")
-        _ = try await library.importPersonalStudyData(from: file, forSync: true)
-        let conflict = try #require(try await library.pendingSyncConflicts(kind: .note).first)
-        try await library.deleteVerseNote(id: conflict.itemKey)
-        #expect(try await library.pendingSyncConflicts(kind: .note).isEmpty)
-        #expect(try await storedConflicts(devices).count == 1)
-
-        try await library.sweepStaleSyncConflicts(kind: .note)
+        _ = try await noteConflict(devices)
+        let verse = 43_003_016
+        let key = "personal-notes:\(verse)"
+        switch path {
+        case "direct": try await library.deleteVerseNote(id: key)
+        case "batch": try await library.applyVerseNoteOperations([.delete(reference: verse)])
+        case "blank": try await library.setPersonalVerseNote(reference: verse, content: " ")
+        default: Issue.record("Unknown deletion")
+        }
+        #expect(try await library.verseNotes(reference: verse).isEmpty)
         #expect(try await storedConflicts(devices).isEmpty)
-        let replacement = try await library.saveVerseNote(
-            LampVerseNote(id: conflict.itemKey, reference: 43_003_016, content: "New note")
-        )
-        #expect(replacement.id == conflict.itemKey)
-        #expect(try await library.syncConflictCopies(id: conflict.id) == nil)
+        let replacement = try await library.setPersonalVerseNote(reference: verse, content: "New note")
+        #expect(replacement?.id == key)
+        #expect(try await library.syncConflictCopies(id: "note:" + key) == nil)
         #expect(try await library.pendingSyncConflicts(kind: .note).isEmpty)
+    }
+
+    @Test func aFailedConflictDeleteRollsBackAnOrdinaryNoteDeletion() async throws {
+        let devices = try Devices()
+        defer { devices.remove() }
+        let pair = try await noteConflict(devices)
+        let ledger = try await devices.a.personalDeletionLedger()
+        let database = try DatabaseQueue(path: devices.root.appendingPathComponent("A/UserData.sqlite").path)
+        try await database.write { db in
+            try db.execute(sql: """
+                CREATE TRIGGER refuse_discard BEFORE DELETE ON sync_conflicts
+                WHEN OLD.kind = 'note' AND NOT EXISTS (SELECT 1 FROM personal_notes WHERE id = OLD.id)
+                BEGIN SELECT RAISE(ABORT, 'keep the conflict'); END
+                """)
+        }
+        await #expect(throws: DatabaseError.self) {
+            try await devices.a.deleteVerseNote(id: "personal-notes:43003016")
+        }
+        #expect(try await devices.a.syncConflictCopies(id: "note:personal-notes:43003016") == pair)
+        #expect(try await devices.a.personalDeletionLedger() == ledger)
+    }
+
+    @MainActor
+    @Test func aPassDeletingANoteFreesItsVerseWithoutASweep() async throws {
+        typealias Client = LampSyncLibraryPassInstallChecksTests.Client
+        let client = try Client()
+        defer { client.remove() }
+        let peer = try Client()
+        defer { peer.remove() }
+        let library = client.library
+        let verse = 43_003_016
+        let key = "personal-notes:\(verse)"
+        try await LampLibrary.$fixedMilliseconds.withValue(1_800_000_000_000) {
+            try await library.setPersonalVerseNote(reference: verse, content: "Here")
+            try await peer.library.setPersonalVerseNote(reference: verse, content: "There")
+            let file = client.root.appendingPathComponent("notes.json")
+            try await peer.library.personalNotesDocument(bookNumber: 43).jsonData.write(to: file)
+            _ = try await library.importPersonalStudyData(from: file, forSync: true)
+            try #require(try await library.syncConflictCopies(id: "note:" + key) != nil)
+            var ledger = LampPersonalDeletionLedger()
+            ledger.recordDeletion(.note, key, at: 1_800_000_001_000)
+            try await client.store.seed(.init(personalDeletions: ledger.encoded()))
+            _ = try await client.pass()
+            #expect(try await library.verseNotes(reference: verse).isEmpty)
+            let replacement = try await library.setPersonalVerseNote(reference: verse, content: "New note")
+            #expect(replacement?.id == key)
+            #expect(try await library.syncConflictCopies(id: "note:" + key) == nil)
+            #expect(try await library.pendingSyncConflicts(kind: .note).isEmpty)
+        }
+    }
+
+    @Test func removingANotesModuleClearsOnlyItsOwnConflicts() async throws {
+        let devices = try Devices()
+        defer { devices.remove() }
+        _ = try await noteConflict(devices)
+        let personal = try await storedConflicts(devices)
+        for (library, text) in [(devices.a, "Here"), (devices.b, "Other")] {
+            try await library.createEditableModule(kind: .notes, name: "Study", id: "study", renamedAt: 1_000)
+            try await library.setPersonalVerseNote(reference: 43_003_016, moduleID: "study", content: text)
+        }
+        let file = devices.root.appendingPathComponent("study.lamp")
+        try await devices.b.editableModuleArchive(id: "study").write(to: file)
+        _ = try await devices.a.setAsideSyncConflicts(from: file)
+        try #require(try await storedConflicts(devices).count == 2)
+        try await devices.a.deleteEditableModule(id: "study")
+        #expect(try await storedConflicts(devices) == personal)
     }
 
     @Test func sweepingNotesKeepsLivePairsAfterABrokenPayload() async throws {
@@ -1419,7 +1490,11 @@ extension LampSyncConflictTests {
         _ = try await library.setAsideSyncConflicts(from: files.writings)
         _ = try await library.setAsideSyncConflicts(from: files.notes)
         try await library.deletePersonalDevotional(id: "w")
-        try await library.deleteVerseNote(id: "personal-notes:43003000")
+        // A missing local copy left by an older client still needs a sweep.
+        let database = try DatabaseQueue(path: devices.root.appendingPathComponent("A/UserData.sqlite").path)
+        try await database.write { db in
+            try db.execute(sql: "DELETE FROM personal_notes WHERE id = 'personal-notes:43003000'")
+        }
         let before = try await storedConflicts(devices)
         #expect(before.map { $0[0] } == ["devotional", "note"])
 

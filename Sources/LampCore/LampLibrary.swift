@@ -3863,7 +3863,8 @@ public actor LampLibrary {
     /// Writes once to remove this kind's settled pairs and conflicts with
     /// a missing local copy or unreadable payload. Returns the remaining
     /// pairs in detection order.
-    /// Call before showing conflicts and after deletion, before an ID can be reused.
+    /// Call before showing conflicts. Note deletions clear their own conflicts
+    /// in the same write, so a verse can be reused without a sweep.
     @discardableResult
     public func sweepStaleSyncConflicts(kind: LampSyncConflict.Kind) throws -> [LampSyncConflict] {
         try sweepSyncConflicts(kind: kind)
@@ -6406,15 +6407,13 @@ public actor LampLibrary {
         try db.execute(sql: "DELETE FROM rescued_items WHERE module_id = ?", arguments: [id])
         var writings: [String]?
         if kind == .notes {
-            if let time {
-                let ids = try String.fetchAll(db, sql: """
-                    SELECT id FROM personal_notes WHERE module_id = ? AND id = module_id || ':' || verse_id
-                    """, arguments: [id])
-                for noteID in ids { try recordNoteDeletion(db, id: noteID, now: time) }
-            }
-            try db.execute(sql: """
-                DELETE FROM personal_notes WHERE module_id = ? AND id = module_id || ':' || verse_id
+            let ids = try String.fetchAll(db, sql: """
+                SELECT id FROM personal_notes WHERE module_id = ? AND id = module_id || ':' || verse_id
                 """, arguments: [id])
+            for noteID in ids {
+                if let time { try recordNoteDeletion(db, id: noteID, now: time) }
+                try deleteNoteRow(db, id: noteID)
+            }
         } else {
             let ids = try String.fetchAll(db, sql: "SELECT id FROM personal_devotionals WHERE module_id = ?",
                                           arguments: [id])
@@ -6983,7 +6982,10 @@ public actor LampLibrary {
             self.mediaJSON = mediaJSON
         }
 
-        fileprivate var isEmpty: Bool {
+        /// True when the title, content and every supplied footnote are blank
+        /// after trimming whitespace and newlines. `resolveNoteConflict` uses
+        /// this rule to reject blank edits with `invalidPersonalContent`.
+        public var isEmpty: Bool {
             title?.nilIfBlank == nil && content.nilIfBlank == nil
                 && (footnotes ?? []).allSatisfy { $0.content.nilIfBlank == nil }
         }
@@ -7072,6 +7074,13 @@ public actor LampLibrary {
         )
     }
 
+    // A new note on this verse will have the same ID. It must never
+    // inherit the previous note's incoming copy.
+    private static func deleteNoteRow(_ db: Database, id: String) throws {
+        try db.execute(sql: "DELETE FROM personal_notes WHERE id = ?", arguments: [id])
+        try db.execute(sql: "DELETE FROM sync_conflicts WHERE kind = 'note' AND id = ?", arguments: [id])
+    }
+
     public func deleteVerseNote(id: String) throws {
         let owner = try openUserDatabase().write { db in
             try deleteVerseNote(db, id: id, expectedModuleID: nil)
@@ -7091,7 +7100,7 @@ public actor LampLibrary {
             }
         }
         try Self.recordNoteDeletion(db, id: id, now: now)
-        try db.execute(sql: "DELETE FROM personal_notes WHERE id = ?", arguments: [id])
+        try Self.deleteNoteRow(db, id: id)
         guard let row else { return nil }
         let moduleID: String = row["module_id"]
         let reference: Int = row["verse_id"]
@@ -9543,7 +9552,7 @@ public actor LampLibrary {
                 """) {
                 let id: String = row["id"]
                 if ledger.isDeleted(.note, id, itemModified: row["last_modified"]) {
-                    try db.execute(sql: "DELETE FROM personal_notes WHERE id = ?", arguments: [id])
+                    try Self.deleteNoteRow(db, id: id)
                 }
             }
             for row in try Row.fetchAll(db, sql: "SELECT id, last_modified FROM highlight_sets") {
