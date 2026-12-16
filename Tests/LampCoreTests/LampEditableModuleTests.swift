@@ -622,13 +622,29 @@ struct LampEditableModuleTests {
         #expect(!FileManager.default.fileExists(atPath: LampSyncRemovedModules.url(inLibraryAt: root).path))
     }
 
+    @Test func aClientQueueGetsTheRemovalStampPastTheRename() async throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let library = self.library
+        try await library.createEditableModule(kind: .notes, name: "Study", id: "study", renamedAt: 100)
+        try LampSyncRemovedModules.update(inLibraryAt: root) { $0.record("Notes/other.lamp", at: 25) }
+        let queue = LampSyncRemovedModules.url(inLibraryAt: root)
+        let before = try Data(contentsOf: queue)
+        let stamp = try await LampLibrary.$fixedMilliseconds.withValue(50) {
+            try await library.deleteEditableModule(id: "study", recordingRemoval: false)
+        }
+
+        #expect(stamp == 101)
+        #expect(try Data(contentsOf: queue) == before)
+    }
+
     @Test func deletingAModuleByDefaultQueuesItsPathPastTheRename() async throws {
         defer { try? FileManager.default.removeItem(at: root) }
         let library = self.library
         try await library.createEditableModule(kind: .notes, name: "Study", id: "study", renamedAt: 100)
-        try await LampLibrary.$fixedMilliseconds.withValue(50) {
+        let stamp = try await LampLibrary.$fixedMilliseconds.withValue(50) {
             try await library.deleteEditableModule(id: "study")
         }
+        #expect(stamp == 101)
 
         #expect(LampSyncRemovedModules.load(fromLibraryAt: root).removedAt == ["Notes/study.lamp": 101])
     }
@@ -902,7 +918,7 @@ struct LampEditableModuleTests {
         #endif
         try await confirmation(expectedCount: failures) { logged in
             try await LampLibrary.$logWritingCleanupFailure.withValue({ _ in logged() }) {
-                try await library.deleteEditableModule(id: "study")
+                _ = try await library.deleteEditableModule(id: "study")
             }
         }
         #expect(try await library.editableModule(id: "study") == nil)

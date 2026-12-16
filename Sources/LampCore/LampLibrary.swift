@@ -6164,9 +6164,17 @@ public actor LampLibrary {
         try remove(moduleID: id)
     }
 
-    /// Records each item's deletion in the personal ledger. Pass false
-    /// only if the client queues the module path for sync itself.
-    public func deleteEditableModule(id: String, recordingRemoval: Bool = true) throws {
+    /// Records each item's deletion in the personal ledger and returns the
+    /// module removal time in milliseconds since 1970. By default core queues
+    /// the module path at this stamp, even when the module record is ahead
+    /// of the local clock.
+    ///
+    /// If you keep your own queue, pass `recordingRemoval: false` and queue
+    /// the removal at this stamp. Cancel it in your queue when the module
+    /// returns through `createEditableModule`, import, restore or adoption.
+    /// Core cancels only entries in its own file.
+    @discardableResult
+    public func deleteEditableModule(id: String, recordingRemoval: Bool = true) throws -> Int64 {
         // Keep the ID unavailable until the old pictures are gone.
         let lock = try lockModuleIDs()
         defer { lock.unlock() }
@@ -6182,9 +6190,13 @@ public actor LampLibrary {
         // A failed transaction must never queue a tombstone. Even a failed
         // queue write leaves the local removal committed and due for cleanup.
         defer { finishModuleRemoval(id: id, writings: writings) }
+        let stamp = LampSyncRemovedModules.removalStamp(for: module, now: time)
         if recordingRemoval {
-            try LampSyncRemovedModules.record(module, inLibraryAt: rootURL, at: time, fileManager: fileManager)
+            _ = try LampSyncRemovedModules.record(
+                id: module.id, kind: module.kind, inLibraryAt: rootURL, at: stamp, fileManager: fileManager
+            )
         }
+        return stamp
     }
 
     @TaskLocal static var logUnreadableRescueNotice: @Sendable (String) -> Void = { NSLog("%@", $0) }

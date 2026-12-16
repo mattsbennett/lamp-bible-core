@@ -69,8 +69,9 @@ public protocol LampSyncPassLibrary {
     func deleteLocally(_ path: String, agreedDigest: String?) async throws
 
     /// `moduleExportAgreed` means the gathered module export matches the
-    /// digest recorded at this byte-exact path at any source. Forward it
-    /// to the same `LampSyncLibrarySide` that gathered through `editableCollections`,
+    /// digest recorded at this byte-exact path at any source. When supplied,
+    /// `Gathered.moduleDigestsByPath` replaces the records for this check.
+    /// Forward the flag to the same `LampSyncLibrarySide` that gathered through `editableCollections`,
     /// or the side ignores the flag. When an install answers the file,
     /// keep the library's own export digest in the records as the engine
     /// records it. After saving records, still call `noteAgreed(path:digest:)`
@@ -257,10 +258,13 @@ public struct LampSyncBundlePass {
         /// Every local file: its remote path, its kind and its digest.
         public var local: [LampSyncLocalFile] = []
         /// For module rescue only, the recorded `uploadedDigest` values at
-        /// each exact path across all sources, including the active one.
-        /// Supply these from the same snapshot as the pass records, before
-        /// adding any provisional digests used for planning. An omitted path
-        /// then has no agreement. With nil the engine uses its own records.
+        /// each byte-exact path across all sources, including the active endpoint.
+        /// Use format-4 paths, mapping format-3 `Devotionals/` keys to `Writing/`.
+        /// Take the same snapshot as the pass records before adding provisional
+        /// digests for planning. Drop a removed module's paths at every source.
+        /// The engine's `forgetRemovedModule` updates only its own records.
+        ///
+        /// An omitted path has no agreement. With nil the engine uses its records.
         public var moduleDigestsByPath: [LampExactID: Set<String>]?
         /// Each local pick wins only against the manifest revision it postdates.
         package var preferredOver: [LampExactID: String] = [:]
