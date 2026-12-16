@@ -1498,8 +1498,47 @@ extension LampSyncEditableModulePassTests {
         }
     }
 
+    @Test func twoPlainClaimsOnOneModuleDeleteTheFirstSet() async throws {
+        try await withClients { a, _ in
+            var records = LampSyncFileRecords()
+            for (id, name) in [("a", "Second"), ("b", "First")] {
+                try await a.library.saveHighlightSet(.init(id: id, name: name, translationID: "KJVs"))
+                records.setHighlightModuleID("study", forSet: id, in: a.source)
+            }
+            try records.save(toLibraryAt: a.library.rootURL)
+            let path = "Highlights/study.lamp"
+            try await a.store.seed(.init(manifest: try LampSyncLibraryManifest().removing(path, at: deletion, revision: nil)))
+            _ = try await a.pass()
+            let outcome = try #require(a.lastOutcome)
+            #expect(outcome.failures.isEmpty)
+            #expect(outcome.changedDuringPass.isEmpty)
+            #expect(outcome.deletedLocally == [path])
+            #expect(try await a.library.highlightSets().map(\.id) == ["a"])
+        }
+    }
+
+    @Test func aTwinsLaterSaveCannotOverrideAHighlightDeletion() async throws {
+        try await withClients { a, _ in
+            let (first, second) = try await highlightModules(in: a)
+            var records = LampSyncFileRecords()
+            records.setHighlightModuleID(first, forSet: "a", in: a.source)
+            records.setHighlightModuleID(second, forSet: "b", in: a.source)
+            try records.save(toLibraryAt: a.library.rootURL)
+            let path = "Highlights/\(first).lamp"
+            try await a.store.seed(.init(manifest: try LampSyncLibraryManifest().removing(path, at: deletion, revision: nil)))
+            try await LampLibrary.$fixedMilliseconds.withValue(deletion + 1) {
+                _ = try await a.library.saveHighlightSet(.init(id: "b", name: "Second edited", translationID: "KJVs"))
+            }
+            _ = try await a.pass()
+            let outcome = try #require(a.lastOutcome)
+            #expect(outcome.failures.isEmpty)
+            #expect(outcome.deletedLocally.map(LampExactID.init) == [LampExactID(path)])
+            #expect(try await a.library.highlightSets().map(\.id) == ["b"])
+        }
+    }
+
     enum HighlightCollision: CaseIterable {
-        case records, manifest, staleModule, shared
+        case records, manifest, staleModule
     }
 
     @Test(arguments: HighlightCollision.allCases)

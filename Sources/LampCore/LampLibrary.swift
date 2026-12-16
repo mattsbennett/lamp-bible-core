@@ -6993,6 +6993,10 @@ public actor LampLibrary {
         /// True when the title, content and every supplied footnote are blank
         /// after trimming whitespace and newlines. `resolveNoteConflict` uses
         /// this rule to reject blank edits with `invalidPersonalContent`.
+        /// Pictures (`mediaJSON`) and verse references don't count, so saving
+        /// a picture-only edit deletes the note like any other empty edit.
+        /// Nil footnotes count as none even when `note(existing:)` would
+        /// keep the stored footnotes.
         public var isEmpty: Bool {
             title?.nilIfBlank == nil && content.nilIfBlank == nil
                 && (footnotes ?? []).allSatisfy { $0.content.nilIfBlank == nil }

@@ -1443,11 +1443,8 @@ public struct LampSyncLibrarySide: LampSyncSourceLibrary {
             // A new name for one twin cannot repair the earlier mapping.
             let sets = Set(existing.map(LampExactID.init)).union(known.keys).union(initial.values.map(LampExactID.init))
             let twins = Dictionary(grouping: sets, by: \.string).filter { $0.value.count > 1 }
-            for (set, name) in live {
-                let module = LampExactID(name)
-                if !LampExactID.same(owners[module], set.string) || twins[set.string] != nil {
-                    ambiguous.insert(module)
-                }
+            for (set, name) in live where twins[set.string] != nil {
+                ambiguous.insert(LampExactID(name))
             }
             for (module, set) in initial where owners[module] == nil && twins[set] != nil {
                 ambiguous.insert(module)
