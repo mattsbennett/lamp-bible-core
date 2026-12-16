@@ -4519,25 +4519,7 @@ public actor LampLibrary {
                 if kind == .dictionary {
                     return try self.dictionaryArticleDatabases(for: request, reads: reads)
                 }
-                var searched: [(url: URL, modules: [LampSearchedModule])] = []
-                var editable = Set<LampExactID>()
-                if kind == .notes || kind == .devotional {
-                    try Task.checkCancellation()
-                    let index = kind == .notes ? Self.noteIndex : Self.writingIndex
-                    let modules = try self.editableModules(kind: kind)
-                    editable = Set(modules.map { LampExactID($0.id) })
-                    let names = [LampSearchedModule(id: index.collection.id, name: index.collection.name)]
-                        + modules.map { LampSearchedModule(id: $0.id, name: $0.name) }
-                    let selected = names.filter { includesModule($0.id) }
-                    if !selected.isEmpty {
-                        _ = try kind == .notes ? self.personalNoteIndex() : self.personalDevotionalIndex()
-                        searched.append((self.personalIndexURL(index), selected))
-                    }
-                }
-                // An interrupted conversion can leave the old install beside the rows.
-                searched += try self.searchedDatabases(of: kind, in: installed, including: {
-                    includesModule($0) && !editable.contains(LampExactID($0))
-                })
+                let searched = try self.searchDatabases(of: kind, in: installed, including: includesModule)
                 // Quizzes carry their snippets.
                 if kind != .quiz { reads.databases += searched.map(\.url) }
                 return searched.map { url, modules in
@@ -4665,16 +4647,42 @@ public actor LampLibrary {
         }
     }
 
-    /// The installed modules of `kind` a search covers, by the database each
-    /// is in: modules sharing one, as the bundled ones do, are searched
-    /// together, as the phone searches its own.
-    private func searchedDatabases(
+    /// The files to open read-only for one kind in a module search. Pass the
+    /// module IDs to include, or nil for all. Each file lists only its selected
+    /// modules. For notes and writing, the personal index is refreshed before
+    /// return and editable modules take precedence over leftover installs.
+    /// Request the files again for each search. A URL doesn't pin a revision.
+    public func searchDatabases(
+        of kind: LampModuleKind, including moduleIDs: Set<String>? = nil
+    ) throws -> [(url: URL, modules: [LampSearchedModule])] {
+        let selected = moduleIDs.map { Set($0.map(LampExactID.init)) }
+        return try searchDatabases(of: kind, in: installedModules()) { selected?.contains(LampExactID($0)) != false }
+    }
+
+    /// A search across kinds shares one installed list and its request's filter.
+    private func searchDatabases(
         of kind: LampModuleKind,
         in installed: [LampInstalledModule],
         including: (String) -> Bool
     ) throws -> [(url: URL, modules: [LampSearchedModule])] {
         var databases: [(url: URL, modules: [LampSearchedModule])] = []
+        var editable = Set<LampExactID>()
+        if kind == .notes || kind == .devotional {
+            try Task.checkCancellation()
+            let index = kind == .notes ? Self.noteIndex : Self.writingIndex
+            let modules = try editableModules(kind: kind)
+            editable = Set(modules.map { LampExactID($0.id) })
+            let names = [LampSearchedModule(id: index.collection.id, name: index.collection.name)]
+                + modules.map { LampSearchedModule(id: $0.id, name: $0.name) }
+            let selected = names.filter { including($0.id) }
+            if !selected.isEmpty {
+                _ = try kind == .notes ? personalNoteIndex() : personalDevotionalIndex()
+                databases.append((personalIndexURL(index), selected))
+            }
+        }
+        // An interrupted conversion can leave the old install beside the rows.
         for module in installed where module.kind == kind && including(module.id) {
+            guard !editable.contains(LampExactID(module.id)) else { continue }
             let url = try databaseURL(moduleID: module.id)
             let searched = LampSearchedModule(id: module.id, name: module.name)
             if let index = databases.firstIndex(where: { $0.url == url }) {

@@ -300,6 +300,55 @@ struct LampEditableModuleTests {
         #expect(!FileManager.default.fileExists(atPath: folder.path))
     }
 
+    @Test func searchDatabasesRefreshNotesBeforeAnOffActorRead() async throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let library = self.library
+        try await studyAndMine(library)
+        _ = try await library.searchDatabases(of: .notes)
+        try await library.setPersonalVerseNote(reference: verse + 1, content: "Mustard seed")
+        let files = try await library.searchDatabases(of: .notes, including: ["personal-notes"])
+        #expect(files.flatMap { $0.modules.map(\.id) } == ["personal-notes"])
+        let query = LampSearchQuery("Mustard")
+        var hits: [LampModuleSearchResult] = []
+        for file in files {
+            var configuration = Configuration()
+            configuration.readonly = true
+            let queue = try DatabaseQueue(path: file.url.path, configuration: configuration)
+            hits += try await queue.read { db in
+                let found = try LampModuleSearch.notes(
+                    in: db, modules: file.modules, query: query, limit: 10, snippets: false
+                )
+                return try LampModuleSearch.noteSnippets(for: found, in: db, query: query)
+            }
+        }
+        #expect(hits.map(\.moduleID) == ["personal-notes"])
+        #expect(hits.first?.snippet.contains("Mustard") == true)
+    }
+
+    @Test func searchDatabasesSkipOnlyShadowedNotesArchives() async throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let library = self.library
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        func install(_ id: String) async throws -> URL {
+            let file = root.appendingPathComponent("\(id).lamp")
+            let note = LampVerseNote(id: "\(id):1001001", reference: verse, content: "Seed")
+            try LampPersonalNotesFile.archive([note], moduleID: id, name: id).write(to: file)
+            _ = try await library.install(from: file)
+            return try #require(library.installedDatabaseURL(moduleID: id))
+        }
+        let study = try await install("study")
+        let bytes = try Data(contentsOf: study)
+        try await library.makeInstalledModulesEditable()
+        // Recreate the install left by an interruption after conversion.
+        try bytes.write(to: study)
+        let other = try await install("other")
+        #expect(try await library.installedModules().contains { $0.id == "study" })
+        let files = try await library.searchDatabases(of: .notes, including: ["study", "other"])
+        #expect(files.flatMap { $0.modules.map(\.id) }.sorted() == ["other", "study"])
+        #expect(!files.contains { $0.url == study })
+        #expect(files.contains { $0.url == other })
+    }
+
     @Test func searchesKeepNotesInTheirOwnModules() async throws {
         defer { try? FileManager.default.removeItem(at: root) }
         let library = self.library
