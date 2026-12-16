@@ -1156,6 +1156,7 @@ extension LampSyncEditableModulePassTests {
     /// A client that owns its records, removal queue and gather.
     private func foreignPass(
         _ client: Client, kinds: Set<LampPersonalDataKind> = [.notes],
+        highlightModuleID: (String) -> String? = { _ in "kjv-highlights" },
         additionalArchives: [LampSyncLocalFiles.Candidate] = [],
         removals: [String: Int64] = [:],
         plannedKinds: (LampSyncFileKind) -> Bool = { _ in true },
@@ -1177,8 +1178,9 @@ extension LampSyncEditableModulePassTests {
         return try await pass.run(gathering: {
             let installed = LampSyncLocalFiles.installedModules(try await library.installedModuleFiles())
             let collections = try await side.editableCollections(
-                kinds: kinds, installed: installed.candidates + additionalArchives, manifest: manifest
-            ) { _ in "kjv-highlights" }
+                kinds: kinds, installed: installed.candidates + additionalArchives, manifest: manifest,
+                highlightModuleID: highlightModuleID
+            )
             var gathered = LampSyncBundlePass.Gathered()
             gathered.savedAt = collections.savedAt
             let archives = LampSyncLocalFiles.describe(collections.keptInstalled, digests: nil) { file, identity in
@@ -1415,6 +1417,123 @@ extension LampSyncEditableModulePassTests {
             #expect(a.store.downloads(of: picture("study")) == 1)
             #expect(a.store.downloads(of: picture("installed")) == 1)
             #expect(a.store.downloads(of: personal) == 1)
+        }
+    }
+
+    private func highlightModules(in client: Client) async throws -> (first: String, second: String) {
+        try await client.library.saveHighlightSet(.init(id: "a", name: "First", translationID: "KJVs"))
+        try await client.library.saveHighlightSet(.init(id: "b", name: "Second", translationID: "KJVs"))
+        return ("Caf\u{e9}", "Cafe\u{301}")
+    }
+
+    @Test func aForeignGatherDeletesOnlyTheExactHighlightSpelling() async throws {
+        try await withClients { a, _ in
+            let (first, second) = try await highlightModules(in: a)
+            let path = "Highlights/\(second).lamp"
+            try await a.store.seed(.init(manifest: try LampSyncLibraryManifest().removing(path, at: deletion, revision: nil)))
+            let outcome = try await foreignPass(a, kinds: [.highlights], highlightModuleID: { $0 == "a" ? first : second })
+            #expect(outcome.failures.isEmpty)
+            #expect(outcome.deletedLocally.map(LampExactID.init) == [LampExactID(path)])
+            #expect(try await a.library.highlightSets().map(\.id) == ["a"])
+        }
+    }
+
+    @Test func theLibraryPassDeletesOnlyTheExactHighlightSpelling() async throws {
+        try await withClients { a, _ in
+            let (first, second) = try await highlightModules(in: a)
+            var records = LampSyncFileRecords()
+            records.setHighlightModuleID(first, forSet: "a", in: a.source)
+            records.setHighlightModuleID(second, forSet: "b", in: a.source)
+            try records.save(toLibraryAt: a.library.rootURL)
+            let path = "Highlights/\(second).lamp"
+            try await a.store.seed(.init(manifest: try LampSyncLibraryManifest().removing(path, at: deletion, revision: nil)))
+            _ = try await a.pass()
+            let outcome = try #require(a.lastOutcome)
+            #expect(outcome.failures.isEmpty)
+            #expect(outcome.deletedLocally.map(LampExactID.init) == [LampExactID(path)])
+            #expect(try await a.library.highlightSets().map(\.id) == ["a"])
+        }
+    }
+
+    @Test func theLibraryPassDiscoversBothHighlightSetSpellings() async throws {
+        try await withClients { a, b in
+            let first = "Caf\u{e9}", second = "Cafe\u{301}"
+            try await a.library.saveHighlightSet(.init(id: first, name: "First", translationID: "KJVs"))
+            try await a.library.saveHighlightSet(.init(id: second, name: "Second", translationID: "KJVs"))
+            try await a.library.recordHighlightSetModuleID("one", forSet: first)
+            try await a.library.recordHighlightSetModuleID("two", forSet: second)
+            _ = try await a.pass()
+            #expect(a.lastOutcome?.failures == [])
+            let discovered = try await LampSyncHighlightModules.discover(in: b.store)
+            #expect(discovered == [LampExactID(first): "one", LampExactID(second): "two"])
+            let records = LampSyncFileRecords.load(fromLibraryAt: a.library.rootURL)
+            #expect(records.highlightModuleIDs(in: a.source).isEmpty)
+        }
+    }
+
+    @Test func aStaleHighlightSpellingCannotCostTheLiveSetALaterSave() async throws {
+        try await withClients { a, b in
+            let first = "Caf\u{e9}", second = "Cafe\u{301}"
+            var records = LampSyncFileRecords()
+            records.setHighlightModuleID("old", forSet: first, in: a.source)
+            try records.save(toLibraryAt: a.library.rootURL)
+
+            // Discovery can still read the tombstoned file before it is reaped.
+            try await b.library.saveHighlightSet(.init(id: second, name: "Old", translationID: "KJVs"))
+            let side = LampSyncLibrarySide(library: b.library, workspace: b.root) { _ in Data() }
+            let files = try await side.editableCollections(kinds: [.highlights]) { _ in "new" }
+            let file = try #require(files.candidates.first)
+            _ = try await a.store.write(fileAt: file.url, to: file.path, condition: .ifAbsent)
+            let manifest = try LampSyncLibraryManifest().removing(file.path, at: deletion, revision: nil)
+            try await a.store.seed(.init(manifest: manifest))
+            try await LampLibrary.$fixedMilliseconds.withValue(deletion + 1) {
+                _ = try await a.library.saveHighlightSet(.init(id: second, name: "Edited", translationID: "KJVs"))
+            }
+            _ = try await a.pass()
+            let outcome = try #require(a.lastOutcome)
+            #expect(outcome.failures.isEmpty)
+            #expect(outcome.changedDuringPass == [file.path])
+            #expect(outcome.deletedLocally.isEmpty)
+            #expect(try await a.library.highlightSets().map(\.name) == ["Edited"])
+        }
+    }
+
+    enum HighlightCollision: CaseIterable {
+        case records, manifest, staleModule, shared
+    }
+
+    @Test(arguments: HighlightCollision.allCases)
+    func anAmbiguousHighlightDeletionIsDeferredWithAWarning(collision: HighlightCollision) async throws {
+        try await withClients { a, _ in
+            let first = "Caf\u{e9}", second = "Cafe\u{301}"
+            let ids = collision == .records ? [first, second] : ["a", "b"]
+            let names = collision == .manifest || collision == .staleModule ? [first, second] : ["study", "study"]
+            let live = collision == .staleModule ? ["a"] : ids
+            var records = LampSyncFileRecords()
+            var manifest = LampSyncLibraryManifest()
+            for (index, id) in live.enumerated() {
+                try await a.library.saveHighlightSet(.init(id: id, name: "Set \(index)", translationID: "KJVs"))
+            }
+            for (id, module) in zip(ids, names) {
+                records.setHighlightModuleID(module, forSet: id, in: a.source)
+            }
+            try records.save(toLibraryAt: a.library.rootURL)
+            if collision == .manifest || collision == .staleModule {
+                manifest = try manifest.recordingWrite("Highlights/\(first).lamp", revision: nil, replacing: nil, at: deletion - 1)
+            }
+            let path = "Highlights/\(names[1]).lamp"
+            manifest = try manifest.removing(path, at: deletion, revision: nil)
+            try await a.store.seed(.init(manifest: manifest))
+            let log = Log()
+            _ = try await a.pass(log: { level, message, detail in
+                if level == .warning, message.contains("ambiguous"), detail == path { log.increment() }
+            })
+            let outcome = try #require(a.lastOutcome)
+            #expect(outcome.failures.isEmpty)
+            #expect(outcome.deletedLocally.isEmpty)
+            #expect(outcome.changedDuringPass == [path])
+            #expect(log.lines == 1)
+            #expect(try await a.library.highlightSets().map { LampExactID($0.id) } == live.map(LampExactID.init))
         }
     }
 

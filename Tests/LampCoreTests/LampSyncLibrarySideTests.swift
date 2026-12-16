@@ -20,7 +20,7 @@ struct LampSyncLibrarySideTests {
     private func passLibrary(
         _ library: LampLibrary,
         workspace: URL,
-        highlightSetIDsByModule: [String: String] = [:]
+        highlightSetIDsByModule: [LampExactID: String] = [:]
     ) -> LampSyncLibrarySide {
         LampSyncLibrarySide(
             library: library, workspace: workspace,
@@ -59,7 +59,7 @@ struct LampSyncLibrarySideTests {
 
         try await passLibrary(
             library, workspace: workspace,
-            highlightSetIDsByModule: ["esvs-highlights": set.id]
+            highlightSetIDsByModule: [LampExactID("esvs-highlights"): set.id]
         ).deleteLocally("Highlights/esvs-highlights.lamp")
 
         #expect(
@@ -82,6 +82,55 @@ struct LampSyncLibrarySideTests {
         }
     }
 
+    @Test func aHighlightTombstoneUsesTheExactInitialModuleID() async throws {
+        let (library, root, workspace) = try makeLibrary()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let first = "Caf\u{e9}", second = "Cafe\u{301}"
+        try await library.saveHighlightSet(.init(id: "a", name: "First", translationID: "KJVs"))
+        try await library.saveHighlightSet(.init(id: "b", name: "Second", translationID: "KJVs"))
+        let owners = LampSyncHighlightModules.setIDsByModule(
+            [LampExactID("a"): first, LampExactID("b"): second], existingSetIDs: ["a", "b"]
+        )
+        let side = passLibrary(library, workspace: workspace, highlightSetIDsByModule: owners)
+        try await side.deleteLocally("Highlights/\(second).lamp")
+        #expect(try await library.highlightSets().map(\.id) == ["a"])
+    }
+
+    @Test func anInitialHighlightMapCannotChooseBetweenTwinsSharingAModule() async throws {
+        let (library, root, workspace) = try makeLibrary()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let first = "Caf\u{e9}", second = "Cafe\u{301}"
+        try await library.saveHighlightSet(.init(id: first, name: "First", translationID: "KJVs"))
+        try await library.saveHighlightSet(.init(id: second, name: "Second", translationID: "KJVs"))
+        let owners = LampSyncHighlightModules.setIDsByModule(
+            [LampExactID(first): "study", LampExactID(second): "study"], existingSetIDs: [first, second]
+        )
+        #expect(LampExactID.same(owners[LampExactID("study")], first))
+        let side = passLibrary(library, workspace: workspace, highlightSetIDsByModule: owners)
+        await #expect(throws: LampSyncBundlePass.ChangedDuringPass.self) {
+            try await side.deleteLocally("Highlights/study.lamp")
+        }
+        #expect(try await library.highlightSets().count == 2)
+    }
+
+    @Test func aHighlightGatherKeepsEachSpellingsExportAndAgreement() async throws {
+        let (library, root, workspace) = try makeLibrary()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let first = "Caf\u{e9}", second = "Cafe\u{301}"
+        try await library.saveHighlightSet(.init(id: first, name: "First", translationID: "KJVs"))
+        try await library.saveHighlightSet(.init(id: second, name: "Second", translationID: "KJVs"))
+        let side = passLibrary(library, workspace: workspace)
+        let files = try await side.editableCollections(kinds: [.highlights]) { $0 }
+        try #require(files.candidates.count == 2)
+        for (file, id) in zip(files.candidates, [first, second]) {
+            #expect(LampExactID.same(side.gathered.highlightNames.owners[LampExactID(id)], id))
+            let exported = try LampWebDAVPersonalArchiveAdapter.highlightSetID(in: Data(contentsOf: file.url))
+            #expect(LampExactID.same(exported, id))
+            let digest = try LampSyncContentRevision.digest(forFileAt: file.url)
+            #expect(try await side.install(file.path, from: file.url) == digest)
+        }
+    }
+
     @Test func aGatherNamesTheHighlightSetToDeleteWithoutAnInitialMap() async throws {
         let (library, root, workspace) = try makeLibrary()
         defer { try? FileManager.default.removeItem(at: root) }
@@ -99,7 +148,7 @@ struct LampSyncLibrarySideTests {
         defer { try? FileManager.default.removeItem(at: root) }
         try await library.saveHighlightSet(.init(id: "a", name: "First", translationID: "KJVs"))
         try await library.saveHighlightSet(.init(id: "b", name: "Second", translationID: "KJVs"))
-        let side = passLibrary(library, workspace: workspace, highlightSetIDsByModule: ["kjv-highlights": "a"])
+        let side = passLibrary(library, workspace: workspace, highlightSetIDsByModule: [LampExactID("kjv-highlights"): "a"])
         _ = try await side.editableCollections { $0 == "b" ? "kjv-highlights" : "other" }
 
         try await side.deleteLocally("Highlights/kjv-highlights.lamp")
@@ -193,7 +242,7 @@ struct LampSyncLibrarySideTests {
         defer { try? FileManager.default.removeItem(at: root) }
         try await library.saveHighlightSet(.init(id: "a", name: "First", translationID: "KJVs"))
         try await library.saveHighlightSet(.init(id: "b", name: "Second", translationID: "KJVs"))
-        let side = passLibrary(library, workspace: workspace, highlightSetIDsByModule: ["study": "a"])
+        let side = passLibrary(library, workspace: workspace, highlightSetIDsByModule: [LampExactID("study"): "a"])
         let source = retrying ? side : passLibrary(library, workspace: root.appendingPathComponent("source"))
         let files = try await source.editableCollections(kinds: [.highlights]) { $0 == "b" ? "study" : "other" }
         let file = try #require(files.candidates.first { $0.path == "Highlights/study.lamp" })
@@ -308,7 +357,7 @@ struct LampSyncLibrarySideTests {
                 #expect(side.gathered.revision(of: id, kind: kind) == whole.gathered.revision(of: id, kind: kind))
                 #expect(side.gathered.revision(of: id, kind: kind == .notes ? .devotional : .notes) == nil)
             }
-            #expect(side.gathered.highlightSetID(forModule: "notes") == "named")
+            #expect(side.gathered.highlightNames.owners[LampExactID("notes")] == "named")
             let changed = LampLibrary.PersonalRevision(database: -1, changes: -1)
             for kind in [LampPersonalItemKind.note, .devotional] {
                 #expect(side.gathered.revision(of: kind) == whole.gathered.revision(of: kind))

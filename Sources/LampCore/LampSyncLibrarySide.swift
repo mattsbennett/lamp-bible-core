@@ -219,8 +219,10 @@ public struct LampSyncLibrarySide: LampSyncSourceLibrary {
 
         /// Each highlight set's state (`highlightState`), by set ID, whatever
         /// module it is published as. Nil until a highlights gather starts.
-        private var highlights: [String: String]?
-        private var highlightSetIDsByModule: [String: String] = [:]
+        private var highlights: [LampExactID: String]?
+        private var names = HighlightNames()
+
+        var highlightNames: HighlightNames { lock.withLock { names } }
 
         func gathered(_ kind: LampPersonalItemKind, at revision: LampLibrary.PersonalRevision) {
             lock.withLock { revisions[kind] = revision }
@@ -232,15 +234,11 @@ public struct LampSyncLibrarySide: LampSyncSourceLibrary {
             lock.withLock { highlights = [:] }
         }
 
-        func gathered(highlights states: [String: String], setIDsByModule: [String: String]) {
+        func gathered(highlights states: [LampExactID: String], names: HighlightNames) {
             lock.withLock {
                 highlights = states
-                highlightSetIDsByModule = setIDsByModule
+                self.names = names
             }
-        }
-
-        func highlightSetID(forModule id: String) -> String? {
-            lock.withLock { highlightSetIDsByModule[id] }
         }
 
         /// Whether nothing changed the collection since the gather, and
@@ -266,8 +264,9 @@ public struct LampSyncLibrarySide: LampSyncSourceLibrary {
         func agrees(highlightSet setID: String, before: String?, after: String) -> Bool {
             lock.withLock {
                 guard let gathered = highlights else { return true }
-                guard gathered[setID] == before else { return false }
-                highlights?[setID] = after
+                let key = LampExactID(setID)
+                guard gathered[key] == before else { return false }
+                highlights?[key] = after
                 return true
             }
         }
@@ -310,7 +309,7 @@ public struct LampSyncLibrarySide: LampSyncSourceLibrary {
     /// the records exclusively while it runs.
     public final class Learned: @unchecked Sendable {
         /// The publication names learned for this source during the pass.
-        public var highlightModuleIDsBySet: [String: String] { lock.withLock { highlights } }
+        public var highlightModuleIDsBySet: [LampExactID: String] { lock.withLock { highlights } }
 
         public struct SkippedItem: Equatable, Sendable {
             public let path: String
@@ -333,7 +332,7 @@ public struct LampSyncLibrarySide: LampSyncSourceLibrary {
             lock.withLock { fetched[LampExactID(path)] }
         }
 
-        private var highlights: [String: String] = [:]
+        private var highlights: [LampExactID: String] = [:]
         private var skipped: [SkippedItem] = []
         public var skippedItems: [SkippedItem] { lock.withLock { skipped } }
 
@@ -359,7 +358,7 @@ public struct LampSyncLibrarySide: LampSyncSourceLibrary {
         public init() {}
 
         public func note(setID: String, moduleID: String) {
-            lock.withLock { highlights[setID] = moduleID }
+            lock.withLock { highlights[LampExactID(setID)] = moduleID }
         }
     }
 
@@ -371,7 +370,7 @@ public struct LampSyncLibrarySide: LampSyncSourceLibrary {
     private let pendingErasure: LampLibrary.PendingErasure?
     /// A tombstone names a module path. Fall back to the set the client
     /// knew at the start of the pass if the gather has no name for it.
-    private let highlightSetIDsByModule: [String: String]
+    private let highlightSetIDsByModule: [LampExactID: String]
     private let readRemote: (String) async throws -> Data
     /// Set by the gather; see `Placement`.
     public let placement: Placement
@@ -395,7 +394,7 @@ public struct LampSyncLibrarySide: LampSyncSourceLibrary {
         defaults: UserDefaults = .standard,
         learned: Learned = Learned(),
         pendingErasure: LampLibrary.PendingErasure? = nil,
-        highlightSetIDsByModule: [String: String] = [:],
+        highlightSetIDsByModule: [LampExactID: String] = [:],
         placement: Placement = Placement(),
         deviceName: String = "This device",
         syncsWorkspaceFiles: Bool = false,
@@ -1169,6 +1168,7 @@ public struct LampSyncLibrarySide: LampSyncSourceLibrary {
         kinds: Set<LampPersonalDataKind> = Set(LampPersonalDataKind.allCases),
         installed: [LampSyncLocalFiles.Candidate],
         manifest: LampSyncLibraryManifest,
+        knownHighlightModuleIDs: [LampExactID: String] = [:],
         highlightModuleID: (String) -> String?
     ) async throws -> EditableCollections {
         // A client can still apply tombstones after any export throws.
@@ -1257,16 +1257,17 @@ public struct LampSyncLibrarySide: LampSyncSourceLibrary {
         var skipped: [String] = []
         if kinds.contains(.highlights) {
             let sets = try await library.highlightSets()
-            var moduleIDsBySet: [String: String] = [:]
-            var states: [String: String] = [:]
+            var moduleIDsBySet: [LampExactID: String] = [:]
+            var states: [LampExactID: String] = [:]
             for set in sets {
                 guard let moduleID = highlightModuleID(set.id) else {
                     skipped.append(set.name.isEmpty ? set.id : set.name)
                     continue
                 }
-                moduleIDsBySet[set.id] = moduleID
+                let key = LampExactID(set.id)
+                moduleIDsBySet[key] = moduleID
                 let document = try await highlightsDocument(setID: set.id, moduleID: moduleID)
-                states[set.id] = Self.highlightState(
+                states[key] = Self.highlightState(
                     set, themes: (try? await library.highlightThemes(setID: set.id)) ?? [], document: document?.jsonData
                 )
                 guard let document else { continue }
@@ -1275,9 +1276,11 @@ public struct LampSyncLibrarySide: LampSyncSourceLibrary {
                     remoteModuleID: moduleID, kind: .highlights, at: url
                 ))
             }
-            gathered.gathered(highlights: states, setIDsByModule: LampSyncHighlightModules.setIDsByModule(
-                moduleIDsBySet, existingSetIDs: sets.map(\.id)
-            ))
+            let names = HighlightNames(
+                live: moduleIDsBySet, existing: sets.map(\.id), known: knownHighlightModuleIDs,
+                initial: highlightSetIDsByModule, manifest: manifest
+            )
+            gathered.gathered(highlights: states, names: names)
         }
         // An erase after the records were read can make an empty export
         // look like an edit. Leave it to the pass that forgets its agreement.
@@ -1403,10 +1406,10 @@ public struct LampSyncLibrarySide: LampSyncSourceLibrary {
     /// The module a highlight set's document compiles to, in this pass's
     /// workspace.
     private func compileHighlights(_ document: LampPortableStudyDocument) throws -> URL {
-        // A set published as “notes” or “writing” must not overwrite the
-        // other collection's export when the two kinds share a workspace.
+        // Even two different module IDs can name the same file on this
+        // volume. Keep both exports intact until the pass is done.
         let path = try LampSyncFolderLayout.modulePath(kind: .highlights, moduleID: document.moduleID)
-        let destination = workspace.appendingPathComponent(path)
+        let destination = workspace.appendingPathComponent(UUID().uuidString).appendingPathComponent(path)
         try fileManager.createDirectory(at: destination.deletingLastPathComponent(), withIntermediateDirectories: true)
         _ = try LampModuleCompiler().compile(
             data: document.jsonData,
@@ -1417,6 +1420,76 @@ public struct LampSyncLibrarySide: LampSyncSourceLibrary {
     }
 
     // MARK: - Deleting
+
+    /// Only live sets can own a module. Old names can still tell us that
+    /// the spelling in a record or manifest is ambiguous.
+    struct HighlightNames {
+        let owners: [LampExactID: String]
+        let ambiguous: Set<LampExactID>
+
+        init() {
+            owners = [:]
+            ambiguous = []
+        }
+
+        init(
+            live: [LampExactID: String], existing: [String], known: [LampExactID: String],
+            initial: [LampExactID: String], manifest: LampSyncLibraryManifest
+        ) {
+            let owners = LampSyncHighlightModules.setIDsByModule(live, existingSetIDs: existing)
+            self.owners = owners
+            var ambiguous = Set<LampExactID>()
+            // Records and the item ledger have only one slot per String.
+            // A new name for one twin cannot repair the earlier mapping.
+            let sets = Set(existing.map(LampExactID.init)).union(known.keys).union(initial.values.map(LampExactID.init))
+            let twins = Dictionary(grouping: sets, by: \.string).filter { $0.value.count > 1 }
+            for (set, name) in live {
+                let module = LampExactID(name)
+                if !LampExactID.same(owners[module], set.string) || twins[set.string] != nil {
+                    ambiguous.insert(module)
+                }
+            }
+            for (module, set) in initial where owners[module] == nil && twins[set] != nil {
+                ambiguous.insert(module)
+            }
+            // A tombstone can retain an earlier write's spelling, so
+            // neither name is proof when a write occupied the same slot.
+            let modules = Set(live.values.map(LampExactID.init)).union(known.values.map(LampExactID.init)).union(initial.keys)
+            for module in modules {
+                guard let path = try? LampSyncFolderLayout.modulePath(kind: .highlights, moduleID: module.string),
+                      let entry = manifest.entry(at: path), !entry.isMember,
+                      !LampExactID.same(entry.path, path) else { continue }
+                ambiguous.insert(module)
+                if entry.presentSince != nil, let other = LampSyncFolderLayout.remoteModuleID(of: entry.path) {
+                    ambiguous.insert(LampExactID(other))
+                }
+            }
+            self.ambiguous = ambiguous
+        }
+    }
+
+    private func highlightSetToDelete(moduleID: String, path: String) async throws -> String {
+        let names = gathered.highlightNames
+        let module = LampExactID(moduleID)
+        guard !names.ambiguous.contains(module) else { throw LampSyncBundlePass.ChangedDuringPass() }
+        // A different spelling in the gather rules out a stale fallback.
+        if names.owners[module] == nil, names.owners.keys.contains(where: { $0.string == moduleID }) {
+            throw LampSyncBundlePass.ChangedDuringPass()
+        }
+        guard let owner = names.owners[module] ?? highlightSetIDsByModule[module] else {
+            if highlightSetIDsByModule.keys.contains(where: { $0.string == moduleID }) {
+                throw LampSyncBundlePass.ChangedDuringPass()
+            }
+            throw PassError.unsupported(path)
+        }
+        // Also check before the first gather and for a twin added since.
+        if try await library.highlightSets().contains(where: {
+            $0.id == owner && !LampExactID.same($0.id, owner)
+        }) {
+            throw LampSyncBundlePass.ChangedDuringPass()
+        }
+        return owner
+    }
 
     /// Removes a file deleted on another device.
     ///
@@ -1462,8 +1535,12 @@ public struct LampSyncLibrarySide: LampSyncSourceLibrary {
             // is this one. Without the mapping the library cannot tell which set
             // the module stands for and must not guess.
             if LampSyncFolderLayout.kind(of: path) == .module(.highlights) {
-                guard let setID = gathered.highlightSetID(forModule: moduleID) ?? highlightSetIDsByModule[moduleID] else {
-                    throw PassError.unsupported(path)
+                let setID: String
+                do {
+                    setID = try await highlightSetToDelete(moduleID: moduleID, path: path)
+                } catch let change as LampSyncBundlePass.ChangedDuringPass {
+                    log(.warning, "Deferred an ambiguous highlight deletion", path)
+                    throw change
                 }
                 try await library.deleteHighlightSet(id: setID)
             } else if let folder = LampSyncFolderLayout.kind(of: path),

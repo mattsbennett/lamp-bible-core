@@ -169,11 +169,11 @@ struct SyncModelConformanceTests {
         try conform("setForModule") { f in
             let moduleIDsBySet = Dictionary(uniqueKeysWithValues: f[0].split(separator: ",").compactMap { pair in
                 let parts = pair.split(separator: ":").map(String.init)
-                return parts[1] == "-" ? nil : (parts[0], parts[1])
+                return parts[1] == "-" ? nil : (LampExactID(parts[0]), parts[1])
             })
             let existing = f[1] == "-" ? [] : f[1].split(separator: ",").map(String.init)
-            let answer = LampSyncHighlightModules.setIDsByModule(moduleIDsBySet, existingSetIDs: existing)[f[2]]
-            return (answer ?? "-") == f[3]
+            let answer = LampSyncHighlightModules.setIDsByModule(moduleIDsBySet, existingSetIDs: existing)[LampExactID(f[2])]
+            return LampExactID.same(answer ?? "-", f[3])
         }
     }
 

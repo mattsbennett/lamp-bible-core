@@ -7,6 +7,18 @@ import LampModuleKit
 /// before reusing a name from another source or minting a new one, even
 /// when the client already has the file and will never install it.
 public enum LampSyncHighlightModules {
+    static func exactModuleIDs(_ recorded: [String: String]) -> [LampExactID: String] {
+        Dictionary(uniqueKeysWithValues: recorded.map { (LampExactID($0.key), $0.value) })
+    }
+
+    /// The records, deletion queue and save times have one slot per String.
+    /// Neither spelling can speak for both sets in that slot.
+    static func unambiguousModuleIDs(_ names: [LampExactID: String]) -> [String: String] {
+        Dictionary(grouping: names.keys, by: \.string).compactMapValues { keys in
+            keys.count == 1 ? names[keys[0]] : nil
+        }
+    }
+
     /// The file deletions a pass queues for highlight sets the ledger
     /// records as deleted, by path, each at its deletion's time.
     ///
@@ -31,12 +43,15 @@ public enum LampSyncHighlightModules {
         held: Set<String>,
         lastModified: [String: Int]
     ) -> [String: Int64] {
-        let owners = setIDsByModule(moduleIDs, existingSetIDs: lastModified.keys)
+        let names = exactModuleIDs(moduleIDs)
+        let owners = setIDsByModule(names, existingSetIDs: lastModified.keys)
+        // The outgoing queue still shares a path between module spellings.
+        let occupied = Set(owners.keys.map(\.string))
         var deletions: [String: Int64] = [:]
         for (setID, entry) in ledger.entries[.highlightSet] ?? [:] {
             guard let deletedAt = entry.deletedAt,
-                  let moduleID = moduleIDs[setID],
-                  owners[moduleID].map({ $0 == setID }) ?? true,
+                  let moduleID = names[LampExactID(setID)],
+                  !occupied.contains(moduleID) || LampExactID.same(owners[LampExactID(moduleID)], setID),
                   let path = try? LampSyncFolderLayout.modulePath(
                       kind: .highlights, moduleID: moduleID
                   ),
@@ -55,12 +70,12 @@ public enum LampSyncHighlightModules {
     /// no recorded ID, which the caller decides.
     public static func discover(
         in store: any LampSyncRemoteStore
-    ) async throws -> [String: String] {
+    ) async throws -> [LampExactID: String] {
         guard let entries = try await store.list(
             directory: LampSyncContentKind.highlights.rawValue
         ) else { return [:] }
 
-        var found: [String: String] = [:]
+        var found: [LampExactID: String] = [:]
         for entry in entries where !entry.isDirectory {
             guard let moduleID = LampSyncFolderLayout.remoteModuleID(of: entry.path),
                   let file = try? await store.read(path: entry.path),
@@ -68,7 +83,7 @@ public enum LampSyncHighlightModules {
                       in: file.data
                   )) ?? nil
             else { continue }
-            found[setID] = moduleID
+            found[LampExactID(setID)] = moduleID
         }
         return found
     }
@@ -145,12 +160,12 @@ public extension LampSyncHighlightModules {
     /// either way. Restricting it to live sets makes the stale entry
     /// unreachable rather than merely unlikely.
     static func setIDsByModule(
-        _ moduleIDsBySet: [String: String],
+        _ moduleIDsBySet: [LampExactID: String],
         existingSetIDs: some Sequence<String>
-    ) -> [String: String] {
+    ) -> [LampExactID: String] {
         Dictionary(
             existingSetIDs.compactMap { setID in
-                moduleIDsBySet[setID].map { ($0, setID) }
+                moduleIDsBySet[LampExactID(setID)].map { (LampExactID($0), setID) }
             },
             uniquingKeysWith: { first, _ in first }
         )

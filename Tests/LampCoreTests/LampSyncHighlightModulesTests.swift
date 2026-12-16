@@ -146,8 +146,8 @@ struct HighlightSetIDsByModuleTests {
         // The phone's naming: delete a YLT set, make another, and it is
         // `ylt-highlights` again. This client learned both.
         let mapping = [
-            "set-deleted-earlier": "ylt-highlights",
-            "set-made-just-now": "ylt-highlights",
+            LampExactID("set-deleted-earlier"): "ylt-highlights",
+            LampExactID("set-made-just-now"): "ylt-highlights",
         ]
 
         let resolved = LampSyncHighlightModules.setIDsByModule(
@@ -155,7 +155,7 @@ struct HighlightSetIDsByModuleTests {
         )
 
         #expect(
-            resolved["ylt-highlights"] == "set-made-just-now",
+            resolved[LampExactID("ylt-highlights")] == "set-made-just-now",
             "inverting the whole mapping picks whichever came out first, which is unordered"
         )
     }
@@ -169,10 +169,10 @@ struct HighlightSetIDsByModuleTests {
             let stale = "set-deleted-\(index)"
             let live = "set-live-\(index)"
             let resolved = LampSyncHighlightModules.setIDsByModule(
-                [stale: "ylt-highlights", live: "ylt-highlights"],
+                [LampExactID(stale): "ylt-highlights", LampExactID(live): "ylt-highlights"],
                 existingSetIDs: [live]
             )
-            #expect(resolved["ylt-highlights"] == live)
+            #expect(resolved[LampExactID("ylt-highlights")] == live)
         }
     }
 
@@ -181,9 +181,9 @@ struct HighlightSetIDsByModuleTests {
     /// cannot justify.
     @Test func asetWithNoRecordedModuleIsLeftOut() {
         let resolved = LampSyncHighlightModules.setIDsByModule(
-            ["mapped": "esvs-highlights"], existingSetIDs: ["mapped", "never-synced"]
+            [LampExactID("mapped"): "esvs-highlights"], existingSetIDs: ["mapped", "never-synced"]
         )
 
-        #expect(resolved == ["esvs-highlights": "mapped"])
+        #expect(resolved == [LampExactID("esvs-highlights"): "mapped"])
     }
 }
