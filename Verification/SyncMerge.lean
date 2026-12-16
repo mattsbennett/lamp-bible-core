@@ -3237,6 +3237,50 @@ theorem aModuleEditedDuringThePassIsKept (gathered : Nat) (current : Option Nat)
     moduleRemoval true (some gathered) current = .changed := by
   simp [moduleRemoval, moved]
 
+inductive RemovalFate where
+  | goesWithModule | rescued
+  deriving DecidableEq, Repr
+
+-- The last agreed export lists a save second for each key it covers.
+-- A missing list and a missing key both give none.
+def removalFate (pending exportAgreed : Bool) (listed : Option Nat)
+    (second : Nat) (authored : Bool) : RemovalFate :=
+  if !authored then .goesWithModule
+  else if pending || (!exportAgreed && listed != some second) then .rescued
+  else .goesWithModule
+
+theorem anUnsyncedRowIsNeverDeleted (pending : Bool) (listed : Option Nat) (second : Nat)
+    (unsynced : listed ≠ some second) :
+    removalFate pending false listed second true = .rescued := by
+  simp [removalFate, unsynced]
+
+theorem aPendingConflictIsRescued (exportAgreed : Bool) (listed : Option Nat) (second : Nat) :
+    removalFate true exportAgreed listed second true = .rescued := by
+  simp [removalFate]
+
+theorem anAgreedExportRescuesOnlyConflicts (pending : Bool) (listed : Option Nat) (second : Nat) :
+    removalFate pending true listed second true = .rescued ↔ pending = true := by
+  cases pending <;> simp [removalFate]
+
+theorem aMissingListRescuesEveryRow (pending : Bool) (second : Nat) :
+    removalFate pending false none second true = .rescued :=
+  anUnsyncedRowIsNeverDeleted pending none second (by simp)
+
+-- Shortening a list can omit this key, but cannot change its second.
+theorem aShorterListNeverRescuesLess (pending exportAgreed : Bool)
+    (listed shorter : Option Nat) (second : Nat) (authored : Bool)
+    (subset : shorter = none ∨ shorter = listed)
+    (rescued : removalFate pending exportAgreed listed second authored = .rescued) :
+    removalFate pending exportAgreed shorter second authored = .rescued := by
+  rcases subset with rfl | rfl
+  · cases authored <;> cases exportAgreed <;> simp_all [removalFate]
+  · exact rescued
+
+theorem anEmptyWritingHasNothingToRescue (pending exportAgreed : Bool)
+    (listed : Option Nat) (second : Nat) :
+    removalFate pending exportAgreed listed second false = .goesWithModule := by
+  simp [removalFate]
+
 inductive Holding where
   | absent | installed | editable
   deriving DecidableEq, Repr
@@ -6355,6 +6399,8 @@ structure Device where
   ledger : Ledger
   readable : Bool := true
   record : Option (Nat × Nat) := none  -- revision, digest
+  agreed : Option Items := none
+  rescued : List (Nat × Nat) := []
   removal : Option Nat := none
   deriving DecidableEq, Repr
 
@@ -6371,6 +6417,8 @@ structure History where
   removed : Nat := 0
   erased : Nat := 0
   picked : Nat := 0
+  sent : List (Nat × Nat) := []  -- every key and second a server file has held
+  lost : List (Nat × Nat) := []  -- went with a remote removal before being sent
   deriving DecidableEq, Repr
 
 structure World where
@@ -6445,12 +6493,17 @@ def rowOffer (key : Nat) (row file : Option Nat) (t : Tombstone) : Offers :=
 def rememberOffers (remembered offers : Offers) : Offers :=
   offers ++ remembered.filter fun row => (offers.lookup row.1).isNone
 
-def upload (d : Device) (s : Server) (rows : Items) (now : Nat) : Device × Server :=
-  let m := recordWrite s.manifest (some now) s.manifest.revision now
-  ({ d with editable := some rows, record := some (now, digest rows) },
-   { s with manifest := m, file := some rows })
+def keyedRows (rows : Items) : List (Nat × Nat) :=
+  rows.1.toList.map (1, ·) ++ rows.2.toList.map (2, ·)
 
-def act (d : Device) (s : Server) (now : Nat) : Device × Server :=
+-- The third result tells the history which rows went with the module.
+def upload (d : Device) (s : Server) (rows : Items) (now : Nat) :
+    Device × Server × List (Nat × Nat) :=
+  let m := recordWrite s.manifest (some now) s.manifest.revision now
+  ({ d with editable := some rows, record := some (now, digest rows), agreed := some rows },
+   { s with manifest := m, file := some rows }, [])
+
+def act (d : Device) (s : Server) (now : Nat) : Device × Server × List (Nat × Nat) :=
   let action := plan d s
   let d := { d with readable := true, removal := none }
   let m := match action.tombstone with
@@ -6459,7 +6512,16 @@ def act (d : Device) (s : Server) (now : Nat) : Device × Server :=
   let s := { s with manifest := m, ledger := d.ledger }
   if action.deleteLocally || action.reap.isSome ||
       (action.tombstone.isSome && !entryIsMember m) then
-    ({ d with editable := none, record := none, offered := [] }, { s with file := none })
+    let (rescued, gone) := if action.deleteLocally then
+        let rows := d.editable.getD empty
+        let exportAgreed := d.record.map Prod.snd == some (digest rows)
+        let agreed := d.agreed.getD empty
+        (keyedRows rows).partition fun (key, second) =>
+          let listed := if key == 1 then agreed.1 else agreed.2
+          removalFate false exportAgreed listed second true == .rescued
+      else ([], [])
+    ({ d with editable := none, record := none, offered := [], agreed := none,
+              rescued := rescued ++ d.rescued }, { s with file := none }, gone)
   else if action.upload.isSome then upload d s (d.editable.getD empty) now
   else if action.download || action.merge.isSome then
     let file := s.file.getD empty
@@ -6467,7 +6529,7 @@ def act (d : Device) (s : Server) (now : Nat) : Device × Server :=
     match d.editable with
     | none =>
       -- An arriving install waits until the next pass.
-      ({ d with installed := some (file, 0), record := some (revision, digest file) }, s)
+      ({ d with installed := some (file, 0), record := some (revision, digest file) }, s, [])
     | some rows =>
       let joined := mergeRows rows file d.ledger d.refuses
       let offers := rowOffer 1 joined.1 file.1 d.ledger.1 ++ rowOffer 2 joined.2 file.2 d.ledger.2
@@ -6476,9 +6538,11 @@ def act (d : Device) (s : Server) (now : Nat) : Device × Server :=
         upload d s (if d.record.map Prod.snd == some (digest file) then rows else joined) now
       else if exportAnswersTheFile true (!offers.isEmpty) ||
           !offersSomethingNew d.offered offers then
-        ({ d with editable := some joined, record := some (revision, digest joined) }, s)
+        -- An offer seen before ends the pass without a new item agreement.
+        let agreed := if offers.isEmpty then some joined else d.agreed
+        ({ d with editable := some joined, record := some (revision, digest joined), agreed }, s, [])
       else upload { d with offered := rememberOffers d.offered offers } s joined now
-  else (d, s)
+  else (d, s, [])
 
 def save (row : Option Nat) (t : Tombstone) (now : Nat) : Option Nat × Tombstone :=
   let stamp := saveStamp now row t.deletedAt
@@ -6519,19 +6583,23 @@ def step (w : World) (onB : Bool) (op : Step) : World :=
   | .deleteNamed | .deletePath =>
     let named := if op == .deleteNamed then rows else empty
     let deleted := (nameDeletion named.1 l.1 t, nameDeletion named.2 l.2 t)
-    put { d with editable := none, installed := none, ledger := deleted, removal := some t }
+    put { d with editable := none, installed := none, agreed := none, ledger := deleted, removal := some t }
       { h with removed := t, named := (h.named.1 || named.1.isSome, h.named.2 || named.2.isSome) } w.server
   | .pick => put { d with installed := some (original, t) } h w.server
   | .pass =>
     let (ready, hist) := prepare d w.server h
-    let (next, server) := act ready w.server t
-    put next hist server
+    let (next, server, gone) := act ready w.server t
+    let sent := match server.file with
+      | some rows => (keyedRows rows).foldl (fun seen row => seen.insert row) hist.sent
+      | none => hist.sent
+    let lost := gone.foldl (fun acc row => if sent.contains row then acc else acc.insert row) hist.lost
+    put next { hist with sent, lost } server
   | .loseRecords => put { d with readable := false, record := none, offered := [] } h w.server
   | .erase | .eraseKeeping =>
     -- Erasure keeps the ledger and claims no agreement. Swift queues the
     -- forgetting, and the next pass applies it before reading its records.
     put { d with editable := if op == .erase then none else some empty,
-                 record := none, offered := [] } { h with erased := t } w.server
+                 record := none, offered := [], agreed := none, rescued := [] } { h with erased := t } w.server
 
 def round (w : World) : World := step (step w false .pass) true .pass
 
@@ -6577,18 +6645,21 @@ def eraseNeverEmptiesTheServer (w : World) : Bool :=
   w.history.erased == 0 || w.history.removed != 0 ||
     w.server.file.any fun file => onAcceptedRows w file.1.isSome file.2.isSome
 
+def noUnsyncedRowIsLost (w : World) : Bool := w.history.lost.isEmpty
+
 def held : World :=
   let l : Ledger := (⟨some 1000, none⟩, ⟨some 2000, none⟩)
-  let d : Device := { editable := some original, ledger := l, record := some (3000, digest original) }
-  ⟨d, d, ⟨some original, ⟨some 3000, some 3000, none, none⟩, l⟩, {}, 4000⟩
+  let d : Device := { editable := some original, ledger := l, record := some (3000, digest original),
+                      agreed := some original }
+  ⟨d, d, ⟨some original, ⟨some 3000, some 3000, none, none⟩, l⟩, { sent := keyedRows original }, 4000⟩
 
 -- Both recorded their own exports against the same complete file.
 def crossed : World :=
   let a : Items := (some 1, none)
   let b : Items := (none, some 2)
   { held with
-    a := { held.a with refuses := (false, true), editable := some a, record := some (3000, digest a) }
-    b := { held.b with refuses := (true, false), editable := some b, record := some (3000, digest b) } }
+    a := { held.a with refuses := (false, true), editable := some a, record := some (3000, digest a), agreed := some a }
+    b := { held.b with refuses := (true, false), editable := some b, record := some (3000, digest b), agreed := some b } }
 
 -- A edits, B offers its missing row, A offers its own. B now sees the
 -- same omission again. Neither side should send a second time.
@@ -6638,10 +6709,49 @@ theorem lostRecordsUndoARemoval :
       entryIsMember (lost .deleteNamed).server.manifest = true := by
   decide +kernel
 
+-- B edits offline. A removes the path without naming the rows.
+def offline : World := step (step (step held true .saveFirst) false .deletePath) false .pass
+
+-- B rescues on its first pass. A learns B's offline save stamp next round.
+theorem anOfflineRowIsRescued :
+    let w := round offline
+    w.b.editable = none ∧ w.b.installed = none ∧ w.b.rescued = [(1, 4)] ∧
+      w.b.ledger = joinLedger offline.b.ledger offline.server.ledger ∧
+      w.server.file = none ∧ settles (round w) = true := by
+  decide +kernel
+
+-- B publishes its ledger before a third holder sees the deletion.
+-- Reuse A's slot for that holder, still at the original agreement.
+def thirdHolder (w : World) : World :=
+  let published := step w true .pass
+  settle { published with a := held.a }
+
+theorem aRescueRecordsNothingUnderTheOldKey :
+    let w := thirdHolder (round offline)
+    w.a.editable = none ∧ w.a.installed = none ∧ w.server.file = none ∧ settles w = true := by
+  decide +kernel
+
+-- Counterexample: record the rescue as a save under the original key.
+def rescueKeepingTheKey : World :=
+  let before := step offline false .pass
+  let w := step before true .pass
+  { w with b := { w.b with ledger := (stampSet before.now w.b.ledger.1, w.b.ledger.2) } }
+
+theorem keepingTheKeyBringsTheModuleBack :
+    (thirdHolder rescueKeepingTheKey).server.file = some original := by
+  decide +kernel
+
+theorem aModuleSyncedBeforeListsRescuesNothing :
+    let old := { held with a := { held.a with agreed := none }, b := { held.b with agreed := none } }
+    let w := round (step old false .deletePath)
+    w.b.editable = none ∧ w.b.rescued = [] ∧ w.server.file = none := by
+  decide +kernel
+
 def starts : List (String × World) :=
   [("agreed", held), ("crossed", crossed),
    ("tombstone", round (step held false .deletePath)),
-   ("returned", step (step (step held false .deleteNamed) false .loseRecords) false .pass)]
+   ("returned", step (step (step held false .deleteNamed) false .loseRecords) false .pass),
+   ("offline", offline)]
 
 def steps : List Step :=
   [.saveFirst, .saveSecond, .deleteNamed, .deletePath, .pick, .pass, .loseRecords, .erase, .eraseKeeping]
@@ -6661,7 +6771,8 @@ def bound : Nat := 4
   let checks : List (String × (World → Bool)) :=
     [("aNamedDeletionSticks", aNamedDeletionSticks), ("aLaterPickIsKept", aLaterPickIsKept),
      ("settles", settles), ("quietMeansTheSame", quietMeansTheSame),
-     ("eraseNeverEmptiesTheServer", eraseNeverEmptiesTheServer)]
+     ("eraseNeverEmptiesTheServer", eraseNeverEmptiesTheServer),
+     ("noUnsyncedRowIsLost", noUnsyncedRowIsLost)]
   let mut made := 0
   let mut failed := checks.map fun _ => 0
   for n in List.range (bound + 1) do
@@ -6734,6 +6845,16 @@ def fieldName (fresh : Nat) : Option PrefField → String
           | .changed => "changed"
           | .remove => "remove"
         IO.println <| conformanceLine "moduleRemoval" [toString held, optNat gathered, optNat current, removal]
+  for pending in [true, false] do
+    for exportAgreed in [true, false] do
+      for listed in [none, some 0, some 1] do
+        for second in [0, 1] do
+          for authored in [true, false] do
+            let fate := match removalFate pending exportAgreed listed second authored with
+              | .goesWithModule => "goesWithModule"
+              | .rescued => "rescued"
+            IO.println <| conformanceLine "removalFate"
+              [toString pending, toString exportAgreed, optNat listed, toString second, toString authored, fate]
   for flag in [none, some 0, some 1, some 2] do
     IO.println <| conformanceLine "moduleFileReadOnly" [optNat flag, toString (moduleFileReadOnly flag)]
   for adopts in [true, false] do

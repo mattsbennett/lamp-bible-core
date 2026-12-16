@@ -6135,10 +6135,12 @@ public actor LampLibrary {
         let agreed: AgreedItems?
         let pending: Set<LampExactID>
 
-        func needsRescue(_ row: Row) -> Bool {
+        func needsRescue(_ row: Row, authored: Bool) -> Bool {
             let key = LampExactID(row["id"])
-            let second: Int = row["last_modified"]
-            return pending.contains(key) || (!moduleExportAgreed && agreed?.seconds[key] != second)
+            return LampSyncEditableModules.removalFate(
+                pendingConflict: pending.contains(key), exportAgreed: moduleExportAgreed,
+                agreedSecond: agreed?.seconds[key], second: row["last_modified"], authored: authored
+            ) == .rescued
         }
     }
 
@@ -6160,7 +6162,12 @@ public actor LampLibrary {
         _ db: Database, module: LampEditableModule, state: RescueState
     ) throws -> LampModuleRescue {
         var rescue = LampModuleRescue(module: module)
-        if state.moduleExportAgreed && state.pending.isEmpty { return rescue }
+        // Test an unlisted row with any pending conflict in the module.
+        // If even that row goes, skip the scan. Its second is immaterial.
+        guard LampSyncEditableModules.removalFate(
+            pendingConflict: !state.pending.isEmpty, exportAgreed: state.moduleExportAgreed,
+            agreedSecond: nil, second: 0, authored: true
+        ) == .rescued else { return rescue }
         let sql = module.kind == .notes ? """
             SELECT * FROM personal_notes WHERE module_id = ? AND \(Self.moduleNoteKeyMatches) ORDER BY verse_id
             """ : """
@@ -6168,12 +6175,14 @@ public actor LampLibrary {
             """
         let rows = try Row.fetchCursor(db, sql: sql, arguments: [module.id])
         while let row = try rows.next() {
-            guard state.needsRescue(row) else { continue }
+            // Check agreement before decoding a writing to inspect its content.
+            guard state.needsRescue(row, authored: true) else { continue }
             if module.kind == .notes {
                 rescue.notes.append(makeVerseNote(row))
             } else {
                 let writing = makePersonalDevotional(row, moduleName: module.name)
-                if Self.hasAuthoredContent(writing) { rescue.writings.append(writing) }
+                guard state.needsRescue(row, authored: Self.hasAuthoredContent(writing)) else { continue }
+                rescue.writings.append(writing)
             }
         }
         return rescue

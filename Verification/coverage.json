@@ -13,7 +13,7 @@
       "boundary": "Workspace sync carries revision files as members. Local event order determines which edits are adjacent, so compaction can retire different originals. Swift tests cover compaction and the resulting retirement claims as inputs to the sync plan, which can skip downloads for claimed revisions. Swift tests also cover retries, protected snapshots and agent turn attribution."
     },
     "Sources/LampCore/LampModuleRescue.swift": {
-      "boundary": "ModuleLife has no destination collection or filesystem. Swift tests also cover open editors saving drafts after module deletion. An editor whose item the pass already rescued saves into that copy when it is unchanged since the rescue, and for a writing when the editor held the version rescued; a note replaces what the rescue appended. Otherwise both are kept. When two note panes on the same module verse recover in turn, the later draft replaces the earlier one, just as in ordinary note saves (last writer wins). Editor saves record only the destination presence and return picture loss directly without a durable notice. Empty drafts write nothing. Swift tests cover appending under a divider in My Notes, assigning fresh IDs to colliding incoming pictures, preserving unreadable existing media JSON, copying writing pictures to a fresh UUID and rewriting links before the database write, reporting documents, uncleared review marks, sources or chats left under the original ID and reaching quiet on a third library. For absent or refused pictures, rescue drops the metadata entry, replaces links with alt text or a placeholder and sets the notice’s droppedPictures flag. Swift tests check that the next pass exports My Writing even if a picture disappeared after the module export. Placement uses exclusive moves or links. Rollback removes copies by file identity on a best-effort basis. A crash before commit can leave unreferenced files."
+      "boundary": "ModuleLife keeps rescued rows as a list on the device. It has no destination collection, pictures or editors. Swift tests also cover open editors saving drafts after module deletion. An editor whose item the pass already rescued saves into that copy when it is unchanged since the rescue, and for a writing when the editor held the version rescued; a note replaces what the rescue appended. Otherwise both are kept. When two note panes on the same module verse recover in turn, the later draft replaces the earlier one, just as in ordinary note saves (last writer wins). Editor saves record only the destination presence and return picture loss directly without a durable notice. Empty drafts write nothing. Swift tests cover appending under a divider in My Notes, assigning fresh IDs to colliding incoming pictures, preserving unreadable existing media JSON, copying writing pictures to a fresh UUID and rewriting links before the database write, reporting documents, uncleared review marks, sources or chats left under the original ID and reaching quiet on a third library. For absent or refused pictures, rescue drops the metadata entry, replaces links with alt text or a placeholder and sets the notice’s droppedPictures flag. Swift tests check that the next pass exports My Writing even if a picture disappeared after the module export. Placement uses exclusive moves or links. Rollback removes copies by file identity on a best-effort basis. A crash before commit can leave unreferenced files."
     },
     "Sources/LampCore/LampLibrary.swift": {
       "rules": [
@@ -22,6 +22,7 @@
         "joinRecord",
         "adoptsInstalled",
         "moduleRemoval",
+        "removalFate",
         "stampRecord",
         "editableCommit",
         "tombstoneDeletes",
@@ -888,6 +889,14 @@
         "ModuleRemoval",
         "moduleRemoval",
         "aModuleEditedDuringThePassIsKept",
+        "RemovalFate",
+        "removalFate",
+        "anUnsyncedRowIsNeverDeleted",
+        "aPendingConflictIsRescued",
+        "anAgreedExportRescuesOnlyConflicts",
+        "aMissingListRescuesEveryRow",
+        "aShorterListNeverRescuesLess",
+        "anEmptyWritingHasNothingToRescue",
         "adoptedItem",
         "aPickedInstallKeepsEveryItem",
         "anUndatedInstallRecordsNothing",
@@ -901,6 +910,7 @@
         "arrivalRoute",
         "moduleExportAgreed",
         "moduleRemoval",
+        "removalFate",
         "adoptedItem"
       ],
       "boundary": "For one ID and kind, the model ranks the portable fields by their UTF-8 byte order. Swift compares name, description, author and version in that order, absent before present. Creation time stays local. The proofs assume nonnegative times and a representable successor. Swift treats negative times and times at or above Int64.max as absent on creation and import and refuses a local rename at Int64.max. Removal compares optional revisions by equality. Swift includes the database generation, module revision row ID and change count. The route never reads the file. The arrival theorems use the model-only Holding and holdingAfterArrival to describe what the library holds after routing. An absent or null is_editable means editable. Swift reads any other non-integer storage as read-only. Swift selects installed notes and writing modules for adoption by kind. An excluded kind has adopts false in the model. The adoptsInstalled table checks all five inputs. The adoptedItem table checks which items survive adoption and their resulting ledger presence, including retries. The proofs describe an arrival and the next conversion opportunity for a readable file, assuming the supplied ownership and ID checks and successful storage operations."
@@ -1436,10 +1446,11 @@
     "about": "Model definitions held to no source, each for a stated reason. SyncVerificationCoverageTests requires every definition in the model to be reached from a source's rules, a conformance table, a system model, or a counterexample listed here.",
     "systemModels": {
       "Interleaving": "Two devices exchanging whole content against one conditional server: why the per-item rules' being joins makes a sync lose nothing.",
-      "ModuleLife": "Two devices adopting and merging a two-item module with refusals and remembered offers, checked through four steps from four starts.",
+      "ModuleLife": "Two devices adopting and merging a two-item module with refusals and remembered offers, checked through four steps from five starts. Each device tracks its last agreed rows and rescues. A remote removal may discard only key and second pairs the server has held. All rows here have authored content and no pending conflict.",
       "FilePasses": "Two devices running the per-file plan and bundle update, interleaved, checked exhaustively to a bound."
     },
     "counterexamples": {
+      "rescueKeepingTheKey": "Why a rescue never records presence under the old key (keepingTheKeyBringsTheModuleBack).",
       "uploadBeforeRead": "Why every write is conditioned on the revision it read (staleConditionalWriteRejected).",
       "modificationDateToken": "Why a folder revision is a content digest, never a modification date (contentRevision).",
       "earlyBackendWipe": "Why a provider switch wipes only after persisting the new provider (deferredBackendWipe).",

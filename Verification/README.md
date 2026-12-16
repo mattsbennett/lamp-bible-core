@@ -31,7 +31,7 @@ the code it describes:
   any error or warning.
 - **The model and Swift answer alike.** The model's last section prints a table
   for each decision that has a Swift counterpart: its inputs and the model's
-  answer, 13,107 cases across 105 decisions. `SyncModelConformanceTests` asks the
+  answer, 13,155 cases across 106 decisions. `SyncModelConformanceTests` asks the
   shipped Swift decision every one of those questions. A decision changed on one
   side and not the other fails the suite and names the case that differs. So
   does a table with no Swift check, or a check with no table.
@@ -480,8 +480,20 @@ no removal. A direct call without a gather can remove a held module. During
 a pass an edit after gathering defers removal (`aModuleEditedDuringThePassIsKept`).
 Swift checks the database generation, revision row ID and change count in
 the deleting write. Only that module counts, so an unrelated merge of the
-same kind cannot defer it. Remaining items go without fresh ledger entries
-that could defeat a later edit elsewhere. File cleanup follows commit.
+same kind cannot defer it. File cleanup follows commit.
+
+For each surviving note or writing, `removalFate` decides what to rescue
+before the module goes. Empty writings go with the module. A pending
+conflict keeps this device's copy even when the export matches a recorded
+digest. For other rows a matching digest suffices. Without one, only a key
+listed at its current save second goes with the module. A missing list then
+rescues every authored row. In `ModuleLife`, `noUnsyncedRowIsLost` checks
+that every row discarded on remote removal has appeared in a server file
+under that key at that second. A rescue leaves the old ledger entry alone.
+Recording presence there would bring the module back on a third holder
+(`keepingTheKeyBringsTheModuleBack`). Swift tests cover the `rescued_items`
+links, saving an open editor's draft into the rescued copy and handling a
+picture that could not be copied.
 
 ### Records, conflicts and deletions
 
@@ -901,7 +913,7 @@ and writes a literal leading U+FEFF behind one so it survives reopening.
 | Conflicts set aside and resolved | `LampSyncMerge.importOutcome`, `LampSyncConflict`, `LampLibrary.resolveSyncConflict` | `portableImportOutcome` (conformance: `importOutcome`), `syncImportNeverStops`, `resolvedChoiceWinsWhereItWasMade`, `resolvedChoiceWinsOnTheOtherDevice`, `sameColumn` | Choosing in the UI and the stored payload are Swift; JSON classification is JSONSerialization's |
 | Two devices exchanging whole content (system model) | the per-item orders of `LampSyncMerge` and the deletion ledgers, over `LampSyncConditionalWrite` | `serverNeverLosesAlongRun`, `agreesAlongRun`, `publishedContentIsNeverLost`, `refusedPublishChangesNothing`, `pullThenPublishIsAccepted`, `aQuietRoundConverges`, `conditionalPublishKeepsTheOtherEdit`, `unconditionalPublishLosesTheOtherEdit` | The server honours conditions and issues new revisions; steps are atomic; storage is durable; equal-time record disagreements and baseless settings merges are not joins |
 | Two devices running the per-file pass (system model, checked to a bound) | `filePlanAction`, `recordWrite`, `adoptFile` and `removeFile` as `LampSyncFilePlan`, `LampSyncLibraryManifest` and `LampSyncBundlePass` run them | `converges`, `quiet`, `noLostEdit`, `deletionSticks`, `neverDeleted` (system checks), `anEditDuringAPassSurvives`, `aCopyMadeDuringAPassCanBeOverwritten`, `recordingTheDownloadedBytesNeverSettles`, `anUnreportedSaveLosesAnEditMadeAfterTheDeletion` | One path; up to five steps from three starts; a copy made during a pass at a path it planned to take while holding none is installed over |
-| Two devices merging an editable module (`ModuleLife`, checked to a bound) | `LampSyncLibrarySide`, `LampSyncBundlePass`, `LampSyncFileRecords` | `settles` and `aNamedDeletionSticks` for all rows, `aLaterPickIsKept`, `quietMeansTheSame` and `eraseNeverEmptiesTheServer` for rows both devices accept, `aRefusedRowIsOfferedOnce`, `aSecondRevivalIsSentAgain`, `anErasedModuleIsMergedBack`, `lostRecordsUndoARemoval` | Two keys, atomic passes, up to four steps from four starts, 88,717 runs. A row some device refuses is outside sync's guarantee: the devices that accept it converge, and the refusing device keeps its own copy. For three devices the argument relies on remembering every offered key across changing omissions. Swift tests a three-library schedule. Above 32 rows a single set digest weakens that bound. |
+| Two devices merging an editable module (`ModuleLife`, checked to a bound) | `LampSyncLibrarySide`, `LampSyncBundlePass`, `LampSyncFileRecords` | `settles`, `aNamedDeletionSticks` and `noUnsyncedRowIsLost` for all rows, `aLaterPickIsKept`, `quietMeansTheSame` and `eraseNeverEmptiesTheServer` for rows both devices accept, `aRefusedRowIsOfferedOnce`, `aSecondRevivalIsSentAgain`, `anErasedModuleIsMergedBack`, `lostRecordsUndoARemoval`, `anOfflineRowIsRescued`, `aRescueRecordsNothingUnderTheOldKey`, `keepingTheKeyBringsTheModuleBack`, `aModuleSyncedBeforeListsRescuesNothing` | Two keys, atomic passes, up to four steps from five starts, 96,610 runs. A row some device refuses is outside sync's guarantee: the devices that accept it converge, and the refusing device keeps its own copy. For three devices the argument relies on remembering every offered key across changing omissions. Swift tests a three-library schedule. Above 32 rows a single set digest weakens that bound. |
 
 The listed Lean rules prove properties of models that correspond to shared
 Swift decisions. Swift tests exercise each shared implementation with the

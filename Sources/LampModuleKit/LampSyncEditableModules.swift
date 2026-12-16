@@ -103,6 +103,20 @@ public enum LampSyncEditableModules {
         return gathered == nil || gathered == current ? .remove : .changed
     }
 
+    package enum RemovalFate: Equatable, Sendable {
+        case goesWithModule, rescued
+    }
+
+    /// A matching export digest covers every row except a pending conflict.
+    /// Otherwise the last agreed list must cover this key at this save second.
+    package static func removalFate(
+        pendingConflict: Bool, exportAgreed: Bool, agreedSecond: Int?, second: Int, authored: Bool
+    ) -> RemovalFate {
+        guard authored else { return .goesWithModule }
+        if pendingConflict || (!exportAgreed && agreedSecond != second) { return .rescued }
+        return .goesWithModule
+    }
+
     /// Recording a rename the file lacks as agreed would leave other
     /// devices with the older name (`aRecordTheFileLacksGoesBackUp`).
     public static func answersOwnExport(unchanged: Bool, held: ModuleRecord, arrived: ModuleRecord) -> Bool {

@@ -97,7 +97,7 @@ struct SyncModelConformanceTests {
     /// Every rule the model prints, with the Swift decision it describes.
     static let checkedRules: Set<String> = [
         "installedChoice", "adoptedItem",
-        "moduleRecord", "moduleRecordStamp", "moduleFileReadOnly", "adoptsInstalled", "arrivalRoute", "moduleExportAgreed", "moduleRemoval",
+        "moduleRecord", "moduleRecordStamp", "moduleFileReadOnly", "adoptsInstalled", "arrivalRoute", "moduleExportAgreed", "moduleRemoval", "removalFate",
         "fileAnswers", "exportAnswersTheFile", "offersSomethingNew", "decide", "importOutcome", "landing", "tombstone", "tombstoneSecondsCopy", "tombstoneMerge", "baselessReading",
         "namesSameRevision", "needsImport", "preferenceMerge", "replaceFile", "deckPull",
         "mergeMembership", "chooseWholeValue", "chooseReading", "folderSealAccepts",
@@ -145,6 +145,7 @@ struct SyncModelConformanceTests {
         #expect(Set(checks.map { $0[1] }) == [
             "converges", "quiet", "noLostEdit", "deletionSticks", "neverDeleted",
             "aNamedDeletionSticks", "aLaterPickIsKept", "settles", "quietMeansTheSame", "eraseNeverEmptiesTheServer",
+            "noUnsyncedRowIsLost",
         ])
         for check in checks {
             #expect(check.count == 4 && (Int(check[2]) ?? 0) > 0 && check[3] == "0", "\(check.joined(separator: " "))")
@@ -206,6 +207,16 @@ struct SyncModelConformanceTests {
                 held: f[0] == "true", gathered: Int64(f[1]), current: Int64(f[2])
             )
             return "\(decision)" == f[3]
+        }
+    }
+
+    @Test func removalFate() throws {
+        try conform("removalFate") { f in
+            let fate = LampSyncEditableModules.removalFate(
+                pendingConflict: f[0] == "true", exportAgreed: f[1] == "true",
+                agreedSecond: Int(f[2]), second: Int(f[3])!, authored: f[4] == "true"
+            )
+            return "\(fate)" == f[5]
         }
     }
 
