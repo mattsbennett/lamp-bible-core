@@ -4650,7 +4650,9 @@ public actor LampLibrary {
     /// Open a fresh read-only connection for each search. Close it afterwards
     /// and never cache it by URL. A rebuilt index can replace the open file.
     /// Skip nil results. Conversion or a rebuild can remove a listed file
-    /// before it opens.
+    /// before it opens. A rebuild under way can also make the open or the
+    /// search throw, so treat an error from one file as skipping that file,
+    /// not as failing the search.
     public nonisolated static func openSearchDatabase(at url: URL) throws -> DatabaseQueue? {
         var configuration = sharedFileConfiguration
         configuration.readonly = true
