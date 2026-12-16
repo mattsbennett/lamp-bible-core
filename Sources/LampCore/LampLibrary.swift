@@ -7,6 +7,52 @@ import Foundation
 import GRDB
 import LampModuleKit
 
+/// An item omitted from an installed module when it became editable.
+public struct LampItemHeldElsewhere: Identifiable, Equatable, Hashable, Sendable {
+    public struct Holder: Equatable, Hashable, Sendable {
+        public let moduleID: String
+        public let moduleName: String
+        public let key: String
+        public let title: String
+
+        public static func == (lhs: Self, rhs: Self) -> Bool {
+            LampExactID.same(lhs.moduleID, rhs.moduleID) && LampExactID.same(lhs.key, rhs.key)
+                && lhs.moduleName == rhs.moduleName && lhs.title == rhs.title
+        }
+
+        public func hash(into hasher: inout Hasher) {
+            hasher.combine(LampExactID(moduleID))
+            hasher.combine(LampExactID(key))
+            hasher.combine(moduleName)
+            hasher.combine(title)
+        }
+    }
+
+    public let moduleID: String
+    public let kind: LampPersonalItemKind
+    public let key: String
+    public let title: String
+    public let holder: Holder
+
+    /// Keep byte-distinct IDs distinct even when Swift compares the original strings as equal.
+    public var id: String {
+        "\(kind.rawValue):\(Data(moduleID.utf8).base64EncodedString()):\(Data(key.utf8).base64EncodedString())"
+    }
+
+    public static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.kind == rhs.kind && LampExactID.same(lhs.moduleID, rhs.moduleID) && LampExactID.same(lhs.key, rhs.key)
+            && lhs.title == rhs.title && lhs.holder == rhs.holder
+    }
+
+    public func hash(into hasher: inout Hasher) {
+        hasher.combine(kind)
+        hasher.combine(LampExactID(moduleID))
+        hasher.combine(LampExactID(key))
+        hasher.combine(title)
+        hasher.combine(holder)
+    }
+}
+
 /// What an edit of a writing the caller holds came to
 /// (`LampLibrary.savePersonalDevotional(_:overCopySavedAt:)`).
 public enum LampHeldWritingSave: Equatable, Sendable {
@@ -23,7 +69,7 @@ public enum LampHeldWritingSave: Equatable, Sendable {
 /// Otherwise sync needs readable records showing a new path or changed bytes.
 public enum LampInstallDating: Sendable {
     /// Stamp the reader's choice with the current time. When sync recognises
-    /// the choice, first adoption keeps every item and the pick time must
+    /// the choice, first adoption keeps every available item and the pick time must
     /// be strictly later than a module tombstone to supersede it.
     case pickedNow
 
@@ -3327,7 +3373,7 @@ public actor LampLibrary {
             if owner == nil && !canInsert && !requiresRow {
                 return nil
             }
-            if try Self.heldElsewhere(db, id: identifier, owner: owner, moduleID: devotional.moduleID) {
+            if try Self.heldElsewhere(db, id: identifier, owner: owner, moduleID: devotional.moduleID) != nil {
                 if importDB != nil { return .refused }
                 throw LampLibraryError.invalidPersonalContent(Self.otherWritingModule)
             }
@@ -3409,8 +3455,16 @@ public actor LampLibrary {
         try String.fetchOne(db, sql: "SELECT module_id FROM personal_devotionals WHERE id = ?", arguments: [id])
     }
 
-    private static func heldElsewhere(_ db: Database, id: String, owner: String?, moduleID: String) throws -> Bool {
-        if let owner { return !LampExactID.same(owner, moduleID) }
+    fileprivate struct HeldItem: Sendable {
+        let key: String
+        let title: String
+        let holder: (moduleID: String, key: String)
+    }
+
+    private static func heldElsewhere(
+        _ db: Database, id: String, owner: String?, moduleID: String
+    ) throws -> (moduleID: String, key: String)? {
+        if let owner { return LampExactID.same(owner, moduleID) ? nil : (owner, id) }
         // A new ID must not share another module's media folder or review marks.
         let key = LampBookMediaFiles.fileSystemKey(id)
         let modules = try String.fetchAll(db, sql: "SELECT id FROM editable_modules WHERE kind = 'devotional'")
@@ -3419,15 +3473,15 @@ public actor LampLibrary {
                                              arguments: [other])
             while let held = try ids.next() {
                 if LampBookMediaFiles.fileSystemKey(held) == key {
-                    return true
+                    return (other, held)
                 }
             }
         }
-        return false
+        return nil
     }
 
     private static func heldOutsideMyWriting(_ db: Database, id: String) throws -> Bool {
-        try heldElsewhere(db, id: id, owner: writingOwner(db, id: id), moduleID: LampPersonalModule.writing.id)
+        try heldElsewhere(db, id: id, owner: writingOwner(db, id: id), moduleID: LampPersonalModule.writing.id) != nil
     }
 
     func heldOutsideMyWriting(id: String) throws -> Bool {
@@ -3580,7 +3634,8 @@ public actor LampLibrary {
     /// The imported writings, in file order, and the skipped items as named in the file.
     public struct WritingImportResult: RandomAccessCollection, Sendable {
         public let imported: [LampDevotional]
-        public let skipped: [(id: String, title: String)]
+        public var skipped: [(id: String, title: String)] { heldItems.map { ($0.key, $0.title) } }
+        fileprivate let heldItems: [HeldItem]
         public var skippedIDs: [String] { skipped.map(\.id) }
 
         public var startIndex: Int { imported.startIndex }
@@ -3654,7 +3709,7 @@ public actor LampLibrary {
         presentAt: Int64? = nil, refusedIDs: Set<LampExactID> = [], in db: Database
     ) throws -> (result: WritingImportResult, offers: [String: String]) {
         var answered = refusedIDs
-        var skipped: [(id: String, title: String)] = []
+        var heldItems: [HeldItem] = []
         let imported: [LampDevotional] = try devotionals.compactMap { devotional in
             let key = LampExactID(devotional.id)
             if forSync { answered.insert(key) }
@@ -3670,7 +3725,11 @@ public actor LampLibrary {
                     writing, preserveLastModified: true, condition: nil,
                     recordingPresence: !forSync || deleted || presentAt != nil, presenceAt: presentAt, importingIn: db
                 ) else {
-                    skipped.append((writing.id, writing.title))
+                    if let holder = try Self.heldElsewhere(
+                        db, id: writing.id, owner: Self.writingOwner(db, id: writing.id), moduleID: destination
+                    ) {
+                        heldItems.append(HeldItem(key: writing.id, title: writing.title, holder: holder))
+                    }
                     return nil
                 }
                 if forSync && writing.id.isEmpty { answered.insert(LampExactID(saved.id)) }
@@ -3730,7 +3789,7 @@ public actor LampLibrary {
                 try beyond.add(.devotional, key: id, second: row["last_modified"], presence: row["present_since"])
             }
         }
-        return (WritingImportResult(imported: imported, skipped: skipped), beyond.offers)
+        return (WritingImportResult(imported: imported, heldItems: heldItems), beyond.offers)
     }
 
     /// One of the person's writings, by id.
@@ -3808,7 +3867,7 @@ public actor LampLibrary {
                 }
                 let writings = try devotionalsFromDatabase(at: databaseURL, destination: destination)
                 return try setAside(writings, key: { $0.id }) { db, writing, id in
-                    if try Self.heldElsewhere(db, id: id, owner: Self.writingOwner(db, id: id), moduleID: destination) {
+                    if try Self.heldElsewhere(db, id: id, owner: Self.writingOwner(db, id: id), moduleID: destination) != nil {
                         return .skipped
                     }
                     guard let local = try storedWriting(db, moduleID: destination, id: id) else { return .notHeld }
@@ -5150,17 +5209,32 @@ public actor LampLibrary {
     public enum EditableModuleAdoption: Equatable, Sendable {
         public enum Reason: Error, Equatable, Sendable {
             case readOnly, repeatedVerse, idRefused
-            /// The item IDs another module owns, in import order.
-            case itemsHeldElsewhere([String])
             case unreadable(String)
         }
 
         case adopted
         case adoptedInstallPending
         case leftInstalled(Reason)
+
+        public var madeEditable: Bool {
+            switch self {
+            case .adopted, .adoptedInstallPending: true
+            case .leftInstalled: false
+            }
+        }
     }
 
-    public typealias AdoptionCandidate = (module: LampInstalledModule, verdict: EditableModuleAdoption)
+    public struct AdoptionCandidate: Equatable, Sendable {
+        public let module: LampInstalledModule
+        public let verdict: EditableModuleAdoption
+        /// In file order. Empty when the module stays installed.
+        public let skipped: [LampItemHeldElsewhere]
+
+        public static func == (lhs: Self, rhs: Self) -> Bool {
+            LampExactID.same(lhs.module.id, rhs.module.id) && lhs.module == rhs.module
+                && lhs.verdict == rhs.verdict && lhs.skipped == rhs.skipped
+        }
+    }
 
     /// Preview the same ordered imports, including competition between two
     /// installed modules for a writing. Even schema preparation runs on a copy.
@@ -5261,48 +5335,6 @@ public actor LampLibrary {
     @TaskLocal static var beforeReadingInstalledArchive: (@Sendable () throws -> Void)?
     @TaskLocal static var beforeRemovingAdoptedInstall: (@Sendable (String) throws -> Void)?
 
-    private struct AdoptionStamp: Equatable {
-        enum Archive: Equatable {
-            case identity(LampFileIdentity)
-            case digest(String)
-        }
-        let archive: Archive
-        let kind: LampModuleKind
-        let database: Int
-        let items: Int64
-        let modules: Int64
-    }
-
-    // Keep only refusals from this library's live database. A preview can
-    // reach the same counters through different imports on its private copy.
-    private var adoptionRefusals: [LampExactID: (stamp: AdoptionStamp, ids: [String])] = [:]
-
-    private func adoptionStamp(_ file: LampInstalledModuleFile, in db: Database) throws -> AdoptionStamp? {
-        let module = file.module
-        let kind: LampPersonalItemKind = module.kind == .notes ? .note : .devotional
-        // A pending install already held editable applies the deletion ledger,
-        // which can change independently of item ownership. Always retry it.
-        guard let row = try Row.fetchOne(db, sql: """
-            SELECT items.revision AS items, modules.revision AS modules
-            FROM personal_revisions items, personal_revisions modules
-            WHERE items.kind = ? AND modules.kind = 'editable_module'
-              AND NOT EXISTS (SELECT 1 FROM editable_modules WHERE id = ?)
-            """, arguments: [kind.rawValue, module.id]) else { return nil }
-        let archive: AdoptionStamp.Archive
-        if let identity = try? LampFileIdentity(regularFileAt: file.fileURL),
-           identity.device == LampSyncIdentityTrust.trustedDevice(ofVolumeAt: modulesURL) {
-            archive = .identity(identity)
-        } else if let digest = try? LampSyncContentRevision.digest(forFileAt: file.fileURL) {
-            archive = .digest(digest)
-        } else {
-            return nil
-        }
-        return AdoptionStamp(
-            archive: archive, kind: module.kind, database: personalDatabaseGeneration,
-            items: row["items"], modules: row["modules"]
-        )
-    }
-
     private typealias InstalledChoice = (LampInstalledModuleFile) throws -> Int64?
 
     private func installedModuleAdoption(
@@ -5310,12 +5342,9 @@ public actor LampLibrary {
     ) throws -> [AdoptionCandidate] {
         let lock = preview ? nil : try lockModuleIDs()
         defer { lock?.unlock() }
-        let personal = try installedModuleFiles().filter { $0.module.kind == .notes || $0.module.kind == .devotional }
-        if !preview && !adoptionRefusals.isEmpty {
-            let installed = Set(personal.map { LampExactID($0.module.id) })
-            adoptionRefusals = adoptionRefusals.filter { installed.contains($0.key) }
+        let files = try installedModuleFiles().filter {
+            ($0.module.kind == .notes || $0.module.kind == .devotional) && kinds.contains($0.module.kind)
         }
-        let files = personal.filter { kinds.contains($0.module.kind) }
         guard !files.isEmpty else { return [] }
         // The public catalog hides a bundled copy behind a local one.
         // Exempt only this file, keeping every other claim on the key.
@@ -5327,26 +5356,31 @@ public actor LampLibrary {
                 try Task.checkCancellation()
                 let module = file.module
                 let otherIDs = bundled + local.filter { !LampExactID.same($0, module.id) }
+                let skipped: [LampItemHeldElsewhere]
                 do {
-                    try takeInstalledModule(file, otherIDs: otherIDs, preview: preview, choice: choice, in: db)
+                    skipped = try takeInstalledModule(file, otherIDs: otherIDs, choice: choice, in: db)
                 } catch let reason as EditableModuleAdoption.Reason {
-                    return (module, .leftInstalled(reason))
+                    return AdoptionCandidate(module: module, verdict: .leftInstalled(reason), skipped: [])
                 } catch {
                     try Task.checkCancellation()
-                    return (module, .leftInstalled(.unreadable(error.localizedDescription)))
+                    return AdoptionCandidate(
+                        module: module, verdict: .leftInstalled(.unreadable(error.localizedDescription)), skipped: []
+                    )
                 }
-                guard !preview else { return (module, .adopted) }
-                // The rows are durable. A failure here leaves only cleanup
-                // for the next pass, which can safely merge the file again.
-                do {
-                    try cancelRemoval(id: module.id, kind: module.kind)
-                    try Self.beforeRemovingAdoptedInstall?(module.id)
-                    try remove(moduleID: module.id)
-                    return (module, .adopted)
-                } catch {
-                    try Task.checkCancellation()
-                    return (module, .adoptedInstallPending)
+                var verdict = EditableModuleAdoption.adopted
+                if !preview {
+                    // The rows are durable. A failure here leaves only cleanup
+                    // for the next pass, which can safely merge the file again.
+                    do {
+                        try cancelRemoval(id: module.id, kind: module.kind)
+                        try Self.beforeRemovingAdoptedInstall?(module.id)
+                        try remove(moduleID: module.id)
+                    } catch {
+                        try Task.checkCancellation()
+                        verdict = .adoptedInstallPending
+                    }
                 }
+                return AdoptionCandidate(module: module, verdict: verdict, skipped: skipped)
             }
         }
 
@@ -5370,8 +5404,8 @@ public actor LampLibrary {
     }
 
     private func takeInstalledModule(
-        _ file: LampInstalledModuleFile, otherIDs: [String], preview: Bool, choice: InstalledChoice, in db: Database
-    ) throws {
+        _ file: LampInstalledModuleFile, otherIDs: [String], choice: InstalledChoice, in db: Database
+    ) throws -> [LampItemHeldElsewhere] {
         typealias Reason = EditableModuleAdoption.Reason
         let module = file.module
         let id = module.id
@@ -5392,45 +5426,90 @@ public actor LampLibrary {
             do { try Self.checkModuleID(id, heldKeys: keys, creating: module.kind) }
             catch { refused = true }
         }
-        func eligible(skipped: [String]) throws {
-            guard LampSyncEditableModules.adoptsInstalled(
-                adopts: true, readOnly: readOnly, repeatedVerse: repeated,
-                itemHeldElsewhere: !skipped.isEmpty, idRefused: refused
-            ) else {
-                if readOnly { throw Reason.readOnly }
-                if repeated { throw Reason.repeatedVerse }
-                if refused { throw Reason.idRefused }
-                throw Reason.itemsHeldElsewhere(skipped)
-            }
+        guard LampSyncEditableModules.adoptsInstalled(
+            adopts: true, readOnly: readOnly, repeatedVerse: repeated, idRefused: refused
+        ) else {
+            if readOnly { throw Reason.readOnly }
+            if repeated { throw Reason.repeatedVerse }
+            throw Reason.idRefused
         }
-        try eligible(skipped: [])
-        // Read before importing. After rollback another writer may already
-        // have freed an item, and its revision must never label this refusal.
-        let key = LampExactID(id)
-        let stamp = preview ? nil : try adoptionStamp(file, in: db)
-        if let stamp, let refusal = adoptionRefusals[key], stamp == refusal.stamp {
-            throw Reason.itemsHeldElsewhere(refusal.ids)
-        }
-        if !preview { adoptionRefusals[key] = nil }
         let pickedAt = try choice(file)
         try Self.beforeReadingInstalledArchive?()
         let archive = try readEditableArchive(
             from: file.fileURL, honoursReadOnly: true, expectedID: id, expectedKind: module.kind,
             convertingInstall: true
         )
-        // A top-level savepoint commits just this module.
-        do {
-            try db.inSavepoint {
-                let imported = try mergeEditableArchive(
-                    archive, in: db, installed: otherIDs, creates: true, forSync: true, adopting: true, pickedAt: pickedAt
-                )
-                try eligible(skipped: imported.skippedIDs)
-                try Task.checkCancellation()
-                return .commit
+        // A top-level savepoint commits the module and its local list together.
+        var skipped: [LampItemHeldElsewhere] = []
+        try db.inSavepoint {
+            let imported = try mergeEditableArchive(
+                archive, in: db, installed: otherIDs, creates: true, forSync: true, adopting: true, pickedAt: pickedAt
+            )
+            try db.execute(sql: "DELETE FROM items_held_elsewhere WHERE module_id = ?", arguments: [id])
+            let kind: LampPersonalItemKind = module.kind == .notes ? .note : .devotional
+            for item in imported.heldItems {
+                try db.execute(sql: """
+                    INSERT INTO items_held_elsewhere (module_id, kind, item_key, title, holder_id, holder_key)
+                    VALUES (?, ?, ?, ?, ?, ?)
+                    """, arguments: [id, kind.rawValue, item.key, item.title, item.holder.moduleID, item.holder.key])
             }
-        } catch Reason.itemsHeldElsewhere(let ids) {
-            if let stamp { adoptionRefusals[key] = (stamp, ids) }
-            throw Reason.itemsHeldElsewhere(ids)
+            if !imported.heldItems.isEmpty {
+                skipped = try Self.itemsHeldElsewhere(db, moduleID: id)
+            }
+            try Task.checkCancellation()
+            return .commit
+        }
+        return skipped
+    }
+
+    /// Recorded in the conversion's write and kept across launches. Listed while the holder still has it, the module
+    /// doesn't hold the key itself, and the module exists. Local only. Ordered by module ID, then file order.
+    public func itemsHeldElsewhere(moduleID: String? = nil) throws -> [LampItemHeldElsewhere] {
+        try openUserDatabase().read { try Self.itemsHeldElsewhere($0, moduleID: moduleID) }
+    }
+
+    private static func itemsHeldElsewhere(_ db: Database, moduleID: String?) throws -> [LampItemHeldElsewhere] {
+        // Rows are inserted in file order. Only the incoming title is frozen at conversion.
+        let rows = try Row.fetchAll(db, sql: """
+            SELECT i.*, h.name AS holder_name FROM items_held_elsewhere i
+            JOIN editable_modules m ON m.id = i.module_id
+            LEFT JOIN editable_modules h ON h.id = i.holder_id
+            WHERE ? IS NULL OR i.module_id = ?
+            ORDER BY i.module_id, i.rowid
+            """, arguments: [moduleID, moduleID])
+        return try rows.compactMap { row in
+            let module: String = row["module_id"]
+            let key: String = row["item_key"]
+            let holder: String = row["holder_id"]
+            let heldKey: String = row["holder_key"]
+            let title: String
+            let collection: LampPersonalModule
+            guard let kind = LampPersonalItemKind(rawValue: row["kind"]) else { return nil }
+            switch kind {
+            case .note:
+                collection = .notes
+                guard let note = try Row.fetchOne(db, sql: """
+                    SELECT title, verse_id FROM personal_notes WHERE module_id = ? AND id = ?
+                    """, arguments: [holder, heldKey]),
+                      try Int.fetchOne(db, sql: "SELECT 1 FROM personal_notes WHERE module_id = ? AND id = ?",
+                                       arguments: [module, key]) == nil else { return nil }
+                title = (note["title"] as String?)?.nilIfBlank ?? notePlace(note["verse_id"])
+            case .devotional:
+                collection = .writing
+                guard let writing = try String.fetchOne(db, sql: """
+                    SELECT title FROM personal_devotionals WHERE module_id = ? AND id = ?
+                    """, arguments: [holder, heldKey]),
+                      try Int.fetchOne(db, sql: "SELECT 1 FROM personal_devotionals WHERE module_id = ? AND id = ?",
+                                       arguments: [module, key]) == nil else { return nil }
+                title = writing
+            default: return nil
+            }
+            let name: String? = LampExactID.same(holder, collection.id) ? collection.name : row["holder_name"]
+            guard let name else { return nil }
+            return LampItemHeldElsewhere(
+                moduleID: module, kind: kind, key: key, title: row["title"],
+                holder: .init(moduleID: holder, moduleName: name, key: heldKey, title: title)
+            )
         }
     }
 
@@ -5772,7 +5851,8 @@ public actor LampLibrary {
         public let importedCount: Int
         public let skippedCount: Int
         /// Items another module owns, using the verse when a note has no title.
-        public let skipped: [(id: String, title: String)]
+        public var skipped: [(id: String, title: String)] { heldItems.map { ($0.key, $0.title) } }
+        fileprivate let heldItems: [HeldItem]
         public var skippedIDs: [String] { skipped.map(\.id) }
     }
 
@@ -5908,8 +5988,8 @@ public actor LampLibrary {
                 version: meta["version"], renamedAt: renamedAt
             )
             // Check before decoding nonoptional values. A merge can skip
-            // a malformed row. Conversion has to keep the whole file or
-            // leave it installed, including a writing with no stable ID.
+            // a malformed row. Conversion requires every row to be readable
+            // and every writing to have a stable ID.
             var malformedCount = 0
             var refusedVerses = Set<Int>()
             var refusedWritingIDs = Set<LampExactID>()
@@ -5987,7 +6067,7 @@ public actor LampLibrary {
                 module: module, heldRecord: held, arrivedRecord: record,
                 offers: result.offers, incomingWritingIDs: [],
                 importedCount: result.importedCount, skippedCount: archive.malformedCount + result.skippedCount,
-                skipped: result.skipped
+                heldItems: result.heldItems
             )
         case .writings(let writings):
             let (result, beyond) = try mergeImportedWritings(
@@ -5998,7 +6078,7 @@ public actor LampLibrary {
                 module: module, heldRecord: held, arrivedRecord: record,
                 offers: beyond, incomingWritingIDs: Set(writings.map { LampExactID($0.id) }),
                 importedCount: result.count, skippedCount: archive.malformedCount + writings.count - result.count,
-                skipped: result.skipped
+                heldItems: result.heldItems
             )
         }
     }
@@ -6448,6 +6528,7 @@ public actor LampLibrary {
     private static func deleteEditableRows(
         _ db: Database, id: String, kind: LampModuleKind, deletedHereAt time: Int64?
     ) throws -> [String]? {
+        try db.execute(sql: "DELETE FROM items_held_elsewhere WHERE module_id = ?", arguments: [id])
         try db.execute(sql: "DELETE FROM rescued_items WHERE module_id = ?", arguments: [id])
         var writings: [String]?
         if kind == .notes {
@@ -6686,6 +6767,7 @@ public actor LampLibrary {
             let notes = kind == .notes
             let module: LampModuleKind = notes ? .notes : .devotional
             let item: LampPersonalItemKind = notes ? .note : .devotional
+            try db.execute(sql: "DELETE FROM items_held_elsewhere WHERE kind = ?", arguments: [item.rawValue])
             try db.execute(sql: "DELETE FROM rescued_items WHERE kind = ?", arguments: [module.rawValue])
             try db.execute(sql: """
                 DELETE FROM rescue_notices
@@ -8717,9 +8799,9 @@ public actor LampLibrary {
     private func mergeImportedNotes(
         _ notes: [LampVerseNote], destination: String, forSync: Bool, firstConversion: Bool,
         presentAt: Int64? = nil, carriesMedia: Bool, refusedVerses: Set<Int> = [], in db: Database
-    ) throws -> (importedCount: Int, skippedCount: Int, skipped: [(id: String, title: String)], offers: [String: String]) {
+    ) throws -> (importedCount: Int, skippedCount: Int, heldItems: [HeldItem], offers: [String: String]) {
         var answered = refusedVerses
-        var skipped: [(id: String, title: String)] = []
+        var heldItems: [HeldItem] = []
         let importTimestamp = Int(Date().timeIntervalSince1970)
         var importedCount = 0
         var skippedCount = 0
@@ -8741,7 +8823,11 @@ public actor LampLibrary {
             guard let pair = try Self.importedNote(
                 db, note, id: id, destination: destination, carriesMedia: carriesMedia
             ) else {
-                skipped.append((id, note.title?.nilIfBlank ?? Self.notePlace(note.reference)))
+                if let owner = try String.fetchOne(db, sql: "SELECT module_id FROM personal_notes WHERE id = ?",
+                                                   arguments: [id]) {
+                    let title = note.title?.nilIfBlank ?? Self.notePlace(note.reference)
+                    heldItems.append(HeldItem(key: id, title: title, holder: (owner, id)))
+                }
                 skippedCount += 1
                 continue
             }
@@ -8817,7 +8903,7 @@ public actor LampLibrary {
                 try beyond.add(.note, key: String(verse), second: row["last_modified"], presence: row["present_since"])
             }
         }
-        return (importedCount, skippedCount, skipped, beyond.offers)
+        return (importedCount, skippedCount, heldItems, beyond.offers)
     }
 
     private func mergeImportedHighlights(
@@ -9821,7 +9907,6 @@ public actor LampLibrary {
         // altogether — a restore, or a copy put there from outside — and
         // nothing read from the one before it answers for this one.
         personalArchives.removeAll()
-        adoptionRefusals.removeAll()
         personalDatabaseGeneration += 1
         personalArchiveGeneration += 1
         try queue.writeWithoutTransaction(Self.prepareUserTables)
@@ -9873,6 +9958,15 @@ public actor LampLibrary {
             CREATE TABLE IF NOT EXISTS rescue_notices (
                 id TEXT PRIMARY KEY,
                 notice BLOB NOT NULL
+            );
+            CREATE TABLE IF NOT EXISTS items_held_elsewhere (
+                module_id TEXT NOT NULL,
+                kind TEXT NOT NULL,
+                item_key TEXT NOT NULL,
+                title TEXT NOT NULL,
+                holder_id TEXT NOT NULL,
+                holder_key TEXT NOT NULL,
+                PRIMARY KEY (module_id, kind, item_key)
             );
             CREATE TABLE IF NOT EXISTS rescued_items (
                 kind TEXT NOT NULL,

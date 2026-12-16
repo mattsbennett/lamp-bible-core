@@ -64,11 +64,11 @@ public enum LampSyncEditableModules {
         isEditable.map { $0 != 1 } ?? false
     }
 
-    /// Only an installed file the client can take in whole becomes editable.
+    /// Conversion skips individual items held elsewhere. Only module-wide checks affect eligibility.
     public static func adoptsInstalled(
-        adopts: Bool, readOnly: Bool, repeatedVerse: Bool, itemHeldElsewhere: Bool, idRefused: Bool
+        adopts: Bool, readOnly: Bool, repeatedVerse: Bool, idRefused: Bool
     ) -> Bool {
-        adopts && !readOnly && !repeatedVerse && !itemHeldElsewhere && !idRefused
+        adopts && !readOnly && !repeatedVerse && !idRefused
     }
 
     /// Only a first adoption can carry the choice into the ledger.

@@ -29,7 +29,10 @@ public struct LampSyncLibraryPass {
 
         public let gaps: [LampSyncLocalFiles.Unreadable]
         public let skippedHighlightSets: [String]
-        public let adoption: [(id: String, kind: LampModuleKind, verdict: LampLibrary.EditableModuleAdoption)]
+        public let adoption: [(
+            id: String, kind: LampModuleKind, verdict: LampLibrary.EditableModuleAdoption,
+            skipped: [LampItemHeldElsewhere]
+        )]
         public let skippedItems: [LampSyncLibrarySide.Learned.SkippedItem]
         /// Notices created by this pass. Use the library's pending notices for presentation across launches.
         public let rescued: [LampRescueNotice]
@@ -268,7 +271,8 @@ public struct LampSyncLibraryPass {
     private static var lastAdoption: [LampExactID: LampLibrary.EditableModuleAdoption] = [:]
 
     private func logAdoption(_ candidate: LampLibrary.AdoptionCandidate) {
-        let (module, verdict) = candidate
+        let module = candidate.module
+        let verdict = candidate.verdict
         let key = LampExactID("\(library.rootURL.resolvingSymlinksInPath().path)/\(module.kind.rawValue)/\(module.id)")
         guard Self.lastAdoption.updateValue(verdict, forKey: key) != verdict else { return }
         switch verdict {
@@ -280,7 +284,6 @@ public struct LampSyncLibraryPass {
             let why = switch reason {
             case .readOnly: "the file is read-only"
             case .repeatedVerse: "two notes share a verse"
-            case .itemsHeldElsewhere(let ids): "another module holds \(ids.count) item(s)"
             case .idRefused: "the module ID is unavailable"
             case .unreadable: "the conversion could not finish"
             }
@@ -491,7 +494,7 @@ public struct LampSyncLibraryPass {
                 // Conversion can restore an item after the pass prepared
                 // its ledger. Publish that presence with the module, even
                 // when the installed copy still awaits removal.
-                let converted = adoption.contains { $0.verdict == .adopted || $0.verdict == .adoptedInstallPending }
+                let converted = adoption.contains { $0.verdict.madeEditable }
                 if converted || !queued.isEmpty {
                     ledgers?.personal = try await library.personalDeletionLedger()
                 }
@@ -660,7 +663,7 @@ public struct LampSyncLibraryPass {
         try clientCommit.get()
         return Result(
             outcome: outcome, gaps: gaps, skippedHighlightSets: skippedHighlightSets,
-            adoption: adoption.map { ($0.module.id, $0.module.kind, $0.verdict) },
+            adoption: adoption.map { ($0.module.id, $0.module.kind, $0.verdict, $0.skipped) },
             skippedItems: learned.skippedItems, rescued: learned.rescued,
             manifest: manifest, preferences: plannedSettings?.merge
         )

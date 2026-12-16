@@ -404,8 +404,8 @@ flag and the route separately.
 After applying the ledgers and before gathering, a client can ask to make
 installed modules editable. A file that arrives later waits for the next
 pass. The default leaves it installed (`aClientThatDoesNotAdoptInstallsEveryModule`).
-The `adoptsInstalled` table checks all 32 combinations of the client choice,
-a read-only flag, repeated verses, an item held elsewhere and a refused ID.
+The `adoptsInstalled` table checks all 16 combinations of the client choice,
+a read-only flag, repeated verses and a refused ID.
 A read-only file stays installed (`aReadOnlyFileIsNeverAdopted`). For a
 qualifying file, arrival followed by conversion leaves both libraries
 editable from any starting holding (`adoptionEndsADisagreement`). Without
@@ -413,7 +413,7 @@ conversion, an editable and an installed copy stay that way
 (`aDisagreementWithoutAdoptionIsStable`). Swift tests cover the transaction
 and retry. The library commits the record and items before removing the
 install. The `adoptedItem` table checks what survives.
-A first adoption of a dated choice keeps every item and records each
+For items free to import, a first adoption of a dated choice records each
 present at the later of the pick and the item's stored second. The
 ledger raises that time past any deletion already received, even one
 made elsewhere after the pick. This presence travels with the module
@@ -424,11 +424,14 @@ keeps every item and records presence only where the ledger would
 otherwise remove it.
 
 A writing's ledger key is its ID wherever it is held. The bounded
-`ModuleLife` world has one place per key. The Swift tests
-`aRefusedWritingRetriesAfterDeletionElsewhere` and
-`anUndatedRefusedWritingRetriesAfterDeletionElsewhere` cover a second
-place. Deleting the My Writing copy lets adoption retry. A dated pick
-revives the writing in the module and an undated copy loses it.
+`ModuleLife` world has one place per key. In Swift, conversion skips a
+writing or note held elsewhere, leaves its ledger entry alone and records
+the omission locally with the module. The list shows the current holder
+while it still holds the item and the converted module exists without it.
+Deleting the held copy after conversion leaves the deletion in force for
+both dated and undated installs (`deletingTheHolderDoesNotRetryAdoption`).
+Two devices can settle with the writing in different places
+(`aSkippedWritingSurvivesOnTheOtherHolder`).
 
 A device holding a later record cannot agree its own export with an
 older writer's undated file (`aRecordTheFileLacksGoesBackUp`).

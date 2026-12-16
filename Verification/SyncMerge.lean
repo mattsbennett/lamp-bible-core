@@ -3293,8 +3293,8 @@ def holdingAfterArrival (held : Holding) : Holding :=
 
 -- Making an installed module editable is separate from adding an unknown
 -- file to the manifest. It happens before the next gather, after the ledger.
-def adoptsInstalled (adopts readOnly repeatedVerse itemHeldElsewhere idRefused : Bool) : Bool :=
-  adopts && !readOnly && !repeatedVerse && !itemHeldElsewhere && !idRefused
+def adoptsInstalled (adopts readOnly repeatedVerse idRefused : Bool) : Bool :=
+  adopts && !readOnly && !repeatedVerse && !idRefused
 
 -- A missing result drops the row. A kept row carries its resulting ledger
 -- entry, unchanged unless a first adoption records the reader's choice.
@@ -3327,34 +3327,34 @@ theorem aRetryAppliesTheLedger (picked : Option Nat) (own : Nat) (t : Tombstone)
       if tombstoneDeletesSecondsCopy t (some own) then none else some t := rfl
 
 def holdingAfterAdoption (adopts : Bool) (flag : Option Nat)
-    (repeated heldElsewhere idRefused : Bool) : Holding → Holding
+    (repeated idRefused : Bool) : Holding → Holding
   | .installed =>
-    if adoptsInstalled adopts (moduleFileReadOnly flag) repeated heldElsewhere idRefused then
+    if adoptsInstalled adopts (moduleFileReadOnly flag) repeated idRefused then
       .editable
     else .installed
   | other => other
 
 theorem aReadOnlyFileIsNeverAdopted (flag : Option Nat) (readOnly : moduleFileReadOnly flag = true)
-    (adopts repeated heldElsewhere idRefused : Bool) :
-    holdingAfterAdoption adopts flag repeated heldElsewhere idRefused .installed = .installed := by
+    (adopts repeated idRefused : Bool) :
+    holdingAfterAdoption adopts flag repeated idRefused .installed = .installed := by
   simp [holdingAfterAdoption, adoptsInstalled, readOnly]
 
 theorem aClientThatDoesNotAdoptInstallsEveryModule (held : Holding) (h : held ≠ .editable)
-    (flag : Option Nat) (repeated heldElsewhere idRefused : Bool) :
-    holdingAfterAdoption false flag repeated heldElsewhere idRefused (holdingAfterArrival held)
+    (flag : Option Nat) (repeated idRefused : Bool) :
+    holdingAfterAdoption false flag repeated idRefused (holdingAfterArrival held)
       = .installed := by
   cases held <;> first | rfl | contradiction
 
 theorem adoptionEndsADisagreement (held : Holding) (flag : Option Nat)
     (eligible : moduleFileReadOnly flag = false) :
-    holdingAfterAdoption true flag false false false (holdingAfterArrival held) = .editable := by
+    holdingAfterAdoption true flag false false (holdingAfterArrival held) = .editable := by
   cases held <;> simp [holdingAfterArrival, arrivalRoute, holdingAfterAdoption, adoptsInstalled, eligible]
 
 theorem aDisagreementWithoutAdoptionIsStable (flag : Option Nat)
-    (repeated heldElsewhere idRefused : Bool) :
-    holdingAfterAdoption false flag repeated heldElsewhere idRefused (holdingAfterArrival .installed)
+    (repeated idRefused : Bool) :
+    holdingAfterAdoption false flag repeated idRefused (holdingAfterArrival .installed)
       = .installed ∧
-    holdingAfterAdoption false flag repeated heldElsewhere idRefused (holdingAfterArrival .editable)
+    holdingAfterAdoption false flag repeated idRefused (holdingAfterArrival .editable)
       = .editable := ⟨rfl, rfl⟩
 
 def answersOwnExport (unchanged : Bool) (held arrived : ModuleRecord) : Bool :=
@@ -6860,11 +6860,10 @@ def fieldName (fresh : Nat) : Option PrefField → String
   for adopts in [true, false] do
     for readOnly in [true, false] do
       for repeated in [true, false] do
-        for elsewhere in [true, false] do
-          for refused in [true, false] do
-            IO.println <| conformanceLine "adoptsInstalled"
-              [toString adopts, toString readOnly, toString repeated, toString elsewhere, toString refused,
-               toString (adoptsInstalled adopts readOnly repeated elsewhere refused)]
+        for refused in [true, false] do
+          IO.println <| conformanceLine "adoptsInstalled"
+            [toString adopts, toString readOnly, toString repeated, toString refused,
+             toString (adoptsInstalled adopts readOnly repeated refused)]
   for collection in [true, false] do
     for held in [true, false] do
       let route := match arrivalRoute collection held with

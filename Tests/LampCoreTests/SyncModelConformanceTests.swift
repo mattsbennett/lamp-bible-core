@@ -193,11 +193,13 @@ struct SyncModelConformanceTests {
     }
 
     @Test func adoptsInstalled() throws {
+        #expect(SyncModel.cases("adoptsInstalled").count == 16)
         try conform("adoptsInstalled") { f in
-            LampSyncEditableModules.adoptsInstalled(
+            guard f.count == 5 else { return false }
+            return LampSyncEditableModules.adoptsInstalled(
                 adopts: f[0] == "true", readOnly: f[1] == "true", repeatedVerse: f[2] == "true",
-                itemHeldElsewhere: f[3] == "true", idRefused: f[4] == "true"
-            ) == (f[5] == "true")
+                idRefused: f[3] == "true"
+            ) == (f[4] == "true")
         }
     }
 
