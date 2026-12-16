@@ -489,8 +489,8 @@ digest. For other rows a matching digest suffices. Without one, only a key
 listed at its current save second goes with the module. A missing list then
 rescues every authored row. In `ModuleLife`, `noUnsyncedRowIsLost` checks
 that every row discarded on remote removal has appeared in a server file
-under that key at that second. A rescue leaves the old ledger entry alone.
-Recording presence there would bring the module back on a third holder
+under that key at that second. Rows that go with the module, and rescued rows, leave the ledger alone.
+Recording presence under the old key would bring the module back on a third holder
 (`keepingTheKeyBringsTheModuleBack`). Swift tests cover the `rescued_items`
 links, saving an open editor's draft into the rescued copy and handling a
 picture that could not be copied.
