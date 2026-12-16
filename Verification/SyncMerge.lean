@@ -6439,6 +6439,9 @@ def takeRow (row : Option Nat) (picked : Option Nat) (t : Tombstone) : Option Na
     | none => (none, t)
     | some kept => (some s, kept)
 
+theorem aSkippedRowRecordsNothing (picked : Option Nat) (t : Tombstone) :
+    takeRow none picked t = (none, t) := rfl
+
 def takeRows (rows : Items) (picked : Option Nat) (l : Ledger) : Items × Ledger :=
   let x := takeRow rows.1 picked l.1
   let y := takeRow rows.2 picked l.2
@@ -6456,7 +6459,10 @@ def prepare (d : Device) (s : Server) (h : History) : Device × History :=
   | some (rows, modified) =>
     let picked := installedChoice d.removal.isSome d.readable (digest rows)
       (d.record.map fun r => some r.2) modified
-    let (items, ledger) := takeRows rows picked l
+    -- The choice dates the whole file, but only accepted rows can record presence.
+    let accepted : Items := (if d.refuses.1 then none else rows.1,
+                             if d.refuses.2 then none else rows.2)
+    let (items, ledger) := takeRows accepted picked l
     -- Only a choice can intentionally undo named deletions, even ones
     -- that arrived between the pick and the conversion.
     let h := match picked with
@@ -6660,6 +6666,31 @@ def crossed : World :=
   { held with
     a := { held.a with refuses := (false, true), editable := some a, record := some (3000, digest a), agreed := some a }
     b := { held.b with refuses := (true, false), editable := some b, record := some (3000, digest b), agreed := some b } }
+
+-- A has the complete file as an undated install. Its other holding of
+-- the second key is represented only by the refusal.
+theorem aHeldItemNoLongerBlocksConversion :
+    let a := { crossed.a with editable := none, installed := some (original, 0),
+                              record := held.a.record, agreed := none }
+    let converted := step { crossed with a } false .pass
+    let final := settle converted
+    converted.a.editable = some (some 1, none) ∧ converted.a.installed = none ∧
+      converted.a.ledger.2 = a.ledger.2 ∧
+      final.a.editable = some (some 1, none) ∧ final.b.editable = some (none, some 2) ∧
+      settles final = true := by
+  decide +kernel
+
+theorem aDatedPickSkipsAHeldItem :
+    let removed := step crossed false .deletePath
+    let picked := step removed false .pick
+    let converted := step picked false .pass
+    let final := settle converted
+    converted.a.editable = some (some 1, none) ∧ converted.a.installed = none ∧
+      converted.a.ledger.1.presentSince = some removed.now ∧
+      converted.a.ledger.2 = picked.a.ledger.2 ∧
+      final.a.editable = some (some 1, none) ∧ final.b.editable = some (none, some 2) ∧
+      settles final = true := by
+  decide +kernel
 
 -- A edits, B offers its missing row, A offers its own. B now sees the
 -- same omission again. Neither side should send a second time.
