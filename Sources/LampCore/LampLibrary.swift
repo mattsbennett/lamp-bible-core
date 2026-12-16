@@ -6167,7 +6167,8 @@ public actor LampLibrary {
     /// Records each item's deletion in the personal ledger and returns the
     /// module removal time in milliseconds since 1970. By default core queues
     /// the module path at this stamp, even when the module record is ahead
-    /// of the local clock.
+    /// of the local clock, unless core's rule refuses the path, in which
+    /// case there is nothing to queue.
     ///
     /// If you keep your own queue, pass `recordingRemoval: false` and queue
     /// the removal at this stamp. Cancel it in your queue when the module

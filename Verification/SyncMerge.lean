@@ -6439,9 +6439,6 @@ def takeRow (row : Option Nat) (picked : Option Nat) (t : Tombstone) : Option Na
     | none => (none, t)
     | some kept => (some s, kept)
 
-theorem aSkippedRowRecordsNothing (picked : Option Nat) (t : Tombstone) :
-    takeRow none picked t = (none, t) := rfl
-
 def takeRows (rows : Items) (picked : Option Nat) (l : Ledger) : Items × Ledger :=
   let x := takeRow rows.1 picked l.1
   let y := takeRow rows.2 picked l.2
@@ -6463,12 +6460,20 @@ def prepare (d : Device) (s : Server) (h : History) : Device × History :=
     let accepted : Items := (if d.refuses.1 then none else rows.1,
                              if d.refuses.2 then none else rows.2)
     let (items, ledger) := takeRows accepted picked l
-    -- Only a choice can intentionally undo named deletions, even ones
-    -- that arrived between the pick and the conversion.
+    -- A pick can undo named deletions that arrived before conversion,
+    -- but named deletions for refused keys still have to stick.
     let h := match picked with
       | none => h
-      | some p => { h with named := (false, false), picked := max h.picked p }
+      | some p => { h with
+          named := (h.named.1 && d.refuses.1, h.named.2 && d.refuses.2)
+          picked := max h.picked p }
     ({ d with editable := some items, installed := none, ledger, removal := none }, h)
+
+theorem aRefusedKeyIsSkippedOnConversion (d : Device) (s : Server) (h : History)
+    (rows : Items) (m : Nat) (hi : d.installed = some (rows, m)) (hr : d.refuses.2 = true) :
+    ((prepare d s h).1.editable.map Prod.snd = some none) ∧
+      (prepare d s h).1.ledger.2 = (joinLedger d.ledger s.ledger).2 := by
+  simp [prepare, hi, hr, takeRows, takeRow]
 
 def savedAt (rows : Items) (l : Ledger) : Option Nat :=
   later (rows.1.bind fun _ => l.1.presentSince) (rows.2.bind fun _ => l.2.presentSince)
