@@ -233,6 +233,11 @@ _Avoid_: adopt for making an installed **Module** editable. Say “make editable
 _In code_: `EditableModuleAdoption`, `adoptsEditableModules`, `adoptsInstalled`,
 `.adoptedInstallPending` and `adoptionEndsADisagreement` refer to making a module editable.
 
+**Rescue**:
+Keeping a **Personal note** in My Notes or a **Writing** in My Writing
+when a deleted **Module**'s last agreed copy never held it in its current form.
+_In code_: `recoverNote` and `recoverWriting` name the open editor's separate save.
+
 ## Chat
 
 **Chat**:

@@ -33,7 +33,7 @@ a module editable because the two decisions diverged when made separately.
   that pass. A hand pick on a library with no records file is undated
   for item deletions as well as for a path tombstone. This keeps a lost
   history from turning an old download into a choice.
-- A [choice made editable](0182-a-notes-or-writing-module-is-edited-as-rows-beside-the-collections-unless-its-file-says-it-is-read-only.md)
+- A [choice made editable](0185-making-a-module-editable-skips-items-held-elsewhere.md)
   keeps every item and records each present at the later of the pick and
   the item's own second, raised just past any deletion the ledger already
   holds. Even a deletion made elsewhere after the pick is undone if it

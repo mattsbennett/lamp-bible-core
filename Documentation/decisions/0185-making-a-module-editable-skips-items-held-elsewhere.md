@@ -1,4 +1,4 @@
-# 0182. A notes or writing module is edited as rows beside the collections, unless its file says it is read-only
+# 0185. Making a notes or writing module editable skips items held elsewhere
 
 The phone has always let readers write in notes and writing modules of
 their own, and the Mac held every one read-only. A library now keeps an
@@ -23,6 +23,10 @@ needs translating and no new marker has to reach files already published.
 - First conversion kept every item for every installed copy. The owner
   narrowed this to dated hand picks on 2026-12-14 because a download
   could otherwise bring back items the reader had deleted.
+- One item held elsewhere left the whole module installed. The owner
+  dropped this on 2026-12-15 because one item blocked every other item.
+- Keep the installed file beside the rows. The library would import it
+  again on every pass.
 
 ## Consequences
 
@@ -35,14 +39,23 @@ needs translating and no new marker has to reach files already published.
 - Conversion is automatic for a client that asks. After the ledgers and
   before each gather the library considers installed files, excluding
   bundled modules. An absent or null `is_editable` or an integer 1 allows
-  conversion. A read-only file, two notes on a verse, an item held
-  elsewhere, an ID creation would refuse or an unreadable file leaves the
-  module installed. The pass says why. A file arriving during a pass waits
-  until the next one.
+  conversion. The library refuses conversion only for a read-only file,
+  two notes on one verse, an ID it would refuse on creation or an
+  unreadable file. The pass says why. A file arriving during a pass
+  waits until the next one.
+- The first holder of an item ID wins. Conversion skips an item held
+  elsewhere and records the skip in the same write as the rows.
+  `itemsHeldElsewhere` lists it until the holder lets it go. The skip
+  records no deletion. A writing folded earlier stays in My Writing
+  (owner, 2026-12-13). A folded note has its own My Notes key and stays
+  beside the module note.
+- If the copies differ, conversion drops the module's version here.
+  The next upload of the module drops it from the server. A merge
+  already does the same.
 - The first time the library makes an installed module editable, it goes
   by the [copy's date](0181-an-installed-copys-date-is-kept-when-the-copy-is-made-editable.md).
-  A dated hand pick keeps every item, even one the deletion ledger marks
-  as deleted, and records each present in the same write. That presence
+  A dated hand pick keeps every item it can take, even one the ledger
+  marks as deleted, and records each present in the same write. That presence
   syncs, so an item can reappear on the device that deleted it. A downloaded
   or restored copy is merged under the ledger and records nothing, so a
   deleted module whose file comes back holds only what survived, sometimes
@@ -50,12 +63,10 @@ needs translating and no new marker has to reach files already published.
   modules and highlights is a separate call and still keeps every item.
   Once the library holds the editable record, retries and later syncs
   apply the ledger.
-- A writing's ledger entry is keyed by its ID alone. Deleting the My Writing
-  copy also names a same-ID writing in an installed module. A dated hand
-  pick keeps it when made editable. A downloaded or restored module loses
-  it and then publishes the module without it. Deleting the copy in My
-  Writing to let a downloaded module become editable therefore deletes
-  the writing in the module too.
+- Deleting the module leaves the skipped item with its holder. Deleting
+  the held copy deletes the item everywhere. A writing's ledger entry
+  names its ID alone. Once conversion has skipped it, even a dated hand
+  pick has no installed copy left to bring it back.
 - After a merge, a library still holding a row the file lacks, or a later
   copy of one, offers its export back in that pass, subject to the
   [once-per-save bound](0180-a-merge-that-kept-something-the-arriving-file-lacks-sends-its-export-back.md).
@@ -67,11 +78,6 @@ needs translating and no new marker has to reach files already published.
 - One side editable and the other installed is stable. The installed side
   takes changes whole and sends nothing back. A new install can still
   publish its file to a server that lacks it.
-- The first holder of an item ID wins. On a merge the other module's copy
-  is skipped and reported, without recording a deletion. On conversion
-  even one such skip rolls back the entire import. A writing folded
-  earlier stays in My Writing (owner, 2026-12-13). A folded note has its
-  own My Notes key and stays beside the module note.
 - If one device holds a writing in My Writing and another holds its ID in
   an editable module, real edits can send My Writing back and forth,
   dropping and restoring that entry. The same can happen to a module file
@@ -83,7 +89,7 @@ needs translating and no new marker has to reach files already published.
   back next pass. Other libraries meet it there. The same ID made twice
   in the same kind is one module. Creating it under a read-only server
   file's ID can make that file editable on converting clients.
-- Deleting a module records each item through the ledger, then queues the
+- Deleting a module records its own rows through the ledger, then queues the
   path after commit, dated past the module record. Only a path with a file
   record on this source carries a removal to the server. While absent
   here, it is re-dated past a manifest write of the recorded revision
@@ -93,12 +99,13 @@ needs translating and no new marker has to reach files already published.
 - Re-creation cancels a queued removal. Each bundle update checks the
   original queue entry again before publishing a tombstone. A creation
   after that check can still race the server write.
-- Elsewhere, what the ledger leaves goes with the file unless a surviving
-  item was saved or the record edited after the deletion. Then the module
-  comes back holding what survived. An edit to that module during the pass
-  defers removal. Each module has its own revision and cached export.
-  Items removed with the file leave no fresh ledger entry, so documents
-  of a writing the deleting device never held can stay on the server.
+- Elsewhere, the module comes back with what survived if a surviving
+  item was saved or the record edited after the deletion. An edit during
+  the pass defers removal. Otherwise what the ledger leaves goes with
+  the file, except for [items the device rescues](0184-items-a-deleted-modules-last-agreed-copy-never-held-are-kept-in-my-notes-or-my-writing.md).
+  Each module has its own revision and cached export. Items removed with
+  the file leave no fresh ledger entry, so documents of a writing the
+  deleting device never held can stay on the server.
 - Pictures stay on the server. A library without the module stops fetching
   them once its path leaves the manifest. A writing's picture is placed
   in its writing ID's folder even when another module holds that writing

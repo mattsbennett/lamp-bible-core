@@ -400,13 +400,13 @@ back) covers when a download must also publish the merged rows.
 choice no source has agreed, and is kept when the copy is made editable)
 covers when a pick outlives a path or item deletion.
 
-0182 (a notes or writing module is edited as rows beside the collections,
-unless its file says it is read-only) covers making installed modules
-editable, who holds each item, and how edits and deletions travel.
-
 0183 (the phone moves personal data one kind at a time) covers the ledger,
 the comparison and the claim as highlights move first.
 
 0184 (items a deleted module's last agreed copy never held are kept in
 My Notes or My Writing) covers offline edits, fresh writing IDs and the
 notice on the device that rescued them.
+
+0185 (making a notes or writing module editable skips items held
+elsewhere) covers conversion, who holds each item, and how edits and
+deletions travel.

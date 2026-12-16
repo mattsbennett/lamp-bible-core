@@ -2,7 +2,7 @@
 
 Deleting a module on one device used to take with it notes written offline
 on another, even when no ledger entry named them. This narrows
-[0182](0182-a-notes-or-writing-module-is-edited-as-rows-beside-the-collections-unless-its-file-says-it-is-read-only.md)'s
+[0185](0185-making-a-module-editable-skips-items-held-elsewhere.md)'s
 “what the ledger leaves goes with the file” rule. When the module goes,
 the device carrying out the deletion rescues each remaining item the last
 agreed copy does not hold as it is now.
@@ -41,6 +41,11 @@ agreed copy does not hold as it is now.
   ID, it cannot supply it under the new one. If the device cannot place
   a picture, it drops the metadata entry, replaces the link with its alt
   text or `[Picture unavailable]` and reports the loss in the notice.
+- A rescue keeps this device's copy of an item with a pending conflict.
+  The other device's set-aside copy goes with the module.
+- Two devices rescuing text for the same verse each append to the same
+  My Notes note. The later save wins. Different saves in the same second
+  leave a conflict.
 - Only the new home records a save. The same write removes the module
   and leaves a notice with the new writing IDs or note verses. It tells
   the reader where the work went, whether any workspace files stayed
