@@ -48,6 +48,25 @@ struct LampModuleSearchTests {
         return queue
     }
 
+    @Test func canonicalTwinsShowTheirOwnModuleNames() throws {
+        let modules = [
+            LampSearchedModule(id: "caf\u{e9}", name: "First"),
+            LampSearchedModule(id: "cafe\u{301}", name: "Second"),
+        ]
+        let queue = try database([
+            Unit(id: "one", module: modules[0].id, sv: 1_001_001, text: "Hope"),
+            Unit(id: "two", module: modules[1].id, sv: 1_001_002, text: "Hope"),
+        ])
+        let hits = try queue.read { db in
+            try LampModuleSearch.commentary(in: db, modules: modules, query: LampSearchQuery("hope"), limit: 10)
+        }
+        #expect(hits.count == 2)
+        for module in modules {
+            let hit = try #require(hits.first { LampExactID.same($0.moduleID, module.id) })
+            #expect(hit.moduleName == module.name)
+        }
+    }
+
     @Test func aDatabaseOfSeveralModulesAnswersForTheOnesAskedAbout() throws {
         let queue = try database([
             Unit(id: "x1", module: "X", sv: 1_001_001, text: "Hope in the morning."),

@@ -420,6 +420,50 @@ struct LampModuleRescueTests {
         }
     }
 
+    @Test func aThirdLibraryGetsOnlyTheRescuedNoteAndSettles() async throws {
+        try await withClients { a, b in
+            let c = try Client(sharing: a.store)
+            defer { c.remove() }
+            try await note(a, 0, "Agreed")
+            _ = try await a.pass()
+            try await c.library.createEditableModule(kind: .notes, name: "Study", id: "study", renamedAt: 1_000)
+            _ = try await c.pass()
+            try #require(try await c.library.agreedItems(moduleID: "study")?.seconds.count == 1)
+            try await note(a, 0, "Offline")
+            let key = "study:\(first)"
+            let before = try await a.library.personalDeletionLedger().entry(.note, key)
+            try await deleteElsewhere(b)
+            try await LampLibrary.$fixedMilliseconds.withValue(deletion + 10_000) {
+                _ = try await a.pass()
+                try #require(a.lastResult?.rescued.first?.noteReferences == [first])
+                #expect(try await a.library.personalDeletionLedger().entry(.note, key) == before)
+                _ = try await a.pass()
+                try #require(a.lastOutcome?.uploaded.contains("Notes/notes.lamp") == true)
+                _ = try await c.pass()
+                #expect(c.lastOutcome?.deletedLocally == [path])
+                for _ in 0..<4 {
+                    for client in [a, b, c] {
+                        _ = try await client.pass()
+                        try #require(client.lastOutcome?.failures.isEmpty == true)
+                    }
+                }
+                for client in [a, b, c] {
+                    #expect(try await client.library.editableModule(id: "study") == nil)
+                    #expect(try await client.library.installedModules().allSatisfy { $0.id != "study" })
+                    let notes = try await client.library.verseNotes()
+                    #expect(notes.map(\.reference) == [first])
+                    #expect(notes.map(\.content) == ["Offline"])
+                    #expect(try await client.library.personalDeletionLedger().entry(.note, key) == before)
+                }
+                #expect(try await c.library.pendingRescueNotices().isEmpty)
+                #expect(a.store.body(at: path) == nil)
+                for _ in 0..<2 {
+                    for client in [a, b, c] { try await client.expectQuietPass() }
+                }
+            }
+        }
+    }
+
     @Test func aThirdLibraryGetsOnlyTheRescuedWritingAndSettles() async throws {
         try await thirdLibrary(openEditor: false)
     }

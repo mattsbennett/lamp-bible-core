@@ -49,6 +49,11 @@ public struct LampSearchedPlan: Hashable, Sendable {
 /// them; what matches, which rows come first and how a result reads are
 /// decided here, once for both.
 public enum LampModuleSearch {
+    // SQLite distinguishes module IDs even when Swift considers their spellings equivalent.
+    private static func moduleNames(_ modules: [LampSearchedModule]) -> [LampExactID: String] {
+        Dictionary(modules.map { (LampExactID($0.id), $0.name) }, uniquingKeysWith: { first, _ in first })
+    }
+
     /// How much a match counts toward a commentary unit's rank by the column
     /// it falls in: a unit named for the words before one whose text uses
     /// them, and that before one whose footnotes do, since a unit's text is
@@ -101,7 +106,7 @@ public enum LampModuleSearch {
         // A database holding several modules answers for the ones asked
         // about. A module's own file holds only it.
         let sharesDatabase = columns.contains("module_id")
-        let names = Dictionary(modules.map { ($0.id, $0.name) }, uniquingKeysWith: { first, _ in first })
+        let names = moduleNames(modules)
 
         var conditions: [String] = []
         var arguments = StatementArguments()
@@ -215,7 +220,7 @@ public enum LampModuleSearch {
                 : nil
             found.append((row["unit_rowid"], unitID, candidate, LampModuleSearchResult(
                 id: "commentary:\(moduleID):\(unitID)",
-                kind: .commentary, moduleID: moduleID, moduleName: names[moduleID] ?? moduleID,
+                kind: .commentary, moduleID: moduleID, moduleName: names[LampExactID(moduleID)] ?? moduleID,
                 title: title?.isEmpty == false ? title! : LampBibleReferenceFormatter.describeRange(from: start, to: end ?? start),
                 subtitle: LampBibleReferenceFormatter.describeRange(from: start, to: end ?? start),
                 snippet: standIn, startReference: start, endReference: end, holdsPhrase: holdsPhrase
@@ -367,7 +372,7 @@ public enum LampModuleSearch {
         if case .nothing = asked { return [] }
         let hasFTS = asked?.match != nil
         let sharesDatabase = columns.contains("module_id")
-        let names = Dictionary(modules.map { ($0.id, $0.name) }, uniquingKeysWith: { first, _ in first })
+        let names = moduleNames(modules)
 
         var conditions: [String] = []
         var arguments = StatementArguments()
@@ -456,7 +461,7 @@ public enum LampModuleSearch {
                 id: "commentary-front-matter:" + LampCommentaryFrontMatterSection.id(
                     moduleID: moduleID, bookNumber: book, sectionID: sectionID
                 ),
-                kind: .commentary, moduleID: moduleID, moduleName: names[moduleID] ?? moduleID,
+                kind: .commentary, moduleID: moduleID, moduleName: names[LampExactID(moduleID)] ?? moduleID,
                 title: title, subtitle: LampBibleReferenceFormatter.bookName(book),
                 snippet: standIn, holdsPhrase: holdsPhrase, place: place
             ), shown))
@@ -663,7 +668,7 @@ public enum LampModuleSearch {
             ? try indexQuery(query, index: "book_sections_fts", in: db) : nil
         if case .nothing = asked { return [] }
         let hasFTS = asked?.match != nil
-        let names = Dictionary(modules.map { ($0.id, $0.name) }, uniquingKeysWith: { first, _ in first })
+        let names = moduleNames(modules)
 
         var conditions: [String] = []
         var arguments = StatementArguments()
@@ -723,7 +728,7 @@ public enum LampModuleSearch {
             let scriptures = LampModuleText.scriptureLinks(fromJSONString: row["key_scriptures_json"])
             found.append((row["section_rowid"], LampModuleSearchResult(
                 id: "book:\(moduleID):\(row["id"] as String)",
-                kind: .book, moduleID: moduleID, moduleName: names[moduleID] ?? moduleID,
+                kind: .book, moduleID: moduleID, moduleName: names[LampExactID(moduleID)] ?? moduleID,
                 title: title, subtitle: subtitle,
                 snippet: standIn,
                 startReference: scriptures.first?.startReference,
@@ -794,7 +799,7 @@ public enum LampModuleSearch {
         // A database holding several modules answers for the ones asked
         // about. A module's own file holds only it.
         let sharesDatabase = columns.contains("module_id")
-        let names = Dictionary(modules.map { ($0.id, $0.name) }, uniquingKeysWith: { first, _ in first })
+        let names = moduleNames(modules)
 
         var conditions: [String] = []
         var arguments = StatementArguments()
@@ -863,7 +868,7 @@ public enum LampModuleSearch {
             let reference: Int = row["verse_id"]
             found.append((row["note_rowid"], LampModuleSearchResult(
                 id: "notes:\(moduleID):\(row["id"] as String)",
-                kind: .notes, moduleID: moduleID, moduleName: names[moduleID] ?? moduleID,
+                kind: .notes, moduleID: moduleID, moduleName: names[LampExactID(moduleID)] ?? moduleID,
                 title: title?.isEmpty == false
                     ? title! : LampBibleReferenceFormatter.describeRange(from: reference, to: reference),
                 subtitle: LampBibleReferenceFormatter.describeRange(from: reference, to: reference),
@@ -965,7 +970,7 @@ public enum LampModuleSearch {
         if case .nothing = asked { return [] }
         let usesIndex = asked?.match != nil
         let sharesDatabase = columns.contains("module_id")
-        let names = Dictionary(modules.map { ($0.id, $0.name) }, uniquingKeysWith: { first, _ in first })
+        let names = moduleNames(modules)
 
         var conditions: [String] = []
         var arguments = StatementArguments()
@@ -1053,7 +1058,7 @@ public enum LampModuleSearch {
                 entryID: row["id"],
                 result: LampModuleSearchResult(
                     id: "devotional:\(moduleID):\(row["id"] as String)",
-                    kind: .devotional, moduleID: moduleID, moduleName: names[moduleID] ?? moduleID,
+                    kind: .devotional, moduleID: moduleID, moduleName: names[LampExactID(moduleID)] ?? moduleID,
                     title: title, subtitle: subtitle ?? author,
                     snippet: rankingSnippet(for: query),
                     startReference: scriptures.first?.startReference,
@@ -1138,7 +1143,7 @@ public enum LampModuleSearch {
     ) throws -> [LampModuleSearchResult] {
         guard limit > 0, !modules.isEmpty, !query.isEmpty, !query.plainText.isEmpty,
               try LampModuleText.tableNames(in: db).contains("quiz_questions") else { return [] }
-        let names = Dictionary(modules.map { ($0.id, $0.name) }, uniquingKeysWith: { first, _ in first })
+        let names = moduleNames(modules)
         let like = query.sqlLikePredicate(columns: ["theme"], jsonColumns: ["question_json", "answer_json"])
         var arguments = StatementArguments(modules.map(\.id))
         arguments += StatementArguments(like.arguments)
@@ -1163,7 +1168,7 @@ public enum LampModuleSearch {
                 id: "quiz:\(moduleID):\(row["id"] as Int64)",
                 kind: .quiz,
                 moduleID: moduleID,
-                moduleName: names[moduleID] ?? moduleID,
+                moduleName: names[LampExactID(moduleID)] ?? moduleID,
                 title: question ?? "Quiz Question",
                 subtitle: "Day \(row["day"] as Int) • \(row["age_group"] as String)",
                 snippet: query.markedSnippet(answer ?? answerJSON),

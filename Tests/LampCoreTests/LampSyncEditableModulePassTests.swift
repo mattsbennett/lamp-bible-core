@@ -2143,6 +2143,41 @@ extension LampSyncEditableModulePassTests {
         }
     }
 
+    @Test func aSkippedSpellingTwinNamesTheHoldersExactKey() async throws {
+        try await withClients { a, b in
+            try await create(.devotional, in: a)
+            try await add("b", kind: .devotional, in: a)
+            try await install(a.library.editableModuleArchive(id: "study"), in: b)
+            try await holdWriting("B", in: b)
+            let adoption = try await b.library.makeInstalledModulesEditable()
+            #expect(adoption.map(\.verdict) == [.adopted])
+            let skipped = adoption.flatMap(\.skipped)
+            #expect(skipped.map(\.key) == ["b"])
+            #expect(skipped.map(\.holder.key) == ["B"])
+            let listed = try await b.library.itemsHeldElsewhere()
+            #expect(listed.map(\.key) == ["b"])
+            #expect(listed == skipped)
+            #expect(try await items(.devotional, in: b.library).isEmpty)
+            #expect(try await b.library.personalDeletionLedger().entry(.devotional, "b") == nil)
+        }
+    }
+
+    @Test func erasingWritingClearsSkippedItemsEvenWhenBothModulesReturn() async throws {
+        try await withClients { a, b in
+            try await create(.devotional, in: a)
+            try await add("b", kind: .devotional, in: a)
+            try await install(a.library.editableModuleArchive(id: "study"), in: b)
+            try await holdWriting("b", in: b)
+            let adoption = try await b.library.makeInstalledModulesEditable()
+            try #require(adoption.map(\.verdict) == [.adopted])
+            try #require(adoption.flatMap(\.skipped).map(\.key) == ["b"])
+            try await b.library.erasePersonalData(kinds: [.writing])
+            try await create(.devotional, in: b)
+            try await holdWriting("b", in: b)
+            #expect(try await b.library.itemsHeldElsewhere().isEmpty)
+        }
+    }
+
     @Test func aWritingHeldElsewhereIsSkippedOnAdoption() async throws {
         try await withClients { a, b in
             try await create(.devotional, in: a)
