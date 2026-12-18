@@ -2863,6 +2863,31 @@ extension LampSyncEditableModulePassTests {
         }
     }
 
+    @Test func aNewNoteGoesUpDespiteAMalformedRowAtItsVerse() async throws {
+        try await withClients { a, b in
+            try await agree(.notes, a, b)
+            let module = try #require(try await a.library.editableModule(id: "study"))
+            let schema = LampPersonalNotesFile.schema.replacingOccurrences(of: "content TEXT NOT NULL", with: "content TEXT")
+            let row = LampVerseNote(id: "study:\(first)", reference: first, content: "Remote", lastModified: modified)
+            let file = try LampPersonalFile.archive(module, entrySchema: schema) { db in
+                try LampPersonalNotesFile.write(row, moduleID: "study", into: db)
+                try db.execute(sql: "UPDATE note_entries SET content = NULL WHERE verse_id = ?", arguments: [row.reference])
+            }
+            _ = try await a.store.write(file, to: notes, condition: .unconditional)
+            let saved = try #require(try await a.library.setPersonalVerseNote(
+                reference: first, moduleID: "study", content: "Local"))
+            let before = try #require(try await a.library.agreedItems(moduleID: "study"))
+            try #require(before.seconds[LampExactID(saved.id)] == nil)
+
+            try await passWithoutFailures(a)
+            #expect(a.lastOutcome?.reconciled == [notes])
+            #expect(a.lastOutcome?.uploaded.contains(notes) == true)
+            #expect(try await items(.notes, in: a.reading(notes)) == ["Local"])
+            let after = try #require(try await a.library.agreedItems(moduleID: "study"))
+            #expect(after.seconds[LampExactID(saved.id)] == LampLibrary.wholeSecond(saved.lastModified))
+        }
+    }
+
     @Test func aMalformedWritingStillAnswersItsID() async throws {
         try await withClients { a, _ in
             try await create(.devotional, in: a)

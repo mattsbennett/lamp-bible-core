@@ -6386,7 +6386,9 @@ public actor LampLibrary {
     }
 
     /// Save a draft whose notes module disappeared while its editor was open.
-    /// Replace the rescue's append if My Notes has not changed, otherwise append.
+    /// Replace only the last rescue or recovery for this module and verse
+    /// while the My Notes note is unchanged. Otherwise append and record
+    /// what was there so the next recovery can replace this draft.
     /// Returns nil for an empty draft. Otherwise switch to the returned My Notes
     /// note and tell the reader directly about any append or lost pictures.
     /// Only the destination records a save. No sync notice is queued.
@@ -6420,7 +6422,11 @@ public actor LampLibrary {
                     return (saved, before != nil, dropped)
                 }
             }
-            return (try saveRescuedNote(db, note, under: current, dropped: &dropped), current != nil, dropped)
+            let saved = try saveRescuedNote(db, note, under: current, dropped: &dropped)
+            try Self.linkRescue(db, kind: .notes, moduleID: draft.moduleID, key: key,
+                                oldSecond: Self.wholeSecond(draft.lastModified), to: saved.id, at: saved.lastModified,
+                                before: current.map(LampSyncConflictPayload.encode))
+            return (saved, current != nil, dropped)
         }
     }
 
@@ -6541,6 +6547,17 @@ public actor LampLibrary {
         return stored
     }
 
+    private static func linkRescue(
+        _ db: Database, kind: LampModuleKind, moduleID: String, key: String,
+        oldSecond: Int, to newKey: String, at date: Date, before: String? = nil
+    ) throws {
+        try db.execute(sql: """
+            INSERT OR REPLACE INTO rescued_items
+            (kind, item_key, module_id, old_second, new_key, new_second, before_json)
+            VALUES (?, ?, ?, ?, ?, ?, ?)
+            """, arguments: [kind.rawValue, key, moduleID, oldSecond, newKey, wholeSecond(date), before])
+    }
+
     private func saveRescue(_ db: Database, _ rescue: LampModuleRescue) throws -> LampRescueNotice? {
         // A link outlives its notice, but cannot lead to a missing destination.
         try db.execute(sql: """
@@ -6550,21 +6567,14 @@ public actor LampLibrary {
             """, arguments: [LampModuleKind.notes.rawValue, LampPersonalModule.notes.id,
                              LampModuleKind.devotional.rawValue, LampPersonalModule.writing.id])
         guard !rescue.notes.isEmpty || !rescue.writings.isEmpty else { return nil }
-        func link(_ key: String, _ second: Int, to newKey: String, at date: Date, before: String? = nil) throws {
-            try db.execute(sql: """
-                INSERT OR REPLACE INTO rescued_items
-                (kind, item_key, module_id, old_second, new_key, new_second, before_json)
-                VALUES (?, ?, ?, ?, ?, ?, ?)
-                """, arguments: [rescue.module.kind.rawValue, key, rescue.module.id, second, newKey,
-                                 Self.wholeSecond(date), before])
-        }
         var appended = false
         var dropped = rescue.droppedPictures
         for note in rescue.notes {
             let existing = try myNote(db, reference: note.reference)
             let saved = try saveRescuedNote(db, note, under: existing, dropped: &dropped)
-            try link(note.id, Self.wholeSecond(note.lastModified), to: saved.id, at: saved.lastModified,
-                     before: existing.map(LampSyncConflictPayload.encode))
+            try Self.linkRescue(db, kind: rescue.module.kind, moduleID: rescue.module.id, key: note.id,
+                                oldSecond: Self.wholeSecond(note.lastModified), to: saved.id, at: saved.lastModified,
+                                before: existing.map(LampSyncConflictPayload.encode))
             appended = appended || existing != nil
         }
         for (origin, writing) in zip(rescue.writingOrigins, rescue.writings) {
@@ -6572,7 +6582,8 @@ public actor LampLibrary {
             guard let date = saved.lastModified else {
                 throw LampLibraryError.invalidPersonalContent("The writing has no save time.")
             }
-            try link(origin.id, origin.second, to: saved.id, at: date)
+            try Self.linkRescue(db, kind: rescue.module.kind, moduleID: rescue.module.id, key: origin.id,
+                                oldSecond: origin.second, to: saved.id, at: date)
         }
         let notice = LampRescueNotice(
             id: UUID(), moduleName: rescue.module.name, kind: rescue.module.kind,

@@ -75,6 +75,10 @@ agreed copy does not hold as it is now.
   also keeps both when another editor holds the rescued writing. The
   editor tells the reader directly and leaves no pending notice. An
   empty draft saves nothing.
+  A recovered note records the same link when no rescue came first, so a
+  later recovery for that module and verse replaces its own earlier copy
+  while the My Notes note is unchanged. Drafts from two modules on one
+  verse, recovered in turn, each append.
 - When two note panes on the same module verse recover in turn, the
   later draft replaces the earlier one, just as in ordinary note saves
   (last writer wins).

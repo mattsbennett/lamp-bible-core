@@ -519,7 +519,11 @@ under that key at that second. Rows that go with the module, and rescued rows, l
 Recording presence under the old key would bring the module back on a third holder
 (`keepingTheKeyBringsTheModuleBack`). Swift tests cover the `rescued_items`
 links, saving an open editor's draft into the rescued copy and handling a
-picture that could not be copied.
+picture that could not be copied. A note recovery without a usable link
+records the My Notes note as it was before the append and the saved second
+in the same write. A repeat for that module and verse replaces only its
+earlier draft while the second is unchanged. Otherwise it appends and
+records a fresh link.
 
 ### Records, conflicts and deletions
 

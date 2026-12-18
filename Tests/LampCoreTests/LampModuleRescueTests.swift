@@ -201,6 +201,240 @@ struct LampModuleRescueTests {
         }
     }
 
+    @Test func repeatingRecoveryOnAnEmptyVerseReplacesTheDraft() async throws {
+        try await withClients { a, _ in
+            try await remove(a)
+            let draft = LampVerseNote(moduleID: "study", reference: first, content: "First")
+            let saved = try #require(try await a.library.recoverNote(draft))
+            #expect(!saved.appended && saved.note.content == "First")
+            let revision = LampVerseNote(moduleID: "study", reference: first, content: "Second")
+            let repeated = try #require(try await a.library.recoverNote(revision))
+            #expect(!repeated.appended)
+            #expect(repeated.note.lastModified > saved.note.lastModified)
+            #expect(try await a.library.verseNotes(reference: first).map(\.content) == ["Second"])
+        }
+    }
+
+    private func recover(_ a: Client, _ text: String, moduleID: String = "study") async throws -> LampVerseNote {
+        let draft = LampVerseNote(moduleID: moduleID, reference: first, content: text)
+        let saved = try #require(try await a.library.recoverNote(draft))
+        #expect(try await a.library.verseNotes(reference: first) == [saved.note])
+        return saved.note
+    }
+
+    private func versePicture(_ a: Client) throws -> URL {
+        let folder = try #require(LampLibrary.noteMediaFolderURL(rootURL: a.library.rootURL, reference: first))
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let file = folder.appendingPathComponent("sun.png")
+        try Data([42]).write(to: file)
+        return file
+    }
+
+    private let picture = #"[{"id":"p","filename":"sun.png"}]"#
+
+    private func checkPicture(_ note: LampVerseNote, at file: URL) throws {
+        let json = try #require(note.mediaJSON)
+        let entries = try JSONDecoder().decode([[String: String]].self, from: Data(json.utf8))
+        #expect(entries == [["id": "p", "filename": "sun.png"]])
+        #expect(try Data(contentsOf: file) == Data([42]))
+    }
+
+    @Test func repeatingRecoveryKeepsTheNoteBeforeTheDivider() async throws {
+        try await withClients { a, _ in
+            try await remove(a)
+            let file = try versePicture(a)
+            let original = try #require(try await a.library.setPersonalVerseNote(
+                reference: first, title: "Mine", content: "![Sun](media/p)[^1]",
+                verseReferences: [first, first + 1], footnotes: [.init(id: "1", kind: "x", content: "See")],
+                mediaJSON: picture))
+            let draft = LampVerseNote(moduleID: "study", reference: first, content: "First",
+                                      verseReferences: [first + 2], footnotes: [.init(id: "2", content: "Old")])
+            let saved = try #require(try await a.library.recoverNote(draft))
+            #expect(saved.appended && saved.note.lastModified > original.lastModified)
+            let repeated = try await recover(a, "Second")
+            #expect(repeated.title == "Mine")
+            #expect(repeated.content == "![Sun](media/p)[^1]\n\n---\n\nSecond")
+            #expect(repeated.verseReferences == [first, first + 1])
+            #expect(repeated.footnotes == original.footnotes)
+            try checkPicture(repeated, at: file)
+        }
+    }
+
+    @Test func recoveryAfterAnEditReplacesOnlyItsNewAppend() async throws {
+        try await withClients { a, _ in
+            try await remove(a)
+            let saved = try await recover(a, "First")
+            let edited = try #require(try await a.library.setPersonalVerseNote(
+                reference: first, content: saved.content + " with my edit"))
+            try #require(edited.lastModified > saved.lastModified)
+            let second = try await recover(a, "Second")
+            #expect(second.content == "First with my edit\n\n---\n\nSecond")
+            #expect(second.lastModified > edited.lastModified)
+            let third = try await recover(a, "Third")
+            #expect(third.content == "First with my edit\n\n---\n\nThird")
+            #expect(third.lastModified > second.lastModified)
+        }
+    }
+
+    @Test func recoveriesFromTwoModulesKeepEachOthersDrafts() async throws {
+        try await withClients { a, _ in
+            try await remove(a)
+            let one = try await recover(a, "One")
+            let two = try await recover(a, "Two", moduleID: "other")
+            #expect(two.content == "One\n\n---\n\nTwo")
+            let revised = try await recover(a, "Two revised", moduleID: "other")
+            #expect(revised.content == "One\n\n---\n\nTwo revised")
+            let last = try await recover(a, "One revised")
+            #expect(last.content == "One\n\n---\n\nTwo revised\n\n---\n\nOne revised")
+            #expect(one.lastModified < two.lastModified && two.lastModified < revised.lastModified)
+            #expect(revised.lastModified < last.lastModified)
+        }
+    }
+
+    @Test func ledgerDeletionForgetsTheRecoveryAndItsSnapshot() async throws {
+        try await withClients { a, _ in
+            try await remove(a)
+            try await a.library.setPersonalVerseNote(reference: first, content: "Mine")
+            let saved = try await recover(a, "First")
+            let db = try DatabaseQueue(path: a.library.rootURL.appendingPathComponent("UserData.sqlite").path)
+            try #require(try await links(db) == ["study:\(first)"])
+            var ledger = try await a.library.personalDeletionLedger()
+            ledger.recordDeletion(.note, saved.id, at: deletion)
+            try await a.library.mergePersonalDeletionLedger(ledger)
+            try await a.library.applyPersonalDeletionLedger()
+            try #require(try await a.library.verseNotes(reference: first).isEmpty)
+            #expect(try await links(db).isEmpty)
+            let repeated = try await recover(a, "Second")
+            #expect(repeated.content == "Second")
+        }
+    }
+
+    @Test func recoveryAppendsAfterALaterSyncImport() async throws {
+        try await withClients { a, b in
+            try await remove(a)
+            let saved = try await recover(a, "First")
+            _ = try await LampLibrary.$fixedMilliseconds.withValue(deletion) {
+                try await b.library.setPersonalVerseNote(reference: first, content: "From sync")
+            }
+            let document = try await b.library.personalNotesDocument(bookNumber: 1)
+            let file = b.root.appendingPathComponent(document.suggestedJSONFilename)
+            try document.jsonData.write(to: file)
+            _ = try await a.library.importPersonalStudyData(from: file, forSync: true)
+            let imported = try #require(try await a.library.verseNotes(reference: first).first)
+            try #require(imported.content == "From sync" && imported.lastModified > saved.lastModified)
+            let repeated = try await recover(a, "Second")
+            #expect(repeated.content == "From sync\n\n---\n\nSecond")
+            #expect(repeated.lastModified > imported.lastModified)
+        }
+    }
+
+    @Test func unreadableRecoverySnapshotAppendsAndRelinks() async throws {
+        try await withClients { a, _ in
+            try await remove(a)
+            try await a.library.setPersonalVerseNote(reference: first, content: "Mine")
+            _ = try await recover(a, "First")
+            let db = try DatabaseQueue(path: a.library.rootURL.appendingPathComponent("UserData.sqlite").path)
+            try await db.write { db in
+                try db.execute(sql: "UPDATE rescued_items SET before_json = 'broken' WHERE kind = 'notes' AND module_id = 'study'")
+                try #require(db.changesCount == 1)
+            }
+            let second = try await recover(a, "Second")
+            #expect(second.content == "Mine\n\n---\n\nFirst\n\n---\n\nSecond")
+            let third = try await recover(a, "Third")
+            #expect(third.content == "Mine\n\n---\n\nFirst\n\n---\n\nThird")
+        }
+    }
+
+    @Test func freshRecoveryKeepsDraftFieldsAndReportsMissingPictures() async throws {
+        try await withClients { a, _ in
+            try await remove(a)
+            let file = try versePicture(a)
+            let draft = LampVerseNote(
+                moduleID: "study", reference: first, title: "Title", content: "![Sun](media/p)[^1]",
+                verseReferences: [first, first + 1], footnotes: [.init(id: "1", kind: "x", content: "See")],
+                mediaJSON: picture, lastModified: Date(timeIntervalSince1970: 1234))
+            let result = try #require(try await a.library.recoverNote(draft))
+            #expect(!result.appended && !result.droppedPictures)
+            let saved = try #require(try await a.library.verseNotes(reference: first).first)
+            #expect(saved == result.note)
+            #expect(saved.title == draft.title && saved.content == draft.content)
+            #expect(saved.verseReferences == draft.verseReferences)
+            #expect(saved.footnotes == draft.footnotes)
+            try checkPicture(saved, at: file)
+            let db = try DatabaseQueue(path: a.library.rootURL.appendingPathComponent("UserData.sqlite").path)
+            let oldSecond = try await db.read { db in
+                try Int.fetchOne(db, sql: "SELECT old_second FROM rescued_items WHERE kind = 'notes' AND module_id = 'study'")
+            }
+            #expect(oldSecond == 1234)
+
+            let missing = LampVerseNote(moduleID: "study", reference: first + 1, content: "![Sun](media/p)",
+                                        mediaJSON: picture)
+            let lost = try #require(try await a.library.recoverNote(missing))
+            #expect(lost.droppedPictures)
+            #expect(lost.note.content == "Sun")
+            let json = try #require(lost.note.mediaJSON)
+            #expect(try JSONDecoder().decode([[String: String]].self, from: Data(json.utf8)).isEmpty)
+            #expect(try await a.library.verseNotes(reference: first + 1) == [lost.note])
+        }
+    }
+
+    @Test func repeatingRecoveryRenamesACollidingFootnoteOnlyOnce() async throws {
+        try await withClients { a, _ in
+            try await remove(a)
+            let file = try versePicture(a)
+            try await a.library.setPersonalVerseNote(reference: first, content: "Mine[^1]",
+                                                     footnotes: [.init(id: "1", content: "Original")])
+            for text in ["First", "Second"] {
+                let draft = LampVerseNote(moduleID: "study", reference: first, content: "\(text)[^1] ![Sun](media/p)",
+                                          footnotes: [.init(id: "1", content: text)], mediaJSON: picture)
+                let result = try #require(try await a.library.recoverNote(draft))
+                #expect(result.appended && !result.droppedPictures)
+                let saved = try #require(try await a.library.verseNotes(reference: first).first)
+                #expect(saved.content == "Mine[^1]\n\n---\n\n\(text)[^1-copy] ![Sun](media/p)")
+                #expect(saved.footnotes == [.init(id: "1", content: "Original"), .init(id: "1-copy", content: text)])
+                try checkPicture(saved, at: file)
+            }
+        }
+    }
+
+    @Test func repeatingRecoveryRecordsOnlyMyNotesAndQueuesNoNotice() async throws {
+        try await withClients { a, _ in
+            try await remove(a)
+            var expected = try await a.library.personalDeletionLedger()
+            for text in ["First", "Second"] {
+                let saved = try await recover(a, text)
+                #expect(saved.id == "personal-notes:\(first)")
+                let after = try await a.library.personalDeletionLedger()
+                let stamp = try #require(after.entry(.note, saved.id)?.presentSince)
+                #expect(stamp > (expected.entry(.note, saved.id)?.presentSince ?? 0))
+                expected.recordPresence(.note, saved.id, at: stamp)
+                #expect(after == expected)
+                #expect(try await a.library.pendingRescueNotices().isEmpty)
+            }
+        }
+    }
+
+    @Test(arguments: ["erase", "delete", "remove module again"])
+    func recoveryLinkIsClearedByRemoval(_ action: String) async throws {
+        try await withClients { a, _ in
+            try await remove(a)
+            let saved = try await recover(a, "First")
+            let db = try DatabaseQueue(path: a.library.rootURL.appendingPathComponent("UserData.sqlite").path)
+            try #require(try await links(db) == ["study:\(first)"])
+            switch action {
+            case "erase":
+                _ = try await a.library.erasePersonalData(kinds: [.notes])
+            case "delete":
+                try await a.library.deleteVerseNote(id: saved.id)
+            default:
+                try await a.library.createEditableModule(kind: .notes, name: "Study", id: "study", renamedAt: 2)
+                try await remove(a)
+                #expect(try await a.library.verseNotes(reference: first) == [saved])
+            }
+            #expect(try await links(db).isEmpty)
+        }
+    }
+
     @Test func editorReplacesOnlyWhatTheRescueAppended() async throws {
         try await withClients { a, _ in
             try await a.library.setPersonalVerseNote(reference: first, content: "Existing",
@@ -232,6 +466,9 @@ struct LampModuleRescueTests {
             let draft = LampVerseNote(moduleID: "study", reference: first, content: "After")
             let result = try #require(try await a.library.recoverNote(draft))
             #expect(result.appended && result.note.content == "Edited elsewhere\n\n---\n\nAfter")
+            let repeated = try await recover(a, "Revised")
+            #expect(repeated.content == "Edited elsewhere\n\n---\n\nRevised")
+            #expect(repeated.lastModified > result.note.lastModified)
         }
     }
 
