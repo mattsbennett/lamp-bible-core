@@ -437,6 +437,8 @@ verse's own key, dated after that row, and removes it. A blank save
 removes every such row on the verse and dates its deletion of the verse's
 key after them. Neither records anything in the ledger under such a row's
 ID (`renamingAHeldNoteAfterAdoptionReleasesTheModulesKey`).
+The public save refuses a My Notes ID that isn't the verse's own key,
+so only a test can plant one.
 
 A device holding a later record cannot agree its own export with an
 older writer's undated file (`aRecordTheFileLacksGoesBackUp`).

@@ -7003,11 +7003,24 @@ public actor LampLibrary {
     /// writing's editor holds one: a verse holds one note, so an edit refused
     /// over a newer one would have nowhere to go. Returns the note as stored.
     ///
-    /// `preserveLastModified` keeps the note's own time, for a copy that
-    /// isn't a save made here (one planted by a test, say). It is recorded
-    /// present at that time, or now if that is later.
+    /// Refuses a My Notes ID other than the verse's own key. Tests can
+    /// use `plantVerseNote` to store a row under another ID.
+    ///
+    /// `preserveLastModified` keeps the note's own time for a copy that
+    /// isn't a save made here. It is recorded present at that time, or now
+    /// if that is later.
     @discardableResult
     public func saveVerseNote(_ note: LampVerseNote, preserveLastModified: Bool = false) throws -> LampVerseNote {
+        if note.moduleID == LampPersonalModule.notes.id,
+           !LampExactID.same(note.id, Self.noteID(moduleID: LampPersonalModule.notes.id, reference: note.reference)) {
+            throw LampLibraryError.invalidPersonalContent("The note ID must match its module and verse.")
+        }
+        return try writeVerseNote(note, preserveLastModified: preserveLastModified)
+    }
+
+    /// Plants a My Notes row under another ID, which no shipped path writes, to test how Lamp reads and edits it.
+    @_spi(Testing) @discardableResult
+    public func plantVerseNote(_ note: LampVerseNote, preserveLastModified: Bool = false) throws -> LampVerseNote {
         try writeVerseNote(note, preserveLastModified: preserveLastModified)
     }
 

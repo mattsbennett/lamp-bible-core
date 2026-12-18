@@ -1,6 +1,6 @@
 import Foundation
 import GRDB
-@testable import LampCore
+@_spi(Testing) @testable import LampCore
 import LampModuleKit
 import Testing
 
@@ -9,6 +9,37 @@ struct LampNoteOperationsTests {
     private let first = 1_001_000
     private let second = 1_001_001
     private let third = 1_001_002
+
+    @Test func aPublicSaveRefusesAnotherKeyWithoutChangingMyNotes() async throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let library = LampLibrary(rootURL: root)
+        let moduleID = LampPersonalModule.notes.id
+        try await library.setPersonalVerseNote(reference: second, content: "Original")
+        let rows = try await library.verseNotes(moduleID: moduleID)
+        let ledger = try await library.personalDeletionLedger()
+        let revision = try await library.personalRevision(of: .note)
+        let stray = LampVerseNote(id: "study:1001001", reference: second, content: "Held")
+        await #expect(throws: LampLibraryError.invalidPersonalContent("The note ID must match its module and verse.")) {
+            try await library.saveVerseNote(stray)
+        }
+        #expect(try await library.verseNotes(moduleID: moduleID) == rows)
+        #expect(try await library.personalDeletionLedger() == ledger)
+        #expect(try await library.personalRevision(of: .note) == revision)
+    }
+
+    @Test func aPlantedNoteStillRequiresTheVersesOwnKeyForAPublicSave() async throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let library = LampLibrary(rootURL: root)
+        let stray = LampVerseNote(id: "study:1001001", reference: second, content: "Held")
+        let planted = try await library.plantVerseNote(stray)
+        #expect(try await library.verseNotes(reference: second) == [planted])
+        await #expect(throws: LampLibraryError.invalidPersonalContent("The note ID must match its module and verse.")) {
+            try await library.saveVerseNote(planted, preserveLastModified: true)
+        }
+        let own = LampVerseNote(id: "personal-notes:1001001", reference: second, content: "Mine")
+        let saved = try await library.saveVerseNote(own)
+        #expect(try await library.verseNotes(reference: second).contains(saved))
+    }
 
     @Test func aCollectionReadsAsItsChaptersInOrder() async throws {
         defer { try? FileManager.default.removeItem(at: root) }
@@ -25,7 +56,7 @@ struct LampNoteOperationsTests {
         for (id, time) in [("z", 200), ("b", 100), ("a", 100)] {
             let note = LampVerseNote(id: id, reference: first, content: id,
                                      lastModified: Date(timeIntervalSince1970: Double(time)))
-            try await library.saveVerseNote(note, preserveLastModified: true)
+            try await library.plantVerseNote(note, preserveLastModified: true)
         }
         var chapters: [LampVerseNote] = []
         for (book, chapter) in [(1, 1), (1, 2), (43, 3)] {
@@ -50,7 +81,7 @@ struct LampNoteOperationsTests {
             id: "personal-notes:1001001", reference: second, content: "Older",
             lastModified: Date(timeIntervalSince1970: 100)
         ), preserveLastModified: true)
-        try await library.saveVerseNote(shown, preserveLastModified: true)
+        try await library.plantVerseNote(shown, preserveLastModified: true)
         // Remove the presence recorded by planting the row so any ledger write here is visible.
         let database = try DatabaseQueue(path: root.appendingPathComponent("UserData.sqlite").path)
         try await database.write { db in
@@ -71,7 +102,7 @@ struct LampNoteOperationsTests {
         defer { try? FileManager.default.removeItem(at: root) }
         let library = LampLibrary(rootURL: root)
         for verse in [second, third] {
-            try await library.saveVerseNote(LampVerseNote(
+            try await library.plantVerseNote(LampVerseNote(
                 id: "study:\(verse)", moduleID: LampPersonalModule.notes.id, reference: verse, content: "Original",
                 verseReferences: [first], lastModified: Date(timeIntervalSince1970: 4_000_000_000)
             ), preserveLastModified: true)
@@ -106,7 +137,7 @@ struct LampNoteOperationsTests {
             id: "study:1001001", moduleID: LampPersonalModule.notes.id, reference: second,
             content: "Older", lastModified: Date(timeIntervalSince1970: 100)
         )
-        try await library.saveVerseNote(older, preserveLastModified: true)
+        try await library.plantVerseNote(older, preserveLastModified: true)
         try await library.saveVerseNote(LampVerseNote(
             id: "personal-notes:1001001", reference: second, content: "Shown",
             lastModified: Date(timeIntervalSince1970: 200)

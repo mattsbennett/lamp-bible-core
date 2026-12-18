@@ -1,6 +1,6 @@
 import Foundation
 import GRDB
-@testable import LampCore
+@_spi(Testing) @testable import LampCore
 import LampModuleKit
 import Testing
 
@@ -27,7 +27,7 @@ struct LampNoteMediaTests {
         defer { try? FileManager.default.removeItem(at: root) }
         let library = LampLibrary(rootURL: root)
 
-        try await library.saveVerseNote(LampVerseNote(
+        try await library.plantVerseNote(LampVerseNote(
             id: "note-1", reference: 43_011_035, content: "![](media/8A1F) He wept.",
             mediaJSON: mediaJSON
         ))
@@ -50,7 +50,7 @@ struct LampNoteMediaTests {
             [{"id":"8A1F","type":"image","filename":"tomb.png","mimeType":"image/png",\
             "focalPoint":{"x":0.4,"y":0.7},"palette":["#112233"]}]
             """
-        try await library.saveVerseNote(LampVerseNote(
+        try await library.plantVerseNote(LampVerseNote(
             id: "note-2", reference: 43_011_035, content: "Kept.", mediaJSON: fromTheFuture
         ))
 
@@ -69,7 +69,7 @@ struct LampNoteMediaTests {
         // A library made and used by this Lamp, then taken back to the shape
         // it had before the column existed.
         let before = LampLibrary(rootURL: root)
-        try await before.saveVerseNote(LampVerseNote(
+        try await before.plantVerseNote(LampVerseNote(
             id: "old", reference: 1_001_001, content: "In the beginning."
         ))
         // The library's own file, as the other suites reach it.
@@ -99,7 +99,7 @@ struct LampNoteMediaTests {
         #expect(old.mediaJSON == nil)
 
         // And a note saved now keeps its media, so the column really arrived.
-        try await library.saveVerseNote(LampVerseNote(
+        try await library.plantVerseNote(LampVerseNote(
             id: "new", reference: 1_001_001, content: "![](media/8A1F)", mediaJSON: mediaJSON
         ))
         let after = try await library.verseNotes(reference: 1_001_001)
@@ -261,7 +261,7 @@ struct LampNoteMediaTests {
     }
 
     /// Deleting one note must not take another's pictures. The folder is
-    /// named for the verse, and `saveVerseNote` takes any id, so two rows on
+    /// named for the verse, so two rows stored under different IDs on
     /// one verse share it.
     @Test func deletingOneNoteLeavesAnothersMediaAlone() async throws {
         let root = try scratch()
@@ -272,7 +272,7 @@ struct LampNoteMediaTests {
             reference: 43_011_035, content: "![](media/8A1F) Kept.", mediaJSON: mediaJSON
         )
         // A second row on the same verse, as the public API allows.
-        try await library.saveVerseNote(LampVerseNote(
+        try await library.plantVerseNote(LampVerseNote(
             id: "another-note", reference: 43_011_035, content: "Also here."
         ))
         let folder = try #require(

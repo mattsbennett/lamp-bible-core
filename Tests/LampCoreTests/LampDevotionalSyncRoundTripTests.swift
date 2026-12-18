@@ -1,6 +1,6 @@
 import Foundation
 import GRDB
-import LampCore
+@_spi(Testing) import LampCore
 import LampModuleKit
 import Testing
 
@@ -89,7 +89,7 @@ struct LampDevotionalSyncRoundTripTests {
                     title: "New Writing", content: "Draft \(index)", created: time, lastModified: time
                 ), preserveLastModified: true)
             case .notes:
-                try await library.saveVerseNote(LampVerseNote(
+                try await library.plantVerseNote(LampVerseNote(
                     id: "tie-\(index)", reference: 1_001_001, content: "Note \(index)", lastModified: time
                 ), preserveLastModified: true)
             case .highlights:

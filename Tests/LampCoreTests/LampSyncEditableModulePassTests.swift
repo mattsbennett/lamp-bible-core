@@ -1,6 +1,6 @@
 import Foundation
 import GRDB
-@testable import LampCore
+@_spi(Testing) @testable import LampCore
 @testable import LampModuleKit
 import Testing
 
@@ -270,7 +270,7 @@ struct LampSyncEditableModulePassTests {
         try await withClients { a, b in
             for (client, key, blocked) in [(a, "a", first + 1), (b, "b", first)] {
                 try await create(.notes, in: client)
-                try await client.library.saveVerseNote(LampVerseNote(
+                try await client.library.plantVerseNote(LampVerseNote(
                     id: "study:\(blocked)", reference: blocked, content: "Legacy", lastModified: modified
                 ), preserveLastModified: true)
                 try await add(key, kind: .notes, in: client)
@@ -464,7 +464,7 @@ struct LampSyncEditableModulePassTests {
     @Test func aMissingLegacyVerseInMyNotesGoesBackUp() async throws {
         try await withClients { a, b in
             let path = "Notes/notes.lamp"
-            try await b.library.saveVerseNote(LampVerseNote(
+            try await b.library.plantVerseNote(LampVerseNote(
                 id: "legacy", reference: first, content: "Legacy", lastModified: modified
             ), preserveLastModified: true)
             _ = try await b.pass()
@@ -878,7 +878,7 @@ struct LampSyncEditableModulePassTests {
             id: "w", moduleID: "daily", moduleName: "Daily", title: "Held", content: "Here",
             created: modified, lastModified: modified
         ), preserveLastModified: true)
-        try await b.library.saveVerseNote(LampVerseNote(
+        try await b.library.plantVerseNote(LampVerseNote(
             id: "study:1001001", reference: first, content: "Legacy", lastModified: modified
         ), preserveLastModified: true)
         try await add("a", kind: .notes, in: a)
@@ -2386,7 +2386,7 @@ extension LampSyncEditableModulePassTests {
 
     // Ten seconds ahead of the clock in withClients.
     private func plantHeldNote(in client: Client) async throws {
-        try await client.library.saveVerseNote(LampVerseNote(
+        try await client.library.plantVerseNote(LampVerseNote(
             id: "study:1001001", moduleID: LampPersonalModule.notes.id, reference: first,
             title: "Genesis", content: "In the beginning", lastModified: Date(timeIntervalSince1970: 1_800_000_000)
         ), preserveLastModified: true)

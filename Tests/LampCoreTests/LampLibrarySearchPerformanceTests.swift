@@ -2,7 +2,7 @@ import Foundation
 import GRDB
 import LampModuleKit
 import Testing
-@testable import LampCore
+@_spi(Testing) @testable import LampCore
 
 struct LampLibrarySearchPerformanceTests {
     @Test func longRepeatedWordsOnlyProduceABoundedMarkedWindow() {
@@ -141,7 +141,7 @@ struct LampLibrarySearchPerformanceTests {
              "sections":[{"id":"one","type":"chapter","title":"Waiting","content":[{"type":"paragraph","content":{"text":"A living hope."}}]}]}
             """#, id: "B", in: root, library: library)
         for verse in 1...2 {
-            try await library.saveVerseNote(LampVerseNote(reference: 1_001_000 + verse, content: "I hope so, verse \(verse)."))
+            try await library.plantVerseNote(LampVerseNote(reference: 1_001_000 + verse, content: "I hope so, verse \(verse)."))
         }
 
         // A page of three: one each, though the commentary alone could fill it.
@@ -242,7 +242,7 @@ struct LampLibrarySearchPerformanceTests {
         defer { try? FileManager.default.removeItem(at: root) }
         let library = LampLibrary(rootURL: root.appendingPathComponent("Library"))
         for verse in 1...3 {
-            try await library.saveVerseNote(LampVerseNote(reference: 1_001_000 + verse, content: "I hope so, verse \(verse)."))
+            try await library.plantVerseNote(LampVerseNote(reference: 1_001_000 + verse, content: "I hope so, verse \(verse)."))
         }
         _ = try await install(#"""
             {"meta":{"schemaVersion":"1.1","id":"N","type":"notes","name":"Study Notes"},
@@ -358,7 +358,7 @@ struct LampLibrarySearchPerformanceTests {
         defer { try? FileManager.default.removeItem(at: root) }
         let library = LampLibrary(rootURL: root.appendingPathComponent("Library"))
         func save(_ id: String, title: String? = nil, _ content: String, footnote: String? = nil, at modified: Date = Date()) async throws {
-            try await library.saveVerseNote(LampVerseNote(
+            try await library.plantVerseNote(LampVerseNote(
                 id: id, reference: 43_013_034, title: title, content: content,
                 footnotes: footnote.map { [LampVerseFootnote(id: "1", content: $0)] } ?? [], lastModified: modified
             ), preserveLastModified: true)
@@ -542,7 +542,7 @@ struct LampLibrarySearchPerformanceTests {
                 tags: [], content: content, isEditable: true
             ))
         }
-        try await library.saveVerseNote(LampVerseNote(id: "note", reference: 43_001_001, content: "An unfaithful word."))
+        try await library.plantVerseNote(LampVerseNote(id: "note", reference: 43_001_001, content: "An unfaithful word."))
         func found(_ query: String, _ kind: LampModuleKind) async throws -> [String] {
             try await library.searchModules(query: query, kinds: [kind]).map(\.id).sorted()
         }

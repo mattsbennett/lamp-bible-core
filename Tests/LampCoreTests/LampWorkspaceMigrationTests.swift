@@ -1,5 +1,5 @@
 import Foundation
-import LampCore
+@_spi(Testing) import LampCore
 import LampModuleKit
 import LampTestSupport
 import Testing
@@ -85,7 +85,7 @@ struct LampWorkspaceMigrationTests {
         ))
         try await library.deletePersonalDevotional(id: "writing-2")
 
-        try await library.saveVerseNote(LampVerseNote(
+        try await library.plantVerseNote(LampVerseNote(
             id: "note-1", reference: 1_001_001, content: "In the beginning."
         ))
         let set = try await library.saveHighlightSet(

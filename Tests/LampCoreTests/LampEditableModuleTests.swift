@@ -5,7 +5,7 @@ import Crypto
 #endif
 import Foundation
 import GRDB
-@testable import LampCore
+@_spi(Testing) @testable import LampCore
 import LampModuleKit
 import Testing
 
@@ -382,7 +382,7 @@ struct LampEditableModuleTests {
         defer { try? FileManager.default.removeItem(at: root) }
         let library = self.library
         try await studyAndMine(library)
-        try await library.saveVerseNote(LampVerseNote(id: "legacy", reference: verse + 1, content: "Earlier"))
+        try await library.plantVerseNote(LampVerseNote(id: "legacy", reference: verse + 1, content: "Earlier"))
         let agent = LampAgentLibrary(library: library, policy: .init(includesPersonalContent: true))
         let hits = try await library.searchModules(query: "Study", kinds: [.notes], moduleIDs: ["study"])
         #expect(hits.map(\.moduleID) == ["study"])
@@ -574,7 +574,7 @@ struct LampEditableModuleTests {
 
         // A legacy My Notes ID can look like an editable note's key.
         let legacy = LampVerseNote(id: "study:1001002", reference: verse + 1, content: "Legacy")
-        try await library.saveVerseNote(legacy)
+        try await library.plantVerseNote(legacy)
         await #expect(throws: LampLibraryError.self) {
             try await library.setPersonalVerseNote(reference: verse + 1, moduleID: "study", content: "")
         }

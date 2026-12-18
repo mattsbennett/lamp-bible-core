@@ -1,6 +1,6 @@
 import Foundation
 import GRDB
-@testable import LampCore
+@_spi(Testing) @testable import LampCore
 import LampModuleKit
 import Testing
 
@@ -532,7 +532,7 @@ struct LampEditableModuleFileTests {
             try await library.setAsideSyncConflicts(from: url)
         }
         let key = "study:1001001"
-        try await library.saveVerseNote(LampVerseNote(id: key, reference: verse, content: "Legacy"))
+        try await library.plantVerseNote(LampVerseNote(id: key, reference: verse, content: "Legacy"))
         let incoming = LampVerseNote(id: key, moduleID: "study", reference: verse, title: "First", content: "Other",
                                      lastModified: Date(timeIntervalSince1970: 4_000_000_000))
         let next = LampVerseNote(id: "study:1001002", moduleID: "study", reference: verse + 1, content: "Next")
