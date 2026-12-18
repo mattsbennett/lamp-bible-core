@@ -5277,14 +5277,6 @@ public actor LampLibrary {
         try installedModuleAdoption(kinds: kinds, preview: true, records: localAdoptionRecords(), source: nil)
     }
 
-    /// Preview using the exact ID installedModuleFiles reports for each pick.
-    /// Omitted or nonpositive times in milliseconds mean undated copies.
-    public func editableModuleAdoptionCandidates(
-        kinds: Set<LampModuleKind> = [.notes, .devotional], pickedAt: [LampExactID: Int64]
-    ) throws -> [AdoptionCandidate] {
-        try installedModuleAdoption(kinds: kinds, preview: true, pickedAt: pickedAt)
-    }
-
     /// Uses the library's own on-disk sync records to build agreed item lists
     /// for matching installed copies.
     @discardableResult
@@ -5292,26 +5284,6 @@ public actor LampLibrary {
         kinds: Set<LampModuleKind> = [.notes, .devotional]
     ) throws -> [AdoptionCandidate] {
         try installedModuleAdoption(kinds: kinds, preview: false, records: localAdoptionRecords(), source: nil)
-    }
-
-    /// Supply the time of each hand choice in milliseconds keyed by the
-    /// exact ID installedModuleFiles reports.
-    /// Omitted or nonpositive times mean undated copies.
-    /// Supplying choice times keeps no agreed item list.
-    @discardableResult
-    public func makeInstalledModulesEditable(
-        kinds: Set<LampModuleKind> = [.notes, .devotional], pickedAt: [LampExactID: Int64]
-    ) throws -> [AdoptionCandidate] {
-        try installedModuleAdoption(kinds: kinds, preview: false, pickedAt: pickedAt)
-    }
-
-    private func installedModuleAdoption(
-        kinds: Set<LampModuleKind>, preview: Bool, pickedAt: [LampExactID: Int64]
-    ) throws -> [AdoptionCandidate] {
-        try installedModuleAdoption(kinds: kinds, preview: preview) { file in
-            let time = pickedAt[LampExactID(file.module.id)].flatMap { $0 > 0 ? min($0, LampPersonalSaveStamp.latest) : nil }
-            return InstalledArrival(pickedAt: time, agreedDigest: nil, identity: nil)
-        }
     }
 
     /// Adopt after applying the ledger. Within a pass, adoption and every
@@ -5383,7 +5355,7 @@ public actor LampLibrary {
     private struct InstalledArrival {
         let pickedAt: Int64?
         let agreedDigest: String?
-        let identity: LampFileIdentity?
+        let identity: LampFileIdentity
     }
 
     private typealias InstalledChoice = (LampInstalledModuleFile) throws -> InstalledArrival

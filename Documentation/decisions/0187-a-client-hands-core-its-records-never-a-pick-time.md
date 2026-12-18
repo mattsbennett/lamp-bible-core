@@ -1,10 +1,12 @@
-# 0181. An installed copy's date is set when it arrives, counts only as a choice no source has agreed, and is kept when the copy is made editable
+# 0187. An installed copy's date is set when it arrives and counts only as a choice no source has agreed; a client hands core its records, never a pick time
 
 A download's arrival says nothing about when the reader chose it, as with
 [skill files](0049-a-readers-skill-is-deleted-everywhere.md). A hand install
 takes the time of the choice. Downloads and portable restores take the epoch.
 One function decides whether that time counts for both gathering and making
 a module editable because the two decisions diverged when made separately.
+A client that keeps its own sync records hands core those records for every
+source and its queued removals, so the same function decides for it.
 
 ## Considered options
 
@@ -19,6 +21,10 @@ a module editable because the two decisions diverged when made separately.
 - Comparing the pick with each deletion exactly would lose a re-install
   to another device's fast clock. The Mac normally makes a pick editable
   at once, when the library already knows the deletions it has to undo.
+- We dropped pick times supplied by module ID because the client had to
+  decide for itself whether a date was a choice. Adoption by pick time
+  kept no agreed list, so an untouched download deleted elsewhere was
+  rescued whole.
 
 ## Consequences
 
@@ -43,8 +49,9 @@ a module editable because the two decisions diverged when made separately.
   carries no pick date once editable.
 - A crash between carrying out a deletion and saving the records can
   leave the same bytes looking agreed until a pass forgets the record.
-- On the Mac, install stamps the choice. On iOS, install keeps the source
-  file's date because the phone dates its private copy first. A client
-  keeping its own records supplies pick times by module ID at adoption.
-- Core clears old arrival dates on agreed archives once. The phone's own
-  pass still checks only the active source and has no such migration.
+- On iOS, install keeps the source file's date unless the caller says
+  otherwise. Records handed to adoption are the ones read before any
+  planning seed.
+- Core clears old arrival dates once. The phone's own pass dates notes
+  modules through core, and still checks only the active source for its
+  read-only kinds.

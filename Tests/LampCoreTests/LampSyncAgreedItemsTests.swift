@@ -132,19 +132,12 @@ struct LampSyncAgreedItemsTests {
         #expect(try await client.library.agreedItems(moduleID: "study") == nil)
     }
 
-    @Test func unreadableRecordsOrChoiceTimesKeepNoList() async throws {
-        for suppliesTime in [false, true] {
-            let client = try Client()
-            defer { client.remove() }
-            try await client.library.install(from: file(ArrivalFixture.notes(), in: client))
-            if suppliesTime {
-                let result = try await client.library.makeInstalledModulesEditable(pickedAt: [LampExactID("study"): 1234])
-                try #require(result.map(\.verdict) == [.adopted])
-            } else {
-                try await adopt(client, records: nil)
-            }
-            #expect(try await client.library.agreedItems(moduleID: "study") == nil)
-        }
+    @Test func unreadableRecordsKeepNoList() async throws {
+        let client = try Client()
+        defer { client.remove() }
+        try await client.library.install(from: file(ArrivalFixture.notes(), in: client))
+        try await adopt(client, records: nil)
+        #expect(try await client.library.agreedItems(moduleID: "study") == nil)
     }
 
     @Test func onlyAByteExactPathAgrees() async throws {

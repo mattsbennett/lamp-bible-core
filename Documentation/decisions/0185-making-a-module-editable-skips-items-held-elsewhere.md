@@ -57,7 +57,7 @@ needs translating and no new marker has to reach files already published.
   The next upload of the module drops it from the server. A merge
   already does the same.
 - The first time the library makes an installed module editable, it goes
-  by the [copy's date](0181-an-installed-copys-date-is-kept-when-the-copy-is-made-editable.md).
+  by the [copy's date](0187-a-client-hands-core-its-records-never-a-pick-time.md).
   A dated hand pick keeps every item it can take, even one the ledger
   marks as deleted, and records each present in the same write. That presence
   syncs, so an item can reappear on the device that deleted it. A downloaded

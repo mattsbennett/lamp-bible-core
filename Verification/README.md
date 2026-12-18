@@ -237,8 +237,9 @@ path on any source makes the copy undated, even after a source switch.
 Failing a match, a record without a digest on the active source cannot
 establish a change. Outside a pass, with no active source, any such
 record leaves the copy undated. Swift selects the record and clears
-old arrival dates on agreed copies once. The phone still checks its
-active source independently.
+old arrival dates on agreed copies once. The phone dates notes modules
+through core with records from all sources and its queued removals.
+It checks only the active source for its six read-only kinds.
 
 A hand install takes the time of the choice. Downloads and portable restores
 take the epoch, which reports no save (`installedModuleSavedAt`). Under a
@@ -501,7 +502,7 @@ Clients supplying records must exclude planning seeds.
 Swift rechecks the file identity after reading. If the module held
 no item before the merge, the same write lists the keys it took at the
 file's own save seconds. A retry into a populated module leaves the list
-alone. Choice times alone and plain imports establish no list.
+alone. A plain import establishes no list.
 
 This lets untouched items go even when an older writer encoded the file
 differently or the device skipped a key. A later edit changes its save

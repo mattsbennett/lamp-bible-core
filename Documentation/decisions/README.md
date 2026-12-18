@@ -396,10 +396,6 @@ covers which whole archive survives when both copies changed.
 0180 (a merge that kept something the arriving file lacks sends its export
 back) covers when a download must also publish the merged rows.
 
-0181 (an installed copy's date is set when it arrives, counts only as a
-choice no source has agreed, and is kept when the copy is made editable)
-covers when a pick outlives a path or item deletion.
-
 0183 (the phone moves personal data one kind at a time) covers the ledger,
 the comparison and the claim as highlights move first.
 
@@ -414,3 +410,7 @@ deletions travel.
 0186 (a set-aside copy is dropped once another device saves this
 device's copy after the tie) covers how sync recognises a choice made
 elsewhere for a note or writing.
+
+0187 (an installed copy's date is set when it arrives and counts only as
+a choice no source has agreed; a client hands core its records, never a
+pick time) covers when a pick outlives a path or item deletion.

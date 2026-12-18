@@ -2266,22 +2266,18 @@ extension LampSyncEditableModulePassTests {
         #expect(try await library.itemsHeldElsewhere() == actual.flatMap(\.skipped))
     }
 
-    @Test func anExternalPickRecordsTheSuppliedTime() async throws {
+    @Test(arguments: [Int64(1_800_000_000_125), 7_258_118_400_000])
+    func aPickDatedFromClientRecordsStillAllowsDeletion(pick: Int64) async throws {
         try await withClients { a, _ in
-            try await install(writingFile("b"), in: a)
-            let pick = deletion + 123
-            let result = try await a.library.makeInstalledModulesEditable(pickedAt: [LampExactID("study"): pick])
-            #expect(result.map(\.verdict) == [.adopted])
-            #expect(try await a.library.personalDeletionLedger().entry(.devotional, "b")?.presentSince == pick)
-        }
-    }
-
-    @Test func aHugeExternalPickStillAllowsDeletion() async throws {
-        try await withClients { a, _ in
-            try await install(writingFile("b"), in: a)
-            let result = try await a.library.makeInstalledModulesEditable(pickedAt: [LampExactID("study"): .max])
+            try await LampLibrary.$fixedMilliseconds.withValue(pick) {
+                try await install(writingFile("b"), in: a)
+            }
+            let result = try await a.library.makeInstalledModulesEditable(
+                records: LampSyncFileRecords(), source: a.source, removedHere: [:]
+            )
             try #require(result.map(\.verdict) == [.adopted])
             try #require(try await items(.devotional, in: a.library) == ["b"])
+            #expect(try await a.library.personalDeletionLedger().entry(.devotional, "b")?.presentSince == pick)
             var ledger = LampPersonalDeletionLedger()
             ledger.recordDeletion(.devotional, "b", at: LampPersonalSaveStamp.latest)
             try await a.library.mergePersonalDeletionLedger(ledger)
@@ -2297,19 +2293,6 @@ extension LampSyncEditableModulePassTests {
         ledger.recordDeletion(.devotional, "b", at: deletion)
         try await client.library.mergePersonalDeletionLedger(ledger)
         try #require(try await client.library.personalDevotional(id: "b") != nil)
-    }
-
-    @Test(arguments: [Int64(-1), 0, 1])
-    func externalPickPreviewMatchesAdoption(time: Int64) async throws {
-        try await withClients { a, _ in
-            try await installDeletedWritingHeldElsewhere(in: a)
-            let dates = [LampExactID("study"): time]
-            let preview = try await a.library.editableModuleAdoptionCandidates(pickedAt: dates)
-            let actual = try await a.library.makeInstalledModulesEditable(pickedAt: dates)
-            #expect(actual.map(\.verdict) == [.adopted])
-            #expect(actual.flatMap(\.skipped).map(\.key) == (time > 0 ? ["b"] : []))
-            #expect(actual == preview)
-        }
     }
 
     @Test(arguments: [false, true])

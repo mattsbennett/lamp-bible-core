@@ -6,6 +6,6 @@ Core offers the local archive for conditional upload only when the pick strictly
 
 ## Consequences
 
-On a new library with readable records but no entries, a hand import whose bytes differ from the server’s and whose pick comes after the server’s last write replaces the server copy everywhere, even if the reader imported an older version. Unless a removal is still queued here, a missing or unreadable records file leaves the copy undated for that pass, as in [0181](0181-an-installed-copys-date-is-kept-when-the-copy-is-made-editable.md).
+On a new library with readable records but no entries, a hand import whose bytes differ from the server’s and whose pick comes after the server’s last write replaces the server copy everywhere, even if the reader imported an older version. Unless a removal is still queued here, a missing or unreadable records file leaves the copy undated for that pass, as in [0187](0187-a-client-hands-core-its-records-never-a-pick-time.md).
 
-The phone’s current pass checks only the active source. Outside that queued removal, core leaves a copy undated if any source agreed its digest at that path, even after a touch or a fresh pick of identical bytes. After a provider switch, the server copy can therefore win where the phone’s local pick used to win.
+The phone’s pass dates notes modules through core and checks only the active source for its six read-only kinds. Outside that queued removal, core leaves a copy undated if any source agreed its digest at that path, even after a touch or a fresh pick of identical bytes. After a provider switch, the server copy can therefore win where the phone’s local pick used to win.
