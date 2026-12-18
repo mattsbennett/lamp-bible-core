@@ -441,6 +441,127 @@ struct LampSyncBundlePassTests {
         )
     }
 
+    @Test func oneQuestionCanHoldBackOneOfTwoUploads() async throws {
+        let notes = "Notes/notes.lamp", picture = "WritingMedia/w/d/a.png"
+        let store = try seeded(path: notes, revision: "\"old\"")
+        let url = try makeFile("edited")
+        defer { try? FileManager.default.removeItem(at: url) }
+        let library = StubLibrary()
+        library.holdBack = { _ in [notes] }
+        var records = LampSyncFileRecords()
+        records.recordInstall(notes, in: source, revision: "\"old\"", digest: "before")
+        let before = records.record(notes, in: source)
+        let outcome = try await LampSyncBundlePass(
+            store: store, library: library, source: source, now: { 2_000 }
+        ).run(
+            gathering: { gathered([local(notes, url, "edited"), local(picture, url, "edited")]) },
+            records: &records
+        )
+        #expect(library.asked == [[notes, picture]])
+        #expect(outcome.changedDuringPass == [notes])
+        #expect(outcome.uploaded == [picture])
+        #expect(Set(store.sentFrom.keys) == [picture])
+        #expect(records.record(notes, in: source) == before)
+        #expect(outcome.failures.isEmpty)
+    }
+
+    @Test func aHeldMergeRecordsNeitherTheDownloadNorAnAdoption() async throws {
+        let path = "Notes/notes.lamp"
+        let store = FakeStore()
+        store.bodies[bundlePath] = try LampSyncSettingsBundle().encoded()
+        store.revisions[bundlePath] = "\"bundle\""
+        store.bodies[path] = Data("theirs".utf8)
+        store.revisions[path] = "\"new\""
+        let url = try makeFile("ours")
+        defer { try? FileManager.default.removeItem(at: url) }
+        let library = StubLibrary()
+        library.reconciled = { _ in [path: url] }
+        library.holdBack = { $0 }
+        var records = LampSyncFileRecords()
+        let before = records
+        let outcome = try await LampSyncBundlePass(
+            store: store, library: library, source: source, now: { 2_000 }
+        ).run(gathering: { gathered([local(path, url, "ours")]) }, records: &records)
+        #expect(library.reconcileCalls == 1)
+        #expect(library.asked == [[path]])
+        #expect(outcome.reconciled.isEmpty)
+        #expect(outcome.changedDuringPass == [path])
+        #expect(store.sentFrom.isEmpty)
+        #expect(records == before)
+        #expect(outcome.written?.bundle.manifest.entry(at: path) == nil)
+        #expect(outcome.failures.isEmpty)
+    }
+
+    @Test func aHeldExportRemembersNoNewOffer() async throws {
+        let path = "Notes/notes.lamp"
+        let store = try seeded(path: path, revision: "\"new\"")
+        let url = try makeFile("kept")
+        defer { try? FileManager.default.removeItem(at: url) }
+        let library = StubLibrary()
+        library.kept = LampSyncKeptExport(file: url, offers: ["row": "new"], alwaysNew: false)
+        library.holdBack = { $0 }
+        var records = LampSyncFileRecords()
+        records.recordInstall(path, in: source, revision: "\"old\"", digest: "before")
+        records.rememberOffers(["row": "old"], at: path, in: source)
+        let before = records
+        let outcome = try await LampSyncBundlePass(
+            store: store, library: library, source: source, now: { 2_000 }
+        ).run(gathering: { gathered([]) }, records: &records)
+        #expect(library.installed == [path])
+        #expect(library.asked == [[path]])
+        #expect(outcome.reconciled.isEmpty)
+        #expect(outcome.changedDuringPass == [path])
+        #expect(store.sentFrom.isEmpty)
+        #expect(records == before)
+        #expect(outcome.failures.isEmpty)
+    }
+
+    @Test func aNewRevisionOfOurLastUploadStillPassesTheGate() async throws {
+        let path = "Notes/notes.lamp"
+        let store = try seeded(path: path, revision: "\"new\"")
+        let url = try makeFile("edited")
+        defer { try? FileManager.default.removeItem(at: url) }
+        let library = StubLibrary()
+        library.holdBack = { $0 }
+        var records = LampSyncFileRecords()
+        let digest = LampSyncContentRevision.digest(for: Data("remote".utf8))
+        records.recordInstall(path, in: source, revision: "\"old\"", digest: digest)
+        let before = records
+        let outcome = try await LampSyncBundlePass(
+            store: store, library: library, source: source, now: { 2_000 }
+        ).run(gathering: { gathered([local(path, url, "edited")]) }, records: &records)
+        #expect(library.reconcileCalls == 0)
+        #expect(library.asked == [[path]])
+        #expect(outcome.changedDuringPass == [path])
+        #expect(store.sentFrom.isEmpty)
+        #expect(records == before)
+        #expect(outcome.failures.isEmpty)
+    }
+
+    @Test func aThrowBeforePublishingStopsEveryUpload() async throws {
+        struct Stopped: Error {}
+        let path = "Notes/notes.lamp", picture = "WritingMedia/w/d/a.png"
+        let store = try seeded(path: path, revision: "\"old\"")
+        let url = try makeFile("edited")
+        defer { try? FileManager.default.removeItem(at: url) }
+        let library = StubLibrary()
+        library.holdBack = { _ in throw Stopped() }
+        var records = LampSyncFileRecords()
+        records.recordInstall(path, in: source, revision: "\"old\"", digest: "before")
+        let before = records
+        await #expect(throws: Stopped.self) {
+            _ = try await LampSyncBundlePass(
+                store: store, library: library, source: source, now: { 2_000 }
+            ).run(
+                gathering: { gathered([local(path, url, "edited"), local(picture, url, "edited")]) },
+                records: &records
+            )
+        }
+        #expect(library.asked == [[path, picture]])
+        #expect(!store.operations.contains { $0.hasPrefix("write ") })
+        #expect(records == before)
+    }
+
     @Test func anUnchangedLibraryWritesNothingAtAll() async throws {
         let store = try seeded(path: "Translations/KJVs.lamp", revision: "\"kjv-1\"")
         let url = try makeFile("a translation")
@@ -3113,6 +3234,17 @@ struct LampSyncBundlePassTests {
 // MARK: - Doubles
 
 final class StubLibrary: LampSyncPassLibrary, @unchecked Sendable {
+    var asked: [Set<String>] = []
+    var holdBack: (Set<String>) throws -> Set<String> = { _ in [] }
+    var kept: LampSyncKeptExport?
+
+    func heldBack(from publishing: Set<String>) async throws -> Set<String> {
+        asked.append(publishing)
+        return try holdBack(publishing)
+    }
+
+    func keptOverInstall(_ path: String) async throws -> LampSyncKeptExport? { kept }
+
     var installed: [String] = []
     var deleted: [String] = []
     var reconcileCalls = 0

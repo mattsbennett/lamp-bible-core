@@ -86,6 +86,10 @@ public protocol LampSyncPassLibrary {
     /// importer, so they are staged as they arrive and taken in here
     /// together. Nothing to do for a library that met none.
     func finishInstalling() async throws
+
+    /// Asked once after installation if there is anything to publish.
+    /// Return the paths to leave for the next pass. Throwing stops all uploads.
+    func heldBack(from publishing: Set<String>) async throws -> Set<String>
 }
 
 public extension LampSyncPassLibrary {
@@ -94,6 +98,8 @@ public extension LampSyncPassLibrary {
     func keptOverInstall(_ path: String) async throws -> LampSyncKeptExport? { nil }
 
     func finishInstalling() async throws {}
+
+    func heldBack(from publishing: Set<String>) async throws -> Set<String> { [] }
 
     func deleteLocally(_ path: String, agreedDigest: String?) async throws {
         try await deleteLocally(path)
@@ -628,6 +634,10 @@ public struct LampSyncBundlePass {
             notSynced: Set(gathered.refused.keys).union(gathered.withheld)
         )
 
+        // A merge or kept export can record the download and its row offers
+        // before the library knows which paths to hold back.
+        let beforeTransfers = records.sources[source]?.files
+
         // 1. Take what the other side has. A file staged for a tree taken in
         //    together is recorded once the tree is in, at step 3: recorded
         //    now, a failed import would leave the record naming the new
@@ -743,6 +753,26 @@ public struct LampSyncBundlePass {
         }
         for (path, revision) in plan.merge where republish[path] != nil {
             toPublish[path] = .ifRevision(fetchedRevisions[path] ?? revision)
+        }
+        if !toPublish.isEmpty {
+            let publishing = Set(toPublish.keys)
+            let heldBack = try await library.heldBack(from: publishing).intersection(publishing)
+            if !heldBack.isEmpty {
+                for path in heldBack {
+                    toPublish[path] = nil
+                    republish[path] = nil
+                    records.sources[source]?.files[path] = beforeTransfers?[path]
+                }
+                // The held download may have created the source's first record.
+                if beforeTransfers == nil, records.sources[source] == LampSyncFileRecords.Source() {
+                    records.removeSource(source)
+                }
+                // A file unknown to the manifest may also be up for adoption.
+                plan = plan.only { !heldBack.contains($0) }
+                outcome.reconciled.removeAll(where: heldBack.contains)
+                outcome.keptLocal.removeAll(where: heldBack.contains)
+                outcome.changedDuringPass.append(contentsOf: heldBack.sorted())
+            }
         }
         var written: [String: (revision: String?, previous: String?)] = [:]
         // Pictures found already on the server, the same as this client's,

@@ -151,6 +151,10 @@ struct SyncModelConformanceTests {
         for check in checks {
             #expect(check.count == 4 && (Int(check[2]) ?? 0) > 0 && check[3] == "0", "\(check.joined(separator: " "))")
         }
+        // Dropping the in-pass erase from the enumeration still leaves
+        // every property green, but exercises only 96,610 runs.
+        let erasures = try #require(checks.first { $0[1] == "eraseNeverEmptiesTheServer" })
+        #expect(Int(erasures[2]) == 152_792)
     }
 
     /// A table nobody checks is a model nobody holds to the code, and a
@@ -2520,6 +2524,7 @@ private final class PassLog: @unchecked Sendable {
             case "install": "download"
             case "reconcile": "merge"
             case "finish": "finishInstalling"
+            case "holdBack": "holdBack"
             case "write" where path == LampSyncSettingsStore.path: "writeBundle"
             case "write": (LampSyncFolderLayout.kind(of: path)?.isMedia ?? false) ? "uploadMedia" : "uploadModule"
             case "deleteLocally": "deleteLocally"
@@ -2527,7 +2532,7 @@ private final class PassLog: @unchecked Sendable {
             default: nil
             }
             if step == "claim" { claimed = true }
-            if let step, steps.last != step { steps.append(step) }
+            if let step, step == "holdBack" || steps.last != step { steps.append(step) }
         }
         return steps.joined(separator: ",")
     }
@@ -2608,5 +2613,10 @@ private final class PassOrderLibrary: LampSyncPassLibrary, @unchecked Sendable {
     func deleteLocally(_ path: String) async throws { log.events.append("deleteLocally \(path)") }
 
     func finishInstalling() async throws { log.events.append("finish") }
+
+    func heldBack(from publishing: Set<String>) async throws -> Set<String> {
+        log.events.append("holdBack")
+        return []
+    }
 }
 

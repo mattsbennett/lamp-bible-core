@@ -831,6 +831,27 @@ struct LampSyncEditableModulePassTests {
         #expect(b.record(notes) == previous)
     }
 
+    @Test func anErasedModuleWaitsForTheNextSync() async throws {
+        let a = try Client()
+        defer { a.remove() }
+        let b = try Client(sharing: a.store)
+        defer { b.remove() }
+        try await agree(.notes, a, b)
+        let previous = try #require(b.record(notes))
+        try await add("a", kind: .notes, in: a)
+        _ = try await a.pass()
+        let library = b.library
+        b.store.beforeDownload(notes) { try await library.erasePersonalData(kinds: [.notes]) }
+        _ = try await b.pass(here: "this iPhone")
+        let error = LampSyncLibrarySide.PassError.erasedHereDuringThePass(notes, here: "this iPhone")
+        #expect(b.lastOutcome?.failures == ["\(notes): \(error.localizedDescription)"])
+        #expect(b.record(notes) == previous)
+        #expect(try await library.pendingErasure().paths.contains(notes))
+        _ = try await b.pass()
+        #expect(b.lastOutcome?.installed.contains(notes) == true)
+        #expect(try await library.pendingErasure().paths.isEmpty)
+    }
+
     @Test func aRefusedModuleFileDoesNotBlockMyNotes() async throws {
         let a = try Client()
         let b = try Client(sharing: a.store)

@@ -749,7 +749,6 @@ public struct LampSyncLibraryPass {
         var candidates = collections.keptInstalled + collections.candidates
         result.skippedHighlightSets = collections.skipped
         result.gathered.refused = collections.refused
-        result.gathered.withheld = collections.withheld
         result.gathered.heldWithoutAFile = collections.heldWithoutAFile
 
         let writings = try await library.personalDevotionals()

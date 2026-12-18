@@ -12,6 +12,11 @@ struct LampSyncLibraryPassWordingTests {
     @Test func installErrorsNameTheDevice() {
         typealias Failure = LampSyncLibrarySide.PassError
         check(
+            "Notes/study.lamp was erased on this Mac while sync was running, so it was left for the next sync.",
+            mac: Failure.erasedHereDuringThePass("Notes/study.lamp").errorDescription,
+            phone: Failure.erasedHereDuringThePass("Notes/study.lamp", here: "this iPhone").errorDescription
+        )
+        check(
             "outline.md was deleted on this Mac while sync was running, so it was left deleted.",
             mac: Failure.deletedHereDuringThePass("outline.md").errorDescription,
             phone: Failure.deletedHereDuringThePass("outline.md", here: "this iPhone").errorDescription

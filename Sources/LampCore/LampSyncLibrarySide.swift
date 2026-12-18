@@ -27,8 +27,9 @@ public typealias LampSyncLog = @Sendable (
 /// `editableCollections` on that same side, once per kind in any order.
 /// Before reading your records, forget `pendingErasure()`'s paths at every
 /// source, including every path under a listed folder. Pass that snapshot
-/// as `pendingErasure` so exports and merges can detect a later erase. Call
-/// `clearPendingErasure(_:)` with that snapshot once the records are saved.
+/// as `pendingErasure` and forward `heldBack(from:)` to this side so an erase
+/// since that snapshot can stop publication. Once the records are saved,
+/// call `clearPendingErasure(_:)` with the same snapshot.
 /// Apply the incoming personal ledger only through `applyPersonalDeletionLedger(_:)`
 /// and record each installed archive with `noteInstalledArchive`, passing
 /// your records and removal status for its save time.
@@ -66,6 +67,7 @@ public struct LampSyncLibrarySide: LampSyncSourceLibrary {
         case refusedToDeleteACollection(String)
         case missingRemoteFile(String)
         case deletedHereDuringThePass(String, here: String = LampSyncLibraryPass.defaultHere)
+        case erasedHereDuringThePass(String, here: String = LampSyncLibraryPass.defaultHere)
         /// Something other than a file is where it goes: a folder, whose
         /// contents installing would delete, or a link.
         case occupied(String, here: String = LampSyncLibraryPass.defaultHere)
@@ -83,6 +85,8 @@ public struct LampSyncLibrarySide: LampSyncSourceLibrary {
                 "\(path) is named by the library but is not on the server."
             case .deletedHereDuringThePass(let path, let here):
                 "\(path) was deleted on \(here) while sync was running, so it was left deleted."
+            case .erasedHereDuringThePass(let path, let here):
+                "\(path) was erased on \(here) while sync was running, so it was left for the next sync."
             case .occupied(let path, let here):
                 "\(path) was not installed: a folder or a link is where it goes on \(here), so it was left alone."
             case .anotherPictureIsHere(let path, let here):
@@ -733,6 +737,9 @@ public struct LampSyncLibrarySide: LampSyncSourceLibrary {
         do {
             span = try await library.mergeEditableModuleForSync(from: url, expectedID: id, expectedKind: kind)
         } catch LampLibraryError.moduleNotFound {
+            if try await heldBack(from: [path]).contains(path) {
+                throw PassError.erasedHereDuringThePass(path, here: here)
+            }
             throw PassError.deletedHereDuringThePass(path, here: here)
         }
         let result = span.result
@@ -1085,16 +1092,9 @@ public struct LampSyncLibrarySide: LampSyncSourceLibrary {
             }
         }
         // The install's agreement check covered its own export. This second
-        // export can include a later edit or even an empty, erased library.
-        // Omit just that path so the engine has no merge to publish for it.
-        // For notes and writings the revision check below already catches an
-        // erase, and an erased highlight set exports nothing; the erase list
-        // is a backstop that names the cause.
+        // export can include a later edit. Leave it for the next pass.
         var deferred = Set<String>()
-        if let pendingErasure {
-            deferred = try await library.pathsErased(after: pendingErasure, among: Array(downloaded.keys))
-        }
-        for path in republish.keys where !deferred.contains(path) {
+        for path in republish.keys {
             let kind: LampPersonalItemKind
             switch LampSyncFolderLayout.kind(of: path) {
             case .module(.notes): kind = .note
@@ -1109,6 +1109,11 @@ public struct LampSyncLibrarySide: LampSyncSourceLibrary {
         learned.deferMerges(deferred)
         for path in deferred { republish[path] = nil }
         return republish
+    }
+
+    public func heldBack(from publishing: Set<String>) async throws -> Set<String> {
+        guard let pendingErasure else { return [] }
+        return try await library.pathsErased(after: pendingErasure, among: Array(publishing))
     }
 
     /// The editable part of one gather. Describe the kept archives and
@@ -1131,7 +1136,7 @@ public struct LampSyncLibrarySide: LampSyncSourceLibrary {
         /// install record before it treats one as held.
         public let heldWithoutAFile: Set<String>
         /// Exports affected by an erase since the side's `pendingErasure`
-        /// snapshot. Add these paths to `Gathered.withheld` for this pass.
+        /// snapshot, for clients that do not yet forward `heldBack(from:)`.
         public let withheld: Set<String>
 
         // Installed pictures share the same folders as the editable modules.

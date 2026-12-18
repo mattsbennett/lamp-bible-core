@@ -5945,17 +5945,17 @@ steps below, always in this order. -/
 
 inductive PassStep where
   | claim | receive | gather | download | merge | finishInstalling
-  | uploadMedia | uploadModule | deleteLocally | writeBundle | reap
+  | holdBack | uploadMedia | uploadModule | deleteLocally | writeBundle | reap
   deriving DecidableEq, Repr
 
 def PassStep.rank : PassStep → Nat
   | .claim => 0 | .receive => 1 | .gather => 2 | .download => 3 | .merge => 4
-  | .finishInstalling => 5 | .uploadMedia => 6 | .uploadModule => 7
-  | .deleteLocally => 8 | .writeBundle => 9 | .reap => 10
+  | .finishInstalling => 5 | .holdBack => 6 | .uploadMedia => 7 | .uploadModule => 8
+  | .deleteLocally => 9 | .writeBundle => 10 | .reap => 11
 
 def passOrder : List PassStep :=
   [.claim, .receive, .gather, .download, .merge, .finishInstalling,
-   .uploadMedia, .uploadModule, .deleteLocally, .writeBundle, .reap]
+   .holdBack, .uploadMedia, .uploadModule, .deleteLocally, .writeBundle, .reap]
 
 theorem passOrderIsRanked : passOrder.Pairwise (fun a b => a.rank < b.rank) := by decide
 
@@ -5976,6 +5976,7 @@ def PassWork.does (w : PassWork) : PassStep → Bool
   | .claim | .receive | .gather | .finishInstalling => true
   | .download => w.download
   | .merge => w.merge
+  | .holdBack => w.merge || w.uploadMedia || w.uploadModule
   | .uploadMedia => w.uploadMedia
   | .uploadModule => w.uploadModule || w.merge
   | .deleteLocally => w.deleteLocally
@@ -5994,6 +5995,13 @@ theorem aPassKeepsTheOrder (w : PassWork) :
   passOrderIsRanked.filter _
 
 theorem aPassStartsByClaimingTheBundle (w : PassWork) : (passTrace w).head? = some .claim := rfl
+
+-- Together with the rank order, every upload follows the one gate.
+theorem aPublishPassesTheGate (w : PassWork) :
+    (PassStep.uploadMedia ∈ passTrace w ∨ PassStep.uploadModule ∈ passTrace w) →
+      PassStep.holdBack ∈ passTrace w := by
+  cases w with
+  | mk d m um u l x => cases d <;> cases m <;> cases um <;> cases u <;> cases l <;> cases x <;> decide
 
 -- A reap never happens without the bundle write that records it.
 theorem aReapComesWithItsBundleWrite (w : PassWork) (h : PassStep.reap ∈ passTrace w) :
@@ -6557,7 +6565,12 @@ def upload (d : Device) (s : Server) (rows : Items) (now : Nat) :
   ({ d with editable := some rows, record := some (now, digest rows), agreed := some rows },
    { s with manifest := m, file := some rows }, [])
 
-def act (d : Device) (s : Server) (now : Nat) : Device × Server × List (Nat × Nat) :=
+def publish (heldBack : Bool) (d : Device) (s : Server) (rows : Items) (now : Nat) :
+    Device × Server × List (Nat × Nat) :=
+  if heldBack then (d, s, []) else upload d s rows now
+
+def act (d : Device) (s : Server) (now : Nat) (heldBack := false) :
+    Device × Server × List (Nat × Nat) :=
   let action := plan d s
   let d := { d with readable := true, removal := none }
   let m := match action.tombstone with
@@ -6576,7 +6589,7 @@ def act (d : Device) (s : Server) (now : Nat) : Device × Server × List (Nat ×
       else ([], [])
     ({ d with editable := none, record := none, offered := [], agreed := none,
               rescued := rescued ++ d.rescued }, { s with file := none }, gone)
-  else if action.upload.isSome then upload d s (d.editable.getD empty) now
+  else if action.upload.isSome then publish heldBack d s (d.editable.getD empty) now
   else if action.download || action.merge.isSome then
     let file := s.file.getD empty
     let revision := m.revision.getD 0
@@ -6589,13 +6602,13 @@ def act (d : Device) (s : Server) (now : Nat) : Device × Server × List (Nat ×
       let offers := rowOffer 1 joined.1 file.1 d.ledger.1 ++ rowOffer 2 joined.2 file.2 d.ledger.2
       if action.merge.isSome && file != rows then
         -- If the server still has our last export only our side changed.
-        upload d s (if d.record.map Prod.snd == some (digest file) then rows else joined) now
+        publish heldBack d s (if d.record.map Prod.snd == some (digest file) then rows else joined) now
       else if exportAnswersTheFile true (!offers.isEmpty) ||
           !offersSomethingNew d.offered offers then
         -- An offer seen before ends the pass without a new item agreement.
         let agreed := if offers.isEmpty then some joined else d.agreed
         ({ d with editable := some joined, record := some (revision, digest joined), agreed }, s, [])
-      else upload { d with offered := rememberOffers d.offered offers } s joined now
+      else publish heldBack { d with offered := rememberOffers d.offered offers } s joined now
   else (d, s, [])
 
 def save (row : Option Nat) (t : Tombstone) (now : Nat) : Option Nat × Tombstone :=
@@ -6607,10 +6620,11 @@ def nameDeletion (row : Option Nat) (t : Tombstone) (now : Nat) : Tombstone :=
 
 inductive Step where
   | saveFirst | saveSecond | deleteNamed | deletePath | pick | pass | loseRecords | erase | eraseKeeping
+  | eraseKeepingInPass
   deriving DecidableEq, Repr
 
 def allowed (d : Device) : Step → Bool
-  | .saveFirst | .saveSecond | .deleteNamed | .erase | .eraseKeeping => d.editable.isSome
+  | .saveFirst | .saveSecond | .deleteNamed | .erase | .eraseKeeping | .eraseKeepingInPass => d.editable.isSome
   | .pick => d.editable.isNone
   | .deletePath => d.editable.isSome || d.installed.isSome
   | .loseRecords => d.readable
@@ -6640,14 +6654,21 @@ def step (w : World) (onB : Bool) (op : Step) : World :=
     put { d with editable := none, installed := none, agreed := none, ledger := deleted, removal := some t }
       { h with removed := t, named := (h.named.1 || named.1.isSome, h.named.2 || named.2.isSome) } w.server
   | .pick => put { d with installed := some (original, t) } h w.server
-  | .pass =>
+  | .pass | .eraseKeepingInPass =>
     let (ready, hist) := prepare d w.server h
-    let (next, server, gone) := act ready w.server t
+    -- An erase after reading the records can make an empty export look new.
+    let erased := op == .eraseKeepingInPass
+    let ready := if erased then
+        { ready with editable := some empty, agreed := none, rescued := [] }
+      else ready
+    let (next, server, gone) := act ready w.server t erased
     let sent := match server.file with
       | some rows => (keyedRows rows).foldl (fun seen row => seen.insert row) hist.sent
       | none => hist.sent
     let lost := gone.foldl (fun acc row => if sent.contains row then acc else acc.insert row) hist.lost
-    put next { hist with sent, lost } server
+    if erased then
+      put { next with record := none, offered := [] } { hist with sent, lost, erased := t } server
+    else put next { hist with sent, lost } server
   | .loseRecords => put { d with readable := false, record := none, offered := [] } h w.server
   | .erase | .eraseKeeping =>
     -- Erasure keeps the ledger and claims no agreement. Swift queues the
@@ -6706,6 +6727,12 @@ def held : World :=
   let d : Device := { editable := some original, ledger := l, record := some (3000, digest original),
                       agreed := some original }
   ⟨d, d, ⟨some original, ⟨some 3000, some 3000, none, none⟩, l⟩, { sent := keyedRows original }, 4000⟩
+
+theorem anEraseDuringAPassPublishesNothing :
+    let after := step held false .eraseKeepingInPass
+    after.server = held.server ∧ after.a.editable = some empty ∧
+      after.a.record = none ∧ after.a.offered = [] := by
+  decide +kernel
 
 -- Both recorded their own exports against the same complete file.
 def crossed : World :=
@@ -6868,7 +6895,8 @@ def starts : List (String × World) :=
    ("offline", offline)]
 
 def steps : List Step :=
-  [.saveFirst, .saveSecond, .deleteNamed, .deletePath, .pick, .pass, .loseRecords, .erase, .eraseKeeping]
+  [.saveFirst, .saveSecond, .deleteNamed, .deletePath, .pick, .pass, .loseRecords, .erase, .eraseKeeping,
+   .eraseKeepingInPass]
 
 abbrev Trace := List (Bool × Step)
 

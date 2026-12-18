@@ -156,17 +156,30 @@ Mac kept (`theMigrationMovesOnlyTheMacsLibrary`), and run again writes nothing
 
 ### The pass engine
 
-Both apps run one pass engine, `LampSyncBundlePass`, whose substance is an
-order. A pass takes a subset of eleven steps, always in one order
-(`aPassKeepsTheOrder`):
-- it claims the bundle first (`aPassStartsByClaimingTheBundle`);
-- it applies what the bundle carries before gathering the library;
-- it takes what came down before anything goes up;
-- media goes before the modules that name it;
-- the bundle is written once, after every upload and local deletion
-  (`oneBundleWriteAtMost`);
-- bytes are reaped only with the bundle write that records their deletion
+Both apps run `LampSyncBundlePass`. Each pass takes a subset of twelve steps
+in a fixed order (`aPassKeepsTheOrder`).
+
+- The pass claims the bundle first (`aPassStartsByClaimingTheBundle`).
+- It applies what the bundle carries before gathering the library.
+- It finishes downloads, merges and installation before publishing.
+- If any files would go up, it asks once which paths to hold back
+  (`aPublishPassesTheGate`).
+- Media goes before the modules that name it.
+- The pass writes the bundle once, after every upload and local deletion
+  (`oneBundleWriteAtMost`).
+- It reaps bytes only with the bundle write that records their deletion
   (`aReapComesWithItsBundleWrite`).
+
+The question covers ordinary uploads, kept exports, merges and edits over
+a new revision of this client's last upload. Only a path in that question
+can go up. A throw stops the pass before the first upload. A held path
+counts as changed during the pass and keeps its previous record and offers.
+
+The library side holds back paths erased since the pass read the erase
+queue, even if it exported them before the erase. The next pass forgets
+their records. An erase after the question can still race the write.
+The Mac does not erase during a pass and the phone runs its wipe under
+the pass gate.
 
 The `passTrace` table checks the engine's step order for every combination
 of work in which merges publish their results. When both sides change an
@@ -937,7 +950,7 @@ and writes a literal leading U+FEFF behind one so it survives reopening.
 | Path | Shared implementation | Lean rules | Remaining verification boundary |
 | --- | --- | --- | --- |
 | Per-file library and settings bundle | `LampSyncFolderLayout`, `LampSyncLibraryManifest`, `LampSyncFilePlan`, `LampSyncSettingsBundle`, `LampSyncSettingsStore`, conditional `delete(path:condition:)` | `mergeManifestEntry`, `recordWrite`, `adoptFile`, `pruneTombstone`, `filePlanAction`, `listedRevision`, `settingsUpdate` and `bundlePathHolds` (conformance), `bundleRead`, `mayClaim` and `settingsWrite` (conformance), `deletingNeedsATombstone`, `anUnknownFileIsAdopted`, `noRecordNeverOverwrites`, `aRecordedMemberIsNeverRead`, `tombstoneLifetimeCost` | Revisions are compared within one provider; a value-equal import must not mark content changed, which each app's importer keeps |
-| Pass engine | `LampSyncBundlePass`, `LampSyncFileRecords`, `LampSyncLocalFile`, `LampSyncLibraryLayout`, `LampSyncBundleLedgers` | `passTrace` (conformance), `aPassKeepsTheOrder`, `aPassStartsByClaimingTheBundle`, `oneBundleWriteAtMost`, `aReapComesWithItsBundleWrite` | What each app gathers, imports and applies is the app's |
+| Pass engine | `LampSyncBundlePass`, `LampSyncFileRecords`, `LampSyncLocalFile`, `LampSyncLibraryLayout`, `LampSyncBundleLedgers` | `passTrace` (conformance), `aPassKeepsTheOrder`, `aPassStartsByClaimingTheBundle`, `aPublishPassesTheGate`, `oneBundleWriteAtMost`, `aReapComesWithItsBundleWrite` | What each app gathers, imports and applies is the app's |
 | Deleting a copy here | `LampSyncLocalDeletion`, the plan's `deletable` | `deleteTarget` (conformance), `mayRecordRemoval`, `everyRecordedRemovalIsCarriedOut`, `aCollectionIsNeverDeletedWhole`, `aModuleRemovalNamesItsPathsID`, `thePlanNeverAsksForARefusedDeletion`, `aRefusedDeletionGoesBackUp`, `aRefusedTombstoneHidesNothing`, `aWriteSupersedesATombstoneFromAFastClock` | Each app must call it on both sides; its library carries the deletion out |
 | Save times and quiet passes | `LampSyncSavedAt`, `LampSyncFilePlan`, `LampSyncFileRecords`, each app's gather | `arrivalAgreed`, `installedChoice`, `installedModuleSavedAt` and `prefersLocalInstall` (conformance), `anAgreedCopyIsNeverAChoice`, `aPathRemovedHereAgreesNothing`, `unreadableRecordsAgreeNothing`, `aSaveAfterTheDeletionSurvives`, `anUnreportedSaveLosesToADeletion`, `aSettledFileNeedsNothing`, `aSettledDeletionNeedsNothing` | Which kinds report a save time is each app's, held by its own tests |
 | Moving an earlier library | `LampSyncSettingsStore.earlierLibrary`, `migratePhoneLibrary`, `LampSyncLibraryMigration`, `LampSyncArchiveRemote.read`, `LampSyncFolderPublisher.capture` | `earlierLibrary`, `archiveKeeper`, `entryFate` and `macMigrationStep` (conformance), `onlyAnEmptyLibraryIsNew`, `anEntryThePhoneNeverWritesSettlesIt`, `everySettingAndLedgerIsCarried`, `onlyBookkeepingIsDropped`, `theMigrationWritesOnlyOverTheArchiveItImported`, `aMigratedLibraryIsLeftAlone` | Reading the old files is format conversion, tested against captured fixtures |
@@ -957,7 +970,7 @@ and writes a literal leading U+FEFF behind one so it survives reopening.
 | Conflicts set aside and resolved | `LampSyncMerge.importOutcome`, `LampSyncMerge.staleSetAside`, `LampSyncConflict`, `LampLibrary.resolveSyncConflict` | `portableImportOutcome` (conformance: `importOutcome`), `syncImportNeverStops`, `resolvedChoiceWinsWhereItWasMade`, `resolvedChoiceWinsOnTheOtherDevice`, `staleSetAside`, `sameColumn` | Swift handles the UI choice and stored payload. JSONSerialization classifies JSON columns. |
 | Two devices exchanging whole content (system model) | the per-item orders of `LampSyncMerge` and the deletion ledgers, over `LampSyncConditionalWrite` | `serverNeverLosesAlongRun`, `agreesAlongRun`, `publishedContentIsNeverLost`, `refusedPublishChangesNothing`, `pullThenPublishIsAccepted`, `aQuietRoundConverges`, `conditionalPublishKeepsTheOtherEdit`, `unconditionalPublishLosesTheOtherEdit` | The server honours conditions and issues new revisions; steps are atomic; storage is durable; equal-time record disagreements and baseless settings merges are not joins |
 | Two devices running the per-file pass (system model, checked to a bound) | `filePlanAction`, `recordWrite`, `adoptFile` and `removeFile` as `LampSyncFilePlan`, `LampSyncLibraryManifest` and `LampSyncBundlePass` run them | `converges`, `quiet`, `noLostEdit`, `deletionSticks`, `neverDeleted` (system checks), `anEditDuringAPassSurvives`, `aCopyMadeDuringAPassCanBeOverwritten`, `recordingTheDownloadedBytesNeverSettles`, `anUnreportedSaveLosesAnEditMadeAfterTheDeletion` | One path; up to five steps from three starts; a copy made during a pass at a path it planned to take while holding none is installed over |
-| Two devices merging an editable module (`ModuleLife`, checked to a bound) | `LampSyncLibrarySide`, `LampSyncBundlePass`, `LampSyncFileRecords` | `settles`, `aNamedDeletionSticks` and `noUnsyncedRowIsLost` for all rows, `aLaterPickIsKept`, `quietMeansTheSame` and `eraseNeverEmptiesTheServer` for rows both devices accept, `aRefusedKeyIsSkippedOnConversion`, `aHeldItemNoLongerBlocksConversion`, `aDatedPickSkipsAHeldItem`, `aRefusedRowIsOfferedOnce`, `aSecondRevivalIsSentAgain`, `anErasedModuleIsMergedBack`, `lostRecordsUndoARemoval`, `anOfflineRowIsRescued`, `aRescueRecordsNothingUnderTheOldKey`, `keepingTheKeyBringsTheModuleBack`, `aModuleSyncedBeforeListsRescuesNothing`, `aRowTakenFromAnAgreedCopyGoesWithItsModule`, `aPickedCopyNoSourceAgreedIsStillRescued`, `anOwnModuleMovedUnchangedGoesWithItsModule`, `anEditBeforeTheMoveRescuesEveryRow` | Two keys, atomic passes, up to four steps from five starts, 96,610 runs. The bounded run excludes other encoders. Refusing a key makes the export differ from the download. The two move proofs use a hand-built device with a record from an older writer. Each device has one place per key. Refusal over-approximates an item held elsewhere. A device can save a refused key locally and keep it on merge. Malformed rows are outside the model. Swift throws on conversion and skips them row by row on merge. Conversion skips a refused key without changing its ledger entry, even on a dated pick. In both examples the other device keeps its row after settling. Agreement covers only keys both devices accept. For three devices the argument relies on remembering every offered key across changing omissions. Swift tests a three-library schedule. Above 32 rows a single set digest weakens that bound. |
+| Two devices merging an editable module (`ModuleLife`, checked to a bound) | `LampSyncLibrarySide`, `LampSyncBundlePass`, `LampSyncFileRecords` | `settles`, `aNamedDeletionSticks` and `noUnsyncedRowIsLost` for all rows, `aLaterPickIsKept`, `quietMeansTheSame` and `eraseNeverEmptiesTheServer` for rows both devices accept, `aRefusedKeyIsSkippedOnConversion`, `aHeldItemNoLongerBlocksConversion`, `aDatedPickSkipsAHeldItem`, `aRefusedRowIsOfferedOnce`, `aSecondRevivalIsSentAgain`, `anErasedModuleIsMergedBack`, `anEraseDuringAPassPublishesNothing`, `lostRecordsUndoARemoval`, `anOfflineRowIsRescued`, `aRescueRecordsNothingUnderTheOldKey`, `keepingTheKeyBringsTheModuleBack`, `aModuleSyncedBeforeListsRescuesNothing`, `aRowTakenFromAnAgreedCopyGoesWithItsModule`, `aPickedCopyNoSourceAgreedIsStillRescued`, `anOwnModuleMovedUnchangedGoesWithItsModule`, `anEditBeforeTheMoveRescuesEveryRow` | Two keys, up to four steps from five starts, 152,792 runs. Passes are atomic. The `eraseKeepingInPass` step models an erase after preparation that keeps the module, blocks publication and forgets the record and offers. The bounded run excludes other encoders. Refusing a key makes the export differ from the download. The two move proofs use a hand-built device with a record from an older writer. Each device has one place per key. Refusal over-approximates an item held elsewhere. A device can save a refused key locally and keep it on merge. Malformed rows are outside the model. Swift throws on conversion and skips them row by row on merge. Conversion skips a refused key without changing its ledger entry, even on a dated pick. In both examples the other device keeps its row after settling. Agreement covers only keys both devices accept. For three devices the argument relies on remembering every offered key across changing omissions. Swift tests a three-library schedule. Above 32 rows a single set digest weakens that bound. |
 
 The listed Lean rules prove properties of models that correspond to shared
 Swift decisions. Swift tests exercise each shared implementation with the

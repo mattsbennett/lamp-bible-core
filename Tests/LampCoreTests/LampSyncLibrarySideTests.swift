@@ -20,12 +20,43 @@ struct LampSyncLibrarySideTests {
     private func passLibrary(
         _ library: LampLibrary,
         workspace: URL,
+        pendingErasure: LampLibrary.PendingErasure? = nil,
         highlightSetIDsByModule: [LampExactID: String] = [:]
     ) -> LampSyncLibrarySide {
         LampSyncLibrarySide(
-            library: library, workspace: workspace,
+            library: library, workspace: workspace, pendingErasure: pendingErasure,
             highlightSetIDsByModule: highlightSetIDsByModule
         ) { _ in Data() }
+    }
+
+    @Test func onlyPathsErasedSinceTheSnapshotAreHeldBack() async throws {
+        let (library, root, workspace) = try makeLibrary()
+        defer { try? FileManager.default.removeItem(at: root) }
+        try await library.erasePersonalData(kinds: [.writing])
+        let snapshot = try await library.pendingErasure()
+        let side = passLibrary(library, workspace: workspace, pendingErasure: snapshot)
+        try await library.erasePersonalData(kinds: [.notes])
+        let publishing: Set<String> = ["Writing/writing.lamp", "Notes/notes.lamp", "Notes/study.lamp"]
+        #expect(try await side.heldBack(from: publishing) == ["Notes/notes.lamp"])
+        #expect(try await side.heldBack(from: ["Writing/writing.lamp"]).isEmpty)
+    }
+
+    @Test func erasingHighlightsHoldsBackEveryPublishingSet() async throws {
+        let (library, root, workspace) = try makeLibrary()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let snapshot = try await library.pendingErasure()
+        let side = passLibrary(library, workspace: workspace, pendingErasure: snapshot)
+        try await library.erasePersonalData(kinds: [.highlights])
+        let sets: Set<String> = ["Highlights/one.lamp", "Highlights/two.lamp"]
+        #expect(try await side.heldBack(from: sets.union(["Notes/notes.lamp"])) == sets)
+    }
+
+    @Test func noErasureSnapshotHoldsBackNothing() async throws {
+        let (library, root, workspace) = try makeLibrary()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let side = passLibrary(library, workspace: workspace)
+        try await library.erasePersonalData(kinds: [.notes])
+        #expect(try await side.heldBack(from: ["Notes/notes.lamp"]).isEmpty)
     }
 
     /// The one that matters most. These two files each hold *everything* —

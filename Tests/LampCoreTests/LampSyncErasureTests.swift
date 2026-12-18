@@ -306,6 +306,7 @@ extension LampSyncErasureTests {
         let module = try #require(a.store.body(at: study))
 
         _ = try await a.pass(settings: .client(EraseOnReceive(library: a.library)))
+        #expect(a.lastOutcome?.changedDuringPass == [notes, study])
         #expect(a.lastOutcome?.uploaded == [])
         #expect(a.store.body(at: notes) == collection)
         #expect(a.store.body(at: study) == module)
@@ -313,5 +314,57 @@ extension LampSyncErasureTests {
         _ = try await a.pass()
         #expect(try await a.library.verseNotes(reference: verse).first?.content == "Mine")
         #expect(try await a.library.verseNotes(reference: verse, moduleID: "study").count == 1)
+    }
+
+    @Test func anEraseOnReceiveHoldsBackTheMergeWithARemoteChange() async throws {
+        let a = try Client()
+        defer { a.remove() }
+        let b = try Client(sharing: a.store)
+        defer { b.remove() }
+        _ = try await a.holding(.notes)
+        _ = try await b.pass()
+        try await b.library.setPersonalVerseNote(reference: verse + 1, content: "From B")
+        _ = try await b.pass()
+        let before = try #require(a.record(notes))
+        let revision = try #require(try await a.store.revision(path: notes))
+        try #require(revision != before.effectiveRevision)
+        let downloads = a.store.downloads(of: notes)
+
+        _ = try await a.pass(settings: .client(EraseOnReceive(library: a.library)))
+        #expect(a.store.downloads(of: notes) == downloads + 1)
+        #expect(try await a.library.verseNotes(reference: verse + 1).first?.content == "From B")
+        #expect(a.lastOutcome?.failures == [])
+        #expect(a.lastOutcome?.changedDuringPass == [notes])
+        #expect(a.lastOutcome?.reconciled == [])
+        #expect(a.lastOutcome?.uploaded == [])
+        #expect(try await a.store.revision(path: notes) == revision)
+        #expect(a.record(notes) == before)
+        #expect(try await a.library.pendingErasure().paths == [notes])
+        _ = try await a.pass()
+        #expect(try await a.library.pendingErasure().paths.isEmpty)
+        #expect(try await a.library.verseNotes(reference: verse + 1).first?.content == "From B")
+    }
+
+    @Test func anEraseWhileGatheringHoldsBackAnAlreadyExportedEdit() async throws {
+        let a = try Client()
+        defer { a.remove() }
+        _ = try await a.holding(.notes)
+        let before = try #require(a.record(notes))
+        let server = try #require(a.store.body(at: notes))
+        try await a.library.setPersonalVerseNote(reference: verse + 1, content: "Only here")
+        _ = try await a.pass(whileGathering: {
+            do { try await a.library.erasePersonalData(kinds: [.notes]) }
+            catch { Issue.record(error) }
+        })
+        #expect(a.lastOutcome?.failures == [])
+        #expect(a.lastOutcome?.changedDuringPass == [notes])
+        #expect(a.lastOutcome?.uploaded == [])
+        #expect(a.store.body(at: notes) == server)
+        #expect(a.record(notes) == before)
+        #expect(try await a.library.pendingErasure().paths == [notes])
+        _ = try await a.pass()
+        #expect(try await a.library.verseNotes(reference: verse).first?.content == "In the beginning.")
+        #expect(try await a.library.verseNotes(reference: verse + 1).isEmpty)
+        #expect(try await a.library.pendingErasure().paths.isEmpty)
     }
 }
