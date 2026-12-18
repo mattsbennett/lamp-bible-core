@@ -3771,7 +3771,12 @@ public actor LampLibrary {
                     if deleted { try Self.recordPresence(db, .devotional, local.id) }
                     return nil
                 case .takeIncoming:
-                    break
+                    if forSync, let localTime, let remoteTime {
+                        try Self.dropStaleConflict(
+                            db, kind: .devotional, itemKey: devotional.id, sameAsLive: sameContent,
+                            liveModified: localTime, incomingModified: remoteTime
+                        )
+                    }
                 }
             }
             return try saveImported(devotional)
@@ -4238,10 +4243,38 @@ public actor LampLibrary {
         guard let (kind, itemKey) = LampSyncConflict.parse(id: id) else { return }
         let queue = try openUserDatabase()
         try queue.write { db in
-            try db.execute(
-                sql: "DELETE FROM sync_conflicts WHERE kind = ? AND id = ?",
-                arguments: [kind.rawValue, itemKey]
-            )
+            try Self.discardSyncConflict(db, kind: kind, itemKey: itemKey)
+        }
+    }
+
+    private static func discardSyncConflict(_ db: Database, kind: LampSyncConflict.Kind, itemKey: String) throws {
+        try db.execute(
+            sql: "DELETE FROM sync_conflicts WHERE kind = ? AND id = ?",
+            arguments: [kind.rawValue, itemKey]
+        )
+    }
+
+    private static func dropStaleConflict(
+        _ db: Database, kind: LampSyncConflict.Kind, itemKey: String,
+        sameAsLive: Bool, liveModified: Int, incomingModified: Int
+    ) throws {
+        guard sameAsLive, let payload = try String.fetchOne(
+            db, sql: "SELECT payload_json FROM sync_conflicts WHERE kind = ? AND id = ?",
+            arguments: [kind.rawValue, itemKey]
+        ) else { return }
+        // Leave unreadable copies to the sweep. A note's display fallback
+        // of zero for a missing date is no evidence of a tie.
+        struct Stamp: Decodable { let lastModified: Int }
+        guard let stamp = try? JSONDecoder().decode(Stamp.self, from: Data(payload.utf8)) else { return }
+        switch kind {
+        case .note: guard LampSyncConflictPayload.note(from: payload) != nil else { return }
+        case .devotional: guard LampSyncConflictPayload.devotional(from: payload) != nil else { return }
+        }
+        if LampSyncMerge.staleSetAside(
+            sameAsLive: sameAsLive, liveModified: liveModified, stashedModified: stamp.lastModified,
+            incomingModified: incomingModified
+        ) {
+            try discardSyncConflict(db, kind: kind, itemKey: itemKey)
         }
     }
 
@@ -9021,6 +9054,12 @@ public actor LampLibrary {
                     if deleted { try Self.recordPresence(db, .note, id) }
                     skippedCount += 1
                     continue
+                }
+                if forSync {
+                    try Self.dropStaleConflict(
+                        db, kind: .note, itemKey: incoming.id, sameAsLive: pair.sameContent,
+                        liveModified: existingTimestamp, incomingModified: incomingTimestamp
+                    )
                 }
             }
             let storedSecond = incomingTimestamp > 0 ? incomingTimestamp : importTimestamp

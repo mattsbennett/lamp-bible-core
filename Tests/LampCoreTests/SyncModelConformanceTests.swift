@@ -98,7 +98,8 @@ struct SyncModelConformanceTests {
     static let checkedRules: Set<String> = [
         "installedChoice", "arrivalAgreed", "adoptedItem",
         "moduleRecord", "moduleRecordStamp", "moduleFileReadOnly", "adoptsInstalled", "arrivalRoute", "moduleExportAgreed", "moduleRemoval", "removalFate",
-        "fileAnswers", "exportAnswersTheFile", "offersSomethingNew", "decide", "importOutcome", "landing", "tombstone", "tombstoneSecondsCopy", "tombstoneMerge", "baselessReading",
+        "fileAnswers", "exportAnswersTheFile", "offersSomethingNew", "decide", "importOutcome", "staleSetAside",
+        "landing", "tombstone", "tombstoneSecondsCopy", "tombstoneMerge", "baselessReading",
         "namesSameRevision", "needsImport", "preferenceMerge", "replaceFile", "deckPull",
         "mergeMembership", "chooseWholeValue", "chooseReading", "folderSealAccepts",
         "confirmWrite", "webDAVPresence", "webDAVDirectoryReady",
@@ -286,6 +287,15 @@ struct SyncModelConformanceTests {
                 localModified: Int(f[1]), incomingModified: Int(f[2]), sameContent: f[3] == "true"
             )
             return "\(LampSyncMerge.importOutcome(decision, forSync: f[0] == "true"))" == f[4]
+        }
+    }
+
+    @Test func staleSetAside() throws {
+        try conform("staleSetAside") { f in
+            LampSyncMerge.staleSetAside(
+                sameAsLive: f[0] == "true", liveModified: Int(f[1])!,
+                stashedModified: Int(f[2])!, incomingModified: Int(f[3])!
+            ) == (f[4] == "true")
         }
     }
 

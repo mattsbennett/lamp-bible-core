@@ -410,3 +410,7 @@ notice on the device that rescued them.
 0185 (making a notes or writing module editable skips items held
 elsewhere) covers conversion, who holds each item, and how edits and
 deletions travel.
+
+0186 (a set-aside copy is dropped once another device saves this
+device's copy after the tie) covers how sync recognises a choice made
+elsewhere for a note or writing.

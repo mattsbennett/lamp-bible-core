@@ -76,6 +76,14 @@ public enum LampSyncMerge {
         offers.contains { remembered[$0.key] != $0.value }
     }
 
+    /// A later save of this device's copy answers the tie only while
+    /// this device still holds the version that tied.
+    package static func staleSetAside(
+        sameAsLive: Bool, liveModified: Int, stashedModified: Int, incomingModified: Int
+    ) -> Bool {
+        sameAsLive && liveModified == stashedModified && liveModified < incomingModified
+    }
+
     /// Choose a record by its stored modification time. Missing times are treated
     /// as zero, matching the legacy iOS note and devotional merge behavior.
     public static func decide(

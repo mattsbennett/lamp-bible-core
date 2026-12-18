@@ -1281,8 +1281,172 @@ extension LampSyncConflictTests {
         #expect(try await library.personalRevision(of: .devotional) == writingRevision)
     }
 
+    // MARK: - A choice made on another device
+
+    private func tie(_ devices: Devices, kind: LampSyncConflict.Kind) async throws {
+        switch kind {
+        case .note:
+            let file = try await collideNotes(devices, here: "Here", there: "There")
+            _ = try await devices.a.importPersonalStudyData(from: file, forSync: true)
+        case .devotional:
+            let file = try await collide(devices, here: "Here", there: "There")
+            _ = try await devices.a.importPersonalDevotional(from: file, forSync: true)
+        }
+        try #require(try await devices.a.pendingSyncConflicts(kind: kind).count == 1)
+    }
+
+    private func saveCopy(
+        in library: LampLibrary, kind: LampSyncConflict.Kind, body: String, at date: Date
+    ) async throws {
+        switch kind {
+        case .note:
+            try await library.saveVerseNote(LampVerseNote(
+                id: "personal-notes:43003016", reference: 43_003_016, content: body, lastModified: date
+            ), preserveLastModified: true)
+        case .devotional:
+            try await library.savePersonalDevotional(
+                writing("w", title: "Shared", body: body, modified: date), preserveLastModified: true
+            )
+        }
+    }
+
+    private func importCopy(
+        _ devices: Devices, kind: LampSyncConflict.Kind, body: String = "Here", forSync: Bool = true
+    ) async throws {
+        let later = Date(timeIntervalSince1970: 1_700_000_002)
+        try await saveCopy(in: devices.b, kind: kind, body: body, at: later)
+        let file = devices.root.appendingPathComponent("later.json")
+        switch kind {
+        case .note:
+            try await devices.b.personalNotesDocument(bookNumber: 43).jsonData.write(to: file)
+            _ = try await devices.a.importPersonalStudyData(from: file, forSync: forSync)
+            let saved = try #require(try await devices.a.verseNotes(reference: 43_003_016).first)
+            #expect(saved.lastModified == later)
+            #expect(saved.content == body)
+        case .devotional:
+            try await devices.b.personalDevotionalDocument(id: "w").jsonData.write(to: file)
+            _ = try await devices.a.importPersonalDevotional(from: file, forSync: forSync)
+            let saved = try #require(try await devices.a.personalDevotional(id: "w"))
+            #expect(saved.lastModified == later)
+            #expect(saved.content == body)
+        }
+    }
+
+    @Test(arguments: [LampSyncConflict.Kind.note, .devotional])
+    func aLaterMatchingSyncCopyClearsTheTieWithoutChangingTheLedger(kind: LampSyncConflict.Kind) async throws {
+        let devices = try Devices()
+        defer { devices.remove() }
+        try await tie(devices, kind: kind)
+        let ledger = try await devices.a.personalDeletionLedger()
+        try await importCopy(devices, kind: kind)
+        #expect(try await storedConflicts(devices).isEmpty)
+        #expect(try await devices.a.personalDeletionLedger() == ledger)
+    }
+
+    @Test(arguments: [LampSyncConflict.Kind.note, .devotional])
+    func readingBackOurOwnUploadLeavesTheTiePending(kind: LampSyncConflict.Kind) async throws {
+        let devices = try Devices()
+        defer { devices.remove() }
+        try await tie(devices, kind: kind)
+        let file = devices.root.appendingPathComponent("own.json")
+        switch kind {
+        case .note:
+            try await devices.a.personalNotesDocument(bookNumber: 43).jsonData.write(to: file)
+            _ = try await devices.a.importPersonalStudyData(from: file, forSync: true)
+        case .devotional:
+            try await devices.a.personalDevotionalDocument(id: "w").jsonData.write(to: file)
+            _ = try await devices.a.importPersonalDevotional(from: file, forSync: true)
+        }
+        #expect(try await devices.a.pendingSyncConflicts(kind: kind).count == 1)
+        // Equal copies take keepLocal, so check the rule's strict boundary too.
+        #expect(!LampSyncMerge.staleSetAside(
+            sameAsLive: true, liveModified: 1, stashedModified: 1, incomingModified: 1
+        ))
+    }
+
+    @Test(arguments: [LampSyncConflict.Kind.note, .devotional])
+    func aLaterCopyMatchingAnEditHereLeavesTheTiePending(kind: LampSyncConflict.Kind) async throws {
+        let devices = try Devices()
+        defer { devices.remove() }
+        try await tie(devices, kind: kind)
+        try await saveCopy(in: devices.a, kind: kind, body: "Edited", at: Date(timeIntervalSince1970: 1_700_000_001))
+        try await importCopy(devices, kind: kind, body: "Edited")
+        #expect(try await devices.a.pendingSyncConflicts(kind: kind).map(\.otherDevicePreview) == ["There"])
+    }
+
+    @Test(arguments: [LampSyncConflict.Kind.note, .devotional])
+    func aDifferentLaterCopyIsTakenAndLeavesTheTiePending(kind: LampSyncConflict.Kind) async throws {
+        let devices = try Devices()
+        defer { devices.remove() }
+        try await tie(devices, kind: kind)
+        try await importCopy(devices, kind: kind, body: "Merged")
+        #expect(try await devices.a.pendingSyncConflicts(kind: kind).map(\.otherDevicePreview) == ["There"])
+    }
+
+    @Test(arguments: [LampSyncConflict.Kind.note, .devotional])
+    func aLaterMatchingHandImportLeavesTheTiePending(kind: LampSyncConflict.Kind) async throws {
+        let devices = try Devices()
+        defer { devices.remove() }
+        try await tie(devices, kind: kind)
+        try await importCopy(devices, kind: kind, forSync: false)
+        #expect(try await devices.a.pendingSyncConflicts(kind: kind).count == 1)
+    }
+
+    @Test(arguments: [LampSyncConflict.Kind.note, .devotional])
+    func aLaterMatchingCopyLeavesAnUnreadablePayloadForTheSweep(kind: LampSyncConflict.Kind) async throws {
+        let devices = try Devices()
+        defer { devices.remove() }
+        // Even a readable second alone cannot stand in for the copy.
+        for payload in ["{", #"{"lastModified":1700000000}"#] {
+            try await tie(devices, kind: kind)
+            let database = try DatabaseQueue(path: devices.root.appendingPathComponent("A/UserData.sqlite").path)
+            try await database.write { db in
+                try db.execute(sql: "UPDATE sync_conflicts SET payload_json = ? WHERE kind = ?",
+                               arguments: [payload, kind.rawValue])
+            }
+            let before = try await storedConflicts(devices)
+            try #require(before.count == 1)
+            try await importCopy(devices, kind: kind)
+            #expect(try await storedConflicts(devices) == before)
+            try await devices.a.sweepStaleSyncConflicts(kind: kind)
+            #expect(try await storedConflicts(devices).isEmpty)
+        }
+    }
+
+    @Test func aLaterModuleNoteClearsOnlyItsOwnTie() async throws {
+        let devices = try Devices()
+        defer { devices.remove() }
+        try await tie(devices, kind: .note)
+        let personal = try await storedConflicts(devices)
+        let verse = 43_003_016
+        let file = devices.root.appendingPathComponent("study.lamp")
+        try await LampLibrary.$fixedMilliseconds.withValue(1_800_000_000_000) {
+            for (library, text) in [(devices.a, "Here"), (devices.b, "There")] {
+                try await library.createEditableModule(kind: .notes, name: "Study", id: "study", renamedAt: 1_000)
+                try await library.setPersonalVerseNote(reference: verse, moduleID: "study", content: text)
+            }
+            try await devices.b.editableModuleArchive(id: "study").write(to: file)
+            _ = try await devices.a.importEditableModule(from: file, forSync: true)
+            try #require(try await storedConflicts(devices).count == 2)
+            try await devices.b.setPersonalVerseNote(reference: verse, moduleID: "study", content: "Here")
+            try await devices.b.editableModuleArchive(id: "study").write(to: file)
+            _ = try await devices.a.importEditableModule(from: file, forSync: true)
+            #expect(try await storedConflicts(devices) == personal)
+        }
+    }
+
+    @MainActor
+    @Test func keepingTheOtherDevicesNoteSettlesBothLibrariesForTwoQuietRounds() async throws {
+        try await checkNoteChoice(keeping: .otherDevice, expected: "A")
+    }
+
     @MainActor
     @Test func keepingTheOtherLibrarysOwnNoteSettlesHereForTwoQuietRounds() async throws {
+        try await checkNoteChoice(keeping: .thisDevice, expected: "B")
+    }
+
+    @MainActor
+    private func checkNoteChoice(keeping side: LampSyncConflict.Side, expected: String) async throws {
         typealias Client = LampSyncLibraryPassInstallChecksTests.Client
         let a = try Client()
         defer { a.remove() }
@@ -1302,16 +1466,16 @@ extension LampSyncConflictTests {
             for client in [a, b] {
                 try #require(try await client.library.pendingSyncConflicts(kind: .note).map(\.itemKey) == [key])
             }
-            _ = try #require(try await b.library.resolveSyncConflict(id: "note:\(key)", keeping: .thisDevice))
+            _ = try #require(try await b.library.resolveSyncConflict(id: "note:\(key)", keeping: side))
             _ = try await b.pass()
             _ = try await a.pass()
-            #expect(try await a.library.verseNotes(reference: verse).map(\.content) == ["B"])
+            #expect(try await a.library.verseNotes(reference: verse).map(\.content) == [expected])
             #expect(try await a.library.pendingSyncConflicts().isEmpty)
             for _ in 0..<2 {
                 for client in [a, b] {
                     try await client.expectQuietPass()
                     #expect(try await client.library.pendingSyncConflicts(kind: .note).isEmpty)
-                    #expect(try await client.library.verseNotes(reference: verse).map(\.content) == ["B"])
+                    #expect(try await client.library.verseNotes(reference: verse).map(\.content) == [expected])
                 }
             }
         }

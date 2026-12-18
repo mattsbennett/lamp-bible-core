@@ -1515,6 +1515,23 @@ theorem setAsideNeverTakesTheIncomingCopy (current incoming : Int) (same : Bool)
   unfold portableImportOutcome
   split <;> simp_all
 
+-- A sync import taking a later save of the live copy can recognise a
+-- choice made elsewhere only while the live copy still dates from the tie.
+def staleSetAside (sameAsLive : Bool) (live stashed incoming : Int) : Bool :=
+  if sameAsLive ∧ live = stashed ∧ live < incoming then true else false
+
+theorem anUnansweredTieWaits (t : Int) :
+    staleSetAside true t t t = false := by
+  simp [staleSetAside]
+
+theorem anEditHereKeepsTheSetAside (live stashed incoming : Int) (h : live ≠ stashed) :
+    staleSetAside true live stashed incoming = false := by
+  simp [staleSetAside, h]
+
+theorem aDifferentLaterCopyKeepsTheSetAside (live stashed incoming : Int) :
+    staleSetAside false live stashed incoming = false := by
+  simp [staleSetAside]
+
 /-! ## Preferences: disputes set aside, first meetings
 
 `LampSharedPreferenceLedger.merge` returns what to publish, what to apply and
@@ -1877,6 +1894,12 @@ def deletionStamp (now : Nat) (presentSince storedSecond : Option Nat) : Nat :=
 theorem aSaveIsDatedAfterTheStoredCopy (now s : Nat) (d : Option Nat) :
     s < saveStamp now (some s) d / 1000 := by
   cases d <;> simp [saveStamp, later] <;> omega
+
+theorem aChoiceForThisCopyElsewhereClearsTheSetAside (now t : Nat) (d : Option Nat) :
+    staleSetAside true t t ((saveStamp now (some t) d / 1000 : Nat) : Int) = true := by
+  have h := aSaveIsDatedAfterTheStoredCopy now t d
+  generalize saveStamp now (some t) d / 1000 = incoming at *
+  simp [staleSetAside, h]
 
 theorem aSaveIsDatedAfterTheDeletion (now : Nat) (stored : Option Nat) (d : Nat) :
     d < saveStamp now stored (some d) := by
@@ -7012,6 +7035,15 @@ def fieldName (fresh : Nat) : Option PrefField → String
           IO.println <| conformanceLine "importOutcome"
             [toString forSync, toString c, toString i, toString same,
              importOutcomeName (portableImportOutcome forSync (Int.ofNat c) (Int.ofNat i) same)]
+
+#eval show IO Unit from do
+  for same in [true, false] do
+    for live in [0, 1, 2] do
+      for stashed in [0, 1, 2] do
+        for incoming in [0, 1, 2] do
+          IO.println <| conformanceLine "staleSetAside"
+            [toString same, toString live, toString stashed, toString incoming,
+             toString (staleSetAside same live stashed incoming)]
 
 #eval show IO Unit from do
   for c in [WriteCondition.unconditional, .ifAbsent, .ifRevision 1] do
