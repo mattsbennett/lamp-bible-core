@@ -31,7 +31,7 @@ the code it describes:
   any error or warning.
 - **The model and Swift answer alike.** The model's last section prints a table
   for each decision that has a Swift counterpart: its inputs and the model's
-  answer, 13,155 cases across 107 decisions. `SyncModelConformanceTests` asks the
+  answer, 13,289 cases across 109 decisions. `SyncModelConformanceTests` asks the
   shipped Swift decision every one of those questions. A decision changed on one
   side and not the other fails the suite and names the case that differs. So
   does a table with no Swift check, or a check with no table.
@@ -230,6 +230,22 @@ same translation the same ID — so the Mac resolves an ID only through the sets
 that exist (`setForModule`, `aModuleIDResolvesToASetThatExists`). Inverting the
 whole mapping instead let a deleted set's entry win, by whichever entry came
 first (`invertingTheWholeMappingCanNameADeletedSet`).
+
+Two live sets of one translation at the same byte-exact module ID fold.
+A stored name can meet its sole claimant, a discovered file of that
+translation. The reader's default ID wins when only one is a default.
+Otherwise the file names the survivor, with UTF-8 order deciding when
+neither ID is in the file (`foldSurvivor`, 80 conformance cases). Set ID
+spelling twins defer with a warning. The incoming ledger applies first.
+The fold keeps the later set name and conflicting theme by parent second,
+the survivor's on a tie (`foldedName`). It joins mark and theme times and
+sweeps again, excluding deletions made with the old parent (`foldedLedger`).
+
+`SetFold` checks two ordinary IDs, one mark each and one path. Either device
+published first. For each of 31 orders of zero through four atomic passes,
+the other device takes a turn and then the publisher does. Both must hold
+the file's one set and both marks, and either device's next pass must
+change nothing. The old install under the file's own ID fails all 62 runs.
 
 ### Save times
 

@@ -19,6 +19,18 @@ public enum LampSyncHighlightModules {
         }
     }
 
+    /// The default ID is used directly by the reader. Otherwise follow
+    /// the file and, before the first publication, the byte order of IDs.
+    static func foldSurvivor(_ a: String, _ b: String, fileSet: String?) -> String? {
+        if a == b { return LampExactID.same(a, b) ? a : nil }
+        let prefix = "personal-highlights:".utf8
+        let first = a.utf8.starts(with: prefix), second = b.utf8.starts(with: prefix)
+        if first != second { return first ? a : b }
+        if LampExactID.same(a, fileSet) { return a }
+        if LampExactID.same(b, fileSet) { return b }
+        return min(LampExactID(a), LampExactID(b)).string
+    }
+
     /// The file deletions a pass queues for highlight sets the ledger
     /// records as deleted, by path, each at its deletion's time.
     ///
@@ -66,24 +78,29 @@ public enum LampSyncHighlightModules {
     /// each is published under.
     ///
     /// One listing of the highlights folder, and one read per module. Small:
-    /// a highlights module holds one set. Only worth doing when some set has
-    /// no recorded ID, which the caller decides.
+    /// a highlights module holds one set.
     public static func discover(
         in store: any LampSyncRemoteStore
     ) async throws -> [LampExactID: String] {
+        try await discoverSets(in: store).mapValues(\.moduleID)
+    }
+
+    static func discoverSets(
+        in store: any LampSyncRemoteStore
+    ) async throws -> [LampExactID: (moduleID: String, translationID: String?)] {
         guard let entries = try await store.list(
             directory: LampSyncContentKind.highlights.rawValue
         ) else { return [:] }
 
-        var found: [LampExactID: String] = [:]
+        var found: [LampExactID: (moduleID: String, translationID: String?)] = [:]
         for entry in entries where !entry.isDirectory {
             guard let moduleID = LampSyncFolderLayout.remoteModuleID(of: entry.path),
                   let file = try? await store.read(path: entry.path),
-                  let setID = (try? LampWebDAVPersonalArchiveAdapter.highlightSetID(
+                  let set = (try? LampWebDAVPersonalArchiveAdapter.highlightSet(
                       in: file.data
                   )) ?? nil
             else { continue }
-            found[LampExactID(setID)] = moduleID
+            found[LampExactID(set.id)] = (moduleID, set.translationID)
         }
         return found
     }

@@ -1531,11 +1531,56 @@ extension LampSyncEditableModulePassTests {
         }
     }
 
+    @Test func aPathDeletionAfterAFoldRemovesTheOneSetUnlessSavedLater() async throws {
+        for savedLater in [false, true] {
+            try await withClients { a, _ in
+                var records = LampSyncFileRecords()
+                let path = "Highlights/study.lamp"
+                for id in ["a", "b"] {
+                    let time = savedLater && id == "b" ? deletion + 1 : deletion - 1
+                    try await LampLibrary.$fixedMilliseconds.withValue(time) {
+                        _ = try await a.library.saveHighlightSet(.init(id: id, name: id, translationID: "KJVs"))
+                    }
+                    records.setHighlightModuleID("study", forSet: id, in: a.source)
+                }
+                try records.save(toLibraryAt: a.library.rootURL)
+                try await a.store.seed(.init(manifest: try LampSyncLibraryManifest().removing(path, at: deletion, revision: nil)))
+                _ = try await a.pass()
+                #expect(a.lastResult?.foldedHighlightSets.map(\.into) == ["a"])
+                #expect(a.lastOutcome?.failures == [])
+                #expect(a.lastOutcome?.deletedLocally == (savedLater ? [] : [path]))
+                #expect(try await a.library.highlightSets().map(\.id) == (savedLater ? ["a"] : []))
+            }
+        }
+    }
+
+    @Test func spellingTwinsUnderOneNameDeferWithAWarning() async throws {
+        try await withClients { a, b in
+            let first = "Caf\u{e9}", second = "Cafe\u{301}"
+            for (client, id) in [(a, first), (b, second)] {
+                try await client.library.saveHighlightSet(.init(id: id, name: "Study", translationID: "KJVs"))
+                try await client.library.recordHighlightSetModuleID("study", forSet: id)
+            }
+            _ = try await a.pass()
+            let path = "Highlights/study.lamp"
+            let log = Log()
+            _ = try await b.pass(log: { level, message, detail in
+                if level == .warning, message.contains("ambiguous"), detail == path { log.increment() }
+            })
+            #expect(log.lines == 1)
+            #expect(b.lastResult?.foldedHighlightSets.isEmpty == true)
+            #expect(b.lastOutcome?.changedDuringPass == [path])
+            #expect(b.lastOutcome?.uploaded.contains(path) == false)
+            #expect(b.record(path) == nil)
+            #expect(try await b.library.highlightSets().map { LampExactID($0.id) } == [LampExactID(second)])
+        }
+    }
+
     @Test func twoPlainClaimsOnOneModuleDeleteTheFirstSet() async throws {
         try await withClients { a, _ in
             var records = LampSyncFileRecords()
             for (id, name) in [("a", "Second"), ("b", "First")] {
-                try await a.library.saveHighlightSet(.init(id: id, name: name, translationID: "KJVs"))
+                try await a.library.saveHighlightSet(.init(id: id, name: name, translationID: id == "a" ? "KJVs" : "ESVs"))
                 records.setHighlightModuleID("study", forSet: id, in: a.source)
             }
             try records.save(toLibraryAt: a.library.rootURL)

@@ -3914,6 +3914,144 @@ theorem invertingTheWholeMappingCanNameADeletedSet :
       setForModule (fun s => if s = 1 ∨ s = 2 then some 7 else none) [2] 7 = some 2 := by
   decide
 
+/-! ### Highlight sets published under one name
+
+A natural number ranks an exact ID by UTF-8 bytes. The caller excludes
+spelling twins and checks the translation and published name. -/
+
+def foldSurvivor (personal : Nat → Bool) (a b : Nat) (file : Option Nat) : Nat :=
+  if personal a ≠ personal b then (if personal a then a else b)
+  else if file = some a then a else if file = some b then b else min a b
+
+theorem foldSurvivor_comm (p : Nat → Bool) (a b : Nat) (f : Option Nat) :
+    foldSurvivor p a b f = foldSurvivor p b a f := by
+  cases ha : p a <;> cases hb : p b <;> simp [foldSurvivor, ha, hb, Nat.min_comm] <;>
+    split <;> split <;> simp_all
+
+theorem foldSurvivorIsOneOfTheTwo (p : Nat → Bool) (a b : Nat) (f : Option Nat) :
+    foldSurvivor p a b f = a ∨ foldSurvivor p a b f = b := by
+  unfold foldSurvivor
+  split
+  · split
+    · exact Or.inl rfl
+    · exact Or.inr rfl
+  · split
+    · exact Or.inl rfl
+    · split
+      · exact Or.inr rfl
+      · by_cases h : a ≤ b
+        · exact Or.inl (Nat.min_eq_left h)
+        · exact Or.inr (Nat.min_eq_right (by omega))
+
+theorem aFoldFollowsTheServersFile (p : Nat → Bool) (a b : Nat) (same : p a = p b) :
+    foldSurvivor p a b (some b) = b := by
+  simp [foldSurvivor, same]
+  exact Eq.symm
+
+theorem devicesMeetingOneFileAgree (p : Nat → Bool) (a b file : Nat)
+    (ha : p a = p file) (hb : p b = p file) :
+    foldSurvivor p a file (some file) = foldSurvivor p b file (some file) := by
+  rw [aFoldFollowsTheServersFile p a file ha, aFoldFollowsTheServersFile p b file hb]
+
+def heldAtModuleAfterInstall (p : Nat → Bool) (localID file : Nat) : List Nat :=
+  [foldSurvivor p localID file (some file)]
+
+theorem anInstallLeavesOneSetAtTheModule (p : Nat → Bool) (a b : Nat) :
+    (heldAtModuleAfterInstall p a b).length = 1 := by rfl
+
+def heldAtModuleUnderTheFilesOwnID (a b : Nat) : List Nat :=
+  if a = b then [a] else [a, b]
+
+theorem takingTheFileUnderItsOwnIDLeavesTwoSetsAtOneModule :
+    heldAtModuleUnderTheFilesOwnID 1 2 = [1, 2] := by decide
+
+-- The child's save travels. A deletion made with its old parent stays behind.
+def foldedLedger (kept moved : Tombstone) (parent : Option Nat) : Tombstone :=
+  let d := match moved.deletedAt, parent with
+    | some t, some u => if t ≤ u then none else some t
+    | d, _ => d
+  mergeTombstone kept ⟨moved.presentSince, d⟩
+
+theorem aMarkNeitherLedgerDeletedIsKept (a b parent : Option Nat) :
+    tombstoneDeletes (foldedLedger ⟨a, none⟩ ⟨b, none⟩ parent) none = false := by
+  cases parent <;> rfl
+
+theorem aDeletionThatWentWithTheSetIsNotCarried (k : Tombstone) (s : Option Nat)
+    (d t : Nat) (h : d ≤ t) :
+    (foldedLedger k ⟨s, some d⟩ (some t)).deletedAt = k.deletedAt := by
+  cases k with
+  | mk a b => cases b <;> simp [foldedLedger, h, mergeTombstone, later]
+
+theorem aMarkRemovedFromTheFoldedSetStaysRemoved (a b d : Nat) (ha : a ≤ d) (hb : b ≤ d) :
+    tombstoneDeletes (foldedLedger ⟨some a, none⟩ ⟨some b, some d⟩ none) none = true := by
+  simp [foldedLedger, mergeTombstone, later, tombstoneDeletes]
+  exact decide_eq_true (by omega)
+
+theorem aMarkMadeAfterItsTwinsRemovalIsKept (a b d : Nat) (h : d < b) :
+    tombstoneDeletes (foldedLedger ⟨some a, some d⟩ ⟨some b, none⟩ none) none = false := by
+  simp [foldedLedger, mergeTombstone, later, tombstoneDeletes]
+  exact decide_eq_false (by omega)
+
+def foldedName (kept moved : Nat) (here there : Int) : Nat :=
+  if here < there then moved else kept
+
+theorem theLaterNameWinsAFold (a b : Nat) (s t : Int) (h : s < t) :
+    foldedName a b s t = b ∧ foldedName b a t s = b := by
+  simp [foldedName, h, Int.not_lt.mpr (Int.le_of_lt h)]
+
+theorem anEqualSecondKeepsTheSurvivorsName (a b : Nat) (s : Int) :
+    foldedName a b s s = a := by simp [foldedName]
+
+/-! One path, one mark made on each device. Either device published first.
+A pass meets the current file and publishes the union atomically. -/
+namespace SetFold
+
+structure Copy where
+  ids : List Nat
+  first : Bool
+  second : Bool
+  deriving DecidableEq
+
+structure World where
+  a : Copy
+  b : Copy
+  file : Copy
+  deriving DecidableEq
+
+def pass (old : Bool) (w : World) (right : Bool) : World :=
+  let held := if right then w.b else w.a
+  let id := held.ids.headD 0
+  let file := w.file.ids.headD 0
+  let ids := if old then heldAtModuleUnderTheFilesOwnID id file
+             else heldAtModuleAfterInstall (fun _ => false) id file
+  let joined : Copy := ⟨ids, held.first || w.file.first, held.second || w.file.second⟩
+  let sent := { joined with ids := [if old then file else ids.headD 0] }
+  if right then { w with b := joined, file := sent } else { w with a := joined, file := sent }
+
+def orders : Nat → List (List Bool)
+  | 0 => [[]]
+  | n + 1 => [] :: (orders n).flatMap fun rest => [false :: rest, true :: rest]
+
+def settlesOnOneSet (old publisher : Bool) (steps : List Bool) : Bool :=
+  let a : Copy := ⟨[1], true, false⟩
+  let b : Copy := ⟨[2], false, true⟩
+  let start : World := ⟨a, b, if publisher then b else a⟩
+  let final := (steps ++ [!publisher, publisher]).foldl (pass old) start
+  final.file.ids.length == 1 && final.file.first && final.file.second &&
+    final.a == final.file && final.b == final.file &&
+    pass old final false == final && pass old final true == final
+
+#eval show IO Unit from do
+  let mut made := 0
+  let mut failed := 0
+  for publisher in [false, true] do
+    for steps in orders 4 do
+      made := made + 1
+      unless settlesOnOneSet false publisher steps do failed := failed + 1
+  IO.println s!"SYSTEMCHECK SetFold {made} {failed}"
+
+end SetFold
+
 /-! ### Save times
 
 The plan settles a tombstone against a copy by the copy's last save: saved
@@ -7367,6 +7505,15 @@ def highlightName : MacHighlightExport → String
   for outcome in [MacHighlightExport.ready, .empty, .failed] do
     IO.println <| conformanceLine "macHighlightAllowsPublish"
       [highlightName outcome, toString (macHighlightAllowsPublish outcome)]
+
+-- IDs 3 and 4 are reader defaults. Ranks follow the byte order
+-- of the strings used by the Swift checker.
+#eval show IO Unit from do
+  for a in [1, 2, 3, 4] do
+    for b in [1, 2, 3, 4] do
+      for file in [none, some 1, some 2, some 3, some 4] do
+        IO.println <| conformanceLine "foldSurvivor"
+          [toString a, toString b, optNat file, toString (foldSurvivor (fun i => i >= 3) a b file)]
 
 -- Three sets, each published as module 7, 8 or none, and the sets that exist
 -- in several orders, since the first in the library's order answers.

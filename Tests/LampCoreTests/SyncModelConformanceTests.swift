@@ -121,7 +121,7 @@ struct SyncModelConformanceTests {
         "mergedRecord", "asksRevision",
         "probeWorkHolds", "probeStartsAPass",
         "documentSwept", "documentDeletionStamp", "queuedDeletionStamp", "defersDeletion",
-        "setForModule",
+        "setForModule", "foldSurvivor",
     ]
 
     // MARK: - The model itself
@@ -146,7 +146,7 @@ struct SyncModelConformanceTests {
         #expect(Set(checks.map { $0[1] }) == [
             "converges", "quiet", "noLostEdit", "deletionSticks", "neverDeleted",
             "aNamedDeletionSticks", "aLaterPickIsKept", "settles", "quietMeansTheSame", "eraseNeverEmptiesTheServer",
-            "noUnsyncedRowIsLost",
+            "noUnsyncedRowIsLost", "SetFold",
         ])
         for check in checks {
             #expect(check.count == 4 && (Int(check[2]) ?? 0) > 0 && check[3] == "0", "\(check.joined(separator: " "))")
@@ -168,6 +168,14 @@ struct SyncModelConformanceTests {
     }
 
     // MARK: - Highlight modules
+
+    @Test func foldSurvivor() throws {
+        let ids = ["1": "a", "2": "b", "3": "personal-highlights:A", "4": "personal-highlights:B"]
+        try conform("foldSurvivor") { f in
+            let answer = LampSyncHighlightModules.foldSurvivor(ids[f[0]]!, ids[f[1]]!, fileSet: ids[f[2]])
+            return LampExactID.same(answer, ids[f[3]])
+        }
+    }
 
     /// The set a module ID stands for is the first set that exists, in the
     /// library's order, published under it.

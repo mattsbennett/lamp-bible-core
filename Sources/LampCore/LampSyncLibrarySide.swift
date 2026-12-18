@@ -337,6 +337,26 @@ public struct LampSyncLibrarySide: LampSyncSourceLibrary {
         }
 
         private var highlights: [LampExactID: String] = [:]
+        private var folds: [LampLibrary.HighlightSetFold] = []
+        private var afterInstallFold: LampPersonalDeletionLedger?
+
+        // Bundle contribution cannot await a read. Keep the re-keyed
+        // entries with the pass that sends the survivor's file.
+        var foldedLedger: LampPersonalDeletionLedger? {
+            get { lock.withLock { afterInstallFold } }
+            set { lock.withLock { afterInstallFold = newValue } }
+        }
+
+        public var foldedHighlightSets: [LampLibrary.HighlightSetFold] { lock.withLock { folds } }
+
+        func note(_ fold: LampLibrary.HighlightSetFold, moduleID: String) {
+            lock.withLock {
+                folds.append(fold)
+                highlights[LampExactID(fold.from)] = nil
+                highlights[LampExactID(fold.into)] = moduleID
+            }
+        }
+
         private var skipped: [SkippedItem] = []
         public var skippedItems: [SkippedItem] { lock.withLock { skipped } }
 
@@ -523,6 +543,95 @@ public struct LampSyncLibrarySide: LampSyncSourceLibrary {
         return nil
     }
 
+    /// Call after applying the incoming ledger, before gathering exports.
+    /// The keys in both maps are set IDs, including in discovery's result.
+    public func foldHighlightSetsSharingAName(
+        _ names: [LampExactID: String], onServer: [LampExactID: String]
+    ) async throws -> [LampLibrary.HighlightSetFold] {
+        let sets = try await library.highlightSets()
+        let ids = Set(sets.map { LampExactID($0.id) }).union(names.keys).union(onServer.keys)
+        let twins = Dictionary(grouping: ids, by: \.string).filter { $0.value.count > 1 }
+        let files = Dictionary(grouping: onServer.keys, by: { LampExactID(onServer[$0]!) })
+        let claims = Dictionary(grouping: sets.filter { names[LampExactID($0.id)] != nil }) {
+            LampExactID(names[LampExactID($0.id)]!)
+        }
+        var folds: [LampLibrary.HighlightSetFold] = []
+        for (module, holders) in claims where holders.count > 1 {
+            guard !holders.contains(where: { twins[$0.id] != nil }) else { continue }
+            let file = files[module]?.first?.string
+            let translations = Dictionary(grouping: holders) { LampTranslationID.current($0.translationID) }
+            for group in translations.values where group.count > 1 {
+                // Choose once across the whole group so every report points
+                // straight at the final survivor.
+                let survivor = group.dropFirst().reduce(group[0].id) {
+                    LampSyncHighlightModules.foldSurvivor($0, $1.id, fileSet: file)!
+                }
+                for set in group where !LampExactID.same(set.id, survivor) {
+                    try Task.checkCancellation()
+                    if let fold = try await library.foldHighlightSet(set.id, into: survivor) {
+                        learned.note(fold, moduleID: module.string)
+                        folds.append(fold)
+                    }
+                }
+            }
+        }
+        return folds
+    }
+
+    private func installHighlights(_ path: String, file: URL, setID: String, moduleID: String) async throws -> String? {
+        let holder: String?
+        do {
+            if LampExactID.same(gathered.highlightNames.owners[LampExactID(moduleID)], setID) {
+                holder = setID
+            } else {
+                holder = try await highlightHolder(moduleID: moduleID)
+            }
+            if let holder, holder == setID, !LampExactID.same(holder, setID) {
+                throw LampSyncBundlePass.ChangedDuringPass()
+            }
+        } catch is LampSyncBundlePass.ChangedDuringPass {
+            log(.warning, "Deferred an ambiguous highlight fold", path)
+            learned.deferMerges([path])
+            return nil
+        }
+        let span = try await library.importHighlightSetForSyncReporting(from: file, setID: setID, moduleID: moduleID)
+        learned.note(setID: setID, moduleID: moduleID)
+        guard var after = span.after else { return nil }
+        var folded = false
+        var changedFile = false
+        if let holder, !LampExactID.same(holder, setID),
+           let into = LampSyncHighlightModules.foldSurvivor(holder, setID, fileSet: setID) {
+            let from = LampExactID.same(into, holder) ? setID : holder
+            if let report = try await library.foldHighlightSetForSyncReporting(from: from, into: into, moduleID: moduleID) {
+                learned.note(report.fold, moduleID: moduleID)
+                learned.foldedLedger = try await library.personalDeletionLedger()
+                let keepsFileID = LampExactID.same(into, setID)
+                let held = keepsFileID ? report.source : report.survivor
+                let imported = keepsFileID ? report.survivor : report.source
+                guard let result = report.after, let held, let imported,
+                      Self.highlightState(imported) == Self.highlightState(after),
+                      gathered.agrees(highlightSet: holder, before: Self.highlightState(held), after: Self.highlightState(result))
+                else {
+                    learned.deferMerges([path])
+                    return nil
+                }
+                changedFile = !keepsFileID || Self.highlightState(after) != Self.highlightState(result)
+                after = result
+                folded = true
+            }
+        }
+        guard let document = after.document, let exported = try? compileHighlights(document),
+              gathered.agrees(highlightSet: setID, before: span.before.map(Self.highlightState), after: Self.highlightState(after))
+        else {
+            if folded { learned.deferMerges([path]) }
+            return nil
+        }
+        return answer(
+            path, export: (exported, try? LampSyncContentRevision.digest(forFileAt: exported)),
+            unchanged: true, offers: span.offers, alwaysNew: changedFile
+        )
+    }
+
     /// Installs a file, and says what this device then holds at that path.
     ///
     /// An editable collection is merged into the library, so what this device
@@ -553,18 +662,7 @@ public struct LampSyncLibrarySide: LampSyncSourceLibrary {
                 _ = try await library.importPersonalStudyData(from: file, forSync: true, publishedModuleID: moduleID)
                 return nil
             }
-            learned.note(setID: setID, moduleID: moduleID)
-            let span = try await library.importHighlightSetForSyncReporting(from: file, setID: setID, moduleID: moduleID)
-            guard let after = span.after, let document = after.document,
-                  let exported = try? compileHighlights(document),
-                  gathered.agrees(
-                      highlightSet: setID, before: span.before.map(Self.highlightState), after: Self.highlightState(after)
-                  )
-            else { return nil }
-            return answer(
-                path, export: (exported, try? LampSyncContentRevision.digest(forFileAt: exported)),
-                unchanged: true, offers: span.offers
-            )
+            return try await installHighlights(path, file: file, setID: setID, moduleID: moduleID)
         case .module(let folder):
             guard let id = LampSyncFolderLayout.remoteModuleID(of: path),
                   let expected = LampModuleKind.allCases.first(where: { LampSyncContentKind($0) == folder })
@@ -1049,8 +1147,9 @@ public struct LampSyncLibrarySide: LampSyncSourceLibrary {
                     remoteModuleID: Self.remoteWritingModuleID, filename: "\(Self.remoteWritingModuleID).lamp"
                 )
             case .module(.highlights):
-                guard let setID = highlightSets[path],
-                      let moduleID = LampSyncFolderLayout.remoteModuleID(of: path),
+                guard !learned.deferredMerges.contains(path), let fileSet = highlightSets[path] else { continue }
+                let setID = learned.foldedHighlightSets.last { LampExactID.same($0.from, fileSet) }?.into ?? fileSet
+                guard let moduleID = LampSyncFolderLayout.remoteModuleID(of: path),
                       let url = try await exportHighlights(setID: setID, moduleID: moduleID)
                 else { continue }
                 republish[path] = url
@@ -1484,6 +1583,11 @@ public struct LampSyncLibrarySide: LampSyncSourceLibrary {
     }
 
     private func highlightSetToDelete(moduleID: String, path: String) async throws -> String {
+        guard let owner = try await highlightHolder(moduleID: moduleID) else { throw PassError.unsupported(path) }
+        return owner
+    }
+
+    private func highlightHolder(moduleID: String) async throws -> String? {
         let names = gathered.highlightNames
         let module = LampExactID(moduleID)
         guard !names.ambiguous.contains(module) else { throw LampSyncBundlePass.ChangedDuringPass() }
@@ -1495,7 +1599,7 @@ public struct LampSyncLibrarySide: LampSyncSourceLibrary {
             if highlightSetIDsByModule.keys.contains(where: { $0.string == moduleID }) {
                 throw LampSyncBundlePass.ChangedDuringPass()
             }
-            throw PassError.unsupported(path)
+            return nil
         }
         // Also check before the first gather and for a twin added since.
         if try await library.highlightSets().contains(where: {

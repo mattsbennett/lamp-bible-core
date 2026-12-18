@@ -29,6 +29,7 @@ public struct LampSyncLibraryPass {
 
         public let gaps: [LampSyncLocalFiles.Unreadable]
         public let skippedHighlightSets: [String]
+        public let foldedHighlightSets: [LampLibrary.HighlightSetFold]
         public let adoption: [(
             id: String, kind: LampModuleKind, verdict: LampLibrary.EditableModuleAdoption,
             skipped: [LampItemHeldElsewhere]
@@ -495,7 +496,7 @@ public struct LampSyncLibraryPass {
                 // its ledger. Publish that presence with the module, even
                 // when the installed copy still awaits removal.
                 let converted = adoption.contains { $0.verdict.madeEditable }
-                if converted || !queued.isEmpty {
+                if converted || !queued.isEmpty || !learned.foldedHighlightSets.isEmpty {
                     ledgers?.personal = try await library.personalDeletionLedger()
                 }
                 if !queued.isEmpty {
@@ -545,6 +546,7 @@ public struct LampSyncLibraryPass {
                 // Read after applying, so what goes back up includes what was
                 // just taken in, and read here because the update's change
                 // cannot await.
+                learned.foldedLedger = nil
                 ledgers = try await LampSyncBundleLedgers.prepareContribution(
                     from: library, fileManager: self.fileManager, readingState: readingState,
                     syncsDecks: syncsDecks, syncsPlanProgress: libraryOwnsPlans
@@ -565,6 +567,7 @@ public struct LampSyncLibraryPass {
                 } else if let macSettings, let plannedSettings {
                     try macSettings.contribute(plannedSettings, to: &bundle)
                 }
+                if let folded = learned.foldedLedger { ledgers?.personal = folded }
                 try ledgers?.apply(to: &bundle)
                 if !versionDeckDeletions.isEmpty {
                     try bundle.mergeDeckDeletions(versionDeckDeletions)
@@ -663,6 +666,7 @@ public struct LampSyncLibraryPass {
         try clientCommit.get()
         return Result(
             outcome: outcome, gaps: gaps, skippedHighlightSets: skippedHighlightSets,
+            foldedHighlightSets: learned.foldedHighlightSets,
             adoption: adoption.map { ($0.module.id, $0.module.kind, $0.verdict, $0.skipped) },
             skippedItems: learned.skippedItems, rescued: learned.rescued,
             manifest: manifest, preferences: plannedSettings?.merge
@@ -706,9 +710,12 @@ public struct LampSyncLibraryPass {
         // A set can have different names on different servers. Discover this
         // server's name even when the library already has a name from elsewhere.
         var moduleIDs = highlightModuleIDs
-        let sets = try await library.highlightSets()
-        if sets.contains(where: { moduleIDs[LampExactID($0.id)] == nil }) {
-            let onServer = try await LampSyncHighlightModules.discover(in: store)
+        var sets = try await library.highlightSets()
+        var ambiguousPaths = Set<String>()
+        let recorded = sets.compactMap { moduleIDs[LampExactID($0.id)].map(LampExactID.init) }
+        if Set(recorded).count != sets.count {
+            let discovered = try await LampSyncHighlightModules.discoverSets(in: store)
+            let onServer = discovered.mapValues(\.moduleID)
             // What is recorded wins: it is this device's own history with this
             // source, and discovery is only filling gaps.
             for (setID, moduleID) in onServer where moduleIDs[setID] == nil {
@@ -726,18 +733,53 @@ public struct LampSyncLibraryPass {
             for path in manifest.paths where LampSyncFolderLayout.kind(of: path) == .module(.highlights) {
                 if let id = LampSyncFolderLayout.remoteModuleID(of: path) { taken.reserve(id) }
             }
+            // A known file of the same translation is a meeting at this
+            // exact path. Keep the name provisionally until the fold tells
+            // us which set to record. An alias or an unread path stays taken.
+            let files = Dictionary(grouping: discovered.keys) {
+                LampBookMediaFiles.fileSystemKey(discovered[$0]!.moduleID)
+            }
+            let claims = Dictionary(grouping: moduleIDs.keys) {
+                LampBookMediaFiles.fileSystemKey(moduleIDs[$0]!)
+            }
             for set in sets where moduleIDs[LampExactID(set.id)] == nil {
                 guard let id = set.moduleID,
-                      (try? LampSyncFolderLayout.modulePath(kind: .highlights, moduleID: id)) != nil,
-                      taken.reserve(id) else { continue }
+                      let path = try? LampSyncFolderLayout.modulePath(kind: .highlights, moduleID: id)
+                else { continue }
+                let key = LampBookMediaFiles.fileSystemKey(id)
+                if taken.reserve(id) {
+                    learned.note(setID: set.id, moduleID: id)
+                } else {
+                    guard let matches = files[key], matches.count == 1, claims[key] == matches,
+                          let file = discovered[matches[0]], LampExactID.same(file.moduleID, id),
+                          let translation = file.translationID,
+                          LampTranslationID.sameTranslation(translation, set.translationID),
+                          manifest.entry(at: path)?.isMember != false
+                    else { continue }
+                }
                 moduleIDs[LampExactID(set.id)] = id
-                learned.note(setID: set.id, moduleID: id)
             }
             for set in sets where moduleIDs[LampExactID(set.id)] == nil {
                 let minted = taken.mint(forSet: set.id)
                 moduleIDs[LampExactID(set.id)] = minted
                 learned.note(setID: set.id, moduleID: minted)
             }
+            // A String-keyed record cannot represent both spellings. Do
+            // not even record a download as agreed for this path. A
+            // tombstone goes through the deletion check and its warning.
+            let spellings = Dictionary(grouping: moduleIDs.keys, by: \.string)
+            for set in sets {
+                let key = LampExactID(set.id)
+                guard let id = moduleIDs[key], let twins = spellings[set.id], twins.count > 1,
+                      twins.contains(where: { $0 != key && LampExactID.same(moduleIDs[$0], id) }),
+                      let path = try? LampSyncFolderLayout.modulePath(kind: .highlights, moduleID: id),
+                      manifest.entry(at: path)?.isMember != false, ambiguousPaths.insert(path).inserted
+                else { continue }
+                log(.warning, "Deferred an ambiguous highlight fold", path)
+            }
+            learned.deferMerges(ambiguousPaths)
+            let folds = try await passLibrary.foldHighlightSetsSharingAName(moduleIDs, onServer: onServer)
+            if !folds.isEmpty { sets = try await library.highlightSets() }
         }
 
         let collections = try await passLibrary.editableCollections(
@@ -749,6 +791,7 @@ public struct LampSyncLibraryPass {
         var candidates = collections.keptInstalled + collections.candidates
         result.skippedHighlightSets = collections.skipped
         result.gathered.refused = collections.refused
+        result.gathered.withheld = ambiguousPaths
         result.gathered.heldWithoutAFile = collections.heldWithoutAFile
 
         let writings = try await library.personalDevotionals()

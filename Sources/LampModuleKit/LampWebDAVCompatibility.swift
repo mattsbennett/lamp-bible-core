@@ -123,6 +123,13 @@ public enum LampWebDAVPersonalArchiveAdapter {
         in compressedData: Data,
         fileManager: FileManager = .default
     ) throws -> String? {
+        try highlightSet(in: compressedData, fileManager: fileManager)?.id
+    }
+
+    public static func highlightSet(
+        in compressedData: Data,
+        fileManager: FileManager = .default
+    ) throws -> (id: String, translationID: String?)? {
         guard let databaseData = try? LampZlib.decompress(compressedData) else {
             throw LampWebDAVCompatibilityError.archiveConversionFailed
         }
@@ -177,8 +184,8 @@ public enum LampWebDAVPersonalArchiveAdapter {
         //
         // Only where the file did not say: a set id that differs from the
         // module's was stated, and is taken as it stands.
-        guard let translationID, id == moduleID(in: database) else { return id }
-        return canonicalDefaultSetID(id, translationID: translationID)
+        guard let translationID, LampExactID.same(id, moduleID(in: database)) else { return (id, translationID) }
+        return (canonicalDefaultSetID(id, translationID: translationID), translationID)
     }
 
     /// What the file says it is, from `module_format`.

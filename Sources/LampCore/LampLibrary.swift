@@ -7736,6 +7736,82 @@ public actor LampLibrary {
         }
     }
 
+    public struct HighlightSetFold: Equatable, Sendable {
+        public let from: String
+        public let into: String
+        /// Marks moved and duplicate marks joined, before applying deletions.
+        public let moved: Int
+        public let joined: Int
+    }
+
+    /// Another device can still have unsent marks under the retired ID.
+    /// Removing the local row must leave no new deletion in the ledger.
+    func foldHighlightSet(_ from: String, into: String) throws -> HighlightSetFold? {
+        guard from != into, !from.utf8.contains(0), !into.utf8.contains(0) else { return nil }
+        return try openUserDatabase().write { db in
+            func row(_ id: String) throws -> Row? {
+                try Row.fetchOne(db, sql: "SELECT * FROM highlight_sets WHERE id = ?", arguments: [id])
+            }
+            guard let source = try row(from), let survivor = try row(into),
+                  LampTranslationID.sameTranslation(source["translation_id"], survivor["translation_id"])
+            else { return nil }
+
+            // Prefer the survivor's local row ID. GROUP BY puts two NULL
+            // colours together, just as the single-mark lookup does.
+            let count = try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM highlights WHERE set_id = ?",
+                                         arguments: [from]) ?? 0
+            try db.execute(sql: """
+                DELETE FROM highlights WHERE set_id IN (?, ?) AND id NOT IN (
+                    SELECT COALESCE(MIN(CASE WHEN set_id = ? THEN id END), MIN(id))
+                    FROM highlights WHERE set_id IN (?, ?)
+                    GROUP BY ref, sc, ec, style, color
+                )
+                """, arguments: [from, into, into, from, into])
+            try db.execute(sql: "UPDATE highlights SET set_id = ? WHERE set_id = ?", arguments: [into, from])
+            let moved = db.changesCount
+
+            let later = (source["last_modified"] as Int) > (survivor["last_modified"] as Int)
+            let named = later ? source : survivor
+            try db.execute(sql: """
+                UPDATE highlight_sets SET name = ?, description = ?, last_modified = MAX(last_modified, ?),
+                    created = MIN(created, ?), module_id = COALESCE(module_id, ?) WHERE id = ?
+                """, arguments: [
+                    named["name"] as String, named["description"] as String?, source["last_modified"] as Int,
+                    source["created"] as Int, source["module_id"] as String?, into
+                ])
+            // A theme has no edit second of its own. Use the parents' seconds.
+            try db.execute(sql: """
+                INSERT INTO highlight_themes (set_id, color, style, name, description)
+                SELECT ?, color, style, name, description FROM highlight_themes WHERE set_id = ?
+                ON CONFLICT(set_id, color, style) DO UPDATE SET
+                    name = excluded.name, description = excluded.description WHERE ?
+                """, arguments: [into, from, later])
+            try db.execute(sql: "DELETE FROM highlight_themes WHERE set_id = ?", arguments: [from])
+
+            try Self.moveRenamedSetKeys(db, by: [LampExactID(from): into], folding: from)
+            try Self.sweepFoldedHighlights(db, setID: into)
+            try db.execute(sql: "DELETE FROM highlight_sets WHERE id = ?", arguments: [from])
+            return HighlightSetFold(from: from, into: into, moved: moved, joined: count - moved)
+        }
+    }
+
+    /// A deletion in either set can now reach a mark or theme in the other.
+    private static func sweepFoldedHighlights(_ db: Database, setID: String) throws {
+        for row in try Row.fetchAll(db, sql: "SELECT * FROM highlights WHERE set_id = ?", arguments: [setID]) {
+            if try isDeleted(db, .highlight, highlightKey(row), itemModified: nil) {
+                try db.execute(sql: "DELETE FROM highlights WHERE id = ?", arguments: [row["id"] as Int64])
+            }
+        }
+        for row in try Row.fetchAll(db, sql: "SELECT * FROM highlight_themes WHERE set_id = ?", arguments: [setID]) {
+            let color: String = row["color"], style: Int = row["style"]
+            let key = highlightThemeKey(setID: setID, color: color, style: style)
+            if try isDeleted(db, .highlightTheme, key, itemModified: nil) {
+                try db.execute(sql: "DELETE FROM highlight_themes WHERE set_id = ? AND color = ? AND style = ?",
+                               arguments: [setID, color, style])
+            }
+        }
+    }
+
     /// Every colour a highlight of mine is made in, as core spells colours:
     /// what a search can be narrowed to besides the palette and the themes.
     public func highlightColorsInUse() throws -> Set<String> {
@@ -8373,6 +8449,15 @@ public actor LampLibrary {
             before: before, after: syncedHighlightSet(setID: setID, moduleID: moduleID),
             offers: report.setOffers[LampExactID(setID)] ?? [:]
         )
+    }
+
+    func foldHighlightSetForSyncReporting(from: String, into: String, moduleID: String) throws -> (
+        fold: HighlightSetFold, source: SyncedHighlightSet?, survivor: SyncedHighlightSet?, after: SyncedHighlightSet?
+    )? {
+        let source = syncedHighlightSet(setID: from, moduleID: moduleID)
+        let survivor = syncedHighlightSet(setID: into, moduleID: moduleID)
+        guard let fold = try foldHighlightSet(from, into: into) else { return nil }
+        return (fold, source, survivor, syncedHighlightSet(setID: into, moduleID: moduleID))
     }
 
     /// The set under its name as it stands, since a rename is a change and
@@ -9767,19 +9852,7 @@ public actor LampLibrary {
             for (kind, entries) in incoming.entries {
                 for (key, entry) in entries {
                     let key = Self.renamingSet(in: key, kind: kind, by: renamed)
-                    try db.execute(sql: """
-                        INSERT INTO personal_sync_ledger (kind, item_key, present_since, deleted_at)
-                        VALUES (?, ?, ?, ?)
-                        ON CONFLICT(kind, item_key) DO UPDATE SET
-                            present_since = CASE
-                                WHEN present_since IS NULL THEN excluded.present_since
-                                WHEN excluded.present_since IS NULL THEN present_since
-                                ELSE MAX(present_since, excluded.present_since) END,
-                            deleted_at = CASE
-                                WHEN deleted_at IS NULL THEN excluded.deleted_at
-                                WHEN excluded.deleted_at IS NULL THEN deleted_at
-                                ELSE MAX(deleted_at, excluded.deleted_at) END
-                        """, arguments: [kind.rawValue, key, entry.presentSince, entry.deletedAt])
+                    try Self.joinLedgerEntry(db, kind, key, entry)
                 }
             }
             // And the ones already here under the old spelling. Rewriting
@@ -9792,38 +9865,63 @@ public actor LampLibrary {
         }
     }
 
+    private static func joinLedgerEntry(
+        _ db: Database, _ kind: LampPersonalItemKind, _ key: String, _ entry: LampPersonalDeletionLedger.Entry
+    ) throws {
+        try db.execute(sql: """
+            INSERT INTO personal_sync_ledger (kind, item_key, present_since, deleted_at)
+            VALUES (?, ?, ?, ?)
+            ON CONFLICT(kind, item_key) DO UPDATE SET
+                present_since = CASE
+                    WHEN present_since IS NULL THEN excluded.present_since
+                    WHEN excluded.present_since IS NULL THEN present_since
+                    ELSE MAX(present_since, excluded.present_since) END,
+                deleted_at = CASE
+                    WHEN deleted_at IS NULL THEN excluded.deleted_at
+                    WHEN excluded.deleted_at IS NULL THEN deleted_at
+                    ELSE MAX(deleted_at, excluded.deleted_at) END
+            """, arguments: [kind.rawValue, key, entry.presentSince, entry.deletedAt])
+    }
+
     /// Moves a ledger row to its set's real name, joining whatever is
     /// already there by keeping the later of each time.
     private static func moveRenamedSetKeys(
-        _ db: Database, by renamings: [String: String]
+        _ db: Database, by renamings: [LampExactID: String], folding source: String? = nil
     ) throws {
         guard !renamings.isEmpty else { return }
+        let setDeletion = try source.flatMap { try LampPersonalLedgerStore.entry(db, .highlightSet, $0)?.deletedAt }
         let kinds: [LampPersonalItemKind] = [.highlightSet, .highlight, .highlightTheme]
         for kind in kinds {
-            let rows = try Row.fetchAll(db, sql: """
-                SELECT item_key, present_since, deleted_at FROM personal_sync_ledger
-                WHERE kind = ?
-                """, arguments: [kind.rawValue])
+            // A fold touches one set. Bound the index scan to its exact
+            // prefix, from the unit separator up to the next byte.
+            let rows: [Row]
+            if let source {
+                let lower = kind == .highlightSet ? source : source + "\u{1F}"
+                let upper = kind == .highlightSet ? source + "\u{1}" : source + " "
+                rows = try Row.fetchAll(db, sql: """
+                    SELECT item_key, present_since, deleted_at FROM personal_sync_ledger
+                    WHERE kind = ? AND item_key >= ? AND item_key < ?
+                    """, arguments: [kind.rawValue, lower, upper])
+            } else {
+                rows = try Row.fetchAll(db, sql: """
+                    SELECT item_key, present_since, deleted_at FROM personal_sync_ledger WHERE kind = ?
+                    """, arguments: [kind.rawValue])
+            }
             for row in rows {
                 let key: String = row["item_key"]
                 let moved = renamingSet(in: key, kind: kind, by: renamings)
-                guard moved != key else { continue }
-                try db.execute(sql: """
-                    INSERT INTO personal_sync_ledger (kind, item_key, present_since, deleted_at)
-                    VALUES (?, ?, ?, ?)
-                    ON CONFLICT(kind, item_key) DO UPDATE SET
-                        present_since = CASE
-                            WHEN present_since IS NULL THEN excluded.present_since
-                            WHEN excluded.present_since IS NULL THEN present_since
-                            ELSE MAX(present_since, excluded.present_since) END,
-                        deleted_at = CASE
-                            WHEN deleted_at IS NULL THEN excluded.deleted_at
-                            WHEN excluded.deleted_at IS NULL THEN deleted_at
-                            ELSE MAX(deleted_at, excluded.deleted_at) END
-                    """, arguments: [
-                        kind.rawValue, moved,
-                        row["present_since"] as Int64?, row["deleted_at"] as Int64?,
-                    ])
+                guard !LampExactID.same(moved, key) else { continue }
+                let saved: Int64? = row["present_since"]
+                var deleted: Int64? = row["deleted_at"]
+                if source != nil {
+                    // The set's own deletion and the deletions it made
+                    // belong to its earlier incarnation.
+                    if kind == .highlightSet { deleted = nil }
+                    if let setDeletion, let time = deleted, time <= setDeletion { deleted = nil }
+                }
+                if saved != nil || deleted != nil {
+                    try joinLedgerEntry(db, kind, moved, .init(presentSince: saved, deletedAt: deleted))
+                }
                 try db.execute(sql: """
                     DELETE FROM personal_sync_ledger WHERE kind = ? AND item_key = ?
                     """, arguments: [kind.rawValue, key])
@@ -9937,10 +10035,10 @@ public actor LampLibrary {
     /// to the set named by its first ID, exactly as
     /// `canonicalHighlightSetID` sends a file's contents there: a deletion
     /// must land in the set its highlight did.
-    private func highlightSetRenamings() throws -> [String: String] {
+    private func highlightSetRenamings() throws -> [LampExactID: String] {
         let sets = try highlightSets()
-        let present = Set(sets.map(\.id))
-        var renamings: [String: String] = [:]
+        let present = Set(sets.map { LampExactID($0.id) })
+        var renamings: [LampExactID: String] = [:]
         for set in sets {
             let prefix = "personal-highlights:"
             guard set.id.hasPrefix(prefix) else { continue }
@@ -9949,11 +10047,11 @@ public actor LampLibrary {
             // the set itself: one made under another ID before sets were
             // named by the first keeps its own deletions.
             let original = "personal-highlights:\(LampTranslationID.original(translation))"
-            let target = present.contains(original) ? original : set.id
+            let target = present.contains(LampExactID(original)) ? original : set.id
             for spelling in Set([translation] + LampTranslationID.equivalents(of: translation)) {
                 let flattened = "personal-highlights-\(Self.safeExportIdentifier(spelling))"
-                guard !present.contains(flattened) else { continue }
-                renamings[flattened] = target
+                guard !present.contains(LampExactID(flattened)) else { continue }
+                renamings[LampExactID(flattened)] = target
             }
         }
         return renamings
@@ -9964,16 +10062,16 @@ public actor LampLibrary {
     /// A highlight's key and a theme's both begin with the set, separated
     /// from the rest by the unit separator; a set's key is the id itself.
     private static func renamingSet(
-        in key: String, kind: LampPersonalItemKind, by renamings: [String: String]
+        in key: String, kind: LampPersonalItemKind, by renamings: [LampExactID: String]
     ) -> String {
         guard !renamings.isEmpty else { return key }
         switch kind {
         case .highlightSet:
-            return renamings[key] ?? key
+            return renamings[LampExactID(key)] ?? key
         case .highlight, .highlightTheme:
             let separator: Character = "\u{1F}"
             guard let end = key.firstIndex(of: separator) else { return key }
-            guard let renamed = renamings[String(key[key.startIndex..<end])] else { return key }
+            guard let renamed = renamings[LampExactID(String(key[..<end]))] else { return key }
             return renamed + String(key[end...])
         case .note, .devotional:
             return key

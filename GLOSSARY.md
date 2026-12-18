@@ -63,6 +63,10 @@ name, a word means (`H1254A`, `G2424I`), kept beside the plain number every
 _Avoid_: dStrong, disambiguated Strong's (in anything a reader sees)
 _In code_: `subKey`
 
+**Highlight set**:
+A named collection of the reader’s marks and their colour and style themes
+for one **Translation**.
+
 ## Commentary
 
 **Commentary**:
@@ -221,6 +225,11 @@ _Avoid_: cloud, backend
 **Pass**:
 One run of sync on a device: read what changed, then send and fetch.
 _Avoid_: sync (for one run), cycle
+
+**Fold**:
+To bring two **Highlight sets** published under one **Module** name
+together as one set.
+_Avoid_: merge, and “fold” for filename case
 
 **Manifest**:
 The list of files that belong to the library on the **Server**, including

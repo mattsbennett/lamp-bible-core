@@ -154,7 +154,10 @@ struct LampSyncLibraryPassInstallChecksTests {
         let names = records.highlightModuleIDs(in: reader.source)
         #expect(names["recorded"] == "source-name")
         #expect(names["set-1"] == serverID)
-        #expect(names["other"] == LampSyncHighlightModules.mintedModuleID(forSet: "other"))
+        #expect(names["other"] == nil)
+        #expect(reader.lastResult?.foldedHighlightSets.map(\.from) == ["other"])
+        #expect(reader.lastResult?.foldedHighlightSets.map(\.into) == ["set-1"])
+        #expect(try await reader.library.highlightSets().allSatisfy { $0.id != "other" })
         #expect(try await reader.library.highlightSets().first { $0.id == "set-1" }?.moduleID == "elsewhere")
         #expect(try await reader.library.highlightSets().first { $0.id == "recorded" }?.moduleID == "old-name")
     }

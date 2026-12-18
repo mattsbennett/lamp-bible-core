@@ -416,3 +416,7 @@ a choice no source has agreed; a client hands core its records, never a
 pick time) covers when a pick outlives a path or item deletion. It
 replaces 0181 (an installed copy's date is kept when the copy is made
 editable), deleted.
+
+0188 (highlight sets published under one module name fold into the set
+the server's file names) covers the survivor and the marks and deletions
+that travel with the fold.
