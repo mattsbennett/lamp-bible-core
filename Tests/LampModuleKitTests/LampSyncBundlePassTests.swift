@@ -465,6 +465,35 @@ struct LampSyncBundlePassTests {
         #expect(outcome.failures.isEmpty)
     }
 
+    @Test func aHeldLocalPickIsLeftOutOfKeptLocal() async throws {
+        let path = "Notes/notes.lamp", revision = "\"new\""
+        let store = try seeded(path: path, revision: revision)
+        let url = try makeFile("ours")
+        defer { try? FileManager.default.removeItem(at: url) }
+        let library = StubLibrary()
+        library.holdBack = { $0 }
+        var records = LampSyncFileRecords()
+        records.recordUpload(path, in: source, digest: "before", revision: "\"old\"")
+        let outcome = try await LampSyncBundlePass(
+            store: store, library: library, source: source, now: { 2_000 }
+        ).run(
+            gathering: {
+                var held = gathered([local(path, url, "ours")])
+                held.preferredOver[LampExactID(path)] = revision
+                return held
+            },
+            records: &records
+        )
+        #expect(library.reconcileCalls == 0)
+        #expect(library.asked == [[path]])
+        #expect(outcome.changedDuringPass == [path])
+        #expect(outcome.keptLocal.isEmpty)
+        #expect(outcome.installed.isEmpty)
+        #expect(outcome.reconciled.isEmpty)
+        #expect(outcome.uploaded.isEmpty)
+        #expect(outcome.failures.isEmpty)
+    }
+
     @Test func aHeldMergeRecordsNeitherTheDownloadNorAnAdoption() async throws {
         let path = "Notes/notes.lamp"
         let store = FakeStore()
