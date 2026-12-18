@@ -5262,6 +5262,7 @@ public actor LampLibrary {
     /// Supply the time of each hand choice in milliseconds keyed by the
     /// exact ID installedModuleFiles reports.
     /// Omitted or nonpositive times mean undated copies.
+    /// Supplying choice times keeps no agreed item list.
     @discardableResult
     public func makeInstalledModulesEditable(
         kinds: Set<LampModuleKind> = [.notes, .devotional], pickedAt: [LampExactID: Int64]
@@ -5273,8 +5274,8 @@ public actor LampLibrary {
         kinds: Set<LampModuleKind>, preview: Bool, pickedAt: [LampExactID: Int64]
     ) throws -> [AdoptionCandidate] {
         try installedModuleAdoption(kinds: kinds, preview: preview) { file in
-            guard let time = pickedAt[LampExactID(file.module.id)], time > 0 else { return nil }
-            return min(time, LampPersonalSaveStamp.latest)
+            let time = pickedAt[LampExactID(file.module.id)].flatMap { $0 > 0 ? min($0, LampPersonalSaveStamp.latest) : nil }
+            return InstalledArrival(pickedAt: time, agreedDigest: nil, identity: nil)
         }
     }
 
@@ -5282,6 +5283,9 @@ public actor LampLibrary {
     /// call to `noteInstalledArchive` must use the same records snapshot across
     /// all sources (nil if unavailable), source and removal queue. Otherwise
     /// adoption and the gather can date the same file differently.
+    /// Every uploadedDigest must name bytes a server gave or took at that
+    /// exact path. Supply records before adding any seeds for planning.
+    /// A recorded copy can establish the agreed items of an empty module.
     ///
     /// Key `removedHere` by the exact, case-sensitive paths returned by
     /// `LampInstalledModuleFile.syncPath()`. Adoption ignores the values and
@@ -5324,18 +5328,29 @@ public actor LampLibrary {
             }
             let path = try file.syncPath()
             let identity = try LampFileIdentity(regularFileAt: file.fileURL)
-            return try LampSyncSavedAt.installedChoice(
-                path: path, digest: LampSyncContentRevision.digest(forFileAt: file.fileURL),
-                modified: LampFileModification.date(of: identity), records: records,
-                source: source, removedHere: removals?[path] != nil
+            let digest = try LampSyncContentRevision.digest(forFileAt: file.fileURL)
+            let removed = removals?[path] != nil
+            let pickedAt = LampSyncSavedAt.installedChoice(
+                path: path, digest: digest, modified: LampFileModification.date(of: identity),
+                records: records, source: source, removedHere: removed
             )
+            let agreed = LampSyncSavedAt.arrivalAgreed(
+                path: path, digest: digest, records: records, removedHere: removed
+            )
+            return InstalledArrival(pickedAt: pickedAt, agreedDigest: agreed ? digest : nil, identity: identity)
         }
     }
 
     @TaskLocal static var beforeReadingInstalledArchive: (@Sendable () throws -> Void)?
     @TaskLocal static var beforeRemovingAdoptedInstall: (@Sendable (String) throws -> Void)?
 
-    private typealias InstalledChoice = (LampInstalledModuleFile) throws -> Int64?
+    private struct InstalledArrival {
+        let pickedAt: Int64?
+        let agreedDigest: String?
+        let identity: LampFileIdentity?
+    }
+
+    private typealias InstalledChoice = (LampInstalledModuleFile) throws -> InstalledArrival
 
     private func installedModuleAdoption(
         kinds: Set<LampModuleKind>, preview: Bool, choice: InstalledChoice
@@ -5433,17 +5448,20 @@ public actor LampLibrary {
             if repeated { throw Reason.repeatedVerse }
             throw Reason.idRefused
         }
-        let pickedAt = try choice(file)
+        let arrival = try choice(file)
         try Self.beforeReadingInstalledArchive?()
         let archive = try readEditableArchive(
             from: file.fileURL, honoursReadOnly: true, expectedID: id, expectedKind: module.kind,
             convertingInstall: true
         )
-        // A top-level savepoint commits the module and its local list together.
+        let agreedDigest = arrival.identity == (try? LampFileIdentity(regularFileAt: file.fileURL))
+            ? arrival.agreedDigest : nil
+        // A top-level savepoint commits the module and its local lists together.
         var skipped: [LampItemHeldElsewhere] = []
         try db.inSavepoint {
             let imported = try mergeEditableArchive(
-                archive, in: db, installed: otherIDs, creates: true, forSync: true, adopting: true, pickedAt: pickedAt
+                archive, in: db, installed: otherIDs, creates: true, forSync: true, adopting: true,
+                pickedAt: arrival.pickedAt, agreedDigest: agreedDigest
             )
             try db.execute(sql: "DELETE FROM items_held_elsewhere WHERE module_id = ?", arguments: [id])
             let kind: LampPersonalItemKind = module.kind == .notes ? .note : .devotional
@@ -5767,6 +5785,15 @@ public actor LampLibrary {
         return AgreedItems(digest: digest, seconds: seconds)
     }
 
+    private static func replaceAgreedExport(_ db: Database, moduleID: String, digest: String) throws -> Statement {
+        try db.execute(sql: "DELETE FROM agreed_module_exports WHERE module_id = ?", arguments: [moduleID])
+        try db.execute(sql: "INSERT INTO agreed_module_exports (module_id, digest) VALUES (?, ?)",
+                       arguments: [moduleID, digest])
+        return try db.makeStatement(sql: """
+            INSERT INTO agreed_module_items (module_id, item_key, save_second) VALUES (?, ?, ?)
+            """)
+    }
+
     func noteAgreed(moduleID: String, kind: LampModuleKind, digest: String) throws {
         guard let archive = personalArchives["editable:\(moduleID)"],
               let export = archive.editable, export.digest == digest else { return }
@@ -5780,12 +5807,7 @@ public actor LampLibrary {
                                       arguments: [moduleID]) == kind.rawValue,
                   try editableRevision(db, id: moduleID, kind: kind).moduleRowID == archive.moduleRowID
             else { return }
-            try db.execute(sql: "DELETE FROM agreed_module_exports WHERE module_id = ?", arguments: [moduleID])
-            try db.execute(sql: "INSERT INTO agreed_module_exports (module_id, digest) VALUES (?, ?)",
-                           arguments: [moduleID, digest])
-            let insert = try db.makeStatement(sql: """
-                INSERT INTO agreed_module_items (module_id, item_key, save_second) VALUES (?, ?, ?)
-                """)
+            let insert = try Self.replaceAgreedExport(db, moduleID: moduleID, digest: digest)
             for (key, second) in export.versions where !export.pending.contains(LampExactID(key)) {
                 try insert.execute(arguments: [moduleID, key, second])
             }
@@ -5881,6 +5903,23 @@ public actor LampLibrary {
                                  expectedID: nil, expectedKind: nil, firstConversion: firstConversion)
     }
 
+    /// When moving a client's own store, supply all sources' records and
+    /// queued removals. Every uploadedDigest must name bytes a server gave
+    /// or took at that exact path. Never include seeds added for planning.
+    /// An empty module can keep the rows it takes as agreed items. A module
+    /// edited since its last upload keeps no list if its bytes no longer match.
+    @discardableResult
+    public func importEditableModule(
+        from url: URL, forSync: Bool, firstConversion: Bool,
+        records: LampSyncFileRecords?, removedHere: [String: Int64]
+    ) throws -> EditableModuleImportResult {
+        try takeInEditableModule(
+            from: url, forSync: forSync, creates: true, honoursReadOnly: true,
+            expectedID: nil, expectedKind: nil, firstConversion: firstConversion,
+            records: records, removedHere: removedHere
+        )
+    }
+
     public struct EditableModuleSyncSpan: Sendable {
         public let before: PersonalRevision, after: PersonalRevision
         public let result: EditableModuleImportResult
@@ -5904,19 +5943,32 @@ public actor LampLibrary {
 
     private func takeInEditableModule(
         from url: URL, forSync: Bool, creates: Bool, honoursReadOnly: Bool,
-        expectedID: String?, expectedKind: LampModuleKind?, restoring: Bool = false, firstConversion: Bool = false
+        expectedID: String?, expectedKind: LampModuleKind?, restoring: Bool = false, firstConversion: Bool = false,
+        records: LampSyncFileRecords? = nil, removedHere: [String: Int64] = [:]
     ) throws -> EditableModuleImportResult {
+        let identity = try records.map { _ in try LampFileIdentity(regularFileAt: url) }
+        let digest = try identity.map { _ in try LampSyncContentRevision.digest(forFileAt: url) }
         let archive = try readEditableArchive(
             from: url, honoursReadOnly: honoursReadOnly, expectedID: expectedID, expectedKind: expectedKind,
             restoring: restoring
         )
+        let agreedDigest: String?
+        if let digest, let identity, identity == (try? LampFileIdentity(regularFileAt: url)) {
+            let path = try LampSyncFolderLayout.modulePath(kind: LampSyncContentKind(archive.kind), moduleID: archive.id)
+            let removals = LampSyncRemovedModules(removedAt: removedHere).atFormatFourPaths()
+            agreedDigest = LampSyncSavedAt.arrivalAgreed(
+                path: path, digest: digest, records: records, removedHere: removals.removedAt[path] != nil
+            ) ? digest : nil
+        } else {
+            agreedDigest = nil
+        }
         let lock = try lockModuleIDs()
         defer { lock.unlock() }
         let installed = creates ? try installedModules().map(\.id) : []
         let imported = try openUserDatabase().write { db in
             let result = try mergeEditableArchive(
                 archive, in: db, installed: installed, creates: creates, forSync: forSync,
-                firstConversion: firstConversion
+                firstConversion: firstConversion, agreedDigest: agreedDigest
             )
             // For a new module every surviving item is an insert. Roll back
             // the record and its revisions together if none made it through.
@@ -6044,11 +6096,17 @@ public actor LampLibrary {
 
     private func mergeEditableArchive(
         _ archive: EditableArchive, in db: Database, installed: [String], creates: Bool,
-        forSync: Bool, adopting: Bool = false, pickedAt: Int64? = nil, firstConversion: Bool = false
+        forSync: Bool, adopting: Bool = false, pickedAt: Int64? = nil, firstConversion: Bool = false,
+        agreedDigest: String? = nil
     ) throws -> EditableModuleImportResult {
         let id = archive.id
         let kind = archive.kind
         let record = archive.record
+        // A retry can already hold an edit, even at a second the file also
+        // carries. Check before merging, in the same write as the list.
+        let canAgree = try agreedDigest != nil && Int.fetchOne(db, sql: kind == .notes
+            ? "SELECT 1 FROM personal_notes WHERE module_id = ? LIMIT 1"
+            : "SELECT 1 FROM personal_devotionals WHERE module_id = ? LIMIT 1", arguments: [id]) == nil
         let (module, held) = try mergeModuleRecord(
             db, id: id, kind: kind, record: record, installed: installed, creates: creates,
             adopting: adopting, createdAt: archive.backupCreated
@@ -6057,13 +6115,14 @@ public actor LampLibrary {
         // its own store can create the record before bringing in the items.
         let adoption = LampSyncEditableModules.adoptionKeeps(held: held, pickedAt: adopting ? pickedAt : nil)
         let keepDeleted = firstConversion || adoption.keepDeleted
+        let imported: EditableModuleImportResult
         switch archive.items {
         case .notes(let notes, let media):
             let result = try mergeImportedNotes(
                 notes, destination: id, forSync: forSync, firstConversion: keepDeleted,
                 presentAt: adoption.presentAt, carriesMedia: media, refusedVerses: archive.refusedVerses, in: db
             )
-            return EditableModuleImportResult(
+            imported = EditableModuleImportResult(
                 module: module, heldRecord: held, arrivedRecord: record,
                 offers: result.offers, incomingWritingIDs: [],
                 importedCount: result.importedCount, skippedCount: archive.malformedCount + result.skippedCount,
@@ -6074,12 +6133,49 @@ public actor LampLibrary {
                 writings, destination: id, forSync: forSync, firstConversion: keepDeleted,
                 presentAt: adoption.presentAt, refusedIDs: archive.refusedWritingIDs, in: db
             )
-            return EditableModuleImportResult(
+            imported = EditableModuleImportResult(
                 module: module, heldRecord: held, arrivedRecord: record,
                 offers: beyond, incomingWritingIDs: Set(writings.map { LampExactID($0.id) }),
                 importedCount: result.count, skippedCount: archive.malformedCount + writings.count - result.count,
                 heldItems: result.heldItems
             )
+        }
+        if canAgree, let agreedDigest {
+            try Self.recordArrival(db, archive: archive, digest: agreedDigest)
+        }
+        return imported
+    }
+
+    private static func recordArrival(_ db: Database, archive: EditableArchive, digest: String) throws {
+        let id = archive.id
+        var fileSeconds: [LampExactID: Int] = [:]
+        switch archive.items {
+        case .notes(let notes, _):
+            // The merge skips invalid verses before interpreting their dates.
+            for note in notes where importableReference(note.reference) != nil {
+                let key = noteID(moduleID: id, reference: note.reference)
+                fileSeconds[LampExactID(key)] = Int(note.lastModified.timeIntervalSince1970)
+            }
+        case .writings(let writings):
+            for writing in writings {
+                guard let modified = writing.lastModified else { continue }
+                fileSeconds[LampExactID(writing.id)] = Int(modified.timeIntervalSince1970)
+            }
+        }
+
+        // A refused key never landed here. A generated save second was
+        // never in the file. Neither belongs to this agreement.
+        let insert = try replaceAgreedExport(db, moduleID: id, digest: digest)
+        let rows = try Row.fetchCursor(db, sql: archive.kind == .notes ? """
+            SELECT id, last_modified FROM personal_notes WHERE module_id = ? AND \(moduleNoteKeyMatches)
+            """ : """
+            SELECT id, last_modified FROM personal_devotionals WHERE module_id = ?
+            """, arguments: [id])
+        while let row = try rows.next() {
+            let key: String = row["id"]
+            let second: Int = row["last_modified"]
+            guard fileSeconds[LampExactID(key)] == second else { continue }
+            try insert.execute(arguments: [id, key, second])
         }
     }
 

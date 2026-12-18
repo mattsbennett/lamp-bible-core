@@ -20,6 +20,8 @@ agreed copy does not hold as it is now.
   returns, and a reader can dismiss the notice while the editor stays open.
 - Skipping an open item. Closing the editor without typing would lose
   the unsynced work.
+- Leaving a tombstoned path installed. A deletion arriving one pass
+  later would still rescue every item after conversion.
 
 ## Consequences
 
@@ -30,6 +32,14 @@ agreed copy does not hold as it is now.
   agreed list. A missing list rescues every remaining item. A pending
   conflict overrides even a matching key and second. An empty writing
   has nothing to rescue.
+- A fetched copy made editable, or a client's own module moved into the
+  library, keeps the items it took as the agreed list when a source
+  recorded those bytes at that path and no removal is queued here.
+  Untouched, the module then goes whole even when its export differs from
+  those bytes. An item edited since is still rescued. A hand pick no
+  source recorded keeps no list, and neither does a module edited between
+  its last upload and the move, so the device rescues all of that
+  module's items.
 - An item the server held as it is now still goes with the module, even
   if the deleting device had never taken it in. The owner deferred rescuing
   those items until both phones delete item by item.

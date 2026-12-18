@@ -51,6 +51,14 @@ public enum LampSyncSavedAt {
         return installedModuleSavedAt(digest: digest, record: record, modified: modified)
     }
 
+    /// An undated copy alone says nothing about what a server has seen.
+    package static func arrivalAgreed(
+        path: String, digest: String, records: LampSyncFileRecords?, removedHere: Bool
+    ) -> Bool {
+        guard !removedHere, let records else { return false }
+        return records.agreedAtAnySource(path, digest: digest)
+    }
+
     /// When both copies changed, compare the choice dated by
     /// `installedChoice` with the upload, even if the other
     /// device chose its file long before uploading it.

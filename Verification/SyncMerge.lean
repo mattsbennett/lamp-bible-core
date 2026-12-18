@@ -3916,6 +3916,22 @@ def installedChoice (removedHere readable : Bool) (digest : Nat)
   else if removedHere then some modified
   else if readable then installedModuleSavedAt digest record modified else none
 
+def arrivalAgreed (removedHere readable : Bool) (digest : Nat) (record : Option (Option Nat)) : Bool :=
+  !removedHere && readable && record == some (some digest)
+
+theorem anAgreedCopyIsNeverAChoice (removedHere readable : Bool) (digest modified : Nat)
+    (record : Option (Option Nat)) (agreed : arrivalAgreed removedHere readable digest record = true) :
+    installedChoice removedHere readable digest record modified = none := by
+  simp [arrivalAgreed] at agreed
+  simp [installedChoice, installedModuleSavedAt, agreed]
+
+theorem aPathRemovedHereAgreesNothing (readable : Bool) (digest : Nat) (record : Option (Option Nat)) :
+    arrivalAgreed true readable digest record = false := rfl
+
+theorem unreadableRecordsAgreeNothing (removedHere : Bool) (digest : Nat) (record : Option (Option Nat)) :
+    arrivalAgreed removedHere false digest record = false := by
+  simp [arrivalAgreed]
+
 theorem aFetchedCopyIsNeverAChoice (removedHere readable : Bool) (digest : Nat)
     (record : Option (Option Nat)) :
     installedChoice removedHere readable digest record 0 = none := rfl
@@ -6373,7 +6389,9 @@ end FilePasses
 One listed module with a fixed, undated name and two independent item keys.
 A row is its stored second. Equal rows encode alike, including when the
 reader picks an export of the original two rows. Passes are atomic here.
-Each action gets a new second on a common clock. -/
+Each action gets a new second on a common clock. Other encoders are outside
+this world. Refusing a key stands in for an export that cannot match a
+download. The move from an older writer below is a hand-built device. -/
 namespace ModuleLife
 
 abbrev Items := Option Nat × Option Nat
@@ -6467,7 +6485,9 @@ def prepare (d : Device) (s : Server) (h : History) : Device × History :=
       | some p => { h with
           named := (h.named.1 && d.refuses.1, h.named.2 && d.refuses.2)
           picked := max h.picked p }
-    ({ d with editable := some items, installed := none, ledger, removal := none }, h)
+    let agreed := if arrivalAgreed d.removal.isSome d.readable (digest rows)
+        (d.record.map fun r => some r.2) then some items else d.agreed
+    ({ d with editable := some items, installed := none, ledger, removal := none, agreed }, h)
 
 theorem aRefusedKeyIsSkippedOnConversion (d : Device) (s : Server) (h : History)
     (rows : Items) (m : Nat) (hi : d.installed = some (rows, m)) (hr : d.refuses.2 = true) :
@@ -6782,6 +6802,41 @@ theorem aModuleSyncedBeforeListsRescuesNothing :
     let w := round (step old false .deletePath)
     w.b.editable = none ∧ w.b.rescued = [] ∧ w.server.file = none := by
   decide +kernel
+
+def fetched : World :=
+  { held with b := { held.b with refuses := (false, true), editable := none,
+                                 installed := some (original, 0), agreed := none } }
+
+theorem aRowTakenFromAnAgreedCopyGoesWithItsModule :
+    let w := step (step (step fetched false .deletePath) false .pass) true .pass
+    w.b.editable = none ∧ w.b.installed = none ∧ w.b.rescued = [] ∧
+      w.server.file = none ∧ w.history.lost = [] := by decide +kernel
+
+def pickedUnsent : World :=
+  { held with b := { held.b with editable := none, installed := some ((some 3, some 2), 3500), agreed := none } }
+
+theorem aPickedCopyNoSourceAgreedIsStillRescued :
+    let w := step (step (step pickedUnsent false .deletePath) false .pass) true .pass
+    w.b.editable = none ∧ w.b.rescued = [(1, 3), (2, 2)] ∧ w.history.lost = [] := by decide +kernel
+
+def oldWriter : Nat := 1000
+
+-- A client moving its own store keeps its record, whose digest no export here
+-- matches, and has no list. Rows a source recorded as they are become the list.
+def moved (d : Device) : Device :=
+  let rows := d.editable.getD empty
+  let agreed := if arrivalAgreed d.removal.isSome d.readable (digest rows)
+      (d.record.map fun r => some r.2) then some rows else none
+  { d with record := d.record.map fun r => (r.1, r.2 + oldWriter), agreed }
+
+theorem anOwnModuleMovedUnchangedGoesWithItsModule :
+    let removed := step (step { held with b := moved held.b } false .deletePath) false .pass
+    let w := step removed true .pass
+    w.b.editable = none ∧ w.b.rescued = [] ∧ w.server.file = none ∧ w.history.lost = [] := by decide +kernel
+
+theorem anEditBeforeTheMoveRescuesEveryRow :
+    let w := step { offline with b := moved offline.b } true .pass
+    w.b.editable = none ∧ w.b.rescued = [(1, 4), (2, 2)] ∧ w.history.lost = [] := by decide +kernel
 
 def starts : List (String × World) :=
   [("agreed", held), ("crossed", crossed),
@@ -7383,6 +7438,11 @@ def manifestEntries : List ManifestEntry :=
 
 #eval show IO Unit from do
   for record in [none, some none, some (some 1), some (some 2)] do
+    for removed in [false, true] do
+      for readable in [false, true] do
+        IO.println <| conformanceLine "arrivalAgreed"
+          [toString removed, toString readable, "1", toString record.isSome,
+           optNat record.join, toString (arrivalAgreed removed readable 1 record)]
     for modified in [0, 1250] do
       IO.println <| conformanceLine "installedModuleSavedAt"
         ["1", toString record.isSome, optNat record.join, toString modified,

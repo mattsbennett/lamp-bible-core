@@ -606,13 +606,7 @@ public struct LampSyncBundlePass {
             if let digests = gathered.moduleDigestsByPath {
                 return digests[key]?.contains(file.digest) == true ? key : nil
             }
-            let agreed = records.sources.values.contains { source in
-                // String lookup can find a canonical twin. Check the stored key too.
-                guard let index = source.files.index(forKey: path) else { return false }
-                let (stored, record) = source.files[index]
-                return LampExactID.same(stored, path) && record.uploadedDigest == file.digest
-            }
-            return agreed ? key : nil
+            return records.agreedAtAnySource(path, digest: file.digest) ? key : nil
         })
 
         // Read before anything is fetched, since fetching is what records the

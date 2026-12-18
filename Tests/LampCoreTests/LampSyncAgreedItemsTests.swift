@@ -3,6 +3,24 @@ import Foundation
 import LampModuleKit
 import Testing
 
+// The old store writes module_meta without a rename time.
+enum ArrivalFixture {
+    static func notes(id: String = "study", edited: Bool = false) throws -> Data {
+        try LampPersonalNotesFile.archive(rows: [
+            .init(id: "\(id):1001001", moduleID: id, reference: 1_001_001,
+                  content: edited ? "Edited" : "A", lastModified: edited ? 1_700_000_003 : 1_700_000_000),
+            .init(id: "\(id):1001002", moduleID: id, reference: 1_001_002,
+                  content: "B", lastModified: 1_700_000_001)
+        ], moduleID: id, name: "Study")
+    }
+
+    static func records(_ bytes: Data, source: String, path: String = "Notes/study.lamp") -> LampSyncFileRecords {
+        var records = LampSyncFileRecords()
+        records.recordInstall(path, in: source, revision: "r1", digest: LampSyncContentRevision.digest(for: bytes))
+        return records
+    }
+}
+
 @MainActor
 struct LampSyncAgreedItemsTests {
     private typealias Client = LampSyncLibraryPassInstallChecksTests.Client
@@ -29,6 +47,276 @@ struct LampSyncAgreedItemsTests {
     private func notes(_ library: LampLibrary) async throws -> [LampExactID: Int] {
         let rows = try await library.verseNotes(bookNumber: 1, chapterNumber: 1, moduleID: "study")
         return Dictionary(uniqueKeysWithValues: rows.map { (LampExactID($0.id), Int($0.lastModified.timeIntervalSince1970)) })
+    }
+
+    private func file(_ bytes: Data, in client: Client) throws -> URL {
+        let url = client.root.appendingPathComponent("study.lamp")
+        try bytes.write(to: url)
+        return url
+    }
+
+    private func adopt(
+        _ client: Client, records: LampSyncFileRecords?, removedHere: [String: Int64] = [:]
+    ) async throws {
+        let result = try await client.library.makeInstalledModulesEditable(
+            records: records, source: client.source, removedHere: removedHere
+        )
+        try #require(result.map(\.verdict) == [.adopted])
+    }
+
+    @Test func anArchiveReplacedAfterItWasHashedKeepsNoList() async throws {
+        let client = try Client()
+        defer { client.remove() }
+        let bytes = try ArrivalFixture.notes()
+        try await client.library.install(from: file(bytes, in: client))
+        let url = try #require(try await client.library.installedModuleFiles().first?.fileURL)
+        try #require(try Data(contentsOf: url) == bytes)
+        let replacement = try ArrivalFixture.notes(edited: true)
+        try await LampLibrary.$beforeReadingInstalledArchive.withValue({
+            try replacement.write(to: url, options: .atomic)
+        }) {
+            try await adopt(client, records: ArrivalFixture.records(bytes, source: client.source))
+        }
+        let rows = try await client.library.verseNotes(reference: first, moduleID: "study")
+        try #require(rows.map(\.content) == ["Edited"])
+        #expect(try await client.library.agreedItems(moduleID: "study") == nil)
+    }
+
+    @Test func aRetryAfterAnEditKeepsTheFirstList() async throws {
+        let client = try Client()
+        defer { client.remove() }
+        let bytes = try ArrivalFixture.notes()
+        try await client.library.install(from: file(bytes, in: client))
+        let records = ArrivalFixture.records(bytes, source: client.source)
+        let result = try await LampLibrary.$beforeRemovingAdoptedInstall.withValue({ _ in
+            throw CocoaError(.fileWriteUnknown)
+        }) {
+            try await client.library.makeInstalledModulesEditable(records: records, source: client.source, removedHere: [:])
+        }
+        try #require(result.map(\.verdict) == [.adoptedInstallPending])
+        let original = try #require(try await client.library.agreedItems(moduleID: "study"))
+        let taken = try await notes(client.library)
+        try #require(original.seconds == taken)
+        try await save(client, verse: first, second: second + 10, text: "Edited")
+        try await adopt(client, records: records)
+        #expect(try await client.library.agreedItems(moduleID: "study") == original)
+        try #require(try await client.library.removeEditableModuleDeletedElsewhere(
+            id: "study", kind: .notes, ifUnchangedSince: nil
+        ))
+        let rescued = try await client.library.verseNotes().map(\.content)
+        #expect(rescued == ["Edited"])
+    }
+
+    @Test func aHandPickNoSourceRecordedKeepsNoList() async throws {
+        let client = try Client()
+        defer { client.remove() }
+        try await client.library.install(from: file(ArrivalFixture.notes(), in: client))
+        try await adopt(client, records: LampSyncFileRecords())
+        #expect(try await client.library.agreedItems(moduleID: "study") == nil)
+    }
+
+    @Test func aDigestThatDiffersFromTheRecordKeepsNoList() async throws {
+        let client = try Client()
+        defer { client.remove() }
+        try await client.library.install(from: file(ArrivalFixture.notes(edited: true), in: client))
+        try await adopt(client, records: ArrivalFixture.records(ArrivalFixture.notes(), source: client.source))
+        #expect(try await client.library.agreedItems(moduleID: "study") == nil)
+    }
+
+    @Test func aQueuedRemovalKeepsNoList() async throws {
+        let client = try Client()
+        defer { client.remove() }
+        let bytes = try ArrivalFixture.notes()
+        try await client.library.install(from: file(bytes, in: client))
+        try await adopt(client, records: ArrivalFixture.records(bytes, source: client.source), removedHere: [path: 1])
+        #expect(try await client.library.agreedItems(moduleID: "study") == nil)
+    }
+
+    @Test func unreadableRecordsOrChoiceTimesKeepNoList() async throws {
+        for suppliesTime in [false, true] {
+            let client = try Client()
+            defer { client.remove() }
+            try await client.library.install(from: file(ArrivalFixture.notes(), in: client))
+            if suppliesTime {
+                let result = try await client.library.makeInstalledModulesEditable(pickedAt: [LampExactID("study"): 1234])
+                try #require(result.map(\.verdict) == [.adopted])
+            } else {
+                try await adopt(client, records: nil)
+            }
+            #expect(try await client.library.agreedItems(moduleID: "study") == nil)
+        }
+    }
+
+    @Test func onlyAByteExactPathAgrees() async throws {
+        let client = try Client()
+        defer { client.remove() }
+        let id = "caf\u{e9}"
+        let bytes = try ArrivalFixture.notes(id: id)
+        try await client.library.install(from: file(bytes, in: client))
+        let records = ArrivalFixture.records(bytes, source: client.source, path: "Notes/cafe\u{301}.lamp")
+        try await adopt(client, records: records)
+        #expect(try await client.library.agreedItems(moduleID: id) == nil)
+    }
+
+    @Test func agreementAtAnotherSourceCounts() async throws {
+        let client = try Client()
+        defer { client.remove() }
+        let bytes = try ArrivalFixture.notes()
+        try await client.library.install(from: file(bytes, in: client))
+        var records = ArrivalFixture.records(bytes, source: "other")
+        records.recordInstall(path, in: client.source, revision: "r2", digest: "different")
+        try await adopt(client, records: records)
+        let agreed = try #require(try await client.library.agreedItems(moduleID: "study"))
+        #expect(agreed.digest == LampSyncContentRevision.digest(for: bytes))
+        #expect(agreed.seconds == [LampExactID("study:\(first)"): second, LampExactID("study:\(first + 1)"): second + 1])
+    }
+
+    @Test func aLaterUploadReplacesTheConversionList() async throws {
+        let client = try Client()
+        defer { client.remove() }
+        let bytes = try ArrivalFixture.notes()
+        try await client.library.install(from: file(bytes, in: client))
+        try await adopt(client, records: ArrivalFixture.records(bytes, source: client.source))
+        let original = try #require(try await client.library.agreedItems(moduleID: "study"))
+        try await save(client, verse: first, second: second + 10, text: "Edited")
+        _ = try await client.pass()
+        try #require(client.lastOutcome?.uploaded.contains(path) == true)
+        let sent = try #require(client.store.body(at: path))
+        let agreed = try #require(try await client.library.agreedItems(moduleID: "study"))
+        #expect(agreed.digest != original.digest)
+        #expect(agreed.digest == LampSyncContentRevision.digest(for: sent))
+        let live = try await notes(client.library)
+        #expect(agreed.seconds == live)
+    }
+
+    private func writings(_ keys: [String]) throws -> Data {
+        let date = Date(timeIntervalSince1970: TimeInterval(second))
+        return try LampPersonalWritingFile.archive(keys.map { key in
+            LampDevotional(id: key, moduleID: "study", moduleName: "Study", title: key, content: key,
+                           created: date, lastModified: date)
+        }, moduleID: "study", name: "Study")
+    }
+
+    @Test func aSkippedWritingStaysOutAndTheRestGoWithTheModule() async throws {
+        let client = try Client()
+        defer { client.remove() }
+        let bytes = try writings(["taken", "held"])
+        try await client.library.install(from: file(bytes, in: client))
+        let mine = LampPersonalModule.writing
+        try await client.library.savePersonalDevotional(LampDevotional(
+            id: "held", moduleID: mine.id, moduleName: mine.name, title: "Held", content: "Mine"
+        ))
+        let records = ArrivalFixture.records(bytes, source: client.source, path: "Writing/study.lamp")
+        try await adopt(client, records: records)
+        try #require(try await client.library.itemsHeldElsewhere().map(\.key) == ["held"])
+        let agreed = try #require(try await client.library.agreedItems(moduleID: "study"))
+        #expect(agreed.seconds == [LampExactID("taken"): second])
+        try #require(try await client.library.removeEditableModuleDeletedElsewhere(
+            id: "study", kind: .devotional, ifUnchangedSince: nil
+        ))
+        #expect(try await client.library.personalDevotionals().map(\.content) == ["Mine"])
+        #expect(try await client.library.pendingRescueNotices().isEmpty)
+    }
+
+    @Test func aModuleAlreadyHoldingAnItemKeepsNoList() async throws {
+        let client = try Client()
+        defer { client.remove() }
+        try await create(client)
+        // Same key and second, different text. Discarding the conflict leaves
+        // this device's copy in place without the pending-conflict safeguard.
+        try await save(client, verse: first, second: second, text: "Here")
+        let bytes = try ArrivalFixture.notes()
+        try await client.library.importEditableModule(
+            from: file(bytes, in: client), forSync: true, firstConversion: true,
+            records: ArrivalFixture.records(bytes, source: client.source), removedHere: [:]
+        )
+        #expect(try await client.library.agreedItems(moduleID: "study") == nil)
+        let conflict = try #require(try await client.library.pendingSyncConflicts().first)
+        try await client.library.discardSyncConflict(id: conflict.id)
+        try #require(try await client.library.removeEditableModuleDeletedElsewhere(
+            id: "study", kind: .notes, ifUnchangedSince: nil
+        ))
+        let rescued = try await client.library.verseNotes().map(\.content).sorted()
+        #expect(rescued == ["B", "Here"])
+    }
+
+    @Test func thePlainImportKeepsNoList() async throws {
+        for plain in [true, false] {
+            let client = try Client()
+            defer { client.remove() }
+            let url = try file(ArrivalFixture.notes(), in: client)
+            if plain {
+                try await client.library.importEditableModule(from: url)
+            } else {
+                try await client.library.importEditableModule(
+                    from: url, forSync: true, firstConversion: true, records: nil, removedHere: [:]
+                )
+            }
+            try #require(try await notes(client.library).count == 2)
+            #expect(try await client.library.agreedItems(moduleID: "study") == nil)
+        }
+    }
+
+    @Test func aQueuedRemovalKeepsNoListOnImport() async throws {
+        let client = try Client()
+        defer { client.remove() }
+        let bytes = try writings(["dawn"])
+        try await client.library.importEditableModule(
+            from: file(bytes, in: client), forSync: true, firstConversion: true,
+            records: ArrivalFixture.records(bytes, source: client.source, path: "Writing/study.lamp"),
+            removedHere: ["Devotionals/study.lamp": 1]
+        )
+        #expect(try await client.library.agreedItems(moduleID: "study") == nil)
+    }
+
+    @Test func onlyTheModulesOwnPathAgreesOnImport() async throws {
+        let id = "caf\u{e9}"
+        let bytes = try ArrivalFixture.notes(id: id)
+        for path in ["Notes/other.lamp", "Notes/cafe\u{301}.lamp"] {
+            let client = try Client()
+            defer { client.remove() }
+            try await client.library.importEditableModule(
+                from: file(bytes, in: client), forSync: true, firstConversion: true,
+                records: ArrivalFixture.records(bytes, source: client.source, path: path), removedHere: [:]
+            )
+            #expect(try await client.library.agreedItems(moduleID: id) == nil)
+        }
+    }
+
+    @Test func aWritingModuleMovedUnchangedKeepsItsList() async throws {
+        let client = try Client()
+        defer { client.remove() }
+        try await create(client, kind: .devotional)
+        let bytes = try writings(["dawn"])
+        try await client.library.importEditableModule(
+            from: file(bytes, in: client), forSync: true, firstConversion: true,
+            records: ArrivalFixture.records(bytes, source: client.source, path: "Writing/study.lamp"), removedHere: [:]
+        )
+        let agreed = try #require(try await client.library.agreedItems(moduleID: "study"))
+        #expect(agreed.digest == LampSyncContentRevision.digest(for: bytes))
+        #expect(agreed.seconds == [LampExactID("dawn"): second])
+    }
+
+    @Test func anInvalidVerseAndAnUndatedNoteStayOffTheList() async throws {
+        let client = try Client()
+        defer { client.remove() }
+        let bytes = try LampPersonalNotesFile.archive(rows: [
+            .init(id: "bad", moduleID: "study", reference: 0, content: "Skipped", lastModified: .max),
+            .init(id: "old", moduleID: "study", reference: first, content: "Undated"),
+            .init(id: "legacy", moduleID: "study", reference: first + 1, content: "Dated", lastModified: second)
+        ], moduleID: "study", name: "Study")
+        let imported = try await client.library.importEditableModule(
+            from: file(bytes, in: client), forSync: true, firstConversion: true,
+            records: ArrivalFixture.records(bytes, source: client.source), removedHere: [:]
+        )
+        try #require(imported.importedCount == 2 && imported.skippedCount == 1)
+        let agreed = try #require(try await client.library.agreedItems(moduleID: "study"))
+        #expect(agreed.seconds == [LampExactID("study:\(first + 1)"): second])
+        try #require(try await client.library.removeEditableModuleDeletedElsewhere(
+            id: "study", kind: .notes, ifUnchangedSince: nil
+        ))
+        let rescued = try await client.library.verseNotes().map(\.content)
+        #expect(rescued == ["Undated"])
     }
 
     @Test func anUploadKeepsTheSentNotesAndSeconds() async throws {

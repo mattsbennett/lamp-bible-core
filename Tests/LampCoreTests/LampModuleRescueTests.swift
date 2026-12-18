@@ -615,7 +615,8 @@ struct LampModuleRescueTests {
     }
 
     private func foreignPass(
-        _ a: Client, records: inout LampSyncFileRecords, digests: [LampExactID: Set<String>]? = nil
+        _ a: Client, records: inout LampSyncFileRecords, digests: [LampExactID: Set<String>]? = nil,
+        expectingExportDifferentFrom recorded: String? = nil
     ) async throws -> (LampSyncBundlePass.Outcome, LampSyncLibrarySide.Learned) {
         let learned = LampSyncLibrarySide.Learned()
         let side = LampSyncLibrarySide(
@@ -631,10 +632,136 @@ struct LampModuleRescueTests {
             gathered.local = LampSyncLocalFiles.describe(exports.candidates).files
             gathered.refused = exports.refused
             gathered.moduleDigestsByPath = digests
+            if let recorded {
+                let file = try #require(gathered.local.first { $0.path == self.path })
+                try #require(file.digest != recorded)
+            }
             return gathered
         }, records: &records)
         #expect(outcome.failures.isEmpty)
         return (outcome, learned)
+    }
+
+    private func downloadThenDelete(_ reader: Client) async throws -> String {
+        let sender = try Client(sharing: reader.store)
+        defer { sender.remove() }
+        let remover = try Client(sharing: reader.store)
+        defer { remover.remove() }
+        let bytes = try ArrivalFixture.notes()
+        let file = sender.root.appendingPathComponent("study.lamp")
+        try bytes.write(to: file)
+        try await sender.library.install(from: file)
+        _ = try await sender.pass()
+        try #require(sender.lastOutcome?.uploaded.contains(path) == true)
+        try #require(reader.store.body(at: path) == bytes)
+        _ = try await reader.pass()
+        try #require(reader.lastOutcome?.installed.contains(path) == true)
+        let digest = LampSyncContentRevision.digest(for: bytes)
+        try #require(reader.record(path)?.uploadedDigest == digest)
+        try await deleteElsewhere(remover)
+        return digest
+    }
+
+    @Test func anUntouchedDownloadWithoutRenamedAtGoesWithItsModule() async throws {
+        let reader = try Client()
+        defer { reader.remove() }
+        try await LampLibrary.$fixedMilliseconds.withValue(deletion - 10_000) {
+            let digest = try await downloadThenDelete(reader)
+            var exported: String?
+            _ = try await reader.pass(adoptsEditableModules: true, whileGathering: {
+                do {
+                    let bytes = try await reader.library.editableModuleArchive(id: "study")
+                    exported = LampSyncContentRevision.digest(for: bytes)
+                } catch { Issue.record(error) }
+            })
+            let exportDigest = try #require(exported)
+            try #require(exportDigest != digest)
+            try #require(reader.lastResult?.adoption.map(\.verdict) == [.adopted])
+            try #require(reader.lastOutcome?.deletedLocally == [path])
+            #expect(reader.lastResult?.rescued.isEmpty == true)
+            #expect(try await reader.library.pendingRescueNotices().isEmpty)
+            #expect(try await reader.library.verseNotes().isEmpty)
+        }
+    }
+
+    private func checkForeignRemoval(
+        _ client: Client, records: inout LampSyncFileRecords, digest: String, expected: [String] = []
+    ) async throws {
+        let (outcome, learned) = try await foreignPass(
+            client, records: &records, digests: [LampExactID(path): [digest]], expectingExportDifferentFrom: digest
+        )
+        try #require(outcome.deletedLocally == [path])
+        #expect(try await client.library.editableModule(id: "study") == nil)
+        let rescued = try await client.library.verseNotes().map(\.content).sorted()
+        #expect(rescued == expected)
+        #expect(learned.rescued.map(\.noteCount) == (expected.isEmpty ? [] : [expected.count]))
+        #expect(try await client.library.pendingRescueNotices() == learned.rescued)
+    }
+
+    @Test func aForeignPassTakesAnUntouchedDownloadWithItsModule() async throws {
+        let reader = try Client()
+        defer { reader.remove() }
+        try await LampLibrary.$fixedMilliseconds.withValue(deletion - 10_000) {
+            let digest = try await downloadThenDelete(reader)
+            var records = LampSyncFileRecords.load(fromLibraryAt: reader.library.rootURL)
+            let adopted = try await reader.library.makeInstalledModulesEditable(
+                kinds: [.notes], records: records, source: reader.source, removedHere: [:]
+            )
+            try #require(adopted.map(\.verdict) == [.adopted])
+            try await checkForeignRemoval(reader, records: &records, digest: digest)
+        }
+    }
+
+    @Test func anEditAfterConversionIsStillRescued() async throws {
+        let reader = try Client()
+        defer { reader.remove() }
+        try await LampLibrary.$fixedMilliseconds.withValue(deletion - 10_000) {
+            let digest = try await downloadThenDelete(reader)
+            var records = LampSyncFileRecords.load(fromLibraryAt: reader.library.rootURL)
+            let adopted = try await reader.library.makeInstalledModulesEditable(
+                kinds: [.notes], records: records, source: reader.source, removedHere: [:]
+            )
+            try #require(adopted.map(\.verdict) == [.adopted])
+            try await note(reader, 0, "Edited")
+            try await note(reader, 2, "Added")
+            try await checkForeignRemoval(reader, records: &records, digest: digest, expected: ["Added", "Edited"])
+        }
+    }
+
+    private func moveAndRemove(_ client: Client, editedBefore: Bool = false, editedAfter: Bool = false) async throws {
+        let original = try ArrivalFixture.notes()
+        let file = client.root.appendingPathComponent("study.lamp")
+        let bytes = try editedBefore ? ArrivalFixture.notes(edited: true) : original
+        try bytes.write(to: file)
+        var records = ArrivalFixture.records(original, source: client.source)
+        let digest = LampSyncContentRevision.digest(for: original)
+        try #require((LampSyncContentRevision.digest(for: bytes) != digest) == editedBefore)
+        try await client.library.importEditableModule(
+            from: file, forSync: true, firstConversion: true, records: records, removedHere: [:]
+        )
+        if editedBefore {
+            #expect(try await client.library.agreedItems(moduleID: "study") == nil)
+        }
+        if editedAfter {
+            try await note(client, 0, "Edited")
+            try await note(client, 2, "Added")
+        }
+        let manifest = try LampSyncLibraryManifest().removing(path, at: deletion, revision: "r1")
+        try await client.store.seed(.init(manifest: manifest))
+        let expected = editedBefore ? ["B", "Edited"] : editedAfter ? ["Added", "Edited"] : []
+        try await checkForeignRemoval(client, records: &records, digest: digest, expected: expected)
+    }
+
+    @Test func anOwnModuleMovedUnchangedGoesWithItsModule() async throws {
+        try await withClients { client, _ in try await moveAndRemove(client) }
+    }
+
+    @Test func aNoteEditedBeforeTheMoveLeavesNoList() async throws {
+        try await withClients { client, _ in try await moveAndRemove(client, editedBefore: true) }
+    }
+
+    @Test func anEditAfterTheMoveIsStillRescued() async throws {
+        try await withClients { client, _ in try await moveAndRemove(client, editedAfter: true) }
     }
 
     @Test func foreignPassUsesRecordedExportWithoutItemList() async throws {

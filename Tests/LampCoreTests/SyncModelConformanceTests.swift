@@ -96,7 +96,7 @@ enum SyncModel {
 struct SyncModelConformanceTests {
     /// Every rule the model prints, with the Swift decision it describes.
     static let checkedRules: Set<String> = [
-        "installedChoice", "adoptedItem",
+        "installedChoice", "arrivalAgreed", "adoptedItem",
         "moduleRecord", "moduleRecordStamp", "moduleFileReadOnly", "adoptsInstalled", "arrivalRoute", "moduleExportAgreed", "moduleRemoval", "removalFate",
         "fileAnswers", "exportAnswersTheFile", "offersSomethingNew", "decide", "importOutcome", "landing", "tombstone", "tombstoneSecondsCopy", "tombstoneMerge", "baselessReading",
         "namesSameRevision", "needsImport", "preferenceMerge", "replaceFile", "deckPull",
@@ -1109,6 +1109,19 @@ struct SyncModelConformanceTests {
                 records: f[1] == "true" ? records : nil, source: "server", removedHere: f[0] == "true"
             )
             return saved == Int64(f[6])
+        }
+    }
+
+    @Test func arrivalAgreed() throws {
+        try conform("arrivalAgreed") { f in
+            let path = "Notes/study.lamp"
+            var records = LampSyncFileRecords()
+            if f[3] == "true" {
+                records.sources["server", default: .init()].files[path] = .init(uploadedDigest: f[4] == "-" ? nil : f[4])
+            }
+            return LampSyncSavedAt.arrivalAgreed(
+                path: path, digest: f[2], records: f[1] == "true" ? records : nil, removedHere: f[0] == "true"
+            ) == (f[5] == "true")
         }
     }
 

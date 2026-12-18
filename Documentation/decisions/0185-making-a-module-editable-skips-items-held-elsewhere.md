@@ -61,7 +61,7 @@ needs translating and no new marker has to reach files already published.
   A dated hand pick keeps every item it can take, even one the ledger
   marks as deleted, and records each present in the same write. That presence
   syncs, so an item can reappear on the device that deleted it. A downloaded
-  or restored copy is merged under the ledger and records nothing, so a
+  or restored copy is merged under the ledger and records no presence, so a
   deleted module whose file comes back holds only what survived, sometimes
   nothing. A client's first conversion of its own collections, editable
   modules and highlights is a separate call and still keeps every item.

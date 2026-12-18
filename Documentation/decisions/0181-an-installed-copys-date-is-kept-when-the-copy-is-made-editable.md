@@ -38,7 +38,7 @@ a module editable because the two decisions diverged when made separately.
   the item's own second, raised just past any deletion the ledger already
   holds. Even a deletion made elsewhere after the pick is undone if it
   arrives before conversion. The reader has to delete the item again.
-- An undated copy is merged under the ledger and records nothing, so a
+- An undated copy is merged under the ledger and records no presence, so a
   deletion made since a backup still wins. A picked module with no items
   carries no pick date once editable.
 - A crash between carrying out a deletion and saving the records can

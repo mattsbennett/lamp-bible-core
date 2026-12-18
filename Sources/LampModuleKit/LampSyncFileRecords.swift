@@ -85,6 +85,15 @@ public struct LampSyncFileRecords: Codable, Equatable, Sendable {
         sources[source]?.files[path]
     }
 
+    /// String lookup can find a canonical twin. Check the stored path too.
+    package func agreedAtAnySource(_ path: String, digest: String) -> Bool {
+        sources.values.contains { source in
+            guard let index = source.files.index(forKey: path) else { return false }
+            let (stored, record) = source.files[index]
+            return LampExactID.same(stored, path) && record.uploadedDigest == digest
+        }
+    }
+
     /// Only the bytes can be recognised across sources. Never plan against
     /// a revision from a different provider.
     /// Outside a pass there is no active source. A record without a
