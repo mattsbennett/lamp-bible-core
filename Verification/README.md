@@ -551,8 +551,9 @@ the merge comparison and the live and set-aside seconds still agree
 Reading back the same upload leaves the choice open (`anUnansweredTieWaits`).
 So does a save here since the tie (`anEditHereKeepsTheSetAside`) or a
 different arrival (`aDifferentLaterCopyKeepsTheSetAside`). Swift checks
-the import path and the stored payload. Hand imports leave the pair
-alone. The sweep still removes unreadable copies, missing rows and pairs
+the import path and the stored payload. A portable backup restore is
+imported as sync, so it can clear a pair too; other hand imports leave
+the pair alone. The sweep still removes unreadable copies, missing rows and pairs
 whose contents now agree.
 
 The phone keeps unresolved note and writing conflicts in its module database
