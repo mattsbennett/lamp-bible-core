@@ -495,8 +495,10 @@ same kind cannot defer it. File cleanup follows commit.
 When a device makes an installed copy editable or moves its own module
 into the library, `arrivalAgreed` checks for a source that recorded those
 bytes at the byte-exact path. Unreadable records and a removal queued
-here rule out agreement. Clients supply records before adding planning
-seeds. Swift rechecks the file identity after reading. If the module held
+here rule out agreement. By default, `makeInstalledModulesEditable(kinds:)`
+uses the library's own on-disk sync records to build agreed item lists.
+Clients supplying records must exclude planning seeds.
+Swift rechecks the file identity after reading. If the module held
 no item before the merge, the same write lists the keys it took at the
 file's own save seconds. A retry into a populated module leaves the list
 alone. Choice times alone and plain imports establish no list.

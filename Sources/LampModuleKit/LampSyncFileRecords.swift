@@ -301,7 +301,7 @@ public struct LampSyncFileRecords: Codable, Equatable, Sendable {
     /// still told from one made elsewhere (`fetchedForMerge`). Its revisions
     /// were the old path's, and stay behind. A record already at the new
     /// path is kept as it is.
-    func atFormatFourPaths() -> Self {
+    package func atFormatFourPaths() -> Self {
         var moved = self
         for (source, records) in sources {
             for (path, record) in records.files {

@@ -5252,6 +5252,8 @@ public actor LampLibrary {
         try installedModuleAdoption(kinds: kinds, preview: true, pickedAt: pickedAt)
     }
 
+    /// Uses the library's own on-disk sync records to build agreed item lists
+    /// for matching installed copies.
     @discardableResult
     public func makeInstalledModulesEditable(
         kinds: Set<LampModuleKind> = [.notes, .devotional]
@@ -5299,7 +5301,7 @@ public actor LampLibrary {
         source: String, removedHere: [String: Int64]
     ) throws -> [AdoptionCandidate] {
         try installedModuleAdoption(
-            kinds: kinds, preview: false, records: records, source: source,
+            kinds: kinds, preview: false, records: records?.atFormatFourPaths(), source: source,
             removedHere: LampSyncRemovedModules(removedAt: removedHere).atFormatFourPaths().removedAt
         )
     }
@@ -5341,6 +5343,7 @@ public actor LampLibrary {
         }
     }
 
+    @TaskLocal static var beforeReadingImportedArchive: (@Sendable () throws -> Void)?
     @TaskLocal static var beforeReadingInstalledArchive: (@Sendable () throws -> Void)?
     @TaskLocal static var beforeRemovingAdoptedInstall: (@Sendable (String) throws -> Void)?
 
@@ -5916,7 +5919,7 @@ public actor LampLibrary {
         try takeInEditableModule(
             from: url, forSync: forSync, creates: true, honoursReadOnly: true,
             expectedID: nil, expectedKind: nil, firstConversion: firstConversion,
-            records: records, removedHere: removedHere
+            records: records?.atFormatFourPaths(), removedHere: removedHere
         )
     }
 
@@ -5946,15 +5949,16 @@ public actor LampLibrary {
         expectedID: String?, expectedKind: LampModuleKind?, restoring: Bool = false, firstConversion: Bool = false,
         records: LampSyncFileRecords? = nil, removedHere: [String: Int64] = [:]
     ) throws -> EditableModuleImportResult {
-        let identity = try records.map { _ in try LampFileIdentity(regularFileAt: url) }
+        let identity = records.flatMap { _ in try? LampFileIdentity(regularFileAt: url) }
         let digest = try identity.map { _ in try LampSyncContentRevision.digest(forFileAt: url) }
+        if digest != nil { try Self.beforeReadingImportedArchive?() }
         let archive = try readEditableArchive(
             from: url, honoursReadOnly: honoursReadOnly, expectedID: expectedID, expectedKind: expectedKind,
             restoring: restoring
         )
         let agreedDigest: String?
-        if let digest, let identity, identity == (try? LampFileIdentity(regularFileAt: url)) {
-            let path = try LampSyncFolderLayout.modulePath(kind: LampSyncContentKind(archive.kind), moduleID: archive.id)
+        if let digest, let identity, identity == (try? LampFileIdentity(regularFileAt: url)),
+           let path = try? LampSyncFolderLayout.modulePath(kind: LampSyncContentKind(archive.kind), moduleID: archive.id) {
             let removals = LampSyncRemovedModules(removedAt: removedHere).atFormatFourPaths()
             agreedDigest = LampSyncSavedAt.arrivalAgreed(
                 path: path, digest: digest, records: records, removedHere: removals.removedAt[path] != nil

@@ -257,6 +257,61 @@ struct LampSyncAgreedItemsTests {
         }
     }
 
+    @Test func aSymlinkImportTakesTheRowsWithoutAList() async throws {
+        let client = try Client()
+        defer { client.remove() }
+        let bytes = try ArrivalFixture.notes()
+        let link = client.root.appendingPathComponent("link.lamp")
+        try FileManager.default.createSymbolicLink(at: link, withDestinationURL: file(bytes, in: client))
+        try await client.library.importEditableModule(
+            from: link, forSync: true, firstConversion: true,
+            records: ArrivalFixture.records(bytes, source: client.source), removedHere: [:]
+        )
+        #expect(try await notes(client.library) == [
+            LampExactID("study:1001001"): second, LampExactID("study:1001002"): second + 1
+        ])
+        #expect(try await client.library.agreedItems(moduleID: "study") == nil)
+    }
+
+    @Test func anImportReplacedAfterHashingKeepsNoList() async throws {
+        let client = try Client()
+        defer { client.remove() }
+        let bytes = try ArrivalFixture.notes()
+        let url = try file(bytes, in: client)
+        let replacement = try ArrivalFixture.notes(edited: true)
+        try await LampLibrary.$beforeReadingImportedArchive.withValue({
+            try replacement.write(to: url, options: .atomic)
+        }) {
+            _ = try await client.library.importEditableModule(
+                from: url, forSync: true, firstConversion: true,
+                records: ArrivalFixture.records(bytes, source: client.source), removedHere: [:]
+            )
+        }
+        let rows = try await client.library.verseNotes(reference: first, moduleID: "study")
+        try #require(rows.map(\.content) == ["Edited"])
+        #expect(try await client.library.agreedItems(moduleID: "study") == nil)
+    }
+
+    @Test(arguments: [true, false])
+    func aLegacyWritingRecordKeepsTheList(install: Bool) async throws {
+        let client = try Client()
+        defer { client.remove() }
+        let bytes = try writings(["dawn"])
+        let url = try file(bytes, in: client)
+        let records = ArrivalFixture.records(bytes, source: client.source, path: "Devotionals/study.lamp")
+        if install {
+            try await client.library.install(from: url)
+            try await adopt(client, records: records)
+        } else {
+            try await client.library.importEditableModule(
+                from: url, forSync: true, firstConversion: true, records: records, removedHere: [:]
+            )
+        }
+        let agreed = try #require(try await client.library.agreedItems(moduleID: "study"))
+        #expect(agreed.digest == LampSyncContentRevision.digest(for: bytes))
+        #expect(agreed.seconds == [LampExactID("dawn"): second])
+    }
+
     @Test func aQueuedRemovalKeepsNoListOnImport() async throws {
         let client = try Client()
         defer { client.remove() }
