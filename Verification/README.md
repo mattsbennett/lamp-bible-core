@@ -557,8 +557,8 @@ imported as sync, so it can clear a pair too; other hand imports leave
 the pair alone. The sweep still removes unreadable copies, missing rows and pairs
 whose contents now agree.
 
-The phone keeps unresolved note and writing conflicts in its module database
-across restarts. A module with an unsettled conflict is held back by the pass,
+The phone keeps unresolved writing conflicts, and note conflicts until the
+notes claim, in its module database across restarts. A module with an unsettled conflict is held back by the pass,
 neither published nor fetched as missing (`pendingModuleConflictBlocksExport`,
 `changedModuleRevisionBlocksResolvedExport`). Its publication marker is
 cleared only once the records show the module's export uploaded; a failed or

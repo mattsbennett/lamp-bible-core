@@ -413,4 +413,6 @@ elsewhere for a note or writing.
 
 0187 (an installed copy's date is set when it arrives and counts only as
 a choice no source has agreed; a client hands core its records, never a
-pick time) covers when a pick outlives a path or item deletion.
+pick time) covers when a pick outlives a path or item deletion. It
+replaces 0181 (an installed copy's date is kept when the copy is made
+editable), deleted.

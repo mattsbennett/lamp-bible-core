@@ -52,6 +52,6 @@ source and its queued removals, so the same function decides for it.
 - On iOS, install keeps the source file's date unless the caller says
   otherwise. Records handed to adoption are the ones read before any
   planning seed.
-- Core clears old arrival dates once. The phone's own pass dates notes
-  modules through core, and still checks only the active source for its
-  read-only kinds.
+- Core clears old arrival dates on agreed archives once, in its own pass.
+  The phone's own pass dates notes modules through core, still checks only
+  the active source for its read-only kinds, and has no such migration.
