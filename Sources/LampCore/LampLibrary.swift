@@ -3962,7 +3962,8 @@ public actor LampLibrary {
     ) -> (sameCore: Bool, sameContent: Bool) {
         let sameCore = local.differingAuthoredFields(from: incoming).isEmpty
         let sameContent = sameCore
-            && (incoming.contentJSON == nil || LampSyncJSONComparison.sameValue(local.contentJSON, incoming.contentJSON))
+            && (!LampPersonalWritingFile.hasBlocks(incoming.contentJSON, beyond: incoming.content)
+                || LampSyncJSONComparison.sameValue(local.contentJSON, incoming.contentJSON))
             && (incoming.mediaJSON == nil || LampSyncJSONComparison.sameValue(local.mediaJSON, incoming.mediaJSON))
         return (sameCore, sameContent)
     }

@@ -75,6 +75,39 @@ struct LampWritingImportTests {
         }
     }
 
+    @Test func aMissingInstalledModuleIsNotTheImportDestination() async throws {
+        // The inventory can list a database that disappears before the
+        // import checks which writings own folders there.
+        final class MissingDatabase: FileManager, @unchecked Sendable {
+            let missing: String
+            init(_ url: URL) { missing = url.path }
+            override func fileExists(atPath path: String) -> Bool {
+                path != missing && super.fileExists(atPath: path)
+            }
+        }
+        let root = try scratch()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let library = try await collectionLibrary(root)
+        let file = root.appendingPathComponent("booklet.lamp")
+        let installed = "café"
+        try LampPersonalWritingFile.archive([entry("one", in: installed)], moduleID: installed).write(to: file)
+        try await library.installReporting(from: file, dating: .keepSourceDate)
+        let database = try #require(library.installedDatabaseURL(moduleID: installed))
+        let reader = LampLibrary(rootURL: library.rootURL, fileManager: MissingDatabase(database))
+        let store = reader.writingImportStore(newWritingsInto: "cafe\u{301}")
+        let held = try await library.savePersonalDevotional(entry("held"), preserveLastModified: true)
+        for current in [nil, held] {
+            do {
+                _ = try await store.saveImportedWriting(current ?? entry("new"), expecting: current)
+                Issue.record("The missing installed module went unreported")
+            } catch LampLibraryError.moduleNotFound(let id) {
+                #expect(LampExactID.same(id, installed))
+            } catch {
+                Issue.record(error)
+            }
+        }
+    }
+
     @Test func aVanishedDestinationRefusesNewWritings() async throws {
         let root = try scratch()
         defer { try? FileManager.default.removeItem(at: root) }

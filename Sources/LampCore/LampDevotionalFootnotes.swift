@@ -66,7 +66,7 @@ public enum LampDevotionalFootnotes {
     /// structured body can say more than its plain text, and a repeated
     /// label makes it ambiguous which definition belongs to the marker.
     public static func fieldRepeatsBody(footnotes: String?, content: String, contentJSON: String?) -> Bool {
-        guard contentJSON == nil, let footnotes else { return false }
+        guard let footnotes, !LampPersonalWritingFile.hasBlocks(contentJSON, beyond: content) else { return false }
         let trimmed = footnotes.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return false }
         let body = definitionsBeneathProse(in: content).definitions

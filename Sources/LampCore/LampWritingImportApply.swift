@@ -13,7 +13,8 @@ import UniformTypeIdentifiers
 #endif
 
 /// An import reads, applies and undoes through the same store. The library
-/// offers My Writing alone or all editable writing collections.
+/// offers My Writing alone or all editable writing collections. A client
+/// can supply its own store, as the phone does.
 ///
 /// Every requirement is stated by each store; none has a default. A default
 /// is an `async` method, and a store's own method of the same name that is
@@ -1553,7 +1554,7 @@ private struct HeldWritingImportStore: LampWritingImportStore, Sendable {
         let target = writing.withID(writing.id, in: current?.moduleID ?? destination)
         do {
             return try await library.importHeldWriting(target, expecting: current)
-        } catch LampLibraryError.moduleNotFound {
+        } catch LampLibraryError.moduleNotFound(let id) where LampExactID.same(id, target.moduleID) {
             guard current == nil else { return nil }
             throw LampLibraryError.invalidPersonalContent(
                 "The collection chosen for new writing is no longer here. Import again and choose another."

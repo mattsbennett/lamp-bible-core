@@ -461,6 +461,13 @@ public enum LampPersonalWritingFile {
         }
     }
 
+    /// A local export wraps plain Markdown for the phone. That paragraph
+    /// adds no formatting, but a wrapper for a different body must survive.
+    static func hasBlocks(_ contentJSON: String?, beyond content: String) -> Bool {
+        guard let contentJSON else { return false }
+        return !LampExactID.same(LampPortableDevotionalMedia.plainMarkdown(from: contentJSON), content)
+    }
+
     /// The blocks a writing is stored as, or one paragraph standing for its
     /// plain text where it has none.
     public static func contentJSON(for writing: LampDevotional) throws -> String {

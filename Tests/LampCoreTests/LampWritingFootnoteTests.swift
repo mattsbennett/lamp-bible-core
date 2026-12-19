@@ -23,13 +23,16 @@ struct LampWritingFootnoteTests {
         )
     }
 
-    @Test func onlyExactDefinitionsRepeatTheBody() {
+    @Test func onlyExactDefinitionsRepeatTheBody() throws {
         func repeats(_ field: String?, in text: String? = nil, blocks: String? = nil) -> Bool {
             LampDevotionalFootnotes.fieldRepeatsBody(
                 footnotes: field, content: text ?? body, contentJSON: blocks
             )
         }
         #expect(repeats(definitions))
+        let wrapper = try LampPersonalWritingFile.contentJSON(for: writing())
+        #expect(repeats(definitions, blocks: wrapper))
+        #expect(!repeats(definitions, in: "Edited " + body, blocks: wrapper))
         #expect(repeats(" \n" + words + "\n"))
         #expect(!repeats("[^e\u{301}]: First\n[^b]: Second"))
         #expect(!repeats("[^b]: Second\n[^é]: First"))
@@ -84,6 +87,16 @@ struct LampWritingFootnoteTests {
         let b = writing("[^e\u{301}]: Other")
         #expect(a.differingAuthoredFields(from: b) == ["footnotes"])
         #expect(LampSyncConflict.differences(between: a, and: b) == [.footnotes])
+    }
+
+    @Test func aPlainWritingAndItsExportAgree() throws {
+        let plain = writing(definitions)
+        var wrapped = plain
+        wrapped.contentJSON = try LampPersonalWritingFile.contentJSON(for: plain)
+        for (local, incoming) in [(plain, wrapped), (wrapped, plain)] {
+            #expect(local.differingAuthoredFields(from: incoming).isEmpty)
+            #expect(LampSyncConflict.differences(between: local, and: incoming).isEmpty)
+        }
     }
 
     private func withClients(_ body: (Client, Client) async throws -> Void) async throws {
@@ -237,6 +250,13 @@ struct LampWritingFootnoteTests {
         }
     }
 
+    private func requireNoConflicts(_ client: Client) async throws {
+        let conflicts = try await database(client).read { db in
+            try String.fetchAll(db, sql: "SELECT id FROM seen_conflicts UNION SELECT id FROM sync_conflicts")
+        }
+        try #require(conflicts.isEmpty)
+    }
+
     private func pass(_ client: Client, quiet: Bool = false) async throws {
         let store = client.store
         // Every pass reads the settings bundle to learn the manifest.
@@ -246,15 +266,77 @@ struct LampWritingFootnoteTests {
         let before = downloads()
         let down = try await client.pass()
         let outcome = try #require(client.lastOutcome)
-        let conflicts = try await database(client).read { db in
-            try String.fetchAll(db, sql: "SELECT id FROM seen_conflicts UNION SELECT id FROM sync_conflicts")
-        }
-        try #require(conflicts.isEmpty)
+        try await requireNoConflicts(client)
         try #require(outcome.failures.isEmpty)
         if quiet {
             try #require(outcome.uploaded.isEmpty)
             try #require(down.isEmpty)
             try #require(downloads() == before)
+        }
+    }
+
+    private func olderExport(_ client: Client) async throws -> URL {
+        try await client.library.savePersonalDevotional(writing())
+        try await seed(definitions, in: client)
+        let file = client.root.appendingPathComponent("My Writing.lamp")
+        try await client.library.exportPersonalModule(.writing, format: .lamp, to: file)
+        let row = try #require(try await client.library.personalDevotionalCandidates(from: file).first)
+        let wrapper = try #require(row.contentJSON)
+        try #require(LampExactID.same(LampPortableDevotionalMedia.plainMarkdown(from: wrapper), body))
+        try #require(LampExactID.same(row.footnotes, definitions))
+        try #require(row.lastModified == writing().lastModified)
+        return file
+    }
+
+    @Test func handImportOfAnOlderExportAtTheSameSecondKeepsOneSetOfDefinitions() async throws {
+        try await withClients { a, b in
+            let file = try await olderExport(a)
+            try await b.library.savePersonalDevotional(writing(definitions))
+            try await checkRow(b, at: second)
+            try await watchConflicts(b)
+            let comparison = try await b.library.setAsideSyncConflicts(from: file)
+            #expect(comparison.setAside.isEmpty)
+            #expect(comparison.alreadyMatching.map { LampExactID($0) } == [LampExactID("dawn")])
+            let result = try await b.library.importPersonalDevotional(from: file)
+            #expect(result.skipped.isEmpty)
+            try await requireNoConflicts(b)
+            try await checkRow(b, at: second)
+            let stored = try #require(try await b.library.personalDevotional(id: "dawn"))
+            #expect(LampExactID.same(stored.content, body))
+        }
+    }
+
+    @Test(arguments: [false, true])
+    func handImportedExportAndPlainCopyGoQuiet(aFirst: Bool) async throws {
+        try await withClients { a, b in
+            let file = try await olderExport(a)
+            try await a.library.deletePersonalDevotional(id: "dawn")
+            try #require(try await a.library.personalDevotional(id: "dawn") == nil)
+            try await b.library.savePersonalDevotional(writing())
+            let other = writing().withID("other")
+            for client in [a, b] {
+                try await client.library.savePersonalDevotional(other)
+                try await watchConflicts(client)
+            }
+            let result = try await a.library.importPersonalDevotional(from: file)
+            try #require(result.imported.map { LampExactID($0.id) } == [LampExactID("dawn")])
+            try await requireNoConflicts(a)
+            try await checkRow(a, at: second)
+            for client in aFirst ? [a, b] : [b, a] { try await pass(client) }
+
+            try await b.library.savePersonalDevotional(other.withContent("Revised"))
+            try await pass(b)
+            try await pass(a)
+            for _ in 0..<3 {
+                try await pass(a, quiet: true)
+                try await pass(b, quiet: true)
+            }
+            for client in [a, b] {
+                try await checkRow(client, at: second)
+                let stored = try #require(try await client.library.personalDevotional(id: "dawn"))
+                #expect(LampExactID.same(stored.content, body))
+                #expect(try await client.library.personalDevotional(id: "other")?.content == "Revised")
+            }
         }
     }
 

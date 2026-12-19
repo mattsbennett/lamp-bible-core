@@ -9,3 +9,6 @@ Markdown definitions must match in order, label and words, byte for byte.
 Reading the phone’s array has already lost the labels, so for flattened
 text the same words in order, joined by a blank line, suffice. Repeated
 labels in the body or a structured body leave the field intact.
+
+Until a device updates, an older build can offer the same pair for a
+choice each time another device republishes the writing. Nothing is lost.
