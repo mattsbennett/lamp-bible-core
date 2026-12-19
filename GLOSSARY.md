@@ -139,7 +139,7 @@ _Avoid_: assets, attachments, images (for pictures and recordings together)
 
 **Lexicon**:
 A **Module** of **Entries** for Greek or Hebrew words, looked up by number.
-_In code_: `LampDictionarySource.Kind.lexicon`
+_In code_: `dictionary` (`LampModuleKind.dictionary`) and `LampDictionarySource.Kind.lexicon`
 
 **Entry**:
 One word in a **Lexicon** or **Bible dictionary**, found by its key.
@@ -166,7 +166,7 @@ _Avoid_: section, chapter
 
 **Bible dictionary**:
 A **Module** of **Entries** looked up by their words, usually as **Articles**.
-One has only **Senses**.
+Some have only **Senses**.
 _In code_: `LampDictionarySource.Kind.dictionary` excludes **Lexicons**.
 `LampModuleKind.dictionary` covers both **Bible dictionaries** and **Lexicons**.
 A **Bible dictionary** has key type `headword` (`LampDictionaryKeyType`).

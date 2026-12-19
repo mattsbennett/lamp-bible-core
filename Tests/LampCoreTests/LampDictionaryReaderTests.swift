@@ -1,6 +1,6 @@
 import Foundation
 import GRDB
-import LampCore
+@testable import LampCore
 import LampModuleKit
 import Testing
 
@@ -700,10 +700,39 @@ struct LampDictionaryReaderTests {
         return archive
     }
 
-    @Test func dictionarySourcesSkipAnUnreadableLocalDictionary() async throws {
+    @Test(arguments: [false, true])
+    func dictionaryVisitPropagatesCancellation(otherError: Bool) async throws {
         let root = try folder()
         defer { try? FileManager.default.removeItem(at: root) }
         let library = LampLibrary(rootURL: root.appendingPathComponent("Library"))
+        try compile(in: root).close()
+        _ = try await library.install(from: root.appendingPathComponent("example-articles.lamp"))
+        let task = Task {
+            _ = try await library.installedDatabases { _, _ in
+                withUnsafeCurrentTask { $0?.cancel() }
+                if otherError { throw CocoaError(.fileReadCorruptFile) }
+                try Task.checkCancellation()
+            }
+        }
+        await #expect(throws: CancellationError.self) { try await task.value }
+    }
+
+    @Test func dictionarySourcesSkipAnUnreadableLocalDictionary() async throws {
+        let sources = try await sourcesWithDamagedDictionary(bundled: false)
+        #expect(sources.map(\.moduleID) == [example.id])
+    }
+
+    @Test func damagedLocalDictionaryHidesItsBundledCopy() async throws {
+        let sources = try await sourcesWithDamagedDictionary(bundled: true)
+        #expect(!sources.contains { $0.moduleID == "words" })
+        #expect(sources.contains { $0.moduleID == "WORDS" && $0.isBundled })
+    }
+
+    private func sourcesWithDamagedDictionary(bundled: Bool) async throws -> [LampDictionarySource] {
+        let root = try folder()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let archive = bundled ? try await bundle(in: root, typed: true) : nil
+        let library = LampLibrary(rootURL: root.appendingPathComponent("Library"), bundledModulesArchiveURL: archive)
         try compile(in: root, data: mixed).close()
         _ = try await library.install(from: root.appendingPathComponent("words.lamp"))
         let files = try FileManager.default.contentsOfDirectory(
@@ -732,8 +761,7 @@ struct LampDictionaryReaderTests {
         defer { try? file.close() }
         try file.seek(toOffset: offset)
         try file.write(contentsOf: Data([0]))
-        let sources = try await library.dictionarySources()
-        #expect(sources.map(\.moduleID) == [example.id])
+        return try await library.dictionarySources()
     }
 
     @Test func localDictionaryWinsOverBundledSourceWithSameID() async throws {
@@ -745,7 +773,7 @@ struct LampDictionaryReaderTests {
         _ = try await library.install(from: root.appendingPathComponent("words.lamp"))
         let sources = try await library.dictionarySources()
         let shelf = LampDictionaryShelf(sources)
-        #expect(sources.contains { $0.moduleID == "words" && $0.isBundled })
+        #expect(!sources.contains { $0.moduleID == "words" && $0.isBundled })
         #expect(shelf.dictionaries.first { $0.moduleID == "words" }?.name == "Words")
         #expect(!shelf.lexicons.contains { $0.moduleID == "words" })
     }

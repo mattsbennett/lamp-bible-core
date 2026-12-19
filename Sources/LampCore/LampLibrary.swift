@@ -267,7 +267,7 @@ public actor LampLibrary {
     /// sync, which publishes one file per module ID and keeps the first it is
     /// handed, was handed an old one. The newer NIC never left this Mac, and
     /// removing NIC would have left it listed, from a copy nothing opens.
-    private func installedDatabases(
+    func installedDatabases(
         visitDictionary: ((LampInstalledModule, DatabaseQueue) throws -> Void)? = nil
     ) throws -> [(
         module: LampInstalledModule,
@@ -2537,7 +2537,8 @@ public actor LampLibrary {
         }
     }
 
-    /// Local copies come first so the shelf keeps them when the bundle has the same id.
+    /// A local dictionary hides its bundled copy even when unreadable,
+    /// because dictionaryFile selects the local file for that id.
     public func dictionarySources() throws -> [LampDictionarySource] {
         var sources: [LampDictionarySource] = []
         func source(_ item: LampInstalledModule, in db: Database) throws -> LampDictionarySource? {
@@ -2551,13 +2552,17 @@ public actor LampLibrary {
             )
         }
 
+        var localIDs = Set<LampExactID>()
         // Reuse the inspection connection when the installed inventory is cold.
         _ = try installedDatabases { item, queue in
+            localIDs.insert(LampExactID(item.id))
             if let local = try queue.read({ try source(item, in: $0) }) {
                 sources.append(local)
             }
         }
-        let bundled = try bundledModules().filter { $0.kind == .dictionary }
+        let bundled = try bundledModules().filter {
+            $0.kind == .dictionary && !localIDs.contains(LampExactID($0.id))
+        }
         if !bundled.isEmpty, let url = try preparedBundledDatabaseURL() {
             sources += try openReadOnlyDatabase(at: url).read { db in
                 try bundled.compactMap { try source($0, in: db) }
