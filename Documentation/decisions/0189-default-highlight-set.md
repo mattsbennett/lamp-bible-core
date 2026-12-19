@@ -36,7 +36,12 @@ The default keeps its name and takes the phone description only if it has
 none. Conflicting themes follow the later stored second of the parent sets,
 with ties going to the default. Editing a theme alone leaves that clock
 unchanged. Marks and their deletions follow the same rule as a same-name
-fold. A removal on an old build reaches the default when the changed phone
+fold. A default deleted and made again keeps the phone set's matching
+highlights. A phone set saved after the default's deletion retired it
+comes back with everything its file holds, and folds whole into a default
+made again.
+
+A removal on an old build reaches the default when the changed phone
 file comes down and folds again. An identical mark saved later survives.
 
 The phone file stays on the server. A local fold row keeps its unchanged

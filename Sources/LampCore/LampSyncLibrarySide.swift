@@ -616,6 +616,10 @@ public struct LampSyncLibrarySide: LampSyncSourceLibrary {
     }
 
     private func installHighlights(_ path: String, file: URL, setID: String, moduleID: String) async throws -> String? {
+        // The file identifies its own set even when the path cannot
+        // identify a second set to fold into it.
+        let span = try await library.importHighlightSetForSyncReporting(from: file, setID: setID, moduleID: moduleID)
+        learned.note(setID: setID, moduleID: moduleID)
         let holder: String?
         do {
             if LampExactID.same(gathered.highlightNames.owners[LampExactID(moduleID)], setID) {
@@ -631,8 +635,6 @@ public struct LampSyncLibrarySide: LampSyncSourceLibrary {
             learned.deferMerges([path])
             return nil
         }
-        let span = try await library.importHighlightSetForSyncReporting(from: file, setID: setID, moduleID: moduleID)
-        learned.note(setID: setID, moduleID: moduleID)
         guard var after = span.after else { return nil }
         var folded = false
         var changedFile = false

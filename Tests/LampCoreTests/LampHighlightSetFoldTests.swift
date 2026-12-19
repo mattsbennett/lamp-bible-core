@@ -139,6 +139,169 @@ struct LampHighlightSetFoldTests {
         #expect(try await c.library.highlightThemes(setID: "a").map(\.name) == ["a"])
     }
 
+    @discardableResult
+    private func recreate(_ c: Client, _ id: String = "a", offset: Int = 0) async throws -> LampVerseHighlightKey {
+        let key = try await LampLibrary.$fixedMilliseconds.withValue(early - 1000) {
+            try await mark(c, id, offset)
+        }
+        _ = try await LampLibrary.$fixedMilliseconds.withValue(early) {
+            try await c.library.deleteHighlightSet(id: id)
+        }
+        try await name(c, id, "Recreated", at: early + 1000)
+        return key
+    }
+
+    @Test func aMarkOfTheFoldedSetOutlivesTheSurvivorsEarlierSetDeletion() async throws {
+        let c = try Client()
+        defer { c.remove() }
+        let later = try await mark(c, "a", 1)
+        try await theme(c, "a", "Old")
+        let key = try await recreate(c)
+        let old = try await c.library.personalDeletionLedger()
+        try await mark(c, "b")
+        try await theme(c, "b", "Kept")
+        _ = try await LampLibrary.$fixedMilliseconds.withValue(early + 10) { try await mark(c, "b", 1) }
+        _ = try await LampLibrary.$fixedMilliseconds.withValue(early + 2000) {
+            try await c.library.foldHighlightSet("b", into: "a")
+        }
+        let expected = LampPersonalDeletionLedger.Entry(presentSince: early + 1, deletedAt: early)
+        for mergeAgain in [false, true] {
+            if mergeAgain {
+                try await c.library.mergePersonalDeletionLedger(old)
+                try await c.library.applyPersonalDeletionLedger()
+            }
+            #expect(try await marks(c) == [key, later])
+            #expect(try await c.library.highlightThemes(setID: "a").map(\.name) == ["Kept"])
+            let ledger = try await c.library.personalDeletionLedger()
+            #expect(ledger.entry(.highlight, key.ledgerKey) == expected)
+            #expect(ledger.entry(.highlight, later.ledgerKey)?.presentSince == early + 10)
+            #expect(Array(ledger.entries(of: .highlightTheme).values) == [expected])
+            #expect(ledger.entry(.highlightSet, "a") == old.entry(.highlightSet, "a"))
+        }
+    }
+
+    @Test func aMarkRemovedFromTheFoldedSetStaysRemovedUnderARecreatedSurvivor() async throws {
+        let c = try Client()
+        defer { c.remove() }
+        let key = try await recreate(c)
+        let other = try await mark(c, "b")
+        _ = try await LampLibrary.$fixedMilliseconds.withValue(early - 1) {
+            try await c.library.deleteVerseHighlight(key: other)
+        }
+        _ = try await c.library.foldHighlightSet("b", into: "a")
+        #expect(try await marks(c).isEmpty)
+        #expect(try await c.library.personalDeletionLedger().isDeleted(.highlight, key.ledgerKey, itemModified: nil))
+    }
+
+    @Test func aPresenceRowWithoutAMarkRaisesNothing() async throws {
+        let c = try Client()
+        defer { c.remove() }
+        let key = try await recreate(c)
+        try await name(c, "b", "Empty", at: early)
+        var remote = LampPersonalDeletionLedger()
+        let missing = LampVerseHighlightKey(setID: "b", reference: verse, startOffset: 0, endOffset: 1)
+        remote.recordPresence(.highlight, missing.ledgerKey, at: early - 1)
+        try await c.library.mergePersonalDeletionLedger(remote)
+        _ = try await c.library.foldHighlightSet("b", into: "a")
+        let entry = try await c.library.personalDeletionLedger().entry(.highlight, key.ledgerKey)
+        #expect(entry == .init(presentSince: early - 1, deletedAt: early))
+        #expect(try await marks(c).isEmpty)
+    }
+
+    @Test func aRemovalFromTheSurvivorAfterItsSetDeletionStillReachesTheFoldedMark() async throws {
+        let c = try Client()
+        defer { c.remove() }
+        let key = try await recreate(c)
+        try await mark(c, "b")
+        // A second removal arrives without the save it removed. Even
+        // raising just to the set's time plus one would change this entry.
+        _ = try await LampLibrary.$fixedMilliseconds.withValue(early - 10) {
+            try await mark(c, "b", 1)
+        }
+        let missing = LampVerseHighlightKey(setID: "a", reference: verse, startOffset: 1, endOffset: 2)
+        var removed = LampPersonalDeletionLedger()
+        removed.recordDeletion(.highlight, missing.ledgerKey, at: early + 5)
+        try await c.library.mergePersonalDeletionLedger(removed)
+        try await LampLibrary.$fixedMilliseconds.withValue(early + 2) {
+            try await mark(c, "a")
+            _ = try await c.library.deleteVerseHighlight(key: key)
+        }
+        _ = try await LampLibrary.$fixedMilliseconds.withValue(early + 2000) {
+            try await c.library.foldHighlightSet("b", into: "a")
+        }
+        #expect(try await marks(c).isEmpty)
+        let entry = try await c.library.personalDeletionLedger().entry(.highlight, key.ledgerKey)
+        #expect(entry == .init(presentSince: early + 2, deletedAt: early + 3))
+        let second = try await c.library.personalDeletionLedger().entry(.highlight, missing.ledgerKey)
+        #expect(second == .init(presentSince: early - 10, deletedAt: early + 5))
+    }
+
+    @Test func aRemovalAfterTheFoldSurvivesARefold() async throws {
+        let c = try Client()
+        defer { c.remove() }
+        // A child deletion can precede the parent's by several milliseconds.
+        let key = try await mark(c, "a")
+        _ = try await LampLibrary.$fixedMilliseconds.withValue(early - 10) {
+            try await c.library.deleteVerseHighlight(key: key)
+        }
+        try await recreate(c, offset: 1)
+        try await mark(c, "b")
+        _ = try await c.library.foldHighlightSet("b", into: "a")
+        #expect(try await marks(c) == [key])
+        _ = try await LampLibrary.$fixedMilliseconds.withValue(early - 100) {
+            try await c.library.deleteVerseHighlight(key: key)
+        }
+        try await mark(c, "b")
+        _ = try await c.library.foldHighlightSet("b", into: "a")
+        #expect(try await marks(c).isEmpty)
+        let entry = try await c.library.personalDeletionLedger().entry(.highlight, key.ledgerKey)
+        #expect(entry == .init(presentSince: early + 1, deletedAt: early + 2))
+    }
+
+    @Test func foldingAgainWritesNothing() async throws {
+        let c = try Client()
+        defer { c.remove() }
+        try await recreate(c, offset: 1)
+        _ = try await LampLibrary.$fixedMilliseconds.withValue(early - 100) { try await mark(c, "a") }
+        // Only the moved ledger knows this duplicate was removed and made again.
+        func fold(at time: Int64) async throws {
+            try await LampLibrary.$fixedMilliseconds.withValue(early - 10) {
+                let key = try await mark(c, "b")
+                _ = try await c.library.deleteVerseHighlight(key: key)
+                try await mark(c, "b")
+            }
+            _ = try await LampLibrary.$fixedMilliseconds.withValue(time) {
+                try await c.library.foldHighlightSet("b", into: "a")
+            }
+        }
+        try await fold(at: early + 2000)
+        let first = try await c.library.personalDeletionLedger()
+        let duplicate = try #require(try await marks(c).first)
+        #expect(first.entry(.highlight, duplicate.ledgerKey)?.presentSince == early + 1)
+        let stamp = try await c.library.personalChangeStamp()
+        try await fold(at: early + 3000)
+        #expect(try await c.library.personalDeletionLedger() == first)
+        #expect(try await c.library.personalChangeStamp() == stamp)
+    }
+
+    @Test func twoDevicesFoldingApartRecordTheSameTime() async throws {
+        let a = try Client()
+        let b = try Client()
+        defer { a.remove(); b.remove() }
+        func fold(_ c: Client, at time: Int64) async throws -> LampPersonalDeletionLedger.Entry? {
+            let key = try await recreate(c)
+            try await mark(c, "b")
+            _ = try await LampLibrary.$fixedMilliseconds.withValue(time) {
+                try await c.library.foldHighlightSet("b", into: "a")
+            }
+            return try await c.library.personalDeletionLedger().entry(.highlight, key.ledgerKey)
+        }
+        let first = try await fold(a, at: early + 2000)
+        let second = try await fold(b, at: early + 3000)
+        #expect(first == second)
+        #expect(first == .init(presentSince: early + 1, deletedAt: early))
+    }
+
     @Test func aFoldRefusesAnotherTranslationAndSpellingTwins() async throws {
         let c = try Client()
         defer { c.remove() }
@@ -191,6 +354,86 @@ struct LampHighlightSetFoldTests {
         #expect(rows.map(\.startOffset) == offsets)
         #expect(rows.allSatisfy { LampExactID.same($0.setID, id) })
         #expect(c.lastOutcome?.failures == [])
+    }
+
+    private func serverLedger(_ c: Client) throws -> LampPersonalDeletionLedger {
+        let bytes = try #require(c.store.body(at: LampSyncFolderLayout.bundlePath))
+        return try #require(LampSyncBundleLedgers.personalDeletions(in: LampSyncSettingsBundle.decode(bytes)))
+    }
+
+    @Test func theOldDeletionArrivingFromTheOtherDeviceLeavesTheFoldedMark() async throws {
+        let mac = try Client()
+        let other = try Client(sharing: mac.store)
+        defer { mac.remove(); other.remove() }
+        let key = try await mark(mac, "a")
+        _ = try await LampLibrary.$fixedMilliseconds.withValue(early) {
+            try await mac.library.deleteHighlightSet(id: "a")
+        }
+        _ = try await mac.pass()
+        _ = try await other.pass()
+        let old = try await other.library.personalDeletionLedger()
+        #expect(old.entry(.highlight, key.ledgerKey)?.deletedAt == early)
+        try await name(mac, "a", "Recreated", at: early + 1000)
+        try await mark(mac, "b")
+        try record(mac, ["a", "b"])
+        _ = try await mac.pass()
+        #expect(mac.lastResult?.foldedHighlightSets.map(\.from) == ["b"])
+        let expected = LampPersonalDeletionLedger.Entry(presentSince: early + 1, deletedAt: early)
+        #expect(try serverLedger(mac).entry(.highlight, key.ledgerKey) == expected)
+
+        // Make the other device contribute its ledger even though the only
+        // set file is already up to date.
+        try await other.library.deleteHighlightSet(id: "unrelated")
+        _ = try await other.pass()
+        #expect(try serverLedger(other).entry(.highlightSet, "unrelated")?.deletedAt != nil)
+        _ = try await mac.pass()
+        #expect(try serverLedger(mac).entry(.highlight, key.ledgerKey) == expected)
+        // A redundant download of identical bytes can be reported as
+        // already in step, so check the store as well as the outcome.
+        let reads = mac.store.reads(of: path)
+        for c in [mac, other] {
+            try await check(c, "a", offsets: [0])
+            try await c.expectQuietPass()
+            #expect(c.store.reads(of: path) == reads)
+            #expect(c.lastOutcome?.changedDuringPass == [])
+            #expect(try await c.library.personalDeletionLedger().entry(.highlight, key.ledgerKey) == expected)
+        }
+    }
+
+    @Test func aThirdDevicesOldMarksStayDeleted() async throws {
+        let mac = try Client()
+        let phone = try Client(sharing: mac.store)
+        let third = try Client(sharing: mac.store)
+        defer { mac.remove(); phone.remove(); third.remove() }
+        for c in [mac, third] {
+            try await mark(c, reader, 1)
+            try await mark(c, reader)
+            try record(c, [reader])
+        }
+        try await publish(phone, "b")
+        _ = try await phone.pass()
+        try await recreate(mac, reader)
+        // The existing reader ID wins over the incoming phone ID.
+        try await mac.library.recordHighlightSetModuleID(module, forSet: reader)
+        _ = try await mac.pass()
+        #expect(mac.lastResult?.foldedHighlightSets.map(\.from) == ["b"])
+        _ = try await third.pass()
+        try await check(third, reader, offsets: [0])
+        // A first merge can rewrite the file. Read it without any ledger
+        // that could hide a mark the third device sent back.
+        let fresh = try Client()
+        defer { fresh.remove() }
+        let file = fresh.root.appendingPathComponent("server.lamp")
+        try #require(third.store.body(at: path)).write(to: file)
+        _ = try await side(fresh).install(path, from: file)
+        #expect(try await marks(fresh).map(\.startOffset) == [0])
+        _ = try await phone.pass()
+        try await check(phone, reader, offsets: [0])
+        for c in [mac, third, phone] { _ = try await c.pass() }
+        for c in [mac, third, phone] {
+            try await c.expectQuietPass()
+            try await check(c, reader, offsets: [0])
+        }
     }
 
     @Test func twoDevicesThatMadeASetUnderOneNameSettleOnOneSet() async throws {
@@ -352,6 +595,68 @@ struct LampHighlightSetFoldTests {
         try await check(b, "server", offsets: [0, 1])
     }
 
+    @Test func anAmbiguousHighlightModuleStillImportsItsFile() async throws {
+        let publisher = try Client()
+        let c = try Client()
+        defer { publisher.remove(); c.remove() }
+        try await publish(publisher, "file", offset: 2)
+        _ = try await publisher.pass()
+        let url = c.root.appendingPathComponent("received.lamp")
+        try #require(publisher.store.body(at: path)).write(to: url)
+        let first = "Caf\u{e9}", second = "Cafe\u{301}"
+        try await mark(c, first)
+        try await mark(c, second, 1)
+        let learned = LampSyncLibrarySide.Learned()
+        let expected = path
+        try await confirmation { warned in
+            let installer = LampSyncLibrarySide(
+                library: c.library, workspace: c.root, learned: learned,
+                highlightSetIDsByModule: [LampExactID(module): first],
+                log: { level, message, path in
+                    if level == .warning, message.contains("ambiguous"), path == expected { warned() }
+                }
+            ) { _ in Data() }
+            _ = try await installer.install(path, from: url)
+        }
+        #expect(learned.foldedHighlightSets.isEmpty)
+        #expect(learned.deferredMerges == [path])
+        #expect(try await marks(c).map { LampExactID($0.setID) } == [first, second, "file"].map(LampExactID.init))
+    }
+
+    @Test func aRecordedAliasCannotClaimTheDiscoveredFilesExactName() async throws {
+        let a = try Client()
+        let b = try Client(sharing: a.store)
+        defer { a.remove(); b.remove() }
+        try await publish(a, "server")
+        _ = try await a.pass()
+        var records = LampSyncFileRecords()
+        records.setHighlightModuleID("KJV-highlights", forSet: "server", in: b.source)
+        try records.save(toLibraryAt: b.library.rootURL)
+        try await publish(b, "local", offset: 1)
+        _ = try await b.pass()
+        let names = LampSyncFileRecords.load(fromLibraryAt: b.library.rootURL).highlightModuleIDs(in: b.source)
+        #expect(names["local"] == "local-highlights")
+        #expect(b.store.paths.contains("Highlights/local-highlights.lamp"))
+        #expect(b.lastResult?.foldedHighlightSets.isEmpty == true)
+        #expect(try await marks(b).map(\.startOffset) == [0, 1])
+        #expect(b.lastOutcome?.failures == [])
+    }
+
+    @Test func aMissingSetsOldClaimDoesNotBlockTheStoredName() async throws {
+        let a = try Client()
+        let b = try Client(sharing: a.store)
+        defer { a.remove(); b.remove() }
+        try await publish(a, "server")
+        _ = try await a.pass()
+        try record(b, ["gone"])
+        try await publish(b, "local", offset: 1)
+        _ = try await b.pass()
+        try await check(b, "server", offsets: [0, 1])
+        #expect(b.lastResult?.foldedHighlightSets.map(\.from) == ["local"])
+        #expect(!b.store.paths.contains("Highlights/local-highlights.lamp"))
+        try await b.expectQuietPass()
+    }
+
     @Test func aStoredNameTheServersFileHoldsForAnotherTranslationIsNamedApart() async throws {
         let a = try Client()
         let b = try Client(sharing: a.store)
@@ -500,6 +805,109 @@ struct LampHighlightSetFoldTests {
         _ = try await mac.pass()
         _ = try await mac.pass()
         try await check(mac, reader, offsets: [0, 1])
+    }
+
+    @Test func aDefaultDeletedAndMadeAgainKeepsThePhonesMatchingHighlights() async throws {
+        let phone = try Client()
+        let mac = try Client(sharing: phone.store)
+        defer { phone.remove(); mac.remove() }
+        try await phoneSet(phone)
+        _ = try await phone.pass()
+        let key = try await recreate(mac, reader, offset: 1)
+        _ = try await mac.pass()
+        _ = try await mac.pass()
+        #expect(mac.lastResult?.foldedHighlightSets.map(\.into) == [reader])
+        try await check(mac, reader, offsets: [1])
+        #expect(try serverLedger(mac).entry(.highlight, key.ledgerKey)?.presentSince == early + 1)
+        _ = try await phone.pass()
+        _ = try await phone.pass()
+        for c in [phone, mac] {
+            try await c.expectQuietPass()
+            try await check(c, reader, offsets: [1])
+        }
+    }
+
+    @Test func aRetiredPhoneSetIsNotBroughtBackByTheRaise() async throws {
+        let phone = try Client()
+        let mac = try Client(sharing: phone.store)
+        defer { phone.remove(); mac.remove() }
+        try await firstFold(phone, mac)
+        let key = try #require(try await marks(mac).last)
+        _ = try await LampLibrary.$fixedMilliseconds.withValue(early) {
+            try await mac.library.deleteHighlightSet(id: reader)
+        }
+        try await name(mac, reader, "Recreated", at: early + 1000)
+        let before = try await mac.library.personalDeletionLedger().entry(.highlight, key.ledgerKey)
+        // Deliver the stale file before the next pass can retire its path.
+        let stale = mac.root.appendingPathComponent("stale.lamp")
+        try #require(mac.store.body(at: path)).write(to: stale)
+        _ = try await side(mac).install(path, from: stale)
+        #expect(try await mac.library.highlightSets().map(\.id) == [reader])
+        _ = try await mac.pass()
+        try await check(mac, reader, offsets: [])
+        #expect(mac.lastResult?.foldedHighlightSets.isEmpty == true)
+        #expect(try await mac.library.personalDeletionLedger().entry(.highlight, key.ledgerKey) == before)
+        #expect(mac.store.body(at: path) == nil)
+        try await mac.expectQuietPass()
+    }
+
+    @Test func aPhoneSetSavedAfterItsRetirementFoldsBackWhole() async throws {
+        let phone = try Client()
+        let mac = try Client(sharing: phone.store)
+        defer { phone.remove(); mac.remove() }
+        try await firstFold(phone, mac)
+        _ = try await LampLibrary.$fixedMilliseconds.withValue(early) {
+            try await mac.library.deleteHighlightSet(id: reader)
+        }
+        try await name(mac, reader, "Recreated", at: early + 1000)
+        // The phone has not seen its retirement. Its next save carries
+        // both its original mark and the new one.
+        try await LampLibrary.$fixedMilliseconds.withValue(early + 2000) {
+            try await mark(phone, "phone", 2)
+            _ = try await phone.pass()
+        }
+        #expect(try await mac.pass().contains(path))
+        #expect(try await marks(mac).filter { $0.setID == "phone" }.map(\.startOffset) == [1, 2])
+        _ = try await mac.pass()
+        #expect(mac.lastResult?.foldedHighlightSets.map(\.from) == ["phone"])
+        try await check(mac, reader, offsets: [1, 2])
+        for c in [phone, mac, phone] { _ = try await c.pass() }
+        for c in [mac, phone] {
+            try await c.expectQuietPass()
+            try await check(c, reader, offsets: [1, 2])
+        }
+    }
+
+    @Test func erasingHighlightsDuringAPassHoldsBackTheFoldedExport() async throws {
+        let phone = try Client()
+        let mac = try Client(sharing: phone.store)
+        defer { phone.remove(); mac.remove() }
+        try await phoneSet(phone)
+        _ = try await phone.pass()
+        try await mark(mac, nil)
+        _ = try await mac.pass()
+        let snapshot = try await mac.library.pendingErasure()
+        let gate = LampSyncLibrarySide(library: mac.library, workspace: mac.root, pendingErasure: snapshot) { _ in Data() }
+        let paths: Set<String> = [readerPath, path]
+        let files = paths.map { ($0, mac.store.body(at: $0), mac.record($0)) }
+        _ = try await mac.pass(whileGathering: {
+            do { try await mac.library.erasePersonalData(kinds: [.highlights]) }
+            catch { Issue.record(error) }
+        })
+        #expect(mac.lastResult?.foldedHighlightSets.map(\.from) == ["phone"])
+        #expect(try await gate.heldBack(from: paths) == paths)
+        #expect(mac.lastOutcome?.changedDuringPass == [readerPath])
+        #expect(mac.lastOutcome?.uploaded == [])
+        #expect(mac.lastOutcome?.failures == [])
+        for (path, body, record) in files {
+            #expect(mac.store.body(at: path) == body)
+            #expect(mac.record(path) == record)
+        }
+        #expect(try await mac.library.highlightFoldClaims().isEmpty)
+        #expect(try await mac.pass().isSuperset(of: paths))
+        _ = try await mac.pass()
+        try await check(mac, reader, offsets: [0, 1])
+        try await mac.expectQuietPass()
     }
 
     @Test func aChangedFileAtTheFoldedPathIsTakenIntoTheDefaultSet() async throws {

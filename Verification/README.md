@@ -232,20 +232,32 @@ whole mapping instead let a deleted set's entry win, by whichever entry came
 first (`invertingTheWholeMappingCanNameADeletedSet`).
 
 Two live sets of one translation at the same byte-exact module ID fold.
-A stored name can meet its sole claimant, a discovered file of that
-translation. The reader's default ID wins when only one is a default.
+A stored name can meet a discovered file of that translation if its
+recorded and discovered module IDs match the name byte for byte and
+no other live set claims the path. A missing set's old mapping alone
+does not compete. The reader's default ID wins when only one is a default.
 Otherwise the file names the survivor, with UTF-8 order deciding when
 neither ID is in the file (`foldSurvivor`, 80 conformance cases). Set ID
-spelling twins defer with a warning. The incoming ledger applies first.
+spelling twins defer the fold with a warning. An ambiguous path does
+not prevent import of a downloaded set. The incoming ledger applies first.
 The fold keeps the later set name and conflicting theme by parent second,
 the survivor's on a tie (`foldedName`). It joins mark and theme times and
-sweeps again, excluding deletions made with the old parent (`foldedLedger`).
+sweeps again. `foldedLedgerCarryingOnly` excludes deletions at or before
+the folded-away parent's deletion. For a live source row whose joined
+deletion is covered by the survivor's set deletion, `foldedLedger` joins
+presence one millisecond past that set deletion. The proofs cover a repeat
+merge, a later removal, an absent row and a repeat fold. Swift supplies
+the live rows before deduplication and skips the raise at the largest
+representable timestamp.
 
 `SetFold` checks two ordinary IDs, one mark each and one path. Either device
 published first. For each of 31 orders of zero through four atomic passes,
 the other device takes a turn and then the publisher does. Both must hold
 the file's one set and both marks, and either device's next pass must
-change nothing. The old install under the file's own ID fails all 62 runs.
+change nothing. Each turn follows the file's ID at install. This check
+has no same-name gather, reader default or third device. Swift tests
+catch folding only at install or ignoring the server's file at gather.
+Neither this check nor `DefaultFold` includes deletions or tests the raise.
 
 ### The default set across two paths
 
@@ -255,7 +267,9 @@ phone set's stored publication name and its exact title (`foldsIntoDefault`,
 Swift checks the actual strings, the local fold table and a changed phone
 file, including a removal sent by an older build and a later identical mark.
 A folded member with an install record holds its revision without an export.
-Deleting the survivor retires the folded IDs. If only the survivor is swept,
+Deleting the survivor retires the folded IDs unless the returning set
+now stands on its own. A later phone save can bring the member back
+even after retirement cleared the local fold row. If only the survivor is swept,
 the surviving phone file becomes unclaimed. An unambiguous deletion with
 no live owner is complete (`pathDeletion`, four cases).
 
@@ -267,7 +281,7 @@ There are 121 orders of zero through four turns for each start, followed
 by the older device's turn and three rounds for the others. All 242 runs
 leave both folding devices with only the default and all five marks.
 Neither writes the phone file and another pass on either changes nothing,
-including the download count. The old gather fails all 242 runs.
+including the download count.
 
 ### Save times
 

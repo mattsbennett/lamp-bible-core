@@ -7828,10 +7828,19 @@ public actor LampLibrary {
                     """, arguments: [from, into, source["module_id"] as String])
             }
 
+            // A duplicate can lose its row below. Only a live source row
+            // tells us the other set still holds this mark or theme.
+            let marks = try Row.fetchAll(db, sql: """
+                SELECT ? AS set_id, ref, sc, ec, style, color FROM highlights WHERE set_id = ?
+                """, arguments: [into, from]).map(Self.highlightKey)
+            let themes = try Row.fetchAll(db, sql: """
+                SELECT color, style FROM highlight_themes WHERE set_id = ?
+                """, arguments: [from]).map {
+                    Self.highlightThemeKey(setID: into, color: $0["color"], style: $0["style"])
+                }
+
             // Prefer the survivor's local row ID. GROUP BY puts two NULL
             // colours together, just as the single-mark lookup does.
-            let count = try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM highlights WHERE set_id = ?",
-                                         arguments: [from]) ?? 0
             try db.execute(sql: """
                 DELETE FROM highlights WHERE set_id IN (?, ?) AND id NOT IN (
                     SELECT COALESCE(MIN(CASE WHEN set_id = ? THEN id END), MIN(id))
@@ -7864,9 +7873,24 @@ public actor LampLibrary {
             try db.execute(sql: "DELETE FROM highlight_themes WHERE set_id = ?", arguments: [from])
 
             try Self.moveRenamedSetKeys(db, by: [LampExactID(from): into], folding: from)
+            // Check the joined deletion so a refold makes the same decision.
+            // Dating presence past the set deletion keeps even a slow clock's
+            // next removal beyond the reach of this rule.
+            if let deletion = try LampPersonalLedgerStore.entry(db, .highlightSet, into)?.deletedAt,
+               deletion < .max {
+                func keep(_ kind: LampPersonalItemKind, _ keys: [String]) throws {
+                    for key in keys {
+                        guard let time = try LampPersonalLedgerStore.entry(db, kind, key)?.deletedAt,
+                              time <= deletion else { continue }
+                        try Self.joinLedgerEntry(db, kind, key, .init(presentSince: deletion + 1, deletedAt: nil))
+                    }
+                }
+                try keep(.highlight, marks)
+                try keep(.highlightTheme, themes)
+            }
             try Self.sweepFoldedHighlights(db, setID: into)
             try db.execute(sql: "DELETE FROM highlight_sets WHERE id = ?", arguments: [from])
-            return HighlightSetFold(from: from, into: into, moved: moved, joined: count - moved)
+            return HighlightSetFold(from: from, into: into, moved: moved, joined: marks.count - moved)
         }
     }
 

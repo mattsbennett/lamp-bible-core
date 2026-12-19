@@ -749,7 +749,10 @@ public struct LampSyncLibraryPass {
             let files = Dictionary(grouping: discovered.keys) {
                 LampBookMediaFiles.fileSystemKey(discovered[$0]!.moduleID)
             }
-            let claims = Dictionary(grouping: moduleIDs.keys) {
+            // Discovery can name a set we have yet to install. A historical
+            // mapping alone no longer gives a missing set a claim.
+            let live = Set(sets.map { LampExactID($0.id) }).union(discovered.keys)
+            let claims = Dictionary(grouping: moduleIDs.keys.filter(live.contains)) {
                 LampBookMediaFiles.fileSystemKey(moduleIDs[$0]!)
             }
             for set in sets where moduleIDs[LampExactID(set.id)] == nil {
@@ -761,6 +764,7 @@ public struct LampSyncLibraryPass {
                     learned.note(setID: set.id, moduleID: id)
                 } else {
                     guard let matches = files[key], matches.count == 1, claims[key] == matches,
+                          LampExactID.same(moduleIDs[matches[0]], id),
                           let file = discovered[matches[0]], LampExactID.same(file.moduleID, id),
                           let translation = file.translationID,
                           LampTranslationID.sameTranslation(translation, set.translationID),
@@ -1353,9 +1357,9 @@ public struct LampSyncLibraryPass {
         result.gathered.deletedLocally.merge(documentDeletions) { max($0, $1) }
         let setDeletions = LampSyncHighlightModules.queuedDeletions(
             in: personal, moduleIDs: uniqueNames,
-            // A folded file can still have a deletion from before the
-            // last save. Treat its claim like a live export for that test.
-            held: Set(result.gathered.local.map(\.path)).union(collections.foldedAwayPaths),
+            // A phone can save again after retirement cleared its fold row.
+            // An old deletion must not block that member's changed revision.
+            held: Set(result.gathered.local.map(\.path)).union(collections.heldWithoutAFile),
             lastModified: Dictionary(
                 sets.map { ($0.id, Int($0.lastModified.timeIntervalSince1970)) }
             ) { a, _ in a }

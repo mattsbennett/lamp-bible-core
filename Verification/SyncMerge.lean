@@ -3966,31 +3966,129 @@ theorem takingTheFileUnderItsOwnIDLeavesTwoSetsAtOneModule :
     heldAtModuleUnderTheFilesOwnID 1 2 = [1, 2] := by decide
 
 -- The child's save travels. A deletion made with its old parent stays behind.
-def foldedLedger (kept moved : Tombstone) (parent : Option Nat) : Tombstone :=
+def foldedLedgerCarryingOnly (kept moved : Tombstone) (parent : Option Nat) : Tombstone :=
   let d := match moved.deletedAt, parent with
     | some t, some u => if t ≤ u then none else some t
     | d, _ => d
   mergeTombstone kept ⟨moved.presentSince, d⟩
 
-theorem aMarkNeitherLedgerDeletedIsKept (a b parent : Option Nat) :
-    tombstoneDeletes (foldedLedger ⟨a, none⟩ ⟨b, none⟩ parent) none = false := by
+-- Only a live row in the other set can outlive the survivor's old deletion.
+def foldedLedger (kept moved : Tombstone) (parent keptParent : Option Nat) (live : Bool) : Tombstone :=
+  let j := foldedLedgerCarryingOnly kept moved parent
+  let r := match live, j.deletedAt, keptParent with
+    | true, some t, some u => if t ≤ u then some (u + 1) else none
+    | _, _, _ => none
+  mergeTombstone j ⟨r, none⟩
+
+theorem aMarkNeitherLedgerDeletedIsKept (a b parent keptParent : Option Nat) (live : Bool) :
+    tombstoneDeletes (foldedLedger ⟨a, none⟩ ⟨b, none⟩ parent keptParent live) none = false := by
   cases parent <;> rfl
 
-theorem aDeletionThatWentWithTheSetIsNotCarried (k : Tombstone) (s : Option Nat)
-    (d t : Nat) (h : d ≤ t) :
-    (foldedLedger k ⟨s, some d⟩ (some t)).deletedAt = k.deletedAt := by
-  cases k with
-  | mk a b => cases b <;> simp [foldedLedger, h, mergeTombstone, later]
+theorem aDeletionThatWentWithTheSetIsNotCarried (k : Tombstone) (s keptParent : Option Nat)
+    (live : Bool) (d t : Nat) (h : d ≤ t) :
+    (foldedLedger k ⟨s, some d⟩ (some t) keptParent live).deletedAt = k.deletedAt := by
+  simp [foldedLedger, foldedLedgerCarryingOnly, h, mergeTombstone, later_none]
 
-theorem aMarkRemovedFromTheFoldedSetStaysRemoved (a b d : Nat) (ha : a ≤ d) (hb : b ≤ d) :
-    tombstoneDeletes (foldedLedger ⟨some a, none⟩ ⟨some b, some d⟩ none) none = true := by
-  simp [foldedLedger, mergeTombstone, later, tombstoneDeletes]
+theorem nothingIsRaisedWithoutALiveMark (k m : Tombstone) (p u : Option Nat) :
+    foldedLedger k m p u false = foldedLedgerCarryingOnly k m p := by
+  exact aMissingMarkSaysNothing _
+
+theorem aMarkRemovedFromTheFoldedSetStaysRemoved (a b d : Nat) (ha : a ≤ d) (hb : b ≤ d)
+    (keptParent : Option Nat) :
+    tombstoneDeletes (foldedLedger ⟨some a, none⟩ ⟨some b, some d⟩ none keptParent false) none = true := by
+  rw [nothingIsRaisedWithoutALiveMark]
+  simp [foldedLedgerCarryingOnly, mergeTombstone, later, tombstoneDeletes]
   exact decide_eq_true (by omega)
 
-theorem aMarkMadeAfterItsTwinsRemovalIsKept (a b d : Nat) (h : d < b) :
-    tombstoneDeletes (foldedLedger ⟨some a, some d⟩ ⟨some b, none⟩ none) none = false := by
-  simp [foldedLedger, mergeTombstone, later, tombstoneDeletes]
-  exact decide_eq_false (by omega)
+theorem aMarkMadeAfterItsTwinsRemovalIsKept (a b d : Nat) (h : d < b)
+    (keptParent : Option Nat) (live : Bool) :
+    tombstoneDeletes (foldedLedger ⟨some a, some d⟩ ⟨some b, none⟩ none keptParent live) none = false := by
+  cases live <;> cases keptParent <;>
+    simp [foldedLedger, foldedLedgerCarryingOnly, mergeTombstone, later, tombstoneDeletes]
+  all_goals try exact decide_eq_false (by omega)
+  split <;> simp <;> omega
+
+theorem theSurvivorsOldSetDeletionTakesTheFoldedSetsMark :
+    tombstoneDeletes (foldedLedgerCarryingOnly ⟨none, some 5⟩ ⟨some 3, none⟩ none) none = true := by decide
+
+theorem droppingTheSurvivorsDeletionIsUndoneByTheNextMerge :
+    tombstoneDeletes (mergeTombstone ⟨some 3, none⟩ ⟨none, some 5⟩) none = true := by decide
+
+-- If the joined deletion is later than the survivor's, it came from the
+-- moved ledger, where the mark was already saved past it.
+private theorem liveFoldTimes (k m : Tombstone) (parent : Option Nat) (t u : Nat)
+    (hk : k.deletedAt = some t) (ht : t ≤ u) (hm : tombstoneDeletes m none = false) :
+    ∃ s d, foldedLedger k m parent (some u) true = ⟨some s, some d⟩ ∧ u < s ∧ d < s := by
+  obtain ⟨a, _⟩ := k
+  simp only at hk
+  subst_vars
+  obtain ⟨b, del⟩ := m
+  have joined : ∃ d, (foldedLedgerCarryingOnly ⟨a, some t⟩ ⟨b, del⟩ parent).deletedAt = some d ∧
+      (d ≤ u ∨ d < b.getD 0) := by
+    cases del with
+    | none => exact ⟨t, rfl, .inl ht⟩
+    | some v =>
+      have hv : v < b.getD 0 := by
+        simp only [tombstoneDeletes, later_none, decide_eq_false_iff_not] at hm
+        omega
+      cases parent with
+      | none => exact ⟨max t v, rfl, by omega⟩
+      | some w =>
+        by_cases h : v ≤ w
+        · exact ⟨t, by simp [foldedLedgerCarryingOnly, mergeTombstone, h, later], .inl ht⟩
+        · exact ⟨max t v, by simp [foldedLedgerCarryingOnly, mergeTombstone, h, later], by omega⟩
+  obtain ⟨d, hd, bound⟩ := joined
+  have hj : foldedLedgerCarryingOnly ⟨a, some t⟩ ⟨b, del⟩ parent = ⟨later a b, some d⟩ := by
+    rw [← hd]
+    rfl
+  simp only [foldedLedger, hj]
+  by_cases h : d ≤ u
+  · refine ⟨max ((later a b).getD 0) (u + 1), d, ?_, by omega, by omega⟩
+    cases a <;> cases b <;> simp [mergeTombstone, h, later]
+  · have hb : d < b.getD 0 := bound.resolve_left h
+    cases b with
+    | none => simp at hb
+    | some v =>
+      simp only [Option.getD_some] at hb
+      refine ⟨max (a.getD 0) v, d, ?_, by omega, by omega⟩
+      cases a <;> simp [mergeTombstone, h, later]
+
+theorem aMarkTheFoldedSetHoldsOutlivesTheSurvivorsSetDeletion (k m : Tombstone)
+    (parent : Option Nat) (t u : Nat) (hk : k.deletedAt = some t) (ht : t ≤ u)
+    (hm : tombstoneDeletes m none = false) :
+    tombstoneDeletes (foldedLedger k m parent (some u) true) none = false := by
+  obtain ⟨s, d, h, _, hd⟩ := liveFoldTimes k m parent t u hk ht hm
+  rw [h]
+  exact decide_eq_false (Nat.not_le.mpr hd)
+
+theorem theOldDeletionArrivingAgainLeavesTheMark (k m : Tombstone)
+    (parent p : Option Nat) (t u e : Nat) (hk : k.deletedAt = some t) (ht : t ≤ u)
+    (hm : tombstoneDeletes m none = false) (he : e ≤ u) :
+    tombstoneDeletes (mergeTombstone (foldedLedger k m parent (some u) true) ⟨p, some e⟩) none = false := by
+  obtain ⟨s, d, h, hu, hd⟩ := liveFoldTimes k m parent t u hk ht hm
+  rw [h]
+  cases p <;> simp [mergeTombstone, tombstoneDeletes, later] <;> exact decide_eq_false (by omega)
+
+theorem aLaterRemovalFromTheSurvivorStillRemoves (u t a b : Nat)
+    (h : u < t) (ha : a ≤ t) (hb : b ≤ t) :
+    tombstoneDeletes (foldedLedger ⟨some a, some t⟩ ⟨some b, none⟩ none (some u) true) none = true := by
+  simp [foldedLedger, foldedLedgerCarryingOnly, mergeTombstone, later, tombstoneDeletes, Nat.not_le.mpr h]
+  omega
+
+theorem foldingAgainChangesNothing (k m : Tombstone) (p u : Option Nat) (l : Bool) :
+    foldedLedger (foldedLedger k m p u l) m p u l = foldedLedger k m p u l := by
+  unfold foldedLedger foldedLedgerCarryingOnly
+  generalize (match m.deletedAt, p with
+    | some t, some v => if t ≤ v then none else some t
+    | d, _ => d) = del
+  have absorb (a b c : Tombstone) :
+      mergeTombstone (mergeTombstone (mergeTombstone a b) c) b = mergeTombstone (mergeTombstone a b) c := by
+    rw [mergeTombstone_assoc, mergeTombstone_comm c b, ← mergeTombstone_assoc,
+        mergeTombstone_assoc a b b, mergeTombstone_idem]
+  have unchanged (j : Tombstone) (r : Option Nat) :
+      (mergeTombstone j ⟨r, none⟩).deletedAt = j.deletedAt := later_none _
+  simp only [absorb, unchanged]
+  rw [mergeTombstone_assoc _ _ (Tombstone.mk _ none), mergeTombstone_idem]
 
 def foldedName (kept moved : Nat) (here there : Int) : Nat :=
   if here < there then moved else kept

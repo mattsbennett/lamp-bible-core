@@ -16,12 +16,30 @@ UTF-8 order decides when neither ID is in the file.
 - Keeping only the later colour would discard a mark. Folding every set of
   one translation would erase distinctions the reader made deliberately.
 - A durable map from retired IDs could publish the survivor at a second path.
+- Dropping the survivor's old mark deletions at the fold would not last.
+  Ledgers join by the later of each time, so the next merge restores the
+  deletion and sweeps the mark.
 
 ## Consequences
 
 The fold keeps both colours or styles at one range. Removing a mark from
 either set removes it from the fold unless someone made the same mark
 later. The incoming ledger applies first. A fold records no deletion.
+
+A set's own deletion is not a removal of its marks. The fold leaves behind
+child deletions dated at or before the folded-away set's deletion. Where
+the survivor was deleted and made again, a mark or theme the folded-away
+set still holds outlives a matching deletion at or before the survivor's
+set deletion. The fold records it present one millisecond past that set
+deletion, keeping any later save, so the deletion cannot take it here or
+when it arrives again from another device.
+
+A removal from the survivor after that deletion still wins unless the
+mark was saved later. An individual removal before the set was deleted
+cannot be told from one the deletion took, and the folded-away set's copy
+is kept. A set deletion that reaches a device after it folded can still
+take matching marks. A fast clock can also put a child's deletion past
+the set's, in which case it counts as an individual removal.
 
 Names, descriptions and conflicting themes follow the later stored second
 of the parent sets. The survivor wins a tie. Themes have no separate edit
