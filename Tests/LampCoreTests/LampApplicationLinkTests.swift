@@ -41,6 +41,14 @@ struct LampApplicationLinkTests {
             .moduleFile(URL(fileURLWithPath: "/tmp/test.lamp")))
     }
 
+    @Test func librarySectionRoutes() throws {
+        #expect(try link("lampbible://dictionaries") == .section(.dictionaries))
+        #expect(try link("lampbible://decks") == .section(.decks))
+        #expect(try link("lampbible://devotionals") == .section(.devotionals))
+        #expect(try link("lampbible://modules") == .section(.modules))
+        #expect(try link("lampbible://unknown") == nil)
+    }
+
     private func link(_ string: String) throws -> LampApplicationLink? {
         LampApplicationLink(url: try #require(URL(string: string)))
     }

@@ -1,8 +1,9 @@
 import Foundation
 import LampModuleKit
 
-public enum LampApplicationSection: String, Codable, Equatable, Sendable {
+public enum LampApplicationSection: String, CaseIterable, Codable, Equatable, Sendable {
     case today, reader, books, plans, devotionals, quizzes, search, modules
+    case dictionaries, decks
 }
 
 /// The shared meaning of Lamp Bible links. Apps decide how to present a link;
