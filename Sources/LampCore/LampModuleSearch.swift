@@ -1624,7 +1624,8 @@ extension LampModuleSearchResult {
             id: id, kind: kind, moduleID: moduleID, moduleName: moduleName,
             title: title, subtitle: subtitle, snippet: snippet,
             startReference: startReference, endReference: endReference,
-            highlightColor: highlightColor, highlightStyle: highlightStyle, holdsPhrase: holdsPhrase, entryKey: entryKey,
+            highlightColor: highlightColor, highlightStyle: highlightStyle, personalHighlight: personalHighlight,
+            holdsPhrase: holdsPhrase, entryKey: entryKey,
             glosses: glosses, place: place
         )
     }
@@ -1635,7 +1636,8 @@ extension LampModuleSearchResult {
             id: id, kind: kind, moduleID: moduleID, moduleName: moduleName,
             title: title, subtitle: subtitle, snippet: snippet,
             startReference: startReference, endReference: endReference,
-            highlightColor: highlightColor, highlightStyle: highlightStyle, holdsPhrase: true, entryKey: entryKey,
+            highlightColor: highlightColor, highlightStyle: highlightStyle, personalHighlight: personalHighlight,
+            holdsPhrase: true, entryKey: entryKey,
             glosses: glosses, place: place
         )
     }
@@ -1652,7 +1654,8 @@ extension LampModuleSearchResult {
             id: id, kind: kind, moduleID: moduleID, moduleName: moduleName,
             title: title, subtitle: subtitle, snippet: snippet,
             startReference: startReference, endReference: endReference,
-            highlightColor: highlightColor, highlightStyle: highlightStyle, holdsPhrase: holdsPhrase, entryKey: entryKey,
+            highlightColor: highlightColor, highlightStyle: highlightStyle, personalHighlight: personalHighlight,
+            holdsPhrase: holdsPhrase, entryKey: entryKey,
             glosses: glosses, place: place
         )
     }

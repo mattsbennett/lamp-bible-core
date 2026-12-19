@@ -87,6 +87,8 @@ extension LampModuleSearch {
     public struct HighlightHit: Equatable, Sendable {
         /// The set it was found in, as the caller named it.
         public let setID: String
+        // A personal set and an installed module can have the same ID.
+        let setIndex: Int
         public let highlight: LampVerseHighlight
         public let text: String
         public let holdsPhrase: Bool
@@ -124,12 +126,13 @@ extension LampModuleSearch {
         for (translationID, highlights) in Dictionary(grouping: wanted.joined(), by: \.translationID) {
             texts[translationID] = try verseTexts(translationID, Set(highlights.map(\.reference)))
         }
-        let found = zip(sets, wanted).map { set, highlights in
-            highlights.compactMap { highlight -> HighlightHit? in
+        let found = zip(sets, wanted).enumerated().map { index, pair in
+            let (set, highlights) = pair
+            return highlights.compactMap { highlight -> HighlightHit? in
                 guard let text = texts[highlight.translationID]?[highlight.reference],
                       query?.matches(text) != false else { return nil }
                 return HighlightHit(
-                    setID: set.id, highlight: highlight, text: text, holdsPhrase: query?.holdsPhrase(text) ?? false
+                    setID: set.id, setIndex: index, highlight: highlight, text: text, holdsPhrase: query?.holdsPhrase(text) ?? false
                 )
             }
         }

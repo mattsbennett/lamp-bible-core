@@ -160,6 +160,10 @@ public actor LampLibrary {
     var cachedPersonalArchiveKeys: Set<String> { Set(personalArchives.keys) }
     /// Only replacing the database changes the identity in every kind's revision.
     private var personalDatabaseGeneration = 0
+    /// A reader can still have a mark open under the ID a fold retired.
+    private var highlightRedirects: [LampExactID: LampExactID] = [:]
+    /// A pass can throw after a local fold commits, before returning its report.
+    public private(set) var highlightSetFoldCount: UInt64 = 0
     /// Replacing the database or erasing a collection invalidates compiles
     /// already running off the actor. They must not refill the cache.
     private var personalArchiveGeneration = 0
@@ -4837,6 +4841,7 @@ public actor LampLibrary {
             }
             sets.append((set.id, set.name, highlights))
         }
+        let personalCount = sets.count
         let installed = try installedModules()
         for module in installed where module.kind == .highlights
             && (moduleIDs == nil || moduleIDs?.contains(module.id) == true) {
@@ -4879,6 +4884,7 @@ public actor LampLibrary {
                 startReference: highlight.reference,
                 highlightColor: LampHighlightSearch.normalizedColor(highlight.color),
                 highlightStyle: highlight.style,
+                personalHighlight: hit.setIndex < personalCount ? highlight : nil,
                 holdsPhrase: hit.holdsPhrase
             )
         }
@@ -6840,6 +6846,7 @@ public actor LampLibrary {
                 try erasePersonalRows(db, kind: kind, includingLedger: includingLedger, keepingModules: keepingModules)
             }
         }
+        if kinds.contains(.highlights) { highlightRedirects.removeAll() }
         var result = LampPersonalErasure()
         for var change in erased {
             if let item = change.collection {
@@ -7659,6 +7666,39 @@ public actor LampLibrary {
         }
     }
 
+    /// Resolve only reader operations. A sync file or ledger entry still
+    /// belongs to its exact set, which an older device can publish again.
+    private func readerSetID(_ db: Database, _ id: String) throws -> String {
+        guard !id.utf8.contains(0) else {
+            throw LampLibraryError.invalidPersonalContent("A highlight set ID cannot contain NUL.")
+        }
+        var current = LampExactID(id)
+        var visited = Set<LampExactID>()
+        while visited.insert(current).inserted {
+            if try Bool.fetchOne(db, sql: "SELECT EXISTS(SELECT 1 FROM highlight_sets WHERE id = ?)",
+                                 arguments: [current.string]) == true {
+                return current.string
+            }
+            if let next = highlightRedirects[current] {
+                current = next
+            } else if let next = try String.fetchOne(
+                db, sql: "SELECT into_id FROM highlight_set_folds WHERE folded_id = ?", arguments: [current.string]
+            ) {
+                current = LampExactID(next)
+            } else {
+                return current.string
+            }
+        }
+        return id
+    }
+
+    private func readerKey(_ db: Database, _ key: LampVerseHighlightKey) throws -> LampVerseHighlightKey {
+        try LampVerseHighlightKey(
+            setID: readerSetID(db, key.setID), reference: key.reference, startOffset: key.startOffset,
+            endOffset: key.endOffset, style: key.style, color: key.color
+        )
+    }
+
     /// The same identity and initial name as the reader's first mark.
     /// Finding a set, including a renamed one, is not an edit.
     public func ensureDefaultHighlightSet(translationID: String) throws -> LampHighlightSet {
@@ -7670,6 +7710,7 @@ public actor LampLibrary {
     }
 
     /// A save preserves the stored module ID and ignores any supplied on the set.
+    /// A retired set cannot be renamed because the reader chose a set that is gone.
     @discardableResult
     public func saveHighlightSet(_ set: LampHighlightSet) throws -> LampHighlightSet {
         try saveHighlightSet(set, onlyIfMissing: false)
@@ -7682,7 +7723,12 @@ public actor LampLibrary {
         }
         let prefix = "personal-highlights:"
         if set.id.utf8.starts(with: prefix.utf8) {
-            try validateIdentifier(String(decoding: set.id.utf8.dropFirst(prefix.utf8.count), as: UTF8.self))
+            let translation = String(decoding: set.id.utf8.dropFirst(prefix.utf8.count), as: UTF8.self)
+            // Renaming a default must not put another translation's marks under its ID.
+            guard LampTranslationID.equivalents(of: set.translationID).contains(where: {
+                LampExactID.same($0, translation)
+            }) else { throw LampLibraryError.unsafeModuleIdentifier(set.id) }
+            try validateIdentifier(translation)
         } else {
             try validateIdentifier(set.id)
         }
@@ -7699,6 +7745,9 @@ public actor LampLibrary {
                 SELECT * FROM highlight_sets WHERE id = ?
                 """, arguments: [set.id])
             if onlyIfMissing, let stored { return makeHighlightSet(stored) }
+            if stored == nil, !LampExactID.same(try readerSetID(db, set.id), set.id) {
+                throw LampLibraryError.highlightSetNotFound(set.id)
+            }
             let stamp = LampPersonalSaveStamp.save(
                 now: now, storedSecond: stored?["last_modified"],
                 deletedAt: try LampPersonalLedgerStore.entry(db, .highlightSet, set.id)?.deletedAt
@@ -7733,17 +7782,18 @@ public actor LampLibrary {
         }
     }
 
-    /// Return the other publication names to retire with this set. A
-    /// client with its own deletion queue needs these after the rows go.
+    /// Returns the module IDs of folded sets retired with this set. A client
+    /// queues one only if it has a file record for that path at that source.
+    /// Deleting an already folded set leaves its survivor alone.
     ///
-    /// Every device derives the same ID for a default set, so one that has
-    /// never been synced here can be another device's old one. With
-    /// `keepingSetElsewhere`, only the marks and themes held here are
-    /// recorded as deleted: those are what the reader was shown.
+    /// Every device derives the same ID for a default set. With
+    /// `keepingSetElsewhere`, record only this set's marks as deleted.
+    /// Another device can name the same colour and style differently.
     @discardableResult
     public func deleteHighlightSet(id: String, keepingSetElsewhere: Bool = false) throws -> [String] {
         let queue = try openUserDatabase()
         return try queue.write { db in
+            guard LampExactID.same(try readerSetID(db, id), id) else { return [] }
             // A changed phone file can have arrived since the fold. If
             // its reader renamed it, it now stands on its own.
             let folded = try Row.fetchAll(db, sql: """
@@ -7762,21 +7812,22 @@ public actor LampLibrary {
                 retired.append(row["folded_module"])
             }
             try db.execute(sql: "DELETE FROM highlight_set_folds WHERE into_id = ?", arguments: [id])
-            // Its highlights and themes are recorded too, so if the set is made
-            // again later, copies of its old contents can't return with it.
+            // A set made again must not bring back the reader's old marks.
             try Self.recordHighlightDeletions(db, matching: "set_id = ?", arguments: [id])
-            for row in try Row.fetchAll(
-                db, sql: "SELECT set_id, color, style FROM highlight_themes WHERE set_id = ?",
-                arguments: [id]
-            ) {
-                try Self.recordDeletion(db, .highlightTheme, Self.highlightThemeKey(
-                    setID: row["set_id"], color: row["color"], style: row["style"]
-                ))
+            if !keepingSetElsewhere {
+                for row in try Row.fetchAll(
+                    db, sql: "SELECT set_id, color, style FROM highlight_themes WHERE set_id = ?",
+                    arguments: [id]
+                ) {
+                    try Self.recordDeletion(db, .highlightTheme, Self.highlightThemeKey(
+                        setID: row["set_id"], color: row["color"], style: row["style"]
+                    ))
+                }
+                // At the clock, not after the set's second: the pass queues the
+                // set's file for deletion at this time, and one dated ahead would
+                // tombstone another set published at that path meanwhile.
+                try Self.recordDeletion(db, .highlightSet, id)
             }
-            // At the clock, not after the set's second: the pass queues the
-            // set's file for deletion at this time, and one dated ahead would
-            // tombstone another set published at that path meanwhile.
-            if !keepingSetElsewhere { try Self.recordDeletion(db, .highlightSet, id) }
             try db.execute(sql: "DELETE FROM highlights WHERE set_id = ?", arguments: [id])
             try db.execute(sql: "DELETE FROM highlight_themes WHERE set_id = ?", arguments: [id])
             try db.execute(sql: "DELETE FROM highlight_sets WHERE id = ?", arguments: [id])
@@ -7814,7 +7865,7 @@ public actor LampLibrary {
         _ from: String, into: String, keepingSurvivorName: Bool = false
     ) throws -> HighlightSetFold? {
         guard from != into, !from.utf8.contains(0), !into.utf8.contains(0) else { return nil }
-        return try openUserDatabase().write { db in
+        let fold: HighlightSetFold? = try openUserDatabase().write { db in
             func row(_ id: String) throws -> Row? {
                 try Row.fetchOne(db, sql: "SELECT * FROM highlight_sets WHERE id = ?", arguments: [id])
             }
@@ -7897,6 +7948,11 @@ public actor LampLibrary {
             try db.execute(sql: "DELETE FROM highlight_sets WHERE id = ?", arguments: [from])
             return HighlightSetFold(from: from, into: into, moved: moved, joined: marks.count - moved)
         }
+        if let fold {
+            highlightRedirects[LampExactID(fold.from)] = LampExactID(fold.into)
+            highlightSetFoldCount &+= 1
+        }
+        return fold
     }
 
     /// A deletion in either set can now reach a mark or theme in the other.
@@ -7928,7 +7984,7 @@ public actor LampLibrary {
 
     public func highlightThemes(setID: String) throws -> [LampHighlightTheme] {
         let queue = try openUserDatabase()
-        return try queue.read { db in try highlightThemes(in: db, setID: setID) }
+        return try queue.read { db in try highlightThemes(in: db, setID: readerSetID(db, setID)) }
     }
 
     private func highlightThemes(in db: Database, setID: String) throws -> [LampHighlightTheme] {
@@ -7945,15 +8001,14 @@ public actor LampLibrary {
         guard !name.isEmpty else {
             throw LampLibraryError.invalidPersonalContent("A highlight theme needs a name.")
         }
-        let saved = LampHighlightTheme(
-            setID: theme.setID,
-            color: theme.color,
-            style: theme.style,
-            name: name,
-            description: theme.description?.nilIfBlank
-        )
-        let queue = try openUserDatabase()
-        try queue.write { db in
+        return try openUserDatabase().write { db in
+            let saved = LampHighlightTheme(
+                setID: try readerSetID(db, theme.setID),
+                color: theme.color,
+                style: theme.style,
+                name: name,
+                description: theme.description?.nilIfBlank
+            )
             try db.execute(sql: """
                 INSERT INTO highlight_themes (set_id, color, style, name, description)
                 VALUES (?, ?, ?, ?, ?)
@@ -7966,14 +8021,15 @@ public actor LampLibrary {
             try Self.recordPresence(db, .highlightTheme, Self.highlightThemeKey(
                 setID: saved.setID, color: saved.color, style: saved.style.rawValue
             ))
+            return saved
         }
-        return saved
     }
 
     public func deleteHighlightTheme(setID: String, color: String, style: LampHighlightStyle) throws {
         let normalizedColor = color.trimmingCharacters(in: CharacterSet(charactersIn: "#")).uppercased()
         let queue = try openUserDatabase()
         try queue.write { db in
+            let setID = try readerSetID(db, setID)
             try db.execute(sql: """
                 DELETE FROM highlight_themes WHERE set_id = ? AND color = ? AND style = ?
                 """, arguments: [setID, normalizedColor, style.rawValue])
@@ -8075,6 +8131,7 @@ public actor LampLibrary {
             var filters: [String] = []
             var arguments = StatementArguments()
             if let setIDs {
+                let setIDs = try setIDs.map { try readerSetID(db, $0) }
                 filters.append("h.set_id IN (SELECT value FROM json_each(?))")
                 arguments += [String(decoding: try JSONEncoder().encode(setIDs), as: UTF8.self)]
             }
@@ -8117,10 +8174,11 @@ public actor LampLibrary {
         // A translation's default set is named, and records it, by its first
         // ID, which every device computes alike, before a rename or after.
         let translationID = LampTranslationID.original(translationID)
-        let resolvedSetID = setID ?? "personal-highlights:\(translationID)"
+        let requested = setID ?? "personal-highlights:\(translationID)"
         let now = Int(Date().timeIntervalSince1970)
         let queue = try openUserDatabase()
         return try queue.write { db in
+            let resolvedSetID = try readerSetID(db, requested)
             try db.execute(sql: """
                 INSERT INTO highlight_sets (
                     id, name, description, translation_id, created, last_modified
@@ -8141,6 +8199,7 @@ public actor LampLibrary {
     @discardableResult
     public func saveVerseHighlight(inExistingSet key: LampVerseHighlightKey) throws -> LampVerseHighlight {
         try openUserDatabase().write { db in
+            let key = try readerKey(db, key)
             let translationID = try Self.highlightSetTranslation(db, key.setID)
             try Self.touchHighlightSet(db, key.setID)
             let target = key.normalized(color: normalizedHighlightColor(key.color))
@@ -8152,7 +8211,7 @@ public actor LampLibrary {
     @discardableResult
     public func deleteVerseHighlight(key: LampVerseHighlightKey) throws -> Bool {
         try openUserDatabase().write { db in
-            try Self.deleteHighlight(db, key)
+            try Self.deleteHighlight(db, readerKey(db, key))
         }
     }
 
@@ -8168,7 +8227,8 @@ public actor LampLibrary {
         try openUserDatabase().write { db in
             // Imported colour names retain their case. Uppercasing one here
             // would miss the existing destination and create a second key.
-            let target = destination.normalized(color: normalizedHighlightColor(destination.color))
+            let source = try readerKey(db, source)
+            let target = try readerKey(db, destination).normalized(color: normalizedHighlightColor(destination.color))
             let translationID = try Self.highlightSetTranslation(db, target.setID)
             guard source != target,
                   try Self.deleteHighlight(db, source) else { return false }
@@ -8235,6 +8295,7 @@ public actor LampLibrary {
     public func deleteVerseHighlights(setID: String, reference: Int) throws {
         let queue = try openUserDatabase()
         try queue.write { db in
+            let setID = try readerSetID(db, setID)
             try Self.recordHighlightDeletions(
                 db, matching: "set_id = ? AND ref = ?", arguments: [setID, reference]
             )
@@ -10286,6 +10347,7 @@ public actor LampLibrary {
         // altogether — a restore, or a copy put there from outside — and
         // nothing read from the one before it answers for this one.
         personalArchives.removeAll()
+        highlightRedirects.removeAll()
         personalDatabaseGeneration += 1
         personalArchiveGeneration += 1
         try queue.writeWithoutTransaction(Self.prepareUserTables)

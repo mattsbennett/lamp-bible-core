@@ -60,10 +60,11 @@ public enum LampSyncHighlightModules {
     /// The file deletions a pass queues for highlight sets the ledger
     /// records as deleted, by path, each at its deletion's time.
     ///
-    /// Not for a set this client still publishes (`held`, the paths gathered)
-    /// that outlived its deletion by the ledger's own rule, as the sweep
-    /// before gathering judged it (`lastModified`, each set's time in
-    /// seconds): edited here since, or made again under the same ID.
+    /// The held paths include gathered files and members held without
+    /// an export, including folded phone files. Skip a held path when
+    /// its set outlived the deletion by the ledger's rule. The sweep
+    /// checks the set's stored second because the reader may have edited
+    /// the set or made it again under the same ID.
     /// A deletion queued for its path would win over the copy held, which
     /// the plan never sends while one is queued, and the ledger keeps the
     /// entry for good, so the set would never go up again. A set deleted

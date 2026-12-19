@@ -1452,6 +1452,7 @@ struct LampSyncLibraryPassInstallChecksTests {
         let store: MemoryStore
         private let temporary = TemporaryDefaults("LampSyncLibraryPassInstallChecksTests.")
         var suiteName: String { temporary.name }
+        var seedHighlightModuleIDs: [String: String] = [:]
         var defaults: UserDefaults { temporary.defaults }
         /// What the last pass did.
         private(set) var lastResult: LampSyncLibraryPass.Result?
@@ -1495,7 +1496,8 @@ struct LampSyncLibraryPassInstallChecksTests {
                     workspace: workspace, defaults: defaults, defaultsDomain: defaultsDomain ?? suiteName,
                     deviceName: "Test device", syncsWorkspaceFiles: syncsWorkspaceFiles,
                     syncsDecks: syncsDecks, adoptsEditableModules: adoptsEditableModules,
-                    here: here, settings: settings, receiver: receiver, log: log
+                    here: here, settings: settings, receiver: receiver,
+                    seedHighlightModuleIDs: seedHighlightModuleIDs, log: log
                 ).run()
             }
             lastResult = result

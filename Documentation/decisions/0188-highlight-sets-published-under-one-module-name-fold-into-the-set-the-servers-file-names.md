@@ -46,6 +46,13 @@ of the parent sets. The survivor wins a tie. Themes have no separate edit
 clock and saving a theme leaves the parent second alone, so a later theme
 edit alone does not guarantee winning a fold.
 
+A reader window can still hold a mark whose row disappeared in a fold.
+Reader edits address the mark by key. For marks and themes the library
+uses a live set with the exact ID first, then follows the folds it made
+in memory and the default folds on disk. A cycle stops the lookup.
+A rename of a retired set fails and a delete does nothing. Neither can
+change the survivor. Files and incoming ledger entries keep their own IDs.
+
 The default set and a phone’s first set can publish under different
 names. Record 0189 covers that case. Sets already split under UUID
 publication names stay separate.

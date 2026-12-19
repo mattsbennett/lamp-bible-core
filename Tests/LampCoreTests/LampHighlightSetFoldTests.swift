@@ -251,8 +251,11 @@ struct LampHighlightSetFoldTests {
         _ = try await LampLibrary.$fixedMilliseconds.withValue(early - 100) {
             try await c.library.deleteVerseHighlight(key: key)
         }
-        try await mark(c, "b")
-        _ = try await c.library.foldHighlightSet("b", into: "a")
+        // A different writer still knows only the old set ID.
+        try await LampLibrary(rootURL: c.library.rootURL).saveVerseHighlight(
+            translationID: "KJVs", reference: verse, startOffset: 0, endOffset: 1, setID: "b"
+        )
+        _ = try #require(try await c.library.foldHighlightSet("b", into: "a"))
         #expect(try await marks(c).isEmpty)
         let entry = try await c.library.personalDeletionLedger().entry(.highlight, key.ledgerKey)
         #expect(entry == .init(presentSince: early + 1, deletedAt: early + 2))
@@ -264,14 +267,17 @@ struct LampHighlightSetFoldTests {
         try await recreate(c, offset: 1)
         _ = try await LampLibrary.$fixedMilliseconds.withValue(early - 100) { try await mark(c, "a") }
         // Only the moved ledger knows this duplicate was removed and made again.
+        let writer = LampLibrary(rootURL: c.library.rootURL)
         func fold(at time: Int64) async throws {
             try await LampLibrary.$fixedMilliseconds.withValue(early - 10) {
-                let key = try await mark(c, "b")
-                _ = try await c.library.deleteVerseHighlight(key: key)
-                try await mark(c, "b")
+                let key = try await writer.saveVerseHighlight(
+                    translationID: "KJVs", reference: verse, startOffset: 0, endOffset: 1, setID: "b"
+                ).key
+                _ = try await writer.deleteVerseHighlight(key: key)
+                try await writer.saveVerseHighlight(inExistingSet: key)
             }
             _ = try await LampLibrary.$fixedMilliseconds.withValue(time) {
-                try await c.library.foldHighlightSet("b", into: "a")
+                try #require(try await c.library.foldHighlightSet("b", into: "a"))
             }
         }
         try await fold(at: early + 2000)
@@ -697,8 +703,19 @@ struct LampHighlightSetFoldTests {
             ("case", "KJV-highlights", automatic), ("personal-highlights:Other", module, automatic)
         ]
         for (id, published, title) in cases {
-            try await name(c, id, title, at: early)
-            try await c.library.recordHighlightSetModuleID(published, forSet: id)
+            if LampExactID.same(id, "personal-highlights:Other") {
+                // A file can claim a different translation's default ID even
+                // though a local save must refuse that combination.
+                let document = try LampPersonalHighlightsFile.document(for: .init(
+                    id: id, moduleID: module, name: title, translationID: "KJVs", highlights: []
+                ))
+                let file = c.root.appendingPathComponent("other.json")
+                try JSONSerialization.data(withJSONObject: document).write(to: file)
+                _ = try await c.library.importHighlightSetForSync(from: file, setID: id, moduleID: module)
+            } else {
+                try await name(c, id, title, at: early)
+                try await c.library.recordHighlightSetModuleID(published, forSet: id)
+            }
         }
         #expect(try await side(c).foldHighlightSets([:], onServer: nil).isEmpty)
         #expect(try await c.library.highlightSets().count == cases.count + 1)
@@ -779,6 +796,152 @@ struct LampHighlightSetFoldTests {
             #expect(set.moduleID == nil)
             #expect(try await c.library.highlightThemes(setID: reader).map(\.name) == ["Later"])
         }
+    }
+
+    @Test func editsFollowTheFoldEvenWhenTheOriginalRowWasJoined() async throws {
+        for (isDefault, reopen) in [(false, false), (true, false), (true, true)] {
+            let c = try Client()
+            defer { c.remove() }
+            let survivor = isDefault ? reader : "other"
+            try await mark(c, survivor, 1)
+            try await phoneSet(c)
+            let old = LampVerseHighlightKey(setID: "phone", reference: verse, startOffset: 1, endOffset: 2)
+            let new = LampVerseHighlightKey(setID: "phone", reference: verse, startOffset: 1, endOffset: 2, color: "123456")
+            let fold = try #require(try await c.library.foldHighlightSet(
+                "phone", into: survivor, keepingSurvivorName: isDefault
+            ))
+            #expect(fold.joined == 1)
+            let library = reopen ? LampLibrary(rootURL: c.library.rootURL) : c.library
+            #expect(try await library.moveVerseHighlight(from: old, to: new))
+            let moved = try await library.verseHighlights(setIDs: ["phone"])
+            #expect(moved.map(\.color) == ["123456"])
+            #expect(moved.map(\.setID) == [survivor])
+            #expect(try await library.deleteVerseHighlight(key: new))
+            #expect(try await marks(c).isEmpty)
+            let saved = try await library.saveVerseHighlight(
+                translationID: "KJV", reference: verse, startOffset: 0, endOffset: 1, setID: "phone"
+            )
+            #expect(saved.setID == survivor)
+            #expect(try await library.saveVerseHighlight(inExistingSet: old).setID == survivor)
+            try await library.deleteVerseHighlights(setID: "phone", reference: verse)
+            #expect(try await marks(c).isEmpty)
+            #expect(try await library.highlightSets().map(\.id) == [survivor])
+        }
+    }
+
+    @Test func marksAndThemesFollowAChainByExactID() async throws {
+        let c = try Client()
+        defer { c.remove() }
+        let old = "Caf\u{e9}", twin = "Cafe\u{301}"
+        try await mark(c, old)
+        try await phoneSet(c)
+        try await mark(c, nil, 2)
+        _ = try #require(try await c.library.foldHighlightSet(old, into: "phone"))
+        _ = try #require(try await c.library.foldHighlightSet("phone", into: reader, keepingSurvivorName: true))
+        #expect(try await mark(c, old, 3).setID == reader)
+        #expect(try await mark(c, twin, 4).setID.utf8.elementsEqual(twin.utf8))
+        try await theme(c, old, "Promises")
+        #expect(try await c.library.highlightThemes(setID: old).map(\.setID) == [reader])
+        #expect(try await c.library.highlightThemes(setID: reader).map(\.name) == ["Promises"])
+        try await c.library.deleteHighlightTheme(setID: old, color: "123456", style: .highlight)
+        #expect(try await c.library.highlightThemes(setID: reader).isEmpty)
+    }
+
+    @Test func aFoldCycleWithoutALiveSetFallsBackToTheRequestedID() async throws {
+        let c = try Client()
+        defer { c.remove() }
+        for id in ["first", "a", "b"] { try await mark(c, id) }
+        _ = try #require(try await c.library.foldHighlightSet("first", into: "a"))
+        _ = try #require(try await c.library.foldHighlightSet("a", into: "b"))
+        // A writer that still knows a can bring it back under a different server's name.
+        try await LampLibrary(rootURL: c.library.rootURL).saveVerseHighlight(
+            translationID: "KJV", reference: verse, startOffset: 0, endOffset: 1, setID: "a"
+        )
+        _ = try #require(try await c.library.foldHighlightSet("b", into: "a"))
+        try await c.library.deleteHighlightSet(id: "a")
+        #expect(try await mark(c, "first").setID == "first")
+    }
+
+    @Test func aReturnedSetTakesPrecedenceOverItsFold() async throws {
+        let c = try Client()
+        defer { c.remove() }
+        try await phoneSet(c)
+        let document = try await c.library.personalHighlightsDocument(translationID: "KJV", moduleID: module, setID: "phone")
+        let file = c.root.appendingPathComponent(document.suggestedJSONFilename)
+        try document.jsonData.write(to: file)
+        try await mark(c, nil)
+        _ = try #require(try await c.library.foldHighlightSet("phone", into: reader, keepingSurvivorName: true))
+        _ = try await c.library.importHighlightSetForSync(from: file, setID: "phone", moduleID: module)
+        #expect(try await mark(c, "phone", 2).setID == "phone")
+        #expect(try await c.library.verseHighlights(setIDs: [reader]).map(\.startOffset) == [0, 1])
+        #expect(try await c.library.verseHighlights(setIDs: ["phone"]).map(\.startOffset) == [1, 2])
+    }
+
+    @Test func deletingOrRenamingARetiredSetLeavesTheSurvivorAlone() async throws {
+        let c = try Client()
+        defer { c.remove() }
+        try await phoneSet(c)
+        try await mark(c, nil)
+        _ = try #require(try await c.library.foldHighlightSet("phone", into: reader, keepingSurvivorName: true))
+        let sets = try await c.library.highlightSets()
+        let ledger = try await c.library.personalDeletionLedger()
+        #expect(try await c.library.deleteHighlightSet(id: "phone").isEmpty)
+        #expect(try await c.library.personalDeletionLedger() == ledger)
+        do {
+            try await name(c, "phone", "Study", at: early)
+            Issue.record("Renamed a retired set")
+        } catch LampLibraryError.highlightSetNotFound("phone") {}
+        #expect(try await c.library.highlightSets() == sets)
+        #expect(try await c.library.personalDeletionLedger() == ledger)
+        #expect(try await marks(c).map(\.startOffset) == [0, 1])
+    }
+
+    @Test func aRecolourUnderTheRetiredPhoneIDSettlesOnBothDevices() async throws {
+        let phone = try Client()
+        let mac = try Client(sharing: phone.store)
+        defer { phone.remove(); mac.remove() }
+        try await firstFold(phone, mac)
+        let old = LampVerseHighlightKey(setID: "phone", reference: verse, startOffset: 1, endOffset: 2)
+        let new = LampVerseHighlightKey(setID: "phone", reference: verse, startOffset: 1, endOffset: 2, color: "123456")
+        #expect(try await mac.library.moveVerseHighlight(from: old, to: new))
+        for c in [mac, phone, phone, mac] { _ = try await c.pass() }
+        for c in [phone, mac] {
+            try await c.expectQuietPass()
+            try await check(c, reader, offsets: [0, 1])
+            #expect(try await marks(c).map(\.color) == [nil, "123456"])
+        }
+    }
+
+    @Test func anUnpublishedFoldCannotRetireAnotherPhonesFile() async throws {
+        try await checkUnpublishedFold()
+        try await checkUnpublishedFold(recordedName: true)
+        try await checkUnpublishedFold(legacyName: true)
+    }
+
+    private func checkUnpublishedFold(recordedName: Bool = false, legacyName: Bool = false) async throws {
+        let a = try Client()
+        let b = try Client(sharing: a.store)
+        defer { a.remove(); b.remove() }
+        try await phoneSet(a)
+        try await mark(a, nil)
+        if recordedName { try record(a, ["phone"]) }
+        if legacyName { a.seedHighlightModuleIDs = ["phone": module] }
+        _ = try await a.pass()
+        #expect(a.record(path) == nil)
+        let records = LampSyncFileRecords.load(fromLibraryAt: a.library.rootURL)
+        #expect(records.highlightModuleID(forSet: "phone", in: a.source) == nil)
+        try await name(b, "other-phone", automatic, at: early)
+        try await publish(b, "other-phone", offset: 3)
+        _ = try await b.pass()
+        let revision = try #require(try await a.store.revision(path: path))
+        #expect(try await a.library.deleteHighlightSet(id: reader) == [module])
+        #expect(try await a.pass().contains(path))
+        #expect(a.lastOutcome?.tombstoned.contains(path) == false)
+        #expect(try await a.store.revision(path: path) == revision)
+        try await check(a, "other-phone", offsets: [3])
+        _ = try await b.pass()
+        try await check(b, "other-phone", offsets: [3])
+        for c in [a, b] { try await c.expectQuietPass() }
     }
 
     @Test func aPhoneDefaultNeverUploadedLeavesNoFile() async throws {
@@ -1032,6 +1195,7 @@ struct LampHighlightSetFoldTests {
         try await theme(mac, reader, "Promises")
         _ = try await mac.pass()
         try await mark(phone, nil, 2)
+        try await theme(phone, reader, "Questions")
         #expect(try await phone.library.deleteHighlightSet(id: reader, keepingSetElsewhere: true) == [])
         #expect(try await phone.library.highlightSets().isEmpty)
         for _ in 0..<2 {

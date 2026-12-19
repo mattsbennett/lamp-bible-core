@@ -271,6 +271,13 @@ public struct LampSyncLibraryPass {
 
     private static var lastAdoption: [LampExactID: LampLibrary.EditableModuleAdoption] = [:]
 
+    private func hasHighlightFile(_ moduleID: String, in records: LampSyncFileRecords) -> Bool {
+        guard let path = try? LampSyncFolderLayout.modulePath(kind: .highlights, moduleID: moduleID),
+              let files = records.sources[source]?.files, let index = files.index(forKey: path)
+        else { return false }
+        return LampExactID.same(files[index].key, path)
+    }
+
     private func logAdoption(_ candidate: LampLibrary.AdoptionCandidate) {
         let module = candidate.module
         let verdict = candidate.verdict
@@ -344,7 +351,15 @@ public struct LampSyncLibraryPass {
         // rather than read, so a client that has synced before does not mint
         // fresh module IDs and publish a second module for every highlight
         // set it has.
-        records.seedHighlightModuleIDs(seedHighlightModuleIDs, in: source)
+        if !seedHighlightModuleIDs.isEmpty {
+            // Defaults are offered on every pass. A legacy name alone
+            // cannot restore a claim that an unpublished fold gave up.
+            let live = Set(try await library.highlightSets().map { LampExactID($0.id) })
+            let seeds = seedHighlightModuleIDs.filter { id, moduleID in
+                live.contains(LampExactID(id)) || hasHighlightFile(moduleID, in: records)
+            }
+            records.seedHighlightModuleIDs(seeds, in: source)
+        }
 
         // A folder of this run's own, so a pass run again never takes in
         // what an earlier run staged, and gone when the run is.
@@ -455,6 +470,16 @@ public struct LampSyncLibraryPass {
                 guard kind == .module(.notes) || kind == .module(.devotionals),
                       let digest = records.record(path, in: source)?.uploadedDigest else { continue }
                 try? await passLibrary.noteAgreed(path: path, digest: digest)
+            }
+        }
+
+        // Even a failed pass saves records after the local fold committed.
+        func forgetUnpublishedNames() {
+            for fold in learned.foldedHighlightSets {
+                let id = LampExactID(fold.from)
+                guard let moduleID = highlightModuleIDs[id],
+                      !hasHighlightFile(moduleID, in: agreedAtStart) else { continue }
+                records.sources[source]?.highlightModuleIDsBySet[id.string] = nil
             }
         }
 
@@ -576,6 +601,7 @@ public struct LampSyncLibraryPass {
         )
         }
         } catch {
+            forgetUnpublishedNames()
             // Kept even so: a pass that stopped after writing files leaves
             // their revisions in `records`, unrecorded in the manifest, and
             // the next pass records them. Lost, a copy this device sent and then
@@ -592,6 +618,7 @@ public struct LampSyncLibraryPass {
             throw error
         }
 
+        forgetUnpublishedNames()
         let deferred = learned.deferredMerges
         outcome.reconciled.removeAll { deferred.contains($0) }
         outcome.changedDuringPass.append(contentsOf: deferred.sorted())
@@ -796,6 +823,14 @@ public struct LampSyncLibraryPass {
         }
         let folds = try await passLibrary.foldHighlightSets(moduleIDs, onServer: serverNames)
         if !folds.isEmpty { sets = try await library.highlightSets() }
+        // A proposed name can be another phone's next publication. Without
+        // a file record here a later set deletion has no claim on that path.
+        for fold in folds {
+            let id = LampExactID(fold.from)
+            guard let moduleID = moduleIDs[id], !hasHighlightFile(moduleID, in: agreed) else { continue }
+            moduleIDs[id] = nil
+            learned.forgetUnpublishedName(id)
+        }
 
         let collections = try await passLibrary.editableCollections(
             modules: states, installed: placed.candidates, manifest: manifest,

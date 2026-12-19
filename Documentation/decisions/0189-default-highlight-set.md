@@ -48,11 +48,21 @@ The phone file stays on the server. A local fold row keeps its unchanged
 revision claimed without an export. A changed revision comes down for the
 next gather. If an older build deletes only the default, the claim lapses
 and the surviving phone file comes down again. Deleting the default here
-also retires the folded IDs and queues their paths. A phone set that has
+also retires the folded IDs. A client queues a returned module ID only
+where it has a file record for that path. A fold at gather drops the
+proposed name at a source with no such record because another phone can
+publish there before the next pass. The Mac takes a name from legacy
+defaults only for a live set or a recorded path. A phone set that has
 come back renamed now stands on its own.
 
+The local fold row also lets an edit under the old ID reach the default
+after reopening the library. An exact live ID takes precedence if the
+phone set returns. A Mac pass that fails after a fold still tells the
+reader to refresh because the local transaction has already committed.
+
 Two devices can each make the default before either has synced. Deleting
-it on a device that has never synced it deletes the marks and themes that
-device holds, and leaves the set to the others. If another device has an
-identical mark, that mark goes too. Erasing local highlights clears
-the fold rows without publishing a deletion.
+it on a device that has never synced it removes the local rows and records
+deletions only for its marks. An identical mark on another device goes
+too. The set and theme names on that device survive because the same
+colour and style can have a different name there. Erasing local highlights
+clears the fold rows and in-memory redirects without publishing a deletion.

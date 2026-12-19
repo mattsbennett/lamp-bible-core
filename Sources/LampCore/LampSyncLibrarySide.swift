@@ -349,8 +349,11 @@ public struct LampSyncLibrarySide: LampSyncSourceLibrary {
 
         public var foldedHighlightSets: [LampLibrary.HighlightSetFold] { lock.withLock { folds } }
 
+        func forgetUnpublishedName(_ id: LampExactID) {
+            lock.withLock { highlights[id] = nil }
+        }
+
         func noteDefaultFold(_ fold: LampLibrary.HighlightSetFold) {
-            // Each name stays with its own set for eventual retirement.
             lock.withLock { folds.append(fold) }
         }
 
@@ -1700,10 +1703,8 @@ public struct LampSyncLibrarySide: LampSyncSourceLibrary {
             // at all, which loses nothing.
             try await deleteLocally(path, agreedDigest: nil)
         case .module(let moduleID):
-            // A highlight module is an installed module on the phone and a
-            // *set* here, so the one allowed deletion that needs translating
-            // is this one. Without the mapping the library cannot tell which set
-            // the module stands for and must not guess.
+            // A highlight tombstone with no live holder is already satisfied.
+            // Ambiguous names must wait because either set could own the path.
             if LampSyncFolderLayout.kind(of: path) == .module(.highlights) {
                 do {
                     guard let setID = try await highlightHolder(moduleID: moduleID) else { return }

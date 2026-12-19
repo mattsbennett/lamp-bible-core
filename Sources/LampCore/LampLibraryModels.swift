@@ -422,6 +422,9 @@ public struct LampModuleSearchResult: Identifiable, Equatable, Sendable {
     public let highlightColor: String?
     /// How a highlight found is drawn, to show it as the reader does.
     public let highlightStyle: LampHighlightStyle?
+    /// Only a personal result can be removed. A fold can replace its row
+    /// while the search is open, so the reader needs the whole mark.
+    public let personalHighlight: LampVerseHighlight?
     /// Whether the result's text holds the query's words together, in order:
     /// what the merge ranks it by after its title (`LampModuleSearch.ranked`).
     public let holdsPhrase: Bool
@@ -455,6 +458,7 @@ public struct LampModuleSearchResult: Identifiable, Equatable, Sendable {
         endReference: Int? = nil,
         highlightColor: String? = nil,
         highlightStyle: LampHighlightStyle? = nil,
+        personalHighlight: LampVerseHighlight? = nil,
         holdsPhrase: Bool = false,
         entryKey: String? = nil,
         glosses: [String] = [],
@@ -471,6 +475,7 @@ public struct LampModuleSearchResult: Identifiable, Equatable, Sendable {
         self.endReference = endReference
         self.highlightColor = highlightColor
         self.highlightStyle = highlightStyle
+        self.personalHighlight = personalHighlight
         self.holdsPhrase = holdsPhrase
         self.entryKey = entryKey
         self.glosses = glosses
