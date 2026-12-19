@@ -3327,6 +3327,11 @@ public actor LampLibrary {
             // what it is given, so a copy with no media or blocks can be put
             // back. An ordinary save keeps them when they were left out.
             let exact = condition != nil
+            let contentJSON = exact ? devotional.contentJSON : devotional.contentJSON
+                ?? (priorContent == devotional.content ? storedContentJSON : nil)
+            let repeatsBody = LampDevotionalFootnotes.fieldRepeatsBody(
+                footnotes: devotional.footnotes, content: devotional.content, contentJSON: contentJSON
+            )
             let saved = LampDevotional(
                 id: identifier,
                 moduleID: devotional.moduleID,
@@ -3343,9 +3348,8 @@ public actor LampLibrary {
                 keyScriptures: devotional.keyScriptures,
                 summary: devotional.summary?.nilIfBlank,
                 content: devotional.content,
-                contentJSON: exact ? devotional.contentJSON : devotional.contentJSON
-                    ?? (priorContent == devotional.content ? storedContentJSON : nil),
-                footnotes: devotional.footnotes?.nilIfBlank,
+                contentJSON: contentJSON,
+                footnotes: repeatsBody ? nil : devotional.footnotes?.nilIfBlank,
                 mediaJSON: exact ? devotional.mediaJSON : devotional.mediaJSON ?? storedMediaJSON,
                 created: created,
                 lastModified: stamp.map { Date(timeIntervalSince1970: Double($0) / 1_000) }
@@ -3799,7 +3803,8 @@ public actor LampLibrary {
                     local.contentJSON = local.contentJSON ?? devotional.contentJSON
                     if !forSync { return try saveImported(local) }
                 }
-                let sameContent = Self.compareWriting(local, devotional).sameContent
+                let comparison = Self.compareWriting(local, devotional)
+                let sameContent = comparison.sameContent
                 let localTime = local.lastModified.map { Int($0.timeIntervalSince1970) }
                 let remoteTime = devotional.lastModified.map { Int($0.timeIntervalSince1970) }
                 let decision = LampSyncMerge.decide(
@@ -3820,7 +3825,12 @@ public actor LampLibrary {
                     throw LampLibraryError.importConflict("Your writing “\(local.title)”")
                 case .setAside, .keepLocal:
                     if outcome == .setAside { try Self.stashConflict(db, devotional: devotional) }
-                    if enrich { return try saveImported(local) }
+                    // Removing a repeat when equal writings meet is no edit.
+                    // Keep the local second just as for a missing picture list.
+                    if enrich || (outcome == .keepLocal && comparison.sameCore
+                        && local.footnotes != nil && local.effectiveFootnotes == nil) {
+                        return try saveImported(local)
+                    }
                     if deleted { try Self.recordPresence(db, .devotional, local.id) }
                     return nil
                 case .takeIncoming:

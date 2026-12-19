@@ -348,7 +348,7 @@ extension LampSyncConflict {
         if local.keyScriptures != incoming.keyScriptures { differences.append(.keyScriptures) }
         if !same(local.summary, incoming.summary) { differences.append(.summary) }
         if local.content != incoming.content { differences.append(.body) }
-        if !same(local.footnotes, incoming.footnotes) { differences.append(.footnotes) }
+        if !local.sameFootnotes(as: incoming) { differences.append(.footnotes) }
         if incoming.contentJSON != nil,
            local.contentJSON != incoming.contentJSON { differences.append(.formatting) }
         if incoming.mediaJSON != nil,

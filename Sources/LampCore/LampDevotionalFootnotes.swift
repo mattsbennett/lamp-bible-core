@@ -1,4 +1,5 @@
 import Foundation
+import LampModuleKit
 
 /// Numbers a devotional's footnotes by the order they are first referred to.
 ///
@@ -59,6 +60,37 @@ public enum LampDevotionalFootnotes {
         }
 
         public var isEmpty: Bool { footnotes.isEmpty }
+    }
+
+    /// Whether the field can be omitted without losing a definition. A
+    /// structured body can say more than its plain text, and a repeated
+    /// label makes it ambiguous which definition belongs to the marker.
+    public static func fieldRepeatsBody(footnotes: String?, content: String, contentJSON: String?) -> Bool {
+        guard contentJSON == nil, let footnotes else { return false }
+        let trimmed = footnotes.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return false }
+        let body = definitionsBeneathProse(in: content).definitions
+        var labels = Set<LampExactID>()
+        guard !body.isEmpty, body.allSatisfy({ labels.insert(LampExactID($0.label)).inserted }) else {
+            return false
+        }
+
+        // Reading the phone's array leaves just the words, in order.
+        if LampExactID.same(trimmed, body.map(\.content).joined(separator: "\n\n")) { return true }
+        let field = definitions(in: footnotes)
+        guard field.preamble.isEmpty, field.definitions.count == body.count else { return false }
+        return zip(field.definitions, body).allSatisfy {
+            LampExactID.same($0.label, $1.label) && LampExactID.same($0.content, $1.content)
+        }
+    }
+
+    /// Use the same projection as LampPersonalWritingFile.writing(from:) so
+    /// a device checking a file predicts what the library will store.
+    public static func fieldRepeatsBody(footnotesJSON: String?, content: String, contentJSON: String?) -> Bool {
+        fieldRepeatsBody(
+            footnotes: LampModuleText.plainText(fromJSONString: footnotesJSON),
+            content: content, contentJSON: contentJSON
+        )
     }
 
     // MARK: - Numbering

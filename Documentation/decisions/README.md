@@ -424,3 +424,6 @@ that travel with the fold.
 0189 (a phone's first highlight set and the default set are one set,
 kept under the default's ID) covers the cross-path fold and when to
 retire the phone file.
+
+0190 (a writing keeps footnotes it defines in the body only once) covers
+when the field repeats the body and why flattened text has no labels to check.

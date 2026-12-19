@@ -1141,6 +1141,25 @@ public enum LampWritingImport {
 }
 
 extension LampDevotional {
+    var effectiveFootnotes: String? {
+        LampDevotionalFootnotes.fieldRepeatsBody(footnotes: footnotes, content: content, contentJSON: contentJSON)
+            ? nil : footnotes
+    }
+
+    func sameFootnotes(as other: LampDevotional) -> Bool {
+        let left = effectiveFootnotes
+        let right = other.effectiveFootnotes
+        guard let left, let right else {
+            // Even a literal "null" can be someone's footnote.
+            return (left ?? right)?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true
+        }
+        if LampExactID.same(left, right) { return true }
+        // Markdown labels are byte keys. The JSON comparison falls back
+        // to Swift text equality for prose, which folds Unicode spellings.
+        if left.contains("[^"), !LampDevotionalFootnotes.definitions(in: left).definitions.isEmpty { return false }
+        return LampSyncJSONComparison.sameValue(left, right)
+    }
+
     /// The fields a person writes that differ from `other`'s, by name. An
     /// empty field and a missing one are the same: export leaves out empty
     /// fields, so writing that stored "" must still match its own copy coming
@@ -1162,7 +1181,7 @@ extension LampDevotional {
         if keyScriptures != other.keyScriptures { fields.append("key scriptures") }
         if !same(summary, other.summary) { fields.append("summary") }
         if content != other.content { fields.append(Self.textField) }
-        if !LampSyncJSONComparison.sameValue(footnotes, other.footnotes) { fields.append(Self.footnotesField) }
+        if !sameFootnotes(as: other) { fields.append(Self.footnotesField) }
         return fields
     }
 
