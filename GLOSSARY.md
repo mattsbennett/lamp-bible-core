@@ -131,19 +131,18 @@ _Avoid_: built-ins, defaults
 _In code_: the bundled archive (`LampBundledModules`)
 
 **Media files**:
-The pictures and recordings named by a book, a **Commentary** or a **Lexicon**'s
-articles, kept beside the **Module**. A shared book or **Commentary** may carry them inside.
+The pictures and recordings named by a book, a **Commentary** or a **Bible dictionary**'s
+**Articles**, kept beside the **Module**. A shared book or **Commentary** may carry them inside.
 _Avoid_: assets, attachments, images (for pictures and recordings together)
 
 ## Lexicon
 
 **Lexicon**:
-A **Module** of **Entries** looked up by key: a Greek or Hebrew lexicon such as
-BDB or Strong's, or a Bible dictionary's articles.
+A **Module** of **Entries** for Greek or Hebrew words, looked up by number.
 _In code_: dictionary (`LampModuleKind.dictionary`)
 
 **Entry**:
-One word or article in a **Lexicon**, found by its key.
+One word in a **Lexicon**, found by its number.
 
 **Sense**:
 One meaning of an **Entry** as its source prints it, holding its own level's text
@@ -155,20 +154,19 @@ reads only its top level.
 _Avoid_: tree (in anything a reader sees)
 
 **Article**:
-An **Entry**'s body as a Bible dictionary prints it: headings, paragraphs,
-lists, tables and figures, as a book's section is, rather than **Senses**. A
-word's **Entry** may hold both.
+A **Bible dictionary**'s text about a word, with headings, paragraphs,
+lists, tables and figures. A **Lexicon** **Entry** may hold both an
+**Article** and **Senses**.
 _Avoid_: page, essay
 
 **Division**:
-The printed part of a **Lexicon** an **Article** is listed under, such as a
+The printed part of a **Bible dictionary** an **Article** is listed under, such as a
 letter's page.
 _Avoid_: section, chapter
 
-**Headword dictionary**:
-A **Lexicon** keyed by its words rather than by numbers, such as a Bible
-dictionary's articles; a Strong's number never opens its **Entries**.
-_In code_: key type `headword` (`LampDictionaryKeyType`)
+**Bible dictionary**:
+A **Module** of **Articles** looked up by their words.
+_In code_: dictionary (`LampModuleKind.dictionary`), key type `headword` (`LampDictionaryKeyType`)
 
 ## Writing
 

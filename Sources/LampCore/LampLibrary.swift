@@ -267,7 +267,9 @@ public actor LampLibrary {
     /// sync, which publishes one file per module ID and keeps the first it is
     /// handed, was handed an old one. The newer NIC never left this Mac, and
     /// removing NIC would have left it listed, from a copy nothing opens.
-    private func installedDatabases() throws -> [(
+    private func installedDatabases(
+        visitDictionary: ((LampInstalledModule, DatabaseQueue) throws -> Void)? = nil
+    ) throws -> [(
         module: LampInstalledModule,
         moduleFileURL: URL,
         hasModuleFile: Bool
@@ -308,7 +310,7 @@ public actor LampLibrary {
                 InstalledModuleIndex(installedMetadata).write(to: installedModuleIndexURL)
             }
         }
-        return databaseURLs
+        return try databaseURLs
             // Installs and reads use lowercase .sqlite. Accepting other spellings
             // could list a database the single-path probe misses on a case-sensitive volume.
             .filter { $0.pathExtension == "sqlite" }
@@ -319,20 +321,26 @@ public actor LampLibrary {
                     .appendingPathExtension("lamp")
                 let byteCount = try? moduleFileURL.resourceValues(forKeys: [.fileSizeKey]).fileSize
                 guard let revision = try? LampDatabaseFileRevision(url: databaseURL) else { return nil }
+                var inspection: DatabaseQueue?
                 let module: LampInstalledModule
                 if let cached = installedMetadata[databaseURL.path],
                    cached.revision == revision, cached.byteCount == (byteCount ?? 0) {
                     module = cached.module
                 } else {
                     installedModuleInspections += 1
-                    guard let inspected = try? Self.inspectDatabase(
-                        at: databaseURL, fallbackID: nil,
+                    guard let queue = try? Self.inspectionQueue(at: databaseURL),
+                          let inspected = try? Self.inspectDatabase(
+                        queue: queue, fallbackID: nil,
                         compressedByteCount: byteCount ?? 0, verifyIntegrity: false
                     ) else { return nil }
+                    inspection = queue
                     module = inspected
                     installedMetadata[databaseURL.path] = (revision, byteCount ?? 0, module)
                 }
                 guard name == storageKey(for: module.id) else { return nil }
+                if let visitDictionary, module.kind == .dictionary {
+                    try visitDictionary(module, inspection ?? openReadOnlyDatabase(at: databaseURL))
+                }
                 return (module, moduleFileURL, byteCount != nil)
             }
     }
@@ -2520,6 +2528,35 @@ public actor LampLibrary {
         try readDictionary(moduleID: moduleID, otherwise: nil) { db, module in
             try LampDictionaryReader.article(in: db, module: module, key: key)
         }
+    }
+
+    /// Local copies come first so the shelf keeps them when the bundle has the same id.
+    public func dictionarySources() throws -> [LampDictionarySource] {
+        var sources: [LampDictionarySource] = []
+        func source(_ item: LampInstalledModule, in db: Database) throws -> LampDictionarySource? {
+            try Task.checkCancellation()
+            guard LampDictionaryReader.validID(item.id),
+                  let module = try dictionaryModule(in: db, moduleID: item.id, bundled: item.isBundled)
+            else { return nil }
+            return LampDictionarySource(
+                moduleID: module.id, name: module.name, isHeadword: module.isHeadword,
+                language: item.language, isBundled: item.isBundled
+            )
+        }
+
+        // Reuse the inspection connection when the installed inventory is cold.
+        _ = try installedDatabases { item, queue in
+            if let local = try queue.read({ try source(item, in: $0) }) {
+                sources.append(local)
+            }
+        }
+        let bundled = try bundledModules().filter { $0.kind == .dictionary }
+        if !bundled.isEmpty, let url = try preparedBundledDatabaseURL() {
+            sources += try openReadOnlyDatabase(at: url).read { db in
+                try bundled.compactMap { try source($0, in: db) }
+            }
+        }
+        return sources
     }
 
     public func dictionaryArticles(
@@ -10937,10 +10974,22 @@ public actor LampLibrary {
         compressedByteCount: Int,
         verifyIntegrity: Bool = true
     ) throws -> LampInstalledModule {
+        try inspectDatabase(
+            queue: inspectionQueue(at: url), fallbackID: fallbackID,
+            compressedByteCount: compressedByteCount, verifyIntegrity: verifyIntegrity
+        )
+    }
+
+    private nonisolated static func inspectionQueue(at url: URL) throws -> DatabaseQueue {
         var configuration = Configuration()
         configuration.readonly = true
-        let queue = try DatabaseQueue(path: url.path, configuration: configuration)
-        return try queue.read { db in
+        return try DatabaseQueue(path: url.path, configuration: configuration)
+    }
+
+    private nonisolated static func inspectDatabase(
+        queue: DatabaseQueue, fallbackID: String?, compressedByteCount: Int, verifyIntegrity: Bool
+    ) throws -> LampInstalledModule {
+        try queue.read { db in
             if verifyIntegrity {
                 let integrityResults = try String.fetchAll(db, sql: "PRAGMA quick_check")
                 guard integrityResults == ["ok"] else {

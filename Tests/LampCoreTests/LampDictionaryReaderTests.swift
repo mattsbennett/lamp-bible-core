@@ -700,6 +700,26 @@ struct LampDictionaryReaderTests {
         return archive
     }
 
+    @Test func dictionarySourcesListLocalArticlesBeforeBundledLexicons() async throws {
+        let root = try folder()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let library = LampLibrary(rootURL: root.appendingPathComponent("Library"),
+                                  bundledModulesArchiveURL: try await bundle(in: root, typed: true))
+        try compile(in: root).close()
+        _ = try await library.install(from: root.appendingPathComponent("example-articles.lamp"))
+        let sources = try await library.dictionarySources()
+        #expect(sources.count == 5)
+        #expect(sources.first?.id == LampExactID(example.id))
+        #expect(sources.first?.kind == .dictionary)
+        #expect(sources.first?.name == example.name)
+        #expect(sources.first?.language == "english")
+        #expect(sources.first?.isBundled == false)
+        #expect(sources.dropFirst().allSatisfy { $0.isBundled })
+        #expect(sources.first { $0.moduleID == "words" }?.kind == .lexicon)
+        #expect(sources.first { $0.moduleID == "WORDS" }?.kind == .dictionary)
+        #expect(try await library.dictionarySources() == sources)
+    }
+
     @Test func librarySelectsBundledDictionariesByKindAndBytes() async throws {
         let root = try folder()
         defer { try? FileManager.default.removeItem(at: root) }

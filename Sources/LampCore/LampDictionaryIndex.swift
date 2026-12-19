@@ -1,0 +1,157 @@
+import Foundation
+import LampModuleKit
+
+public struct LampDictionaryIndex: Sendable {
+    public struct Headword: Equatable, Sendable {
+        public let moduleID: String
+        public let key: String
+        public let title: String
+
+        public init(moduleID: String, key: String, title: String) {
+            self.moduleID = moduleID
+            self.key = key
+            self.title = title
+        }
+
+        public init(_ summary: LampDictionaryArticleSummary) {
+            self.init(moduleID: summary.moduleID, key: summary.key, title: summary.title)
+        }
+
+        public static func == (lhs: Self, rhs: Self) -> Bool {
+            LampExactID.same(lhs.moduleID, rhs.moduleID) && LampExactID.same(lhs.key, rhs.key)
+                && lhs.title == rhs.title
+        }
+    }
+
+    public struct Entry: Identifiable, Equatable, Sendable {
+        public let id: String
+        public let title: String
+        public let headwords: [Headword]
+    }
+
+    public struct Section: Identifiable, Equatable, Sendable {
+        public let id: String
+        public let entries: [Entry]
+    }
+
+    public struct Limits: Sendable {
+        public var headwords: Int
+        public var titleBytes: Int
+
+        public init(headwords: Int = 250_000, titleBytes: Int = 16 * 1024 * 1024) {
+            self.headwords = headwords
+            self.titleBytes = titleBytes
+        }
+
+        fileprivate var exhausted: Bool { headwords <= 0 || titleBytes <= 0 }
+
+        fileprivate mutating func take(_ word: Headword) -> Bool {
+            guard !exhausted else { return false }
+            titleBytes -= word.title.utf8.count
+            headwords -= 1
+            return titleBytes >= 0
+        }
+    }
+
+    public let sections: [Section]
+    public let isTruncated: Bool
+    public let unreadable: [LampExactID]
+    private let entries: [Entry]
+
+    public init(_ headwords: [[Headword]], limits: Limits = Limits()) {
+        var remaining = limits
+        let words = headwords.joined().prefix { remaining.take($0) }
+        self.init(Array(words), truncated: remaining.exhausted, unreadable: [])
+    }
+
+    private init(_ words: [Headword], truncated: Bool, unreadable: [LampExactID]) {
+        let groups = Dictionary(grouping: words) { word in
+            let title = Self.folded(word.title)
+            return title.isEmpty ? Self.folded(word.key) : title
+        }
+        entries = groups.map { id, words in
+            Entry(id: id, title: words[0].title, headwords: words)
+        }.sorted { $0.id < $1.id }
+        // Nonletters can occur on either side of letters in the search order.
+        var order: [String] = []
+        var byLetter: [String: [Entry]] = [:]
+        for entry in entries {
+            let first = entry.id.first
+            let letter = first.flatMap { $0.isLetter ? $0.uppercased() : nil } ?? "#"
+            if byLetter[letter] == nil { order.append(letter) }
+            byLetter[letter, default: []].append(entry)
+        }
+        sections = order.map { Section(id: $0, entries: byLetter[$0]!) }
+        isTruncated = truncated
+        self.unreadable = unreadable
+    }
+
+    public static func folded(_ title: String) -> String {
+        title.folding(options: [.caseInsensitive, .diacriticInsensitive, .widthInsensitive], locale: nil)
+            .split(whereSeparator: \.isWhitespace).joined(separator: " ")
+    }
+
+    public func entry(named word: String) -> Entry? {
+        let id = Self.folded(word)
+        var lower = 0, upper = entries.count
+        while lower < upper {
+            let middle = lower + (upper - lower) / 2
+            let entry = entries[middle]
+            if entry.id == id { return entry }
+            if entry.id < id { lower = middle + 1 } else { upper = middle }
+        }
+        return nil
+    }
+
+    public func sections(matching filter: String) -> [Section] {
+        let needle = Self.folded(filter)
+        guard !needle.isEmpty else { return sections }
+        return sections.compactMap { section in
+            let matches = section.entries.filter { $0.id.contains(needle) }
+            return matches.isEmpty ? nil : Section(id: section.id, entries: matches)
+        }
+    }
+
+    public static func load(
+        _ sources: [LampDictionarySource], limits: Limits = Limits(),
+        page: @Sendable (LampDictionarySource, LampDictionaryReader.BrowseCursor?) async throws
+            -> LampDictionaryReader.BrowsePage?
+    ) async throws -> LampDictionaryIndex {
+        var remaining = limits
+        var words: [Headword] = []
+        var unreadable: [LampExactID] = []
+        for source in sources where source.kind == .dictionary {
+            if remaining.exhausted { break }
+            // A failed page discards the source's earlier pages and restores their budget.
+            var budget = remaining
+            var pending: [Headword] = []
+            var cursor: LampDictionaryReader.BrowseCursor?
+            do {
+                repeat {
+                    try Task.checkCancellation()
+                    guard let result = try await page(source, cursor) else { throw ReadError.missingPage }
+                    try Task.checkCancellation()
+                    for article in result.divisions.lazy.flatMap(\.articles) {
+                        let word = Headword(article)
+                        guard budget.take(word) else { break }
+                        pending.append(word)
+                    }
+                    cursor = result.next
+                } while cursor != nil && !budget.exhausted
+                words.append(contentsOf: pending)
+                remaining = budget
+            } catch is CancellationError {
+                throw CancellationError()
+            } catch {
+                try Task.checkCancellation()
+                unreadable.append(source.id)
+            }
+        }
+        try Task.checkCancellation()
+        let index = Self(words, truncated: remaining.exhausted, unreadable: unreadable)
+        try Task.checkCancellation()
+        return index
+    }
+
+    private enum ReadError: Error { case missingPage }
+}
