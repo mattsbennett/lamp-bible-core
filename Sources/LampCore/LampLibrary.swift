@@ -7745,8 +7745,15 @@ public actor LampLibrary {
                 SELECT * FROM highlight_sets WHERE id = ?
                 """, arguments: [set.id])
             if onlyIfMissing, let stored { return makeHighlightSet(stored) }
-            if stored == nil, !LampExactID.same(try readerSetID(db, set.id), set.id) {
-                throw LampLibraryError.highlightSetNotFound(set.id)
+            if stored == nil {
+                let survivor = try readerSetID(db, set.id)
+                if !LampExactID.same(survivor, set.id) {
+                    // The default itself can have folded into another set.
+                    if onlyIfMissing, let row = try Row.fetchOne(
+                        db, sql: "SELECT * FROM highlight_sets WHERE id = ?", arguments: [survivor]
+                    ) { return makeHighlightSet(row) }
+                    throw LampLibraryError.highlightSetNotFound(set.id)
+                }
             }
             let stamp = LampPersonalSaveStamp.save(
                 now: now, storedSecond: stored?["last_modified"],
@@ -7792,8 +7799,8 @@ public actor LampLibrary {
     @discardableResult
     public func deleteHighlightSet(id: String, keepingSetElsewhere: Bool = false) throws -> [String] {
         let queue = try openUserDatabase()
-        return try queue.write { db in
-            guard LampExactID.same(try readerSetID(db, id), id) else { return [] }
+        let deleted: [String]? = try queue.write { db in
+            guard LampExactID.same(try readerSetID(db, id), id) else { return nil }
             // A changed phone file can have arrived since the fold. If
             // its reader renamed it, it now stands on its own.
             let folded = try Row.fetchAll(db, sql: """
@@ -7811,7 +7818,12 @@ public actor LampLibrary {
                 try Self.recordDeletion(db, .highlightSet, row["folded_id"])
                 retired.append(row["folded_module"])
             }
-            try db.execute(sql: "DELETE FROM highlight_set_folds WHERE into_id = ?", arguments: [id])
+            // A folded set that came back and is deleted now was the reader's
+            // own choice. An edit still open on it must not reach the set it
+            // once folded into.
+            try db.execute(
+                sql: "DELETE FROM highlight_set_folds WHERE into_id = ? OR folded_id = ?", arguments: [id, id]
+            )
             // A set made again must not bring back the reader's old marks.
             try Self.recordHighlightDeletions(db, matching: "set_id = ?", arguments: [id])
             if !keepingSetElsewhere {
@@ -7833,6 +7845,9 @@ public actor LampLibrary {
             try db.execute(sql: "DELETE FROM highlight_sets WHERE id = ?", arguments: [id])
             return retired
         }
+        guard let deleted else { return [] }
+        highlightRedirects[LampExactID(id)] = nil
+        return deleted
     }
 
     /// A sweep by a device unaware of the fold can leave the old file

@@ -858,7 +858,12 @@ struct LampHighlightSetFoldTests {
             translationID: "KJV", reference: verse, startOffset: 0, endOffset: 1, setID: "a"
         )
         _ = try #require(try await c.library.foldHighlightSet("b", into: "a"))
-        try await c.library.deleteHighlightSet(id: "a")
+        // Another device's deletion leaves this one's folds in place.
+        var removed = LampPersonalDeletionLedger()
+        removed.recordDeletion(.highlightSet, "a", at: 9_000_000_000_000)
+        try await c.library.mergePersonalDeletionLedger(removed)
+        try await c.library.applyPersonalDeletionLedger()
+        #expect(try await c.library.highlightSets().isEmpty)
         #expect(try await mark(c, "first").setID == "first")
     }
 
@@ -875,6 +880,35 @@ struct LampHighlightSetFoldTests {
         #expect(try await mark(c, "phone", 2).setID == "phone")
         #expect(try await c.library.verseHighlights(setIDs: [reader]).map(\.startOffset) == [0, 1])
         #expect(try await c.library.verseHighlights(setIDs: ["phone"]).map(\.startOffset) == [1, 2])
+    }
+
+    @Test func anEditUnderAReturnedSetDeletedSinceLeavesTheDefaultAlone() async throws {
+        let c = try Client()
+        defer { c.remove() }
+        try await phoneSet(c)
+        let held = try #require(try await c.library.verseHighlights(setIDs: ["phone"]).first).key
+        let document = try await c.library.personalHighlightsDocument(translationID: "KJV", moduleID: module, setID: "phone")
+        let file = c.root.appendingPathComponent(document.suggestedJSONFilename)
+        try document.jsonData.write(to: file)
+        try await mark(c, nil)
+        _ = try #require(try await c.library.foldHighlightSet("phone", into: reader, keepingSurvivorName: true))
+        _ = try await c.library.importHighlightSetForSync(from: file, setID: "phone", moduleID: module)
+        try await c.library.deleteHighlightSet(id: "phone")
+        for library in [c.library, try LampLibrary(rootURL: c.library.rootURL)] {
+            #expect(try await !library.deleteVerseHighlight(key: held))
+            await #expect(throws: LampLibraryError.self) { try await library.saveVerseHighlight(inExistingSet: held) }
+            #expect(try await library.verseHighlights(setIDs: [reader]).map(\.startOffset) == [0, 1])
+        }
+    }
+
+    @Test func aDefaultThatFoldedAwayIsFoundInItsSurvivor() async throws {
+        let c = try Client()
+        defer { c.remove() }
+        try await publish(c, "a")
+        try await publish(c, reader, offset: 1)
+        _ = try #require(try await c.library.foldHighlightSet(reader, into: "a"))
+        #expect(try await c.library.ensureDefaultHighlightSet(translationID: "KJVs").id == "a")
+        #expect(try await c.library.highlightSets().map(\.id) == ["a"])
     }
 
     @Test func deletingOrRenamingARetiredSetLeavesTheSurvivorAlone() async throws {

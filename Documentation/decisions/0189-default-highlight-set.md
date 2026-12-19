@@ -57,11 +57,12 @@ come back renamed now stands on its own.
 
 The local fold row also lets an edit under the old ID reach the default
 after reopening the library. An exact live ID takes precedence if the
-phone set returns. A Mac pass that fails after a fold still tells the
+phone set returns, and deleting the returned set ends the redirect. A
+Mac pass that fails after a fold still tells the
 reader to refresh because the local transaction has already committed.
 
 Two devices can each make the default before either has synced. Deleting
-it on a device that has never synced it removes the local rows and records
+it on a device with no record of it at the active source removes the local rows and records
 deletions only for its marks. An identical mark on another device goes
 too. The set and theme names on that device survive because the same
 colour and style can have a different name there. Erasing local highlights
