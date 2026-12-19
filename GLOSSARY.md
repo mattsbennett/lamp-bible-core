@@ -67,6 +67,10 @@ _In code_: `subKey`
 A named collection of the reader’s marks and their colour and style themes
 for one **Translation**.
 
+**Default set**:
+The **Highlight set** Lamp starts for a **Translation** when the reader
+first highlights its text without choosing a set.
+
 ## Commentary
 
 **Commentary**:
@@ -227,8 +231,8 @@ One run of sync on a device: read what changed, then send and fetch.
 _Avoid_: sync (for one run), cycle
 
 **Fold**:
-To bring two **Highlight sets** published under one **Module** name
-together as one set.
+To bring two **Highlight sets** for the same **Translation** together as
+one set, keeping their marks under one identity.
 _Avoid_: merge, and “fold” for filename case
 
 **Manifest**:

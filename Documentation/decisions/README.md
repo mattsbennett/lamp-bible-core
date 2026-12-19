@@ -420,3 +420,7 @@ editable), deleted.
 0188 (highlight sets published under one module name fold into the set
 the server's file names) covers the survivor and the marks and deletions
 that travel with the fold.
+
+0189 (a phone's first highlight set and the default set are one set,
+kept under the default's ID) covers the cross-path fold and when to
+retire the phone file.

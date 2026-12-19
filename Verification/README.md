@@ -31,7 +31,7 @@ the code it describes:
   any error or warning.
 - **The model and Swift answer alike.** The model's last section prints a table
   for each decision that has a Swift counterpart: its inputs and the model's
-  answer, 13,289 cases across 109 decisions. `SyncModelConformanceTests` asks the
+  answer, 13,389 cases across 111 decisions. `SyncModelConformanceTests` asks the
   shipped Swift decision every one of those questions. A decision changed on one
   side and not the other fails the suite and names the case that differs. So
   does a table with no Swift check, or a check with no table.
@@ -246,6 +246,28 @@ published first. For each of 31 orders of zero through four atomic passes,
 the other device takes a turn and then the publisher does. Both must hold
 the file's one set and both marks, and either device's next pass must
 change nothing. The old install under the file's own ID fails all 62 runs.
+
+### The default set across two paths
+
+After any same-name folds, gather checks the original translation ID, the
+phone set's stored publication name and its exact title (`foldsIntoDefault`,
+96 cases). A default keeps its name. Its description takes precedence.
+Swift checks the actual strings, the local fold table and a changed phone
+file, including a removal sent by an older build and a later identical mark.
+A folded member with an install record holds its revision without an export.
+Deleting the survivor retires the folded IDs. If only the survivor is swept,
+the surviving phone file becomes unclaimed. An unambiguous deletion with
+no live owner is complete (`pathDeletion`, four cases).
+
+`DefaultFold` in `SetFold` checks two paths, two folding devices with one
+reader mark each and a third device that adds a mark to the phone file
+without folding. Either folding device already has the first phone mark
+plus one unsent phone mark.
+There are 121 orders of zero through four turns for each start, followed
+by the older device's turn and three rounds for the others. All 242 runs
+leave both folding devices with only the default and all five marks.
+Neither writes the phone file and another pass on either changes nothing,
+including the download count. The old gather fails all 242 runs.
 
 ### Save times
 

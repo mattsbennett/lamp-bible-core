@@ -31,6 +31,32 @@ public enum LampSyncHighlightModules {
         return min(LampExactID(a), LampExactID(b)).string
     }
 
+    /// A stored phone publication name and the matching automatic title
+    /// are both required. A UUID mint belongs to a pair already split.
+    static func foldsIntoDefault(_ set: LampHighlightSet, default survivor: LampHighlightSet) -> Bool {
+        let prefix = "personal-highlights:"
+        let suffix = "-highlights"
+        guard LampExactID.same(survivor.id, prefix + LampTranslationID.original(survivor.translationID)),
+              LampTranslationID.sameTranslation(set.translationID, survivor.translationID),
+              !set.id.utf8.starts(with: prefix.utf8),
+              let module = set.moduleID, module.hasSuffix(suffix)
+        else { return false }
+        let stem = String(module.dropLast(suffix.count))
+        return !stem.isEmpty && LampExactID.same(stem, stem.lowercased()) &&
+            UUID(uuidString: stem) == nil && LampExactID.same(set.name, "My \(stem.uppercased()) Highlights")
+    }
+
+    enum PathDeletion: Equatable {
+        case done
+        case remove(String)
+        case ambiguous
+    }
+
+    static func pathDeletion(owner: String?, ambiguous: Bool) -> PathDeletion {
+        if ambiguous { return .ambiguous }
+        return owner.map(PathDeletion.remove) ?? .done
+    }
+
     /// The file deletions a pass queues for highlight sets the ledger
     /// records as deleted, by path, each at its deletion's time.
     ///
@@ -86,7 +112,7 @@ public enum LampSyncHighlightModules {
     }
 
     static func discoverSets(
-        in store: any LampSyncRemoteStore
+        in store: any LampSyncRemoteStore, foldedRevisions: [LampExactID: String] = [:]
     ) async throws -> [LampExactID: (moduleID: String, translationID: String?)] {
         guard let entries = try await store.list(
             directory: LampSyncContentKind.highlights.rawValue
@@ -94,6 +120,9 @@ public enum LampSyncHighlightModules {
 
         var found: [LampExactID: (moduleID: String, translationID: String?)] = [:]
         for entry in entries where !entry.isDirectory {
+            // Discovery for an unrelated new set need not open a folded
+            // file whose exact name and revision this source already knows.
+            if let known = foldedRevisions[LampExactID(entry.path)], known == entry.revision { continue }
             guard let moduleID = LampSyncFolderLayout.remoteModuleID(of: entry.path),
                   let file = try? await store.read(path: entry.path),
                   let set = (try? LampWebDAVPersonalArchiveAdapter.highlightSet(

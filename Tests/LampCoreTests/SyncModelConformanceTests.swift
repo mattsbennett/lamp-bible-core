@@ -121,7 +121,7 @@ struct SyncModelConformanceTests {
         "mergedRecord", "asksRevision",
         "probeWorkHolds", "probeStartsAPass",
         "documentSwept", "documentDeletionStamp", "queuedDeletionStamp", "defersDeletion",
-        "setForModule", "foldSurvivor",
+        "setForModule", "foldSurvivor", "foldsIntoDefault", "pathDeletion",
     ]
 
     // MARK: - The model itself
@@ -146,7 +146,7 @@ struct SyncModelConformanceTests {
         #expect(Set(checks.map { $0[1] }) == [
             "converges", "quiet", "noLostEdit", "deletionSticks", "neverDeleted",
             "aNamedDeletionSticks", "aLaterPickIsKept", "settles", "quietMeansTheSame", "eraseNeverEmptiesTheServer",
-            "noUnsyncedRowIsLost", "SetFold",
+            "noUnsyncedRowIsLost", "SetFold", "DefaultFold",
         ])
         for check in checks {
             #expect(check.count == 4 && (Int(check[2]) ?? 0) > 0 && check[3] == "0", "\(check.joined(separator: " "))")
@@ -168,6 +168,39 @@ struct SyncModelConformanceTests {
     }
 
     // MARK: - Highlight modules
+
+    @Test func foldsIntoDefault() throws {
+        let uuid = "bdbf1207-9975-4da3-bcf0-fc41539f6a27"
+        try conform("foldsIntoDefault") { f in
+            let reader = LampHighlightSet(
+                id: f[0] == "true" ? "personal-highlights:KJVs" : "personal-highlights:KJV",
+                name: "Mine", translationID: "KJV"
+            )
+            let stem = f[3] == "mint" ? uuid : f[3] == "empty" ? "" : "kjv"
+            let module: String? = switch f[3] {
+            case "missing": nil
+            case "suffix": "kjv-highlights-2"
+            case "upper": "KJV-highlights"
+            default: stem + "-highlights"
+            }
+            let phone = LampHighlightSet(
+                id: f[2] == "true" ? "personal-highlights:Other" : uuid,
+                name: f[4] == "true" ? "My \(stem.uppercased()) Highlights" : "Study",
+                translationID: f[1] == "true" ? "KJVs" : "Other", moduleID: module
+            )
+            return LampSyncHighlightModules.foldsIntoDefault(phone, default: reader) == (f[5] == "true")
+        }
+    }
+
+    @Test func pathDeletion() throws {
+        try conform("pathDeletion") { f in
+            switch LampSyncHighlightModules.pathDeletion(owner: f[0] == "-" ? nil : f[0], ambiguous: f[1] == "true") {
+            case .done: f[2] == "done"
+            case .ambiguous: f[2] == "ambiguous"
+            case .remove(let id): f[2] == id
+            }
+        }
+    }
 
     @Test func foldSurvivor() throws {
         let ids = ["1": "a", "2": "b", "3": "personal-highlights:A", "4": "personal-highlights:B"]

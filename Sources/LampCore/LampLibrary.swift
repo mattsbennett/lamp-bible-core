@@ -6891,6 +6891,7 @@ public actor LampLibrary {
             change.counts.rows += db.changesCount
             try db.execute(sql: "DELETE FROM highlight_sets")
             change.counts.rows += db.changesCount
+            try db.execute(sql: "DELETE FROM highlight_set_folds")
             ledgerKinds = [.highlightSet, .highlight, .highlightTheme]
         case .notes, .writing:
             let notes = kind == .notes
@@ -7658,14 +7659,33 @@ public actor LampLibrary {
         }
     }
 
+    /// The same identity and initial name as the reader's first mark.
+    /// Finding a set, including a renamed one, is not an edit.
+    public func ensureDefaultHighlightSet(translationID: String) throws -> LampHighlightSet {
+        let original = LampTranslationID.original(translationID)
+        return try saveHighlightSet(
+            .init(id: "personal-highlights:" + original, name: "My Highlights", translationID: original),
+            onlyIfMissing: true
+        )
+    }
+
     /// A save preserves the stored module ID and ignores any supplied on the set.
     @discardableResult
     public func saveHighlightSet(_ set: LampHighlightSet) throws -> LampHighlightSet {
+        try saveHighlightSet(set, onlyIfMissing: false)
+    }
+
+    private func saveHighlightSet(_ set: LampHighlightSet, onlyIfMissing: Bool) throws -> LampHighlightSet {
         let name = set.name.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !name.isEmpty else {
             throw LampLibraryError.invalidPersonalContent("A highlight set needs a name.")
         }
-        try validateIdentifier(set.id)
+        let prefix = "personal-highlights:"
+        if set.id.utf8.starts(with: prefix.utf8) {
+            try validateIdentifier(String(decoding: set.id.utf8.dropFirst(prefix.utf8.count), as: UTF8.self))
+        } else {
+            try validateIdentifier(set.id)
+        }
         let queue = try openUserDatabase()
         // Its own edit is stored in a later second than the stored copy and
         // any deletion (`saveStamp`): by the clock alone, a rename of a set
@@ -7676,8 +7696,9 @@ public actor LampLibrary {
         return try queue.write { db in
             let now = Self.nowMilliseconds()
             let stored = try Row.fetchOne(db, sql: """
-                SELECT created, last_modified, module_id FROM highlight_sets WHERE id = ?
+                SELECT * FROM highlight_sets WHERE id = ?
                 """, arguments: [set.id])
+            if onlyIfMissing, let stored { return makeHighlightSet(stored) }
             let stamp = LampPersonalSaveStamp.save(
                 now: now, storedSecond: stored?["last_modified"],
                 deletedAt: try LampPersonalLedgerStore.entry(db, .highlightSet, set.id)?.deletedAt
@@ -7712,9 +7733,30 @@ public actor LampLibrary {
         }
     }
 
-    public func deleteHighlightSet(id: String) throws {
+    /// Return the other publication names to retire with this set. A
+    /// client with its own deletion queue needs these after the rows go.
+    @discardableResult
+    public func deleteHighlightSet(id: String) throws -> [String] {
         let queue = try openUserDatabase()
-        try queue.write { db in
+        return try queue.write { db in
+            // A changed phone file can have arrived since the fold. If
+            // its reader renamed it, it now stands on its own.
+            let folded = try Row.fetchAll(db, sql: """
+                SELECT f.folded_id, f.module_id AS folded_module, s.*
+                FROM highlight_set_folds f LEFT JOIN highlight_sets s ON s.id = f.folded_id
+                WHERE f.into_id = ? ORDER BY f.folded_id
+                """, arguments: [id])
+            var retired: [String] = []
+            for row in folded {
+                if (row["id"] as String?) != nil {
+                    guard let survivor = try Row.fetchOne(db, sql: "SELECT * FROM highlight_sets WHERE id = ?", arguments: [id]),
+                          LampSyncHighlightModules.foldsIntoDefault(makeHighlightSet(row), default: makeHighlightSet(survivor))
+                    else { continue }
+                }
+                try Self.recordDeletion(db, .highlightSet, row["folded_id"])
+                retired.append(row["folded_module"])
+            }
+            try db.execute(sql: "DELETE FROM highlight_set_folds WHERE into_id = ?", arguments: [id])
             // Its highlights and themes are recorded too, so if the set is made
             // again later, copies of its old contents can't return with it.
             try Self.recordHighlightDeletions(db, matching: "set_id = ?", arguments: [id])
@@ -7733,6 +7775,23 @@ public actor LampLibrary {
             try db.execute(sql: "DELETE FROM highlights WHERE set_id = ?", arguments: [id])
             try db.execute(sql: "DELETE FROM highlight_themes WHERE set_id = ?", arguments: [id])
             try db.execute(sql: "DELETE FROM highlight_sets WHERE id = ?", arguments: [id])
+            return retired
+        }
+    }
+
+    /// A sweep by a device unaware of the fold can leave the old file
+    /// as the only surviving copy. Release its claim until it comes down.
+    func highlightFoldClaims() throws -> [(id: LampExactID, moduleID: String, held: Bool)] {
+        try openUserDatabase().read { db in
+            try Row.fetchAll(db, sql: """
+                SELECT f.folded_id, f.module_id, s.id AS survivor
+                FROM highlight_set_folds f LEFT JOIN highlight_sets s ON s.id = f.into_id
+                """).map { row in
+                    let id: String = row["folded_id"]
+                    let alive = (row["survivor"] as String?) != nil
+                    let held = try alive || Self.isDeleted(db, .highlightSet, id, itemModified: nil)
+                    return (LampExactID(id), row["module_id"], held)
+                }
         }
     }
 
@@ -7746,7 +7805,9 @@ public actor LampLibrary {
 
     /// Another device can still have unsent marks under the retired ID.
     /// Removing the local row must leave no new deletion in the ledger.
-    func foldHighlightSet(_ from: String, into: String) throws -> HighlightSetFold? {
+    func foldHighlightSet(
+        _ from: String, into: String, keepingSurvivorName: Bool = false
+    ) throws -> HighlightSetFold? {
         guard from != into, !from.utf8.contains(0), !into.utf8.contains(0) else { return nil }
         return try openUserDatabase().write { db in
             func row(_ id: String) throws -> Row? {
@@ -7755,6 +7816,17 @@ public actor LampLibrary {
             guard let source = try row(from), let survivor = try row(into),
                   LampTranslationID.sameTranslation(source["translation_id"], survivor["translation_id"])
             else { return nil }
+
+            if keepingSurvivorName {
+                // Recheck under the write lock. A rename since gathering
+                // can turn the phone default into a deliberate set.
+                guard LampSyncHighlightModules.foldsIntoDefault(makeHighlightSet(source), default: makeHighlightSet(survivor))
+                else { return nil }
+                try db.execute(sql: """
+                    INSERT OR REPLACE INTO highlight_set_folds (folded_id, into_id, module_id)
+                    VALUES (?, ?, ?)
+                    """, arguments: [from, into, source["module_id"] as String])
+            }
 
             // Prefer the survivor's local row ID. GROUP BY puts two NULL
             // colours together, just as the single-mark lookup does.
@@ -7771,13 +7843,16 @@ public actor LampLibrary {
             let moved = db.changesCount
 
             let later = (source["last_modified"] as Int) > (survivor["last_modified"] as Int)
-            let named = later ? source : survivor
+            let named = later && !keepingSurvivorName ? source : survivor
+            let description = (named["description"] as String?) ?? (keepingSurvivorName ? source["description"] : nil)
+            // A default fold crosses paths. Never inherit the phone path.
+            let inherited: String? = keepingSurvivorName ? nil : source["module_id"]
             try db.execute(sql: """
                 UPDATE highlight_sets SET name = ?, description = ?, last_modified = MAX(last_modified, ?),
                     created = MIN(created, ?), module_id = COALESCE(module_id, ?) WHERE id = ?
                 """, arguments: [
-                    named["name"] as String, named["description"] as String?, source["last_modified"] as Int,
-                    source["created"] as Int, source["module_id"] as String?, into
+                    named["name"] as String, description, source["last_modified"] as Int,
+                    source["created"] as Int, inherited, into
                 ])
             // A theme has no edit second of its own. Use the parents' seconds.
             try db.execute(sql: """
@@ -10322,6 +10397,11 @@ public actor LampLibrary {
                 created INTEGER NOT NULL,
                 last_modified INTEGER NOT NULL,
                 module_id TEXT
+            );
+            CREATE TABLE IF NOT EXISTS highlight_set_folds (
+                folded_id TEXT PRIMARY KEY,
+                into_id TEXT NOT NULL,
+                module_id TEXT NOT NULL
             );
             CREATE INDEX IF NOT EXISTS idx_highlight_sets_translation
                 ON highlight_sets(translation_id);

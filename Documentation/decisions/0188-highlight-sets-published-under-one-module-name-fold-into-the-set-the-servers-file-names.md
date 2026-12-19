@@ -28,6 +28,6 @@ of the parent sets. The survivor wins a tie. Themes have no separate edit
 clock and saving a theme leaves the parent second alone, so a later theme
 edit alone does not guarantee winning a fold.
 
-The Mac’s default and the phone’s first set normally publish under
-different names and stay separate. Sets already published under different
-minted names stay separate too.
+The default set and a phone’s first set can publish under different
+names. Record 0189 covers that case. Sets already split under UUID
+publication names stay separate.

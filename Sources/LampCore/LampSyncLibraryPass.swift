@@ -713,8 +713,18 @@ public struct LampSyncLibraryPass {
         var sets = try await library.highlightSets()
         var ambiguousPaths = Set<String>()
         let recorded = sets.compactMap { moduleIDs[LampExactID($0.id)].map(LampExactID.init) }
+        var serverNames: [LampExactID: String]?
         if Set(recorded).count != sets.count {
-            let discovered = try await LampSyncHighlightModules.discoverSets(in: store)
+            var foldedRevisions: [LampExactID: String] = [:]
+            for claim in try await library.highlightFoldClaims() where claim.held {
+                guard let moduleID = moduleIDs[claim.id],
+                      let path = try? LampSyncFolderLayout.modulePath(kind: .highlights, moduleID: moduleID)
+                else { continue }
+                foldedRevisions[LampExactID(path)] = agreed.record(path, in: source)?.effectiveRevision
+            }
+            let discovered = try await LampSyncHighlightModules.discoverSets(
+                in: store, foldedRevisions: foldedRevisions
+            )
             let onServer = discovered.mapValues(\.moduleID)
             // What is recorded wins: it is this device's own history with this
             // source, and discovery is only filling gaps.
@@ -778,9 +788,10 @@ public struct LampSyncLibraryPass {
                 log(.warning, "Deferred an ambiguous highlight fold", path)
             }
             learned.deferMerges(ambiguousPaths)
-            let folds = try await passLibrary.foldHighlightSetsSharingAName(moduleIDs, onServer: onServer)
-            if !folds.isEmpty { sets = try await library.highlightSets() }
+            serverNames = onServer
         }
+        let folds = try await passLibrary.foldHighlightSets(moduleIDs, onServer: serverNames)
+        if !folds.isEmpty { sets = try await library.highlightSets() }
 
         let collections = try await passLibrary.editableCollections(
             modules: states, installed: placed.candidates, manifest: manifest,
@@ -1341,7 +1352,10 @@ public struct LampSyncLibraryPass {
         result.gathered.deletedLocally.merge(reviewDeletions) { max($0, $1) }
         result.gathered.deletedLocally.merge(documentDeletions) { max($0, $1) }
         let setDeletions = LampSyncHighlightModules.queuedDeletions(
-            in: personal, moduleIDs: uniqueNames, held: Set(result.gathered.local.map(\.path)),
+            in: personal, moduleIDs: uniqueNames,
+            // A folded file can still have a deletion from before the
+            // last save. Treat its claim like a live export for that test.
+            held: Set(result.gathered.local.map(\.path)).union(collections.foldedAwayPaths),
             lastModified: Dictionary(
                 sets.map { ($0.id, Int($0.lastModified.timeIntervalSince1970)) }
             ) { a, _ in a }

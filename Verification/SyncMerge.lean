@@ -4002,6 +4002,80 @@ theorem theLaterNameWinsAFold (a b : Nat) (s t : Int) (h : s < t) :
 theorem anEqualSecondKeepsTheSurvivorsName (a b : Nat) (s : Int) :
     foldedName a b s s = a := by simp [foldedName]
 
+/-! ### Two names for the default set
+
+Swift supplies exact identity, translation equality and publication shape.
+Only the unsuffixed, lower-case, nonempty abbreviation can be automatic. -/
+inductive PhoneName where
+  | automatic | missing | suffix | mint | upper | empty
+  deriving DecidableEq
+
+def foldsIntoDefault (reader same personal : Bool) (moduleName : PhoneName) (title : Bool) : Bool :=
+  reader && same && !personal && moduleName == .automatic && title
+
+structure GatherSets where
+  reader : Bool
+  phoneDefault : Bool
+  made : Bool
+  deriving DecidableEq
+
+def setsAfterGather (s : GatherSets) : GatherSets :=
+  if foldsIntoDefault s.reader true false .automatic true then
+    { s with phoneDefault := false }
+  else s
+
+theorem aGatherLeavesNoPhoneDefaultBesideTheDefault (s : GatherSets) (h : s.reader = true) :
+    (setsAfterGather s).phoneDefault = false := by
+  simp [setsAfterGather, foldsIntoDefault, h]
+
+theorem aSetMadeOnPurposeIsNeverFolded (s : GatherSets) (shape : PhoneName) (title : Bool)
+    (made : shape ≠ .automatic ∨ title = false) :
+    foldsIntoDefault s.reader true false shape title = false ∧ (setsAfterGather s).made = s.made := by
+  constructor
+  · cases made with
+    | inl h => simp [foldsIntoDefault, h]
+    | inr h => simp [foldsIntoDefault, h]
+  · unfold setsAfterGather
+    split <;> rfl
+
+def gatherLeavingTheDefaultsApart (s : GatherSets) := s
+
+theorem leavingTheDefaultsApartKeepsTwoSetsForOneTranslation :
+    gatherLeavingTheDefaultsApart ⟨true, true, false⟩ = ⟨true, true, false⟩ ∧
+    setsAfterGather ⟨true, true, false⟩ = ⟨true, false, false⟩ := by decide
+
+theorem aFoldedSetsFileIsHeldUnchanged (e : ManifestEntry) (r : Nat) (member : entryIsMember e = true) :
+    filePlanAction .listed (some e) (some ⟨false, some r, none⟩) none (some r) = {} :=
+  aSettledFileNeedsNothing .listed e r none member
+
+theorem aFoldedSetsFileComesDownWhenItChanges (e : ManifestEntry) (old r : Nat)
+    (member : entryIsMember e = true) (changed : old ≠ r) :
+    filePlanAction .listed (some e) (some ⟨false, some old, none⟩) none (some r) = { download := true } :=
+  (aPartialTreeImportIsCompletedByTheNextPass .listed e old r none member changed (by decide)).2
+
+def deletedWithASet (id : Nat) (folds : List (Nat × Nat)) : List Nat :=
+  id :: folds.filterMap fun (source, target) => if target = id then some source else none
+
+theorem deletingTheSurvivorDeletesWhatFoldedIntoIt (id source : Nat) (folds : List (Nat × Nat))
+    (h : (source, id) ∈ folds) : source ∈ deletedWithASet id folds := by
+  apply List.mem_cons_of_mem
+  exact List.mem_filterMap.mpr ⟨(source, id), h, by simp⟩
+
+-- With only the survivor retired a fresh device has no record for the old member.
+theorem aFoldedSetsFileOutlivesItsSurvivor (e : ManifestEntry) (r : Nat) (member : entryIsMember e = true) :
+    2 ∉ deletedWithASet 1 [] ∧
+    filePlanAction .listed (some e) none none (some r) = { download := true } :=
+  ⟨by decide, anUnclaimedMemberComesDownForEver .listed e r member⟩
+
+inductive HighlightDeletion where
+  | done | remove (id : Nat) | ambiguous
+  deriving DecidableEq
+
+def pathDeletion (owner : Option Nat) (ambiguous : Bool) : HighlightDeletion :=
+  if ambiguous then .ambiguous else owner.elim .done HighlightDeletion.remove
+
+theorem aPathNoSetHoldsIsDone : pathDeletion none false = .done := by decide
+
 /-! One path, one mark made on each device. Either device published first.
 A pass meets the current file and publishes the union atomically. -/
 namespace SetFold
@@ -4049,6 +4123,77 @@ def settlesOnOneSet (old publisher : Bool) (steps : List Bool) : Bool :=
       made := made + 1
       unless settlesOnOneSet false publisher steps do failed := failed + 1
   IO.println s!"SYSTEMCHECK SetFold {made} {failed}"
+
+/-! Two paths. Marks are bits, their union is bitwise OR. The two
+folding devices start with distinct reader marks and either can already
+hold the phone file with an unsent mark. An older device adds a mark on its
+first turn. A changed file installs after gather, ready for the next turn. -/
+structure Device where
+  reader : Nat
+  phone : Nat
+  recorded : Option Nat
+  deriving DecidableEq
+
+structure Library where
+  left : Device
+  right : Device
+  readerFile : Nat
+  phoneFile : Nat
+  wrotePhone : Bool := false
+  downloads : Nat := 0
+  deriving DecidableEq
+
+inductive Turn where
+  | left | right | legacy
+  deriving DecidableEq
+
+def gatherPass (old : Bool) (w : Library) (turn : Turn) : Library :=
+  if turn == .legacy then { w with phoneFile := w.phoneFile ||| 8 } else
+  let d := if turn == .left then w.left else w.right
+  let gather := if old then gatherLeavingTheDefaultsApart else setsAfterGather
+  let sets := gather ⟨d.reader != 0, d.phone != 0, false⟩
+  let reader := d.reader ||| (if sets.phoneDefault then 0 else d.phone) ||| w.readerFile
+  let exportMarks := if sets.phoneDefault then d.phone else 0
+  let held := d.recorded.map fun r => HeldFile.mk (sets.phoneDefault && exportMarks != r) (some r) none
+  let entry : ManifestEntry := ⟨some 1, some w.phoneFile, none, none⟩
+  let plan := filePlanAction .listed (some entry) held none (some w.phoneFile)
+  let fetch := plan.download || plan.merge.isSome
+  let write := plan.upload.isSome || plan.merge.isSome
+  let phone := exportMarks ||| (if fetch then w.phoneFile else 0)
+  let published := if write then phone else w.phoneFile
+  let next : Device := ⟨reader, phone, some published⟩
+  { left := if turn == .left then next else w.left
+    right := if turn == .right then next else w.right
+    readerFile := reader
+    phoneFile := published
+    wrotePhone := w.wrotePhone || write
+    downloads := w.downloads + (if fetch then 1 else 0) }
+
+def schedules : Nat → List (List Turn)
+  | 0 => [[]]
+  | n + 1 => [] :: (schedules n).flatMap fun rest => [.left :: rest, .right :: rest, .legacy :: rest]
+
+def defaultsSettle (old first : Bool) (steps : List Turn) : Bool :=
+  let start : Library := {
+    left := if first then ⟨1, 20, some 4⟩ else ⟨1, 0, none⟩
+    right := if first then ⟨2, 0, none⟩ else ⟨2, 20, some 4⟩
+    readerFile := 0
+    phoneFile := 4 }
+  let run := steps ++ [.legacy, .left, .right, .left, .right, .left, .right]
+  let final := run.foldl (gatherPass old) start
+  let expected : Device := ⟨31, 0, some 12⟩
+  final.left == expected && final.right == expected && final.readerFile == 31 &&
+    final.phoneFile == 12 && !final.wrotePhone &&
+    gatherPass old final .left == final && gatherPass old final .right == final
+
+#eval show IO Unit from do
+  let mut made := 0
+  let mut failed := 0
+  for first in [false, true] do
+    for steps in schedules 4 do
+      made := made + 1
+      unless defaultsSettle false first steps do failed := failed + 1
+  IO.println s!"SYSTEMCHECK DefaultFold {made} {failed}"
 
 end SetFold
 
@@ -7505,6 +7650,24 @@ def highlightName : MacHighlightExport → String
   for outcome in [MacHighlightExport.ready, .empty, .failed] do
     IO.println <| conformanceLine "macHighlightAllowsPublish"
       [highlightName outcome, toString (macHighlightAllowsPublish outcome)]
+
+#eval show IO Unit from do
+  for reader in [false, true] do
+    for same in [false, true] do
+      for personal in [false, true] do
+        for (shape, name) in [(PhoneName.automatic, "automatic"), (.missing, "missing"),
+            (.suffix, "suffix"), (.mint, "mint"), (.upper, "upper"), (.empty, "empty")] do
+          for title in [false, true] do
+            IO.println <| conformanceLine "foldsIntoDefault"
+              [toString reader, toString same, toString personal, name, toString title,
+               toString (foldsIntoDefault reader same personal shape title)]
+  for owner in [none, some 1] do
+    for ambiguous in [false, true] do
+      let answer := match pathDeletion owner ambiguous with
+        | .done => "done"
+        | .remove id => toString id
+        | .ambiguous => "ambiguous"
+      IO.println <| conformanceLine "pathDeletion" [optNat owner, toString ambiguous, answer]
 
 -- IDs 3 and 4 are reader defaults. Ranks follow the byte order
 -- of the strings used by the Swift checker.
