@@ -115,7 +115,7 @@ _Avoid_: collection, account
 
 **Module**:
 One installable piece of content — a **Translation**, a **Commentary**, a book,
-a lexicon — kept as one `.lamp` file.
+a **Lexicon** or a **Bible dictionary** — kept as one `.lamp` file.
 _Avoid_: package, resource
 
 **Editable module**:
@@ -131,18 +131,18 @@ _Avoid_: built-ins, defaults
 _In code_: the bundled archive (`LampBundledModules`)
 
 **Media files**:
-The pictures and recordings named by a book, a **Commentary** or a **Bible dictionary**'s
-**Articles**, kept beside the **Module**. A shared book or **Commentary** may carry them inside.
+The pictures and recordings named by a book, a **Commentary** or an
+**Article**, kept beside the **Module**. A shared book or **Commentary** may carry them inside.
 _Avoid_: assets, attachments, images (for pictures and recordings together)
 
 ## Lexicon
 
 **Lexicon**:
 A **Module** of **Entries** for Greek or Hebrew words, looked up by number.
-_In code_: dictionary (`LampModuleKind.dictionary`)
+_In code_: `LampDictionarySource.Kind.lexicon`
 
 **Entry**:
-One word in a **Lexicon**, found by its number.
+One word in a **Lexicon** or **Bible dictionary**, found by its key.
 
 **Sense**:
 One meaning of an **Entry** as its source prints it, holding its own level's text
@@ -154,19 +154,22 @@ reads only its top level.
 _Avoid_: tree (in anything a reader sees)
 
 **Article**:
-A **Bible dictionary**'s text about a word, with headings, paragraphs,
-lists, tables and figures. A **Lexicon** **Entry** may hold both an
-**Article** and **Senses**.
+An **Entry**'s text as a book prints it (headings, paragraphs, lists, tables,
+figures) rather than **Senses**. Found in **Bible dictionaries** and in some
+**Lexicon** **Entries** beside **Senses**.
 _Avoid_: page, essay
 
 **Division**:
-The printed part of a **Bible dictionary** an **Article** is listed under, such as a
-letter's page.
+The printed part of a **Bible dictionary** or **Lexicon** an **Article** is
+listed under, such as a letter's page.
 _Avoid_: section, chapter
 
 **Bible dictionary**:
-A **Module** of **Articles** looked up by their words.
-_In code_: dictionary (`LampModuleKind.dictionary`), key type `headword` (`LampDictionaryKeyType`)
+A **Module** of **Entries** looked up by their words, usually as **Articles**.
+One has only **Senses**.
+_In code_: `LampDictionarySource.Kind.dictionary` excludes **Lexicons**.
+`LampModuleKind.dictionary` covers both **Bible dictionaries** and **Lexicons**.
+A **Bible dictionary** has key type `headword` (`LampDictionaryKeyType`).
 
 ## Writing
 

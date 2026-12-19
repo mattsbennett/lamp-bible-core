@@ -43,13 +43,17 @@ public struct LampDictionaryIndex: Sendable {
             self.titleBytes = titleBytes
         }
 
-        fileprivate var exhausted: Bool { headwords <= 0 || titleBytes <= 0 }
+        fileprivate private(set) var refused = false
 
         fileprivate mutating func take(_ word: Headword) -> Bool {
-            guard !exhausted else { return false }
-            titleBytes -= word.title.utf8.count
+            let bytes = word.title.utf8.count
+            guard headwords > 0, bytes <= titleBytes else {
+                refused = true
+                return false
+            }
+            titleBytes -= bytes
             headwords -= 1
-            return titleBytes >= 0
+            return true
         }
     }
 
@@ -61,22 +65,25 @@ public struct LampDictionaryIndex: Sendable {
     public init(_ headwords: [[Headword]], limits: Limits = Limits()) {
         var remaining = limits
         let words = headwords.joined().prefix { remaining.take($0) }
-        self.init(Array(words), truncated: remaining.exhausted, unreadable: [])
+        self.init(Array(words), truncated: remaining.refused, unreadable: [])
     }
 
     private init(_ words: [Headword], truncated: Bool, unreadable: [LampExactID]) {
-        let groups = Dictionary(grouping: words) { word in
-            let title = Self.folded(word.title)
-            return title.isEmpty ? Self.folded(word.key) : title
+        var groups: [String: (title: String, words: [Headword])] = [:]
+        for word in words {
+            let folded = Self.folded(word.title)
+            let id = folded.isEmpty ? Self.folded(word.key) : folded
+            let title = folded.isEmpty ? word.key : word.title
+            groups[id, default: (title, [])].words.append(word)
         }
-        entries = groups.map { id, words in
-            Entry(id: id, title: words[0].title, headwords: words)
+        entries = groups.map { id, group in
+            Entry(id: id, title: group.title, headwords: group.words)
         }.sorted { $0.id < $1.id }
         // Nonletters can occur on either side of letters in the search order.
         var order: [String] = []
         var byLetter: [String: [Entry]] = [:]
         for entry in entries {
-            let first = entry.id.first
+            let first = entry.id.unicodeScalars.first.map { Character($0) }
             let letter = first.flatMap { $0.isLetter ? $0.uppercased() : nil } ?? "#"
             if byLetter[letter] == nil { order.append(letter) }
             byLetter[letter, default: []].append(entry)
@@ -121,7 +128,7 @@ public struct LampDictionaryIndex: Sendable {
         var words: [Headword] = []
         var unreadable: [LampExactID] = []
         for source in sources where source.kind == .dictionary {
-            if remaining.exhausted { break }
+            if remaining.refused { break }
             // A failed page discards the source's earlier pages and restores their budget.
             var budget = remaining
             var pending: [Headword] = []
@@ -137,7 +144,7 @@ public struct LampDictionaryIndex: Sendable {
                         pending.append(word)
                     }
                     cursor = result.next
-                } while cursor != nil && !budget.exhausted
+                } while cursor != nil && !budget.refused
                 words.append(contentsOf: pending)
                 remaining = budget
             } catch is CancellationError {
@@ -148,7 +155,7 @@ public struct LampDictionaryIndex: Sendable {
             }
         }
         try Task.checkCancellation()
-        let index = Self(words, truncated: remaining.exhausted, unreadable: unreadable)
+        let index = Self(words, truncated: remaining.refused, unreadable: unreadable)
         try Task.checkCancellation()
         return index
     }

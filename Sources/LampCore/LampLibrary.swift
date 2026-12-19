@@ -339,7 +339,14 @@ public actor LampLibrary {
                 }
                 guard name == storageKey(for: module.id) else { return nil }
                 if let visitDictionary, module.kind == .dictionary {
-                    try visitDictionary(module, inspection ?? openReadOnlyDatabase(at: databaseURL))
+                    do {
+                        try visitDictionary(module, inspection ?? openReadOnlyDatabase(at: databaseURL))
+                    } catch is CancellationError {
+                        throw CancellationError()
+                    } catch {
+                        try Task.checkCancellation()
+                        return nil
+                    }
                 }
                 return (module, moduleFileURL, byteCount != nil)
             }

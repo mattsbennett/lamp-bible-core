@@ -45,6 +45,15 @@ struct LampDictionaryArticleListTests {
         #expect(list.divisions.first?.articles.map(\.key) == ["Ark", "Ash"])
     }
 
+    @Test(arguments: ["B", "e\u{301}"])
+    func byteDistinctDivisionsStaySeparate(second: String) throws {
+        var list = LampDictionaryArticleList()
+        list.append(try dictionaryPages(["Ark"], division: "é")[0])
+        list.append(try dictionaryPages(["Ash"], division: second)[0])
+        #expect(list.divisions.map(\.id) == [LampExactID("é"), LampExactID(second)])
+        #expect(list.divisions.map { $0.articles.map(\.key) } == [["Ark"], ["Ash"]])
+    }
+
     @Test func nextPageFollowsRejectedRowsAndEndsOnNil() async throws {
         let pages = try dictionaryPages(["G26", "H1", "Ark"])
         let result = try await LampDictionaryArticleList.nextPage(after: nil) { cursor in

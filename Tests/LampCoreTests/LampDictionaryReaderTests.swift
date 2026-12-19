@@ -700,6 +700,56 @@ struct LampDictionaryReaderTests {
         return archive
     }
 
+    @Test func dictionarySourcesSkipAnUnreadableLocalDictionary() async throws {
+        let root = try folder()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let library = LampLibrary(rootURL: root.appendingPathComponent("Library"))
+        try compile(in: root, data: mixed).close()
+        _ = try await library.install(from: root.appendingPathComponent("words.lamp"))
+        let files = try FileManager.default.contentsOfDirectory(
+            at: library.rootURL.appendingPathComponent("Databases"), includingPropertiesForKeys: nil
+        )
+        let url = try #require(files.first { $0.pathExtension == "sqlite" })
+        try compile(in: root).close()
+        _ = try await library.install(from: root.appendingPathComponent("example-articles.lamp"))
+
+        // Inventory reads the first row. Only the visitor looks up the id by index.
+        let queue = try DatabaseQueue(path: url.path)
+        let offset = try await queue.write { db in
+            try db.execute(sql: """
+                CREATE TABLE damaged(id TEXT PRIMARY KEY, name TEXT, language TEXT);
+                INSERT INTO damaged SELECT id, name, language FROM module_metadata;
+                DROP TABLE module_metadata;
+                ALTER TABLE damaged RENAME TO module_metadata;
+                """)
+            let page = try #require(try Int.fetchOne(db, sql:
+                "SELECT rootpage FROM sqlite_master WHERE type='index' AND tbl_name='module_metadata'"))
+            let size = try #require(try Int.fetchOne(db, sql: "PRAGMA page_size"))
+            return UInt64((page - 1) * size)
+        }
+        try queue.close()
+        let file = try FileHandle(forWritingTo: url)
+        defer { try? file.close() }
+        try file.seek(toOffset: offset)
+        try file.write(contentsOf: Data([0]))
+        let sources = try await library.dictionarySources()
+        #expect(sources.map(\.moduleID) == [example.id])
+    }
+
+    @Test func localDictionaryWinsOverBundledSourceWithSameID() async throws {
+        let root = try folder()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let library = LampLibrary(rootURL: root.appendingPathComponent("Library"),
+                                  bundledModulesArchiveURL: try await bundle(in: root, typed: true))
+        try compile(in: root, data: mixed).close()
+        _ = try await library.install(from: root.appendingPathComponent("words.lamp"))
+        let sources = try await library.dictionarySources()
+        let shelf = LampDictionaryShelf(sources)
+        #expect(sources.contains { $0.moduleID == "words" && $0.isBundled })
+        #expect(shelf.dictionaries.first { $0.moduleID == "words" }?.name == "Words")
+        #expect(!shelf.lexicons.contains { $0.moduleID == "words" })
+    }
+
     @Test func dictionarySourcesListLocalArticlesBeforeBundledLexicons() async throws {
         let root = try folder()
         defer { try? FileManager.default.removeItem(at: root) }

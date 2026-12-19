@@ -25,9 +25,31 @@ struct LampDictionaryIndexTests {
         }])
         #expect(index.sections.map(\.id) == ["#", "B", "Z"])
         #expect(index.sections.first?.entries.first?.title == "2 Kings")
+        #expect(index.entry(named: "zion")?.title == "Zion")
         #expect(index.entry(named: "zion")?.headwords.first?.key == "Zion")
         #expect(index.sections(matching: "  ÉTH\n  Z ").flatMap(\.entries).map(\.title) == ["Beth Zur"])
         #expect(index.sections(matching: "beth").flatMap(\.entries).map(\.title) == ["Beth El", "Beth Zur"])
+    }
+
+    @Test func hebrewPointsDoNotSplitSections() {
+        let index = Index([["בְּ", "בָּ", "ב"].map {
+            Index.Headword(moduleID: "words", key: $0, title: $0)
+        }])
+        #expect(index.sections.map(\.id) == ["ב"])
+        #expect(index.sections.first?.entries.count == 3)
+    }
+
+    @Test func exactLimitsDoNotTruncate() async throws {
+        let word = Index.Headword(moduleID: "words", key: "Ark", title: "Ark")
+        let page = try dictionaryPages(["Ark"])[0]
+        for limit in [Index.Limits(headwords: 1), .init(titleBytes: 3)] {
+            #expect(!Index([[word]], limits: limit).isTruncated)
+            #expect(Index([[word, word]], limits: limit).isTruncated)
+            let exact = try await Index.load([words], limits: limit) { _, _ in page }
+            #expect(!exact.isTruncated)
+            let over = try await Index.load([words, other], limits: limit) { _, _ in page }
+            #expect(over.isTruncated)
+        }
     }
 
     @Test func eitherLimitKeepsEarlierSources() {
@@ -64,16 +86,16 @@ struct LampDictionaryIndexTests {
         #expect(!index.isTruncated)
     }
 
-    @Test func loadFollowsEmptyPagesAndStopsAtTheLimit() async throws {
+    @Test func loadFollowsEmptyPagesAndStopsAtFirstRefusal() async throws {
         let pages = try dictionaryPages(["G26", "Ark", "Ash"])
         let reads = Reads()
         let index = try await Index.load([words, other], limits: .init(headwords: 1)) { _, cursor in
             let i = await reads.next()
-            guard i < 2 else { return nil }
-            #expect(cursor == (i == 0 ? nil : pages[0].next))
+            guard i < pages.count else { return nil }
+            #expect(cursor == (i == 0 ? nil : pages[i - 1].next))
             return pages[i]
         }
-        #expect(await reads.count == 2)
+        #expect(await reads.count == 3)
         #expect(index.entry(named: "Ark")?.title == "Ark")
         #expect(index.isTruncated)
     }
