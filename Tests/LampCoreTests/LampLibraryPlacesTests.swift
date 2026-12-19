@@ -60,9 +60,14 @@ struct LampLibraryPlacesTests {
     }
 
     @Test func librarySectionsRoundTrip() {
-        #expect(LampLibraryPlace.writing.section == .devotionals)
-        #expect(LampLibraryPlace.dictionaries.section == .dictionaries)
-        #expect(LampLibraryPlace.decks.section == .decks)
+        let sections = Dictionary(uniqueKeysWithValues: all.compactMap { place in
+            place.section.map { (place, $0) }
+        })
+        #expect(sections == [
+            .today: .today, .reader: .reader, .search: .search, .books: .books,
+            .dictionaries: .dictionaries, .plans: .plans, .quizzes: .quizzes,
+            .writing: .devotionals, .decks: .decks, .modules: .modules,
+        ])
         for section in LampApplicationSection.allCases {
             #expect(section.libraryPlace.section == section)
         }
