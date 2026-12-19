@@ -30,6 +30,202 @@ struct LampWritingImportTests {
         return url
     }
 
+    private func collectionLibrary(_ root: URL) async throws -> LampLibrary {
+        let library = LampLibrary(rootURL: root.appendingPathComponent("Library"))
+        for id in ["study", "talks"] {
+            try await library.createEditableModule(kind: .devotional, name: id.capitalized, id: id, renamedAt: 1_000)
+        }
+        return library
+    }
+
+    private func entry(_ id: String, in module: String = "study", second: Int = 1000) -> LampDevotional {
+        let date = Date(timeIntervalSince1970: Double(second))
+        return LampDevotional(id: id, moduleID: module, moduleName: module.capitalized, title: id,
+                              content: "Original", created: date, lastModified: date)
+    }
+
+    private func revision(_ id: String, path: String? = nil) -> LampWritingImportFile {
+        LampWritingImportFile(path: path ?? "\(id).md", markdown: "---\nid: \(id)\ntitle: \(id)\n---\nRevised",
+                              modified: Date(timeIntervalSince1970: 2000))
+    }
+
+    @Test func aCollectionImportKeepsEachUpdatesOwner() async throws {
+        let root = try scratch()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let library = try await collectionLibrary(root)
+        let store = library.writingImportStore(newWritingsInto: "talks")
+        let workspace = LampWritingImportNoWorkspace()
+        let personal = LampPersonalModule.writing.id
+        for writing in [entry("mine", in: personal), entry("held")] {
+            try await library.savePersonalDevotional(writing, preserveLastModified: true)
+        }
+        let plan = try await LampWritingImport.plan(
+            [revision("new"), revision("mine"), revision("held")], in: store, workspace: workspace
+        )
+        let result = try await LampWritingImport.apply(
+            plan, selecting: Set(plan.items.map(\.id)), to: store, workspace: workspace
+        )
+        #expect(result.imported.count == 3)
+        let rows = try await store.importableWritings()
+        for (id, module, name) in [("mine", personal, "My Writing"), ("held", "study", "Study"), ("new", "talks", "Talks")] {
+            let row = try #require(rows.first { LampExactID.same($0.id, id) })
+            #expect(LampExactID.same(row.moduleID, module))
+            #expect(row.moduleName == name)
+            #expect(row.content == "Revised")
+        }
+    }
+
+    @Test func aVanishedDestinationRefusesNewWritings() async throws {
+        let root = try scratch()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let library = try await collectionLibrary(root)
+        let store = library.writingImportStore(newWritingsInto: "study")
+        let workspace = LampWritingImportNoWorkspace()
+        let plan = try await LampWritingImport.plan([revision("new")], in: store, workspace: workspace)
+        let item = try #require(plan.items.first)
+        let planned = try #require(plan.writings[item.id])
+        try await library.deleteEditableModule(id: "study")
+        await #expect(throws: LampLibraryError.invalidPersonalContent(
+            "The collection chosen for new writing is no longer here. Import again and choose another."
+        )) {
+            _ = try await store.saveImportedWriting(planned, expecting: nil)
+        }
+        let result = try await LampWritingImport.apply(plan, selecting: [item.id], to: store, workspace: workspace)
+        #expect(result.failed.count == 1)
+        #expect(try await library.personalDevotionals().isEmpty)
+    }
+
+    @Test func aVanishedOwnerRefusesAnUpdateAsStale() async throws {
+        let root = try scratch()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let library = try await collectionLibrary(root)
+        let store = library.writingImportStore(newWritingsInto: "talks")
+        try await library.savePersonalDevotional(entry("held"), preserveLastModified: true)
+        let current = try #require(try await store.importableWritings().first)
+        try await library.deleteEditableModule(id: "study")
+        #expect(try await store.saveImportedWriting(current.withContent("Edit"), expecting: current) == nil)
+        #expect(try await library.heldWritingIDs().isEmpty)
+    }
+
+    @Test func collectionUndoRestoresDeletesAndKeepsALaterEdit() async throws {
+        let root = try scratch()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let library = try await collectionLibrary(root)
+        let store = library.writingImportStore(newWritingsInto: "talks")
+        let workspace = LampWritingImportNoWorkspace()
+        for id in ["update", "edited"] {
+            try await library.savePersonalDevotional(entry(id), preserveLastModified: true)
+        }
+        let plan = try await LampWritingImport.plan(
+            [revision("new"), revision("update"), revision("edited")], in: store, workspace: workspace
+        )
+        let result = try await LampWritingImport.apply(
+            plan, selecting: Set(plan.items.map(\.id)), to: store, workspace: workspace
+        )
+        try #require(result.imported.count == 3)
+        try await library.savePersonalDevotional(entry("edited", second: 3000).withContent("Later"), preserveLastModified: true)
+        let undo = try await LampWritingImport.undo(result.undo, in: store, workspace: workspace)
+        #expect(undo.undone.sorted() == ["new", "update"])
+        #expect(undo.kept == ["edited"])
+        #expect(try await library.heldWriting(id: "new") == nil)
+        #expect(try await library.storedWriting(moduleID: "study", id: "update")?.content == "Original")
+        #expect(try await library.storedWriting(moduleID: "study", id: "edited")?.content == "Later")
+    }
+
+    @Test func aCollectionImportWritesOnlyTheExactTwin() async throws {
+        let root = try scratch()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let library = try await collectionLibrary(root)
+        let store = library.writingImportStore(newWritingsInto: "talks")
+        let workspace = LampWritingImportNoWorkspace()
+        for id in ["é", "e\u{301}"] {
+            try await library.savePersonalDevotional(entry(id), preserveLastModified: true)
+        }
+        let plan = try await LampWritingImport.plan(
+            [revision("é", path: "one.md"), revision("e\u{301}", path: "two.md")], in: store, workspace: workspace
+        )
+        try #require(plan.items.map(\.action) == [.update, .update])
+        let chosen = try #require(plan.items.first { LampExactID.same($0.writingID, "e\u{301}") })
+        let result = try await LampWritingImport.apply(plan, selecting: [chosen.id], to: store, workspace: workspace)
+        #expect(result.imported.count == 1)
+        #expect(try await library.heldWriting(id: "é")?.content == "Original")
+        #expect(try await library.heldWriting(id: "e\u{301}")?.content == "Revised")
+        let undo = try await LampWritingImport.undo(result.undo, in: store, workspace: workspace)
+        #expect(undo.undone.count == 1)
+        #expect(try await library.heldWriting(id: "e\u{301}")?.content == "Original")
+
+        let again = try await LampWritingImport.plan(
+            [revision("é", path: "one.md"), revision("e\u{301}", path: "two.md")], in: store, workspace: workspace
+        )
+        let both = try await LampWritingImport.apply(
+            again, selecting: Set(again.items.map(\.id)), to: store, workspace: workspace
+        )
+        try #require(both.imported.count == 2)
+        let restored = try await LampWritingImport.undo(both.undo, in: store, workspace: workspace)
+        let ids = restored.restored.values.compactMap { LampSyncConflictPayload.devotional(from: $0)?.id }
+        #expect(Set(ids.map(LampExactID.init)) == [LampExactID("é"), LampExactID("e\u{301}")])
+    }
+
+    @Test func collectionMediaIsStoredAndRemovedUnderItsWriting() async throws {
+        let root = try scratch()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let library = try await collectionLibrary(root)
+        let store = library.writingImportStore(newWritingsInto: "study")
+        let source = root.appendingPathComponent("picture.png")
+        try onePixelPNG.write(to: source)
+        let name = try await store.storeImportedMedia(from: source, writingID: "day")
+        let file = library.rootURL.appendingPathComponent("Media/Devotionals/day/\(name)")
+        #expect(try Data(contentsOf: file) == onePixelPNG)
+        try await store.removeImportedMedia(writingID: "day", filename: name)
+        #expect(!FileManager.default.fileExists(atPath: file.path))
+        #expect(try Data(contentsOf: source) == onePixelPNG)
+    }
+
+    @Test func aCollectionStoreCanExcludeDecks() async throws {
+        let root = try scratch()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let library = try await collectionLibrary(root)
+        let store = library.writingImportStore(newWritingsInto: "study", supportingDecks: false)
+        let file = LampWritingImportFile(
+            path: "day.md", markdown: "# Day\n\nLight.", deck: .init(
+                path: "day.lampdeck", data: Data(try deckJSON(id: "day", title: "Day").utf8), assetsDirectory: nil
+            )
+        )
+        let plan = try await LampWritingImport.plan([file], in: store, workspace: LampWritingImportNoWorkspace())
+        #expect(plan.items.map(\.action) == [.create, .rejected])
+        #expect(plan.decks.isEmpty)
+        #expect(try await store.importableDecks().isEmpty)
+    }
+
+    @Test func heldTitlesAndSaveTimesKeepBothSpellings() async throws {
+        let root = try scratch()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let library = try await collectionLibrary(root)
+        let entries = [entry("é"), entry("e\u{301}", second: 2000), entry("mine", in: LampPersonalModule.writing.id)]
+        for row in entries { try await library.savePersonalDevotional(row, preserveLastModified: true) }
+        let titles = try await library.heldWritingTitles()
+        #expect(titles.count == entries.count)
+        for row in entries {
+            #expect(titles.contains { LampExactID.same($0.id, row.id) && LampExactID.same($0.title, row.title) })
+            #expect(try await library.heldWritingSavedAt(id: row.id) == row.lastModified)
+        }
+        #expect(try await library.heldWritingSavedAt(id: "absent") == nil)
+    }
+
+    @Test func onlyAStoredWritingReturnsADeletionSecond() async throws {
+        let root = try scratch()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let library = try await collectionLibrary(root)
+        #expect(try await library.deletePersonalDevotional(id: "absent") == nil)
+        #expect(try await library.writingDeletion(id: "absent") == nil)
+        let mine = entry("mine", in: LampPersonalModule.writing.id)
+        let held = entry("held", second: 2000)
+        for row in [mine, held] { try await library.savePersonalDevotional(row, preserveLastModified: true) }
+        #expect(try await library.deletePersonalDevotional(id: mine.id) == mine.lastModified)
+        #expect(try await library.deleteEditableModuleWriting(moduleID: "study", id: held.id) == held.lastModified)
+        #expect(try await library.heldWritingIDs().isEmpty)
+    }
+
     private let exhortation = """
         For this morning’s exhortation, I’d like to take some thoughts from Matthew chapter 24-25.
 

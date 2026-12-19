@@ -1166,6 +1166,216 @@ extension LampSyncConflictTests {
         #expect(try await devices.a.syncConflictCopies(id: id) != nil)
     }
 
+    private func writingPair(
+        _ library: LampLibrary, id: String = "w", pictures: Bool = false,
+        second: Int64 = 1_700_000_001
+    ) async throws -> LampSyncConflictCopies {
+        let module = pictures ? "study" : LampPersonalModule.writing.id
+        let date = Date(timeIntervalSince1970: 1_700_000_000)
+        if pictures {
+            try await library.createEditableModule(kind: .devotional, name: "Study", id: module, renamedAt: 1000)
+        }
+        try await library.savePersonalDevotional(LampDevotional(
+            id: id, moduleID: module, moduleName: "Here", title: "Here", content: "Local",
+            created: date, lastModified: date
+        ), preserveLastModified: true)
+        try await stashWriting(LampDevotional(
+            id: id, moduleID: module, moduleName: "There", title: "There", tags: ["é"],
+            content: pictures ? "Other ![Sun](lamp-media://w/sun.png)" : "Other",
+            mediaJSON: pictures ? #"[{"id":"lamp-media://w/sun.png","filename":"sun.png"}]"# : nil,
+            created: date, lastModified: Date(timeIntervalSince1970: Double(second))
+        ), in: library)
+        return try #require(try await library.syncConflictCopies(id: "devotional:\(id)"))
+    }
+
+    @Test(arguments: [LampSyncConflict.Side.thisDevice, .otherDevice])
+    func aMatchedWritingChoiceReturnsTheLaterStoredCopy(side: LampSyncConflict.Side) async throws {
+        let devices = try Devices()
+        defer { devices.remove() }
+        let pair = try await writingPair(devices.a)
+        let saved = try await LampLibrary.$fixedMilliseconds.withValue(1_700_000_000_500) {
+            try await devices.a.resolveWritingConflict(id: "devotional:w", matching: pair, keeping: side)
+        }
+        #expect(saved?.lastModified == Date(timeIntervalSince1970: 1_700_000_002))
+        #expect(saved?.content == (side == .thisDevice ? "Local" : "Other"))
+        #expect(try await devices.a.heldWriting(id: "w") == saved)
+        #expect(try await storedConflicts(devices).isEmpty)
+    }
+
+    @Test(arguments: [false, true])
+    func aWritingChoiceRequiresBothCurrentCopies(incoming: Bool) async throws {
+        let devices = try Devices()
+        defer { devices.remove() }
+        let pair = try await writingPair(devices.a)
+        let db = try DatabaseQueue(path: devices.a.rootURL.appendingPathComponent("UserData.sqlite").path)
+        try await db.write { db in
+            if incoming {
+                try db.execute(sql: "UPDATE sync_conflicts SET payload_json = json_set(payload_json, '$.tags[0]', ?)",
+                               arguments: ["e\u{301}"])
+            } else {
+                try db.execute(sql: "UPDATE personal_devotionals SET content = 'Edited'")
+            }
+        }
+        let rows = try await storedConflicts(devices)
+        let held = try await devices.a.heldWriting(id: "w")
+        let ledger = try await devices.a.personalDeletionLedger()
+        #expect(try await devices.a.resolveWritingConflict(id: "devotional:w", matching: pair, keeping: .otherDevice) == nil)
+        #expect(try await storedConflicts(devices) == rows)
+        #expect(try await devices.a.heldWriting(id: "w") == held)
+        #expect(try await devices.a.personalDeletionLedger() == ledger)
+    }
+
+    @Test func writingChoicesDistinguishUnicodeTwins() async throws {
+        let devices = try Devices()
+        defer { devices.remove() }
+        let pair = try await writingPair(devices.a, id: "é")
+        _ = try await writingPair(devices.a, id: "e\u{301}")
+        let id = "devotional:e\u{301}"
+        #expect(try await devices.a.resolveWritingConflict(id: id, matching: pair, keeping: .otherDevice) == nil)
+        #expect(try await devices.a.resolveWritingConflict(id: "devotional:é", matching: pair, keeping: .otherDevice) != nil)
+        let remaining = try await devices.a.pendingSyncConflictPairs(kind: .devotional)
+        #expect(remaining.map { LampExactID($0.conflict.id) } == [LampExactID(id)])
+        #expect(try await devices.a.heldWriting(id: "e\u{301}")?.content == "Local")
+    }
+
+    @Test func choosingAfterDeletionOnlyClearsTheWritingPair() async throws {
+        let devices = try Devices()
+        defer { devices.remove() }
+        let pair = try await writingPair(devices.a)
+        try await devices.a.deletePersonalDevotional(id: "w")
+        let ledger = try await devices.a.personalDeletionLedger()
+        try #require(try await storedConflicts(devices).count == 1)
+        #expect(try await devices.a.resolveWritingConflict(id: "devotional:w", matching: pair, keeping: .otherDevice) == nil)
+        #expect(try await devices.a.heldWriting(id: "w") == nil)
+        #expect(try await storedConflicts(devices).isEmpty)
+        #expect(try await devices.a.personalDeletionLedger() == ledger)
+    }
+
+    private func pictureFolder(_ library: LampLibrary) throws -> URL {
+        let media = library.rootURL.appendingPathComponent("Media/Devotionals")
+        let folder = media.appendingPathComponent("w")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        try Data([1, 2]).write(to: folder.appendingPathComponent("sun.png"))
+        return media
+    }
+
+    @Test(arguments: [false, true])
+    func anUndatableWritingChoiceRollsBackRowsAndPictures(both: Bool) async throws {
+        let devices = try Devices()
+        defer { devices.remove() }
+        let pair = try await writingPair(devices.a, pictures: true, second: LampPersonalSaveStamp.latest / 1_000)
+        let media = try pictureFolder(devices.a)
+        let ledger = try await devices.a.personalDeletionLedger()
+        await #expect(throws: LampLibraryError.invalidPersonalContent(
+            "One copy has a change time Lamp can’t date a choice after, so nothing was changed."
+        )) {
+            if both {
+                _ = try await devices.a.resolveWritingConflictKeepingBoth(id: "devotional:w", matching: pair, otherTitled: "New")
+            } else {
+                try await devices.a.resolveWritingConflict(id: "devotional:w", matching: pair, keeping: .thisDevice)
+            }
+        }
+        #expect(try await devices.a.syncConflictCopies(id: "devotional:w") == pair)
+        #expect(try await devices.a.heldWritingIDs() == ["w"])
+        #expect(try await devices.a.personalDeletionLedger() == ledger)
+        #expect(try FileManager.default.contentsOfDirectory(atPath: media.path) == ["w"])
+    }
+
+    @Test func failedPairRemovalRollsBackBothWritingsAndPictures() async throws {
+        let devices = try Devices()
+        defer { devices.remove() }
+        let pair = try await writingPair(devices.a, pictures: true)
+        let media = try pictureFolder(devices.a)
+        let ledger = try await devices.a.personalDeletionLedger()
+        let db = try DatabaseQueue(path: devices.a.rootURL.appendingPathComponent("UserData.sqlite").path)
+        try await db.write { db in
+            try db.execute(sql: """
+                CREATE TRIGGER refuse_discard BEFORE DELETE ON sync_conflicts
+                BEGIN SELECT RAISE(ABORT, 'keep the conflict'); END
+                """)
+        }
+        await #expect(throws: DatabaseError.self) {
+            _ = try await devices.a.resolveWritingConflictKeepingBoth(id: "devotional:w", matching: pair, otherTitled: "New")
+        }
+        #expect(try await devices.a.syncConflictCopies(id: "devotional:w") == pair)
+        #expect(try await devices.a.heldWritingIDs() == ["w"])
+        #expect(try await devices.a.personalDeletionLedger() == ledger)
+        #expect(try FileManager.default.contentsOfDirectory(atPath: media.path) == ["w"])
+    }
+
+    @Test func keepingBothCopiesPicturesOnceInTheSameModule() async throws {
+        let devices = try Devices()
+        defer { devices.remove() }
+        let pair = try await writingPair(devices.a, pictures: true)
+        let media = try pictureFolder(devices.a)
+        let result = try #require(try await devices.a.resolveWritingConflictKeepingBoth(
+            id: "devotional:w", matching: pair, otherTitled: "Second"
+        ))
+        let id = result.copy.id
+        #expect(UUID(uuidString: id) != nil)
+        #expect(result.kept.content == "Local")
+        #expect(result.copy.title == "Second")
+        #expect(result.copy.content == "Other ![Sun](lamp-media://\(id)/sun.png)")
+        #expect(result.copy.mediaJSON?.contains("lamp-media://\(id)/sun.png") == true)
+        #expect(try await devices.a.heldWriting(id: id) == result.copy)
+        #expect(try await devices.a.heldWriting(id: "w") == result.kept)
+        #expect(try await storedConflicts(devices).isEmpty)
+        #expect(try await devices.a.resolveWritingConflictKeepingBoth(
+            id: "devotional:w", matching: pair, otherTitled: "Third"
+        ) == nil)
+        #expect(try await devices.a.storedWritings(moduleID: "study").count == 2)
+        #expect(try await devices.a.heldWritingIDs().count == 2)
+        #expect(try FileManager.default.contentsOfDirectory(atPath: media.path).count == 2)
+        for owner in ["w", id] {
+            #expect(try Data(contentsOf: media.appendingPathComponent("\(owner)/sun.png")) == Data([1, 2]))
+        }
+    }
+
+    @Test func keepingBothRequiresEveryPictureButChoosingOneDoesNot() async throws {
+        let devices = try Devices()
+        defer { devices.remove() }
+        let pair = try await writingPair(devices.a, pictures: true)
+        let ledger = try await devices.a.personalDeletionLedger()
+        await #expect(throws: LampLibraryError.invalidPersonalContent(
+            "A picture in the other copy hasn't arrived on this device yet. Sync, then try again."
+        )) {
+            _ = try await devices.a.resolveWritingConflictKeepingBoth(id: "devotional:w", matching: pair, otherTitled: "New")
+        }
+        #expect(try await devices.a.syncConflictCopies(id: "devotional:w") == pair)
+        #expect(try await devices.a.heldWritingIDs() == ["w"])
+        #expect(try await devices.a.personalDeletionLedger() == ledger)
+        #expect(try await devices.a.resolveWritingConflict(id: "devotional:w", matching: pair, keeping: .otherDevice)?
+            .content.contains("lamp-media://w/sun.png") == true)
+    }
+
+    @Test(arguments: [LampSyncConflict.Kind.note, .devotional], [false, true])
+    func discardRequiresBothCurrentCopies(kind: LampSyncConflict.Kind, incoming: Bool) async throws {
+        let devices = try Devices()
+        defer { devices.remove() }
+        let library = devices.a
+        let files = try await handInFiles(devices)
+        _ = try await library.setAsideSyncConflicts(from: kind == .note ? files.notes : files.writings)
+        let pair = try #require(try await library.pendingSyncConflictPairs(kind: kind).first)
+        let id = pair.conflict.id
+        let db = try DatabaseQueue(path: library.rootURL.appendingPathComponent("UserData.sqlite").path)
+        try await db.write { db in
+            if incoming {
+                try db.execute(sql: "UPDATE sync_conflicts SET payload_json = json_set(payload_json, '$.content', 'Replacement')")
+            } else {
+                let table = kind == .note ? "personal_notes" : "personal_devotionals"
+                try db.execute(sql: "UPDATE \(table) SET content = 'Edited'")
+            }
+        }
+        let current = try #require(try await library.syncConflictCopies(id: id))
+        let ledger = try await library.personalDeletionLedger()
+        let rows = try await storedConflicts(devices)
+        #expect(try await !library.discardSyncConflict(id: id, matching: pair.copies))
+        #expect(try await storedConflicts(devices) == rows)
+        #expect(try await library.discardSyncConflict(id: id, matching: current))
+        #expect(try await storedConflicts(devices).isEmpty)
+        #expect(try await library.personalDeletionLedger() == ledger)
+    }
+
     // Seed the exact wire spelling independently of the archive writer,
     // which can re-encode blocks and fill in absent fields.
     private func stashWriting(_ incoming: LampDevotional, in library: LampLibrary) async throws {

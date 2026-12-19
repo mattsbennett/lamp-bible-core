@@ -52,6 +52,15 @@ file has a conditional write of its own (`LampSyncConditionalWrite`). Each
 device keeps `LampSyncFileRecords`, what it last agreed with the server at
 each path.
 
+A conflict list reads the previews and both copies together. A choice or
+dismissal checks those copies again in the write that clears the pair. A
+writing kept alongside the local one gets its own ID and pictures in the
+same collection. If a picture is unavailable, both copies stay pending.
+
+A writing import can compare across My Writing and editable writing modules.
+New entries go to the selected collection. Updates and undo follow each
+writing’s current owner and require the copy the importer read.
+
 The workspace layouts, providers and backup use `LampPath` in LampModuleKit.
 It splits paths at each slash scalar and checks directory prefixes by the
 UTF-8 bytes of standardized paths. Workspace keys retain Swift string equality.

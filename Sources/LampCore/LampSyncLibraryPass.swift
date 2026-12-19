@@ -919,15 +919,9 @@ public struct LampSyncLibraryPass {
         // file to publish: one whose file has gone is still read from its
         // database, and still keeps pictures under its ID.
         let modulesHere = try await library.installedModules()
-        let installedWritings = Set(modulesHere.filter { $0.kind == .devotional }.map { LampExactID($0.id) })
-        let claimWritings = Set(mediaMembers.compactMap { path -> LampExactID? in
-            guard LampSyncFolderLayout.kind(of: path) == .devotionalMedia,
-                  let id = LampSyncFolderLayout.remoteModuleID(of: path),
-                  id != LampSyncLibrarySide.remoteWritingModuleID,
-                  installedWritings.contains(LampExactID(id)),
-                  collections.editableByKey[LampBookMediaFiles.fileSystemKey(id)] == nil else { return nil }
-            return LampExactID(id)
-        })
+        candidates += try await passLibrary.installedWritingPictures(
+            claimedBy: mediaMembers, installed: modulesHere, collections: collections, fileManager: fileManager
+        )
 
         // Walk the picture folders off the main thread.
         let books = Set(modules.filter { $0.module.kind == .book }.map(\.module.id))
@@ -936,16 +930,6 @@ public struct LampSyncLibraryPass {
         let memberPaths = Set(remotePaths)
         let mediaRoot = library.rootURL
         let mediaFiles = self.fileManager
-        for id in claimWritings.sorted() {
-            try Task.checkCancellation()
-            let files = await Task.detached {
-                LampSyncDevotionalMedia.filesOnDisk(
-                    scope: .devotional, moduleID: id.string, satisfying: mediaMembers,
-                    in: mediaRoot, fileManager: mediaFiles
-                )
-            }.value
-            candidates += files.map { .init(path: $0.remotePath, kind: .devotionalMedia, url: $0.localURL) }
-        }
         let pictures = await Task.detached {
             LampSyncLocalFiles.bookMedia(
                 books: books, otherModules: otherModules, remotePaths: remotePaths,

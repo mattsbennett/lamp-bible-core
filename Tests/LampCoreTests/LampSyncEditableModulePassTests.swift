@@ -1095,6 +1095,129 @@ extension LampSyncEditableModulePassTests {
         }
     }
 
+    private func threeQuietRounds(_ a: Client, _ b: Client) async throws {
+        for _ in 0..<3 {
+            for client in [a, b] {
+                func downloads() -> [Int] {
+                    client.store.paths.filter { !LampExactID.same($0, LampSyncFolderLayout.bundlePath) }
+                        .map { client.store.downloads(of: $0) }
+                }
+                let before = downloads()
+                try await client.expectQuietPass()
+                #expect(downloads() == before)
+                #expect(try await client.library.pendingSyncConflictPairs().isEmpty)
+            }
+        }
+    }
+
+    @Test(arguments: [false, true])
+    func writingChoicesReachBothDevicesAndGoQuiet(keepBoth: Bool) async throws {
+        try await withClients { a, b in
+            for (client, body) in [(a, "Here"), (b, "There")] {
+                try await client.library.savePersonalDevotional(LampDevotional(
+                    id: "a", moduleID: LampPersonalModule.writing.id, moduleName: "My Writing",
+                    title: "Dawn", content: body, mediaJSON: client === b && keepBoth ? media : "[]",
+                    created: modified, lastModified: modified
+                ), preserveLastModified: true)
+            }
+            if keepBoth { try placePicture(.devotional, in: b) }
+            for client in [b, a, b] { _ = try await client.pass() }
+            let first = try #require(try await a.library.pendingSyncConflictPairs().first)
+            let second = try #require(try await b.library.pendingSyncConflictPairs().first)
+            var newID: String?
+            if keepBoth {
+                let result = try #require(try await a.library.resolveWritingConflictKeepingBoth(
+                    id: first.conflict.id, matching: first.copies, otherTitled: "Second"
+                ))
+                newID = result.copy.id
+            } else {
+                _ = try #require(try await a.library.resolveWritingConflict(
+                    id: first.conflict.id, matching: first.copies, keeping: .thisDevice
+                ))
+                _ = try #require(try await b.library.resolveWritingConflict(
+                    id: second.conflict.id, matching: second.copies, keeping: .otherDevice
+                ))
+            }
+            for client in [a, b, a, b] { _ = try await client.pass() }
+            for client in [a, b] {
+                #expect(try await client.library.pendingSyncConflicts(kind: .devotional).isEmpty)
+                #expect(try await client.library.heldWriting(id: "a")?.content == "Here")
+                if let newID {
+                    let copy = try #require(try await client.library.heldWriting(id: newID))
+                    #expect(copy.content == "There")
+                    #expect(copy.title == "Second")
+                    let file = client.library.rootURL.appendingPathComponent("Media/Devotionals/\(newID)/sun.png")
+                    #expect(try Data(contentsOf: file) == Data([42]))
+                }
+            }
+            try await threeQuietRounds(a, b)
+        }
+    }
+
+    private nonisolated func importDay(in library: LampLibrary) async throws -> LampWritingImportUndo {
+        let store = library.writingImportStore(newWritingsInto: "study")
+        let workspace = LampWritingImportNoWorkspace()
+        let plan = try await LampWritingImport.plan([.init(
+            path: "day.md", markdown: "---\nid: day\ntitle: Day\n---\nLight.", modified: Date(timeIntervalSince1970: 1_700_000_000)
+        )], in: store, workspace: workspace)
+        let result = try await LampWritingImport.apply(
+            plan, selecting: Set(plan.items.map(\.id)), to: store, workspace: workspace
+        )
+        try #require(result.imported.count == 1)
+        return result.undo
+    }
+
+    private nonisolated func undoDay(_ record: LampWritingImportUndo, in library: LampLibrary) async throws {
+        let store = library.writingImportStore(newWritingsInto: "study")
+        let undo = try await LampWritingImport.undo(record, in: store, workspace: LampWritingImportNoWorkspace())
+        #expect(undo.undone == ["Day"])
+    }
+
+    @Test func aModuleImportAndUndoReachTheOtherDeviceAndGoQuiet() async throws {
+        try await withClients { a, b in
+            try await agree(.devotional, a, b)
+            let record = try await importDay(in: a.library)
+            for client in [a, b, a] { _ = try await client.pass() }
+            try #require(try await b.library.storedWriting(moduleID: "study", id: "day")?.content == "Light.")
+            try await undoDay(record, in: a.library)
+            for client in [a, b, a, b] { _ = try await client.pass() }
+            for client in [a, b] { #expect(try await client.library.heldWriting(id: "day") == nil) }
+            try await threeQuietRounds(a, b)
+        }
+    }
+
+    @Test func deletingAnAbsentWritingLeavesTheOtherDevicesCopy() async throws {
+        try await withClients { a, b in
+            try await b.library.savePersonalDevotional(LampDevotional(
+                id: "only", moduleID: LampPersonalModule.writing.id, moduleName: "My Writing",
+                title: "Once", content: "Still here", created: modified, lastModified: modified
+            ), preserveLastModified: true)
+            try await a.library.deletePersonalDevotional(id: "only")
+            for client in [a, b, a, b] { _ = try await client.pass() }
+            for client in [a, b] { #expect(try await client.library.heldWriting(id: "only")?.content == "Still here") }
+            try await threeQuietRounds(a, b)
+        }
+    }
+
+    @Test func importsRefuseInstalledWritingsAndFolderAliasesButAllowHeldOnes() async throws {
+        try await withClients { a, b in
+            try await create(.devotional, in: a)
+            try await add("a", kind: .devotional, in: a)
+            try await install(a.library.editableModuleArchive(id: "study"), in: b)
+            try await checkRefusals(editable: a.library, installed: b.library)
+        }
+    }
+
+    private nonisolated func checkRefusals(editable first: LampLibrary, installed second: LampLibrary) async throws {
+        let editable = first.writingImportStore(newWritingsInto: "study")
+        let installed = second.writingImportStore(newWritingsInto: LampPersonalModule.writing.id)
+        #expect(try await editable.writingRefusal(id: "a") == nil)
+        #expect(try await editable.writingRefusal(id: "A") != nil)
+        #expect(try await installed.writingRefusal(id: "a") != nil)
+        #expect(try await installed.writingRefusal(id: "A") != nil)
+        #expect(try await installed.writingRefusal(id: "free") == nil)
+    }
+
     private func deleteAndPublish(_ a: Client) async throws {
         try await LampLibrary.$fixedMilliseconds.withValue(deletion) {
             try await a.library.deleteEditableModule(id: "study")

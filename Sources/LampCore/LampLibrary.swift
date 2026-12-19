@@ -3117,6 +3117,25 @@ public actor LampLibrary {
         }
     }
 
+    /// Titles across editable collections, including IDs that share a Unicode spelling.
+    public func heldWritingTitles() throws -> [(id: String, title: String)] {
+        try openUserDatabase().read { db in
+            try Self.heldWritingModuleIDs(db).flatMap { module in
+                try Row.fetchAll(db, sql: "SELECT id, title FROM personal_devotionals WHERE module_id = ?",
+                                 arguments: [module]).map { ($0["id"], $0["title"]) }
+            }
+        }
+    }
+
+    public func heldWritingSavedAt(id: String) throws -> Date? {
+        try openUserDatabase().read { try Self.heldWritingSavedAt($0, id: id) }
+    }
+
+    private static func heldWritingSavedAt(_ db: Database, id: String) throws -> Date? {
+        try Int64.fetchOne(db, sql: heldWritingRevisionStatement, arguments: [id])
+            .map { Date(timeIntervalSince1970: TimeInterval($0)) }
+    }
+
     /// The Mac's source-offload sweep needs dates across modules without reading bodies.
     public func heldWritingModificationDates() throws -> [(id: String, modified: Date)] {
         try writingModificationDates(sql: Self.heldWritingDatesStatement)
@@ -3168,7 +3187,7 @@ public actor LampLibrary {
     }
 
     private static func writingModuleName(_ db: Database, id: String) throws -> String? {
-        if id == LampPersonalModule.writing.id { return LampPersonalModule.writing.name }
+        if LampExactID.same(id, LampPersonalModule.writing.id) { return LampPersonalModule.writing.name }
         return try String.fetchOne(db, sql: "SELECT name FROM editable_modules WHERE id = ? AND kind = 'devotional'",
                                    arguments: [id])
     }
@@ -3439,8 +3458,7 @@ public actor LampLibrary {
                 let stored = try Row.fetchOne(
                     db, sql: "SELECT * FROM personal_devotionals WHERE id = ?", arguments: [identifier]
                 ).map { makePersonalDevotional($0, moduleName: condition?.moduleName ?? name) }
-                guard LampExactID.same(stored?.id, condition?.id),
-                      LampExactID.same(stored?.moduleID, condition?.moduleID), stored == condition else { return .refused }
+                guard Self.sameWritingCopy(stored, condition) else { return .refused }
             }
             // A copy carried in by sync is written as it comes, with its own
             // time, and nothing held is checked.
@@ -3545,17 +3563,66 @@ public actor LampLibrary {
         try openUserDatabase().read { try Self.heldOutsideMyWriting($0, id: id) }
     }
 
-    /// Delete just this module's writing. The ledger key is the writing
-    /// ID across all modules, so a stale request must not reach a new owner.
-    public func deleteEditableModuleWriting(moduleID: String, id: String) throws {
+    private static func heldWritingModuleIDs(_ db: Database) throws -> [String] {
+        let modules = try String.fetchAll(db, sql: "SELECT id FROM editable_modules WHERE kind = 'devotional'")
+        return [LampPersonalModule.writing.id] + modules
+    }
+
+    func importableHeldWritings() throws -> [LampDevotional] {
+        try openUserDatabase().read { db in
+            try Self.heldWritingModuleIDs(db).flatMap { try storedWritings(db, moduleID: $0) }
+        }
+    }
+
+    // A new spelling must not claim an existing media folder. An exact held
+    // ID is an update, even in a module that already contains both spellings.
+    private static func collidesWithHeldWriting(_ db: Database, id: String) throws -> Bool {
+        guard try writingOwner(db, id: id) == nil else { return false }
+        let key = LampBookMediaFiles.fileSystemKey(id)
+        let ids = try String.fetchCursor(db, sql: "SELECT id FROM personal_devotionals")
+        while let held = try ids.next() {
+            if LampBookMediaFiles.fileSystemKey(held) == key { return true }
+        }
+        return false
+    }
+
+    func heldWritingRefusal(id: String) throws -> String? {
+        if try !matchingInstalledFolders([LampBookMediaFiles.fileSystemKey(id)]).isEmpty {
+            return Self.otherWritingModule
+        }
+        return try openUserDatabase().read { db in
+            try Self.collidesWithHeldWriting(db, id: id) ? Self.otherWritingModule : nil
+        }
+    }
+
+    func importHeldWriting(_ writing: LampDevotional, expecting current: LampDevotional?) throws -> LampDevotional? {
+        // An install or a new folder owner can arrive after the plan was shown.
         let lock = try lockModuleIDs()
         defer { lock.unlock() }
-        let shared = try openUserDatabase().write { db in
-            guard !moduleID.utf8.contains(0), moduleID != LampPersonalModule.writing.id,
+        guard try matchingInstalledFolders([LampBookMediaFiles.fileSystemKey(writing.id)]).isEmpty else { return nil }
+        return try openUserDatabase().write { db in
+            guard try !Self.collidesWithHeldWriting(db, id: writing.id),
+                  case .written(_, let stored) = try writePersonalDevotional(
+                    writing, preserveLastModified: true, condition: .some(current),
+                    recordingPresence: true, importingIn: db
+                  ) else { return nil }
+            return stored
+        }
+    }
+
+    /// Delete just this module's writing. The ledger key is the writing
+    /// ID across all modules, so a stale request must not reach a new owner.
+    @discardableResult
+    public func deleteEditableModuleWriting(moduleID: String, id: String) throws -> Date {
+        let lock = try lockModuleIDs()
+        defer { lock.unlock() }
+        let (savedAt, shared) = try openUserDatabase().write { db in
+            guard !moduleID.utf8.contains(0), !LampExactID.same(moduleID, LampPersonalModule.writing.id),
                   try Self.writingModuleName(db, id: moduleID) != nil else {
                 throw LampLibraryError.moduleNotFound(moduleID)
             }
-            guard !id.utf8.contains(0), try LampExactID.same(Self.writingOwner(db, id: id), moduleID) else {
+            guard !id.utf8.contains(0), try LampExactID.same(Self.writingOwner(db, id: id), moduleID),
+                  let savedAt = try Self.heldWritingSavedAt(db, id: id) else {
                 throw LampLibraryError.invalidPersonalContent("This writing is not in that module.")
             }
             try Self.recordWritingDeletion(db, id)
@@ -3566,21 +3633,26 @@ public actor LampLibrary {
             let siblings = try String.fetchCursor(db, sql: "SELECT id FROM personal_devotionals WHERE module_id = ?",
                                                   arguments: [moduleID])
             while let sibling = try siblings.next() {
-                if LampBookMediaFiles.fileSystemKey(sibling) == key { return true }
+                if LampBookMediaFiles.fileSystemKey(sibling) == key { return (savedAt, true) }
             }
-            return false
+            return (savedAt, false)
         }
         removeDeletedWritingFiles([id], keepingSharedFiles: shared)
+        return savedAt
     }
 
-    public func deletePersonalDevotional(id: String) throws {
-        let queue = try openUserDatabase()
-        try queue.write { db in
+    /// An absent writing might still live on another device. Only a row
+    /// actually removed here authorizes a deletion there.
+    @discardableResult
+    public func deletePersonalDevotional(id: String) throws -> Date? {
+        try openUserDatabase().write { db in
+            guard let savedAt = try Self.heldWritingSavedAt(db, id: id) else { return nil }
             if try Self.heldOutsideMyWriting(db, id: id) {
                 throw LampLibraryError.invalidPersonalContent(Self.otherWritingModule)
             }
             try Self.recordWritingDeletion(db, id)
             try db.execute(sql: "DELETE FROM personal_devotionals WHERE id = ?", arguments: [id])
+            return savedAt
         }
     }
 
@@ -3591,8 +3663,7 @@ public actor LampLibrary {
             let stored = try Row.fetchOne(
                 db, sql: "SELECT * FROM personal_devotionals WHERE id = ?", arguments: [id]
             ).map { makePersonalDevotional($0, moduleName: current.moduleName) }
-            guard LampExactID.same(current.id, id), LampExactID.same(stored?.moduleID, current.moduleID),
-                  stored == current else { return false }
+            guard LampExactID.same(current.id, id), Self.sameWritingCopy(stored, current) else { return false }
             try Self.recordWritingDeletion(db, id)
             try db.execute(sql: "DELETE FROM personal_devotionals WHERE id = ?", arguments: [id])
             return true
@@ -4001,7 +4072,7 @@ public actor LampLibrary {
         try openUserDatabase().write { db in
             var conflicts: [LampSyncConflict] = []
             for row in try syncConflictRows(db, kind: kind) {
-                if let conflict = try pendingSyncConflict(db, row: row) {
+                if let conflict = try pendingSyncConflictPair(db, row: row)?.conflict {
                     conflicts.append(conflict)
                 } else {
                     let rawKind: String = row["kind"]
@@ -4020,7 +4091,7 @@ public actor LampLibrary {
     /// settled pairs without deleting anything.
     public func pendingSyncConflicts(kind: LampSyncConflict.Kind) throws -> [LampSyncConflict] {
         try openUserDatabase().read { db in
-            try syncConflictRows(db, kind: kind).compactMap { try pendingSyncConflict(db, row: $0) }
+            try syncConflictRows(db, kind: kind).compactMap { try pendingSyncConflictPair(db, row: $0)?.conflict }
         }
     }
 
@@ -4032,18 +4103,29 @@ public actor LampLibrary {
         return try Row.fetchAll(db, sql: select + " ORDER BY detected")
     }
 
-    private func pendingSyncConflict(_ db: Database, row: Row) throws -> LampSyncConflict? {
+    /// Build the previews and the copies a click will match from one snapshot.
+    public func pendingSyncConflictPairs(kind: LampSyncConflict.Kind? = nil) throws
+        -> [(conflict: LampSyncConflict, copies: LampSyncConflictCopies)] {
+        try openUserDatabase().read { db in
+            try syncConflictRows(db, kind: kind).compactMap { try pendingSyncConflictPair(db, row: $0) }
+        }
+    }
+
+    private func pendingSyncConflictPair(_ db: Database, row: Row) throws
+        -> (conflict: LampSyncConflict, copies: LampSyncConflictCopies)? {
         let itemKey: String = row["id"]
         let detectedTimestamp: Int = row["detected"]
         let detected = Date(timeIntervalSince1970: TimeInterval(detectedTimestamp))
-        switch try conflictCopies(db, kind: row["kind"], itemKey: itemKey, payload: row["payload_json"]) {
+        guard let copies = try conflictCopies(
+            db, kind: row["kind"], itemKey: itemKey, payload: row["payload_json"]
+        ) else { return nil }
+        let conflict = switch copies {
         case .devotional(let local, let incoming):
-            return devotionalConflict(local, incoming, itemKey: itemKey, detected: detected)
+            devotionalConflict(local, incoming, itemKey: itemKey, detected: detected)
         case .note(let local, let incoming):
-            return noteConflict(local, incoming, itemKey: itemKey, detected: detected)
-        case nil:
-            return nil
+            noteConflict(local, incoming, itemKey: itemKey, detected: detected)
         }
+        return (conflict, copies)
     }
 
     /// Read both sides in one snapshot. Returns nil if either copy is
@@ -4125,7 +4207,8 @@ public actor LampLibrary {
         )
     }
 
-    /// Keep one version and let it win everywhere.
+    /// An unmatched choice uses whatever copies are current when called.
+    /// For a choice from a list, match the copies shown to the reader.
     ///
     /// The kept version is stamped later than both copies, so the next sync
     /// publishes it as the newer one and no other device raises this same
@@ -4242,6 +4325,114 @@ public actor LampLibrary {
                 LampExactID.same($0.id, $1.id) && LampExactID.same($0.kind, $1.kind)
                     && LampExactID.same($0.content, $1.content)
             }
+    }
+
+    /// A replacement can carry the same second, even the same preview.
+    /// A collection rename alone does not change a writing.
+    static func sameWritingCopy(_ first: LampDevotional?, _ second: LampDevotional?) -> Bool {
+        guard let a = first, let b = second else { return first == nil && second == nil }
+        return LampExactID.same(a.id, b.id) && LampExactID.same(a.moduleID, b.moduleID)
+            && a.created == b.created && a.lastModified == b.lastModified && a.isEditable == b.isEditable
+            && LampExactID.same(a.title, b.title) && LampExactID.same(a.subtitle, b.subtitle)
+            && LampExactID.same(a.author, b.author) && LampExactID.same(a.date, b.date)
+            && a.tags.elementsEqual(b.tags) { LampExactID.same($0, $1) }
+            && LampExactID.same(a.category, b.category) && LampExactID.same(a.seriesName, b.seriesName)
+            && a.seriesOrder == b.seriesOrder && a.keyScriptures.elementsEqual(b.keyScriptures) {
+                $0 == $1 && LampExactID.same($0.text, $1.text)
+            }
+            && LampExactID.same(a.summary, b.summary) && LampExactID.same(a.content, b.content)
+            && LampExactID.same(a.contentJSON, b.contentJSON) && LampExactID.same(a.footnotes, b.footnotes)
+            && LampExactID.same(a.mediaJSON, b.mediaJSON)
+    }
+
+    private func withMatchedWritingConflict<Result>(
+        id: String, matching copies: LampSyncConflictCopies, clearIfMissing: Bool = true,
+        apply: (Database, LampDevotional, LampDevotional, _ datedAfter: Int?) throws -> Result
+    ) throws -> Result? {
+        guard let (kind, key) = LampSyncConflict.parse(id: id), kind == .devotional,
+              case .devotional(let local, let incoming) = copies,
+              LampExactID.same(key, local.id), LampExactID.same(key, incoming.id) else { return nil }
+        return try openUserDatabase().write { db in
+            guard let payload = try String.fetchOne(
+                db, sql: "SELECT payload_json FROM sync_conflicts WHERE kind = ? AND id = ?",
+                arguments: [kind.rawValue, key]
+            ) else { return nil }
+            let result: Result?
+            if case .devotional(let here, let there) = try conflictCopies(
+                db, kind: kind.rawValue, itemKey: key, payload: payload
+            ) {
+                guard Self.sameWritingCopy(here, local), Self.sameWritingCopy(there, incoming) else { return nil }
+                let after = [here.lastModified, there.lastModified].compactMap { $0.map(Self.wholeSecond) }.max()
+                result = try apply(db, here, there, after)
+            } else {
+                // Agreement or an unreadable payload can also hide a live writing.
+                guard clearIfMissing, try Self.writingOwner(db, id: key) == nil else { return nil }
+                result = nil
+            }
+            try Self.discardSyncConflict(db, kind: kind, itemKey: key)
+            return result
+        }
+    }
+
+    private func keepWriting(_ chosen: LampDevotional, after: Int?, in db: Database) throws -> LampDevotional {
+        guard case .written(_, let stored?) = try writePersonalDevotional(
+            chosen, preserveLastModified: false, condition: nil, mustBeStored: true,
+            datedAfter: after, importingIn: db
+        ) else { throw LampLibraryError.invalidPersonalContent(Self.otherWritingModule) }
+        return stored
+    }
+
+    /// A stale choice returns nil. A deleted writing leaves only its pair to clear.
+    @discardableResult
+    public func resolveWritingConflict(
+        id: String, matching copies: LampSyncConflictCopies, keeping side: LampSyncConflict.Side
+    ) throws -> LampDevotional? {
+        try withMatchedWritingConflict(id: id, matching: copies) { db, here, there, after in
+            try keepWriting(side == .thisDevice ? here : there, after: after, in: db)
+        }
+    }
+
+    /// Keep this device's writing and give the other copy its own ID and pictures.
+    public func resolveWritingConflictKeepingBoth(
+        id: String, matching copies: LampSyncConflictCopies, otherTitled title: String
+    ) throws -> (kept: LampDevotional, copy: LampDevotional)? {
+        guard case .devotional(_, let other) = copies else { return nil }
+        let lock = try lockModuleIDs()
+        defer { lock.unlock() }
+        let files = LampRescueFiles(root: rootURL, staging: importStagingURL)
+        defer { files.discardUncommittedCopies() }
+        // Stage outside SQLite, but report a missing picture only if the pair still matches.
+        let staged = Result {
+            try LampModuleRescue.copyWriting(other, using: files, moduleID: other.moduleID, title: title)
+        }
+        let result = try withMatchedWritingConflict(id: id, matching: copies) { db, here, _, after in
+            let recovery = try staged.get()
+            guard !recovery.droppedPictures else {
+                throw LampLibraryError.invalidPersonalContent(
+                    "A picture in the other copy hasn't arrived on this device yet. Sync, then try again."
+                )
+            }
+            let kept = try keepWriting(here, after: after, in: db)
+            guard case .written(_, let copy?) = try writePersonalDevotional(
+                recovery.writing, preserveLastModified: false, condition: .some(nil), importingIn: db
+            ) else { throw LampLibraryError.invalidPersonalContent(Self.otherWritingModule) }
+            return (kept, copy)
+        }
+        if result != nil { files.commit() }
+        return result
+    }
+
+    /// Dismiss only the pair that was shown, without dating or changing either item.
+    @discardableResult
+    public func discardSyncConflict(id: String, matching copies: LampSyncConflictCopies) throws -> Bool {
+        switch copies {
+        case .note:
+            return try withMatchedNoteConflict(id: id, matching: copies) { _, _, _ in true } ?? false
+        case .devotional:
+            return try withMatchedWritingConflict(id: id, matching: copies, clearIfMissing: false) {
+                _, _, _, _ in true
+            } ?? false
+        }
     }
 
     private func resolveDevotionalConflict(
@@ -6764,23 +6955,27 @@ public actor LampLibrary {
     // Only pictures already published on this source can be fetched again.
     // Check just IDs, once per sweep, and keep the folders on a read error.
     private func installedWritingFolders(among ids: [String]) -> Set<String> {
-        var needed = Set<String>()
         let keys = Set(ids.map(LampBookMediaFiles.fileSystemKey))
+        return (try? matchingInstalledFolders(keys)) ?? keys
+    }
+
+    // A sweep conservatively keeps files on a read error. An import needs
+    // the error itself so it does not report an owner it never found.
+    private func matchingInstalledFolders(_ keys: Set<String>) throws -> Set<String> {
         guard !keys.isEmpty else { return [] }
-        do {
-            for module in try installedModules() where module.kind == .devotional {
-                try openDatabase(moduleID: module.id).read { db in
-                    let rows = try String.fetchCursor(db, sql: "SELECT id FROM devotional_entries")
-                    while let id = try rows.next() {
-                        let key = LampBookMediaFiles.fileSystemKey(id)
-                        if keys.contains(key) { needed.insert(key) }
-                    }
+        var needed = Set<String>()
+        for module in try installedModules() where module.kind == .devotional {
+            try openDatabase(moduleID: module.id).read { db in
+                let rows = try String.fetchCursor(db, sql: "SELECT id FROM devotional_entries")
+                while let id = try rows.next() {
+                    let key = LampBookMediaFiles.fileSystemKey(id)
+                    if keys.contains(key) { needed.insert(key) }
+                    if needed.count == keys.count { return }
                 }
             }
-            return needed
-        } catch {
-            return keys
+            if needed.count == keys.count { break }
         }
+        return needed
     }
 
     @TaskLocal static var logWritingCleanupFailure: @Sendable (String) -> Void = { NSLog("%@", $0) }

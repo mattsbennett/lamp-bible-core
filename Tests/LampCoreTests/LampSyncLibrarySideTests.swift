@@ -29,6 +29,24 @@ struct LampSyncLibrarySideTests {
         ) { _ in Data() }
     }
 
+    @Test func installedWritingPicturesRespectMembersAndEditableOwners() async throws {
+        let (library, root, workspace) = try makeLibrary()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let side = passLibrary(library, workspace: workspace)
+        try await library.createEditableModule(kind: .devotional, name: "Study", id: "study", renamedAt: 1000)
+        let collections = try await side.editableCollections(kinds: [.writing]) { _ in nil }
+        let folder = root.appendingPathComponent("Media/Devotionals/a")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        for file in ["sun.png", "other.png"] { try Data([1]).write(to: folder.appendingPathComponent(file)) }
+        let installed = ["study", "held", "writing"].map { LampInstalledModule(id: $0, kind: .devotional, name: $0) }
+        let path = "WritingMedia/held/a/sun.png"
+        let answers = try await side.installedWritingPictures(
+            claimedBy: [path, "WritingMedia/study/a/sun.png", "WritingMedia/writing/a/sun.png", "WritingMedia/gone/a/sun.png"],
+            installed: installed, collections: collections
+        )
+        #expect(answers.map(\.path) == [path])
+    }
+
     @Test func onlyPathsErasedSinceTheSnapshotAreHeldBack() async throws {
         let (library, root, workspace) = try makeLibrary()
         defer { try? FileManager.default.removeItem(at: root) }

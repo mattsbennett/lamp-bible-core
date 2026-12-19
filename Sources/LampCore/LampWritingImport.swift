@@ -175,7 +175,7 @@ public struct LampWritingImportPlan: Sendable {
     /// writing linked to, each link's place among all the links to it, and
     /// the link as the file wrote it. Put back if that writing is not there
     /// when the import is applied.
-    let links: [String: [String: [Int: String]]]
+    let links: [String: [LampExactID: [Int: String]]]
 
     struct PlannedDeck: Sendable {
         let deck: LampPresentationDeck
@@ -618,7 +618,7 @@ public enum LampWritingImport {
         var deck: LampWritingImportDeckFile?
         /// Links made to other writings: the writing linked to, each link's
         /// place among all the links to it, and the link as written.
-        var links: [String: [Int: String]] = [:]
+        var links: [LampExactID: [Int: String]] = [:]
         /// The documents and sources its manifest entry names.
         var workspace: LampWritingImportWorkspaceFiles?
         /// The file holds other writings too, so its workspace files belong
@@ -1204,9 +1204,9 @@ extension LampDevotional {
     }
 
     /// The same writing under another id.
-    func withID(_ newID: String) -> LampDevotional {
+    func withID(_ newID: String, in collection: String? = nil) -> LampDevotional {
         LampDevotional(
-            id: newID, moduleID: moduleID, moduleName: moduleName, title: title,
+            id: newID, moduleID: collection ?? moduleID, moduleName: moduleName, title: title,
             subtitle: subtitle, author: author, date: date, tags: tags, category: category,
             seriesName: seriesName, seriesOrder: seriesOrder, keyScriptures: keyScriptures,
             summary: summary, content: content, contentJSON: contentJSON, footnotes: footnotes,

@@ -1286,6 +1286,38 @@ public struct LampSyncLibrarySide: LampSyncSourceLibrary {
         let editableByKey: [String: LampEditableModule]
     }
 
+    /// An installed archive can answer only existing paths. An editable
+    /// module sharing its folder has first claim on all of its pictures.
+    public func installedWritingPictures(
+        claimedBy members: Set<String>, installed: [LampInstalledModule], collections: EditableCollections,
+        fileManager: FileManager = .default
+    ) async throws -> [LampSyncLocalFiles.Candidate] {
+        let installedWritings = Set(installed.filter { $0.kind == .devotional }.map { LampExactID($0.id) })
+        let claimWritings = Set(members.compactMap { path -> LampExactID? in
+            guard LampSyncFolderLayout.kind(of: path) == .devotionalMedia,
+                  let id = LampSyncFolderLayout.remoteModuleID(of: path),
+                  !LampExactID.same(id, Self.remoteWritingModuleID),
+                  installedWritings.contains(LampExactID(id)),
+                  collections.editableByKey[LampBookMediaFiles.fileSystemKey(id)] == nil else { return nil }
+            return LampExactID(id)
+        })
+
+        var candidates: [LampSyncLocalFiles.Candidate] = []
+        let mediaRoot = library.rootURL
+        for id in claimWritings.sorted() {
+            try Task.checkCancellation()
+            let files = await Task.detached {
+                LampSyncDevotionalMedia.filesOnDisk(
+                    scope: .devotional, moduleID: id.string, satisfying: members,
+                    in: mediaRoot, fileManager: fileManager
+                )
+            }.value
+            try Task.checkCancellation()
+            candidates += files.map { .init(path: $0.remotePath, kind: .devotionalMedia, url: $0.localURL) }
+        }
+        return candidates
+    }
+
     /// The selected collections and their editable modules, exported ready
     /// to publish. Each call updates only the kinds it gathers.
     ///

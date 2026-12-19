@@ -12,10 +12,8 @@ import LampModuleKit
 import UniformTypeIdentifiers
 #endif
 
-/// Where a writing import finds what is already there, and writes what is
-/// chosen: the Mac's library, or the phone's own database, which has no
-/// `LampLibrary`. The plan, the apply and the undo are the same for both, so
-/// the two apps decide alike what an import does.
+/// An import reads, applies and undoes through the same store. The library
+/// offers My Writing alone or all editable writing collections.
 ///
 /// Every requirement is stated by each store; none has a default. A default
 /// is an `async` method, and a store's own method of the same name that is
@@ -147,10 +145,14 @@ public struct LampWritingImportUndo: Codable, Equatable, Identifiable, Sendable 
     /// they were: each that this import left as it was put back stands as
     /// this import's own again, so this one can still be undone after it.
     public func carrying(restored: [String: String]) -> LampWritingImportUndo {
+        // The public result uses String keys. Read the exact ID from the
+        // payload so a Unicode twin can never take over an earlier undo.
+        let byID = Dictionary(restored.values.compactMap { copy in
+            LampSyncConflictPayload.devotional(from: copy).map { (LampExactID($0.id), (copy, $0)) }
+        }, uniquingKeysWith: { first, _ in first })
         var record = self
         for index in record.writings.indices {
-            guard let copy = restored[record.writings[index].id],
-                  let now = LampSyncConflictPayload.devotional(from: copy),
+            guard let (copy, now) = byID[LampExactID(record.writings[index].id)],
                   let then = LampSyncConflictPayload.devotional(from: record.writings[index].written),
                   LampWritingImport.sameStoredCopy(now, then, ignoringTime: true) else { continue }
             record.writings[index].written = copy
@@ -167,6 +169,7 @@ public struct LampWritingImportUndoResult: Equatable, Sendable {
     public let kept: [String]
     /// Each writing put back, as now stored, for an earlier import's record
     /// (`LampWritingImportUndo.carrying(restored:)`).
+    /// Keys are opaque. Each payload carries its own byte-exact writing ID.
     public let restored: [String: String]
     /// Workspace files taken back, by name.
     public let removedFiles: [String]
@@ -236,7 +239,7 @@ public extension LampWritingImport {
         }
 
         let existing = comparingWithLibrary ? Dictionary(
-            try await store.importableWritings().map { ($0.id, $0) },
+            try await store.importableWritings().map { (LampExactID($0.id), $0) },
             uniquingKeysWith: { first, _ in first }
         ) : [:]
 
@@ -250,37 +253,37 @@ public extension LampWritingImport {
         let importable = candidates.indices.filter {
             candidates[$0].errors.isEmpty && candidates[$0].writing != nil
         }
-        let namedIDs = Set(importable.map { candidates[$0].writingID })
+        let namedIDs = Set(importable.map { LampExactID(candidates[$0].writingID) })
         var found: [Int: (id: String, path: String)] = [:]
         for index in importable where candidates[index].idDerived {
             let candidate = candidates[index]
-            guard existing[candidate.writingID] == nil else { continue }
+            guard existing[LampExactID(candidate.writingID)] == nil else { continue }
             let matches = earlierPaths(of: candidate.path, ancestry: candidate.ancestry)
                 .map { (id: derivedID(path: $0 + candidate.identitySuffix), path: $0) }
-                .filter { existing[$0.id] != nil && !namedIDs.contains($0.id) }
+                .filter { existing[LampExactID($0.id)] != nil && !namedIDs.contains(LampExactID($0.id)) }
             if matches.count == 1 {
                 found[index] = matches[0]
             } else if matches.count > 1 {
                 candidates[index].warnings.append("More than one writing imported before could be this file (from \(matches.map(\.path).joined(separator: ", "))), so it is imported as new.")
             }
         }
-        let claims = Dictionary(grouping: found.values.map(\.id), by: { $0 }).mapValues(\.count)
+        let claims = Dictionary(grouping: found.values.map(\.id), by: LampExactID.init).mapValues(\.count)
         var matched: Set<String> = []
-        for (index, match) in found where claims[match.id] == 1 {
+        for (index, match) in found where claims[LampExactID(match.id)] == 1 {
             candidates[index].writingID = match.id
             candidates[index].writing = candidates[index].writing?.withID(match.id)
             candidates[index].normalized.append("Matched the writing imported before from \(match.path).")
             matched.insert(candidates[index].key)
         }
 
-        var idCounts: [String: Int] = [:]
+        var idCounts: [LampExactID: Int] = [:]
         for candidate in candidates where candidate.errors.isEmpty {
-            idCounts[candidate.writingID, default: 0] += 1
+            idCounts[LampExactID(candidate.writingID), default: 0] += 1
         }
-        for index in candidates.indices where (idCounts[candidates[index].writingID] ?? 0) > 1
+        for index in candidates.indices where (idCounts[LampExactID(candidates[index].writingID)] ?? 0) > 1
             && candidates[index].errors.isEmpty {
             let others = candidates.filter {
-                $0.writingID == candidates[index].writingID && $0.key != candidates[index].key
+                LampExactID.same($0.writingID, candidates[index].writingID) && $0.key != candidates[index].key
             }.map(\.path)
             candidates[index].errors.append("Another file has the same id (\(others.joined(separator: ", "))).")
         }
@@ -299,7 +302,7 @@ public extension LampWritingImport {
         linkWritings(&candidates, existing: Set(existing.keys))
 
         let existingDecks = comparingWithLibrary && store.supportsDecks
-            ? Dictionary(try await store.importableDecks().map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+            ? Dictionary(try await store.importableDecks().map { (LampExactID($0.id), $0) }, uniquingKeysWith: { first, _ in first })
             : [:]
 
         // How the library already spells each kind and series, so a file
@@ -314,9 +317,9 @@ public extension LampWritingImport {
         var locals: [String: LampDevotional] = [:]
         var restored: Set<String> = []
         var media: [String: [LampWritingImportMedia]] = [:]
-        var links: [String: [String: [Int: String]]] = [:]
+        var links: [String: [LampExactID: [Int: String]]] = [:]
         var decks: [String: LampWritingImportPlan.PlannedDeck] = [:]
-        var deckIDs: [String: String] = [:]
+        var deckIDs: [LampExactID: String] = [:]
         var workspaceFiles: [String: [LampWritingImportWorkspaceFile]] = [:]
         for candidate in candidates {
             var warnings = candidate.warnings
@@ -328,7 +331,7 @@ public extension LampWritingImport {
                 // matter, else its own save time. A document handed in with
                 // neither is dated when it is imported.
                 let incoming = writing.lastModified.map { Int($0.timeIntervalSince1970) }
-                if let local = existing[writing.id] {
+                if let local = existing[LampExactID(writing.id)] {
                     locals[candidate.key] = local
                     libraryModified = local.lastModified
                     changes = asWritten(local).differingAuthoredFields(from: writing)
@@ -395,18 +398,18 @@ public extension LampWritingImport {
                 )
                 // Two decks with one id would each overwrite the other.
                 if let deck = planned.deck {
-                    if let other = deckIDs[deck.id] {
+                    if let other = deckIDs[LampExactID(deck.id)] {
                         planned.item = planned.item.rejecting("Another deck has the same id (\(other)).")
                         planned.deck = nil
                     } else {
-                        deckIDs[deck.id] = deckFile.path
+                        deckIDs[LampExactID(deck.id)] = deckFile.path
                     }
                 }
                 items.append(planned.item)
                 if let deck = planned.deck {
                     decks[planned.item.id] = .init(
                         deck: deck, assets: planned.assets, fingerprints: planned.fingerprints,
-                        local: existingDecks[deck.id]
+                        local: existingDecks[LampExactID(deck.id)]
                     )
                 }
             }
@@ -577,7 +580,7 @@ public extension LampWritingImport {
         for candidate: Candidate,
         writingAction: LampWritingImportItem.Action,
         store: some LampWritingImportStore,
-        existing: [String: LampPresentationDeck]
+        existing: [LampExactID: LampPresentationDeck]
     ) -> (item: LampWritingImportItem, deck: LampPresentationDeck?, assets: [String: URL], fingerprints: [String: String]) {
         var errors: [String] = []
         var warnings: [String] = []
@@ -655,7 +658,7 @@ public extension LampWritingImport {
                 }
                 if errors.isEmpty {
                     planned = deck
-                    if let local = existing[deck.id] {
+                    if let local = existing[LampExactID(deck.id)] {
                         // Edited in Slide Studio or not, only the person can
                         // say the file's copy should replace it.
                         action = local == deck ? .unchanged : .conflict
@@ -771,23 +774,23 @@ public extension LampWritingImport {
     /// writings, and so does a link to a file an earlier import brought in,
     /// found by the id its path gives. A link to anything else stays as
     /// written and is warned about.
-    internal static func linkWritings(_ candidates: inout [Candidate], existing: Set<String>) {
-        var byPath: [String: String] = [:]
+    internal static func linkWritings(_ candidates: inout [Candidate], existing: Set<LampExactID>) {
+        var byPath: [String: LampExactID] = [:]
         for candidate in candidates where candidate.errors.isEmpty && candidate.writing != nil {
             let path = candidate.path.precomposedStringWithCanonicalMapping.lowercased()
-            if byPath[path] == nil { byPath[path] = candidate.writingID }
+            if byPath[path] == nil { byPath[path] = LampExactID(candidate.writingID) }
         }
         for index in candidates.indices {
             guard let writing = candidates[index].writing else { continue }
             var unresolved: [String] = []
-            var made: [String: [Int: String]] = [:]
-            var seen: [String: Int] = [:]
+            var made: [LampExactID: [Int: String]] = [:]
+            var seen: [LampExactID: Int] = [:]
             let candidate = candidates[index]
             let content = rewritingLinks(in: writing.content) { isImage, _, target in
                 // A link the writer wrote to a writing counts in the places,
                 // so putting links back never takes one of theirs.
                 if let id = writingID(inLink: target) {
-                    seen[id, default: 0] += 1
+                    seen[LampExactID(id), default: 0] += 1
                     return nil
                 }
                 guard !isImage, isRelativeLink(target) else { return nil }
@@ -798,13 +801,13 @@ public extension LampWritingImport {
                 let resolved = resolve(file, from: candidate.path)
                 let earlier = ([resolved] + earlierPaths(of: resolved, ancestry: candidate.ancestry))
                     .map { derivedID(path: $0) }
-                    .first(where: existing.contains)
-                guard let id = byPath[resolved.precomposedStringWithCanonicalMapping.lowercased()] ?? earlier else {
+                    .first { existing.contains(LampExactID($0)) }
+                guard let id = byPath[resolved.precomposedStringWithCanonicalMapping.lowercased()]?.string ?? earlier else {
                     if !unresolved.contains(target) { unresolved.append(target) }
                     return nil
                 }
-                made[id, default: [:]][seen[id, default: 0]] = target
-                seen[id, default: 0] += 1
+                made[LampExactID(id), default: [:]][seen[LampExactID(id), default: 0]] = target
+                seen[LampExactID(id), default: 0] += 1
                 return LampApplicationLink.writingURL(id: id).absoluteString
             }
             candidates[index].links = made
@@ -847,13 +850,22 @@ public extension LampWritingImport {
     static func restoringLinks(
         in content: String, made: [String: [Int: String]], available: Set<String>
     ) -> String {
+        restoringLinks(
+            in: content, made: Dictionary(uniqueKeysWithValues: made.map { (LampExactID($0.key), $0.value) }),
+            available: Set(available.map(LampExactID.init))
+        )
+    }
+
+    private static func restoringLinks(
+        in content: String, made: [LampExactID: [Int: String]], available: Set<LampExactID>
+    ) -> String {
         let missing = made.filter { !available.contains($0.key) }
         guard !missing.isEmpty else { return content }
-        var seen: [String: Int] = [:]
+        var seen: [LampExactID: Int] = [:]
         return rewritingLinks(in: content) { _, _, target in
             guard let id = writingID(inLink: target) else { return nil }
-            defer { seen[id, default: 0] += 1 }
-            return missing[id]?[seen[id, default: 0]]
+            defer { seen[LampExactID(id), default: 0] += 1 }
+            return missing[LampExactID(id)]?[seen[LampExactID(id), default: 0]]
         }
     }
 
@@ -882,7 +894,8 @@ public extension LampWritingImport {
     /// person writes, its blocks, its media and, unless asked not to, when it
     /// was last saved.
     static func sameStoredCopy(_ a: LampDevotional, _ b: LampDevotional, ignoringTime: Bool = false) -> Bool {
-        a.differingAuthoredFields(from: b).isEmpty
+        LampExactID.same(a.id, b.id) && LampExactID.same(a.moduleID, b.moduleID)
+            && a.differingAuthoredFields(from: b).isEmpty
             && LampSyncJSONComparison.sameValue(a.contentJSON, b.contentJSON)
             && LampSyncJSONComparison.sameValue(a.mediaJSON, b.mediaJSON)
             && (ignoringTime || a.lastModified.map { Int($0.timeIntervalSince1970) }
@@ -937,7 +950,7 @@ public extension LampWritingImport {
         workspace: some LampWritingImportWorkspace
     ) async throws -> LampWritingImportResult {
         let existing = Dictionary(
-            try await store.importableWritings().map { ($0.id, $0) },
+            try await store.importableWritings().map { (LampExactID($0.id), $0) },
             uniquingKeysWith: { first, _ in first }
         )
         var imported: [LampWritingImportItem] = []
@@ -946,19 +959,19 @@ public extension LampWritingImport {
         var problems: [String] = []
         // What became of each chosen row, and why, said as it happens.
         var decided: [String: (state: LampWritingImportOutcome.State, reason: String)] = [:]
-        var saved: [String: LampDevotional] = [:]
+        var saved: [LampExactID: LampDevotional] = [:]
         var undo = LampWritingImportUndo(id: UUID().uuidString, importedAt: Date(), writings: [], decks: [])
         let chosen = plan.items.filter { $0.kind == .writing && itemIDs.contains($0.id) && $0.canImport }
         // Links first go to every writing chosen; any to one that does not
         // arrive are put back afterwards, against what was really written.
-        let hoped = Set(existing.keys).union(chosen.map(\.writingID))
+        let hoped = Set(existing.keys).union(chosen.map { LampExactID($0.writingID) })
         for item in chosen {
             guard let planned = plan.writings[item.id] else { continue }
-            let local = existing[planned.id]
+            let local = existing[LampExactID(planned.id)]
             // The whole copy, not only what an import compares: an edit in
             // the editor may change the structured body or media alone, in
             // the same second.
-            guard local == plan.locals[item.id] else {
+            guard LampLibrary.sameWritingCopy(local, plan.locals[item.id]) else {
                 refused.append(item)
                 decided[item.id] = (.refused, "Changed in Lamp after this import was planned, so Lamp\u{2019}s copy was kept. Import again to compare it with the file.")
                 continue
@@ -1009,8 +1022,8 @@ public extension LampWritingImport {
                 // whose bytes changed after the plan is not the picture the
                 // plan named.
                 var mediaJSON = local?.mediaJSON
-                let listed = Set((local?.mediaReferences ?? []).map(\.id))
-                for file in plan.media[item.id] ?? [] where !listed.contains(file.id) {
+                let listed = Set((local?.mediaReferences ?? []).map { LampExactID($0.id) })
+                for file in plan.media[item.id] ?? [] where !listed.contains(LampExactID(file.id)) {
                     let staged = try stage(file.url, fingerprint: file.fingerprint)
                     defer { try? FileManager.default.removeItem(at: staged.deletingLastPathComponent()) }
                     let filename = try await store.storeImportedMedia(from: staged, writingID: writing.id)
@@ -1030,7 +1043,7 @@ public extension LampWritingImport {
                     decided[item.id] = (.refused, "Changed in Lamp while it was being imported, so Lamp\u{2019}s copy was kept. Import again to compare it with the file.")
                     continue
                 }
-                saved[writing.id] = stored
+                saved[LampExactID(writing.id)] = stored
                 imported.append(item)
                 decided[item.id] = (.imported, importedReason(item, restored: plan.restored.contains(item.id)))
                 undo.writings.append(.init(
@@ -1055,8 +1068,8 @@ public extension LampWritingImport {
             // Only links to writings chosen but not arrived: those to
             // writings never chosen were put back already, and their places
             // counted again now would land on others.
-            guard let item = imported.first(where: { $0.writingID == entry.id && $0.kind == .writing }),
-                  let made = plan.links[item.id], let stored = saved[entry.id] else { continue }
+            guard let item = imported.first(where: { LampExactID.same($0.writingID, entry.id) && $0.kind == .writing }),
+                  let made = plan.links[item.id], let stored = saved[LampExactID(entry.id)] else { continue }
             let pending = made.filter { hoped.contains($0.key) && !arrived.contains($0.key) }
             guard !pending.isEmpty else { continue }
             do {
@@ -1067,7 +1080,7 @@ public extension LampWritingImport {
                 let text = restoringLinks(in: shown, made: pending, available: arrived)
                 guard text != shown else { continue }
                 if let again = try await store.saveImportedWriting(stored.withContent(text), expecting: stored) {
-                    saved[entry.id] = again
+                    saved[LampExactID(entry.id)] = again
                     undo.writings[index].written = try LampSyncConflictPayload.encode(again)
                 } else {
                     problems.append("\(entry.title) still links to a writing that was not imported: it changed before the link could be put back.")
@@ -1078,7 +1091,7 @@ public extension LampWritingImport {
         }
 
         do {
-            try await store.recordWritingsPresent(Array(saved.keys))
+            try await store.recordWritingsPresent(saved.keys.map(\.string))
         } catch {
             problems.append("The writings were imported but could not be marked for sync to keep: \(error.localizedDescription)")
         }
@@ -1091,7 +1104,7 @@ public extension LampWritingImport {
                 // copy the plan saw, with the pictures the plan saw. A writing
                 // already in the library counts, chosen or not, so a deck
                 // that failed before comes in again on its own.
-                guard arrived.contains(item.writingID) else {
+                guard arrived.contains(LampExactID(item.writingID)) else {
                     refused.append(item)
                     // Said as it was: its writing left unticked, or chosen
                     // and not written, not a change made in Lamp.
@@ -1137,7 +1150,7 @@ public extension LampWritingImport {
         let workspaceItems = plan.items.filter { $0.kind == .workspace && itemIDs.contains($0.id) && $0.canImport }
         for item in workspaceItems {
             guard let files = plan.workspaceFiles[item.id] else { continue }
-            guard arrived.contains(item.writingID) else {
+            guard arrived.contains(LampExactID(item.writingID)) else {
                 let writingRow = Self.writingItemID(of: item)
                 decided[item.id] = (.refused, itemIDs.contains(writingRow)
                     ? "Its writing was not imported (see its row), so neither were its documents and sources. Import again once the writing can be."
@@ -1224,7 +1237,7 @@ public extension LampWritingImport {
             } else if item.action == .rejected {
                 (.rejected, item.errors.joined(separator: " "))
             } else if item.action == .unchanged, item.kind == .writing,
-                      existing[item.writingID] != plan.locals[item.id] {
+                      !LampLibrary.sameWritingCopy(existing[LampExactID(item.writingID)], plan.locals[item.id]) {
                 // Changed or gone since the plan read it the same as the
                 // file: not as the file has it now, whatever the plan said.
                 (.refused, "Changed in Lamp after this import was planned, when it matched the file, so it was left as it is. Import again to compare it with the file.")
@@ -1361,30 +1374,30 @@ public extension LampWritingImport {
         }
 
         let current = Dictionary(
-            try await store.importableWritings().map { ($0.id, $0) },
+            try await store.importableWritings().map { (LampExactID($0.id), $0) },
             uniquingKeysWith: { first, _ in first }
         )
         let decks = store.supportsDecks ? Dictionary(
-            try await store.importableDecks().map { ($0.id, $0) },
+            try await store.importableDecks().map { (LampExactID($0.id), $0) },
             uniquingKeysWith: { first, _ in first }
         ) : [:]
         // The decks this undo takes away: ones it made, still as it made
         // them. Every other deck holds the writing it names. Matched without
         // case, as the sync that would take the deck matches.
         let takenAway = Set(record.decks.filter { entry in
-            entry.previous == nil && decks[entry.id] == entry.written
-        }.map(\.id))
-        let heldByDecks = Set(decks.values.filter { !takenAway.contains($0.id) }
-            .compactMap { $0.writingID?.lowercased() })
+            entry.previous == nil && decks[LampExactID(entry.id)] == entry.written
+        }.map { LampExactID($0.id) })
+        let heldByDecks = Set(decks.values.filter { !takenAway.contains(LampExactID($0.id)) }
+            .compactMap { $0.writingID.map { LampExactID($0.lowercased()) } })
         var undone: [String] = []
         var kept: [String] = []
         var restoredIDs: [String] = []
         var restored: [String: String] = [:]
         for entry in record.writings.reversed() {
-            guard let writing = current[entry.id] else { continue }
+            guard let writing = current[LampExactID(entry.id)] else { continue }
             guard let written = LampSyncConflictPayload.devotional(from: entry.written),
                   sameStoredCopy(writing, written),
-                  entry.previous != nil || !heldByDecks.contains(entry.id.lowercased()) else {
+                  entry.previous != nil || !heldByDecks.contains(LampExactID(entry.id.lowercased())) else {
                 kept.append(entry.title)
                 continue
             }
@@ -1404,7 +1417,10 @@ public extension LampWritingImport {
                     previous.withLastModified(stamp), expecting: writing
                 ) {
                     restoredIDs.append(entry.id)
-                    restored[entry.id] = try LampSyncConflictPayload.encode(stored)
+                    // The public result transports payloads through a string
+                    // dictionary, where raw Unicode IDs could overwrite one another.
+                    let key = Data(entry.id.utf8).base64EncodedString()
+                    restored[key] = try LampSyncConflictPayload.encode(stored)
                     done = true
                 } else {
                     done = false
@@ -1425,7 +1441,7 @@ public extension LampWritingImport {
 
         if !record.decks.isEmpty, store.supportsDecks {
             for entry in record.decks.reversed() {
-                guard let deck = decks[entry.id] else { continue }
+                guard let deck = decks[LampExactID(entry.id)] else { continue }
                 guard deck == entry.written else {
                     kept.append(entry.title)
                     continue
@@ -1501,6 +1517,80 @@ public struct LampWritingImportMedia: Equatable, Sendable {
             height: height,
             alt: type == .image ? alt : nil
         )
+    }
+}
+
+extension LampLibrary {
+    /// New writings go to the chosen collection. An update or undo stays
+    /// with the collection that held the writing when it was read.
+    public nonisolated func writingImportStore(
+        newWritingsInto moduleID: String, supportingDecks: Bool = true
+    ) -> some LampWritingImportStore {
+        HeldWritingImportStore(library: self, destination: moduleID, supportsDecks: supportingDecks)
+    }
+}
+
+private struct HeldWritingImportStore: LampWritingImportStore, Sendable {
+    let library: LampLibrary
+    let destination: String
+    let supportsDecks: Bool
+
+    func importableWritings() async throws -> [LampDevotional] {
+        try await library.importableHeldWritings()
+    }
+
+    func writingDeletion(id: String) async throws -> LampPersonalDeletionLedger.Entry? {
+        try await library.writingDeletion(id: id)
+    }
+
+    func writingRefusal(id: String) async throws -> String? {
+        try await library.heldWritingRefusal(id: id)
+    }
+
+    func saveImportedWriting(
+        _ writing: LampDevotional, expecting current: LampDevotional?
+    ) async throws -> LampDevotional? {
+        let target = writing.withID(writing.id, in: current?.moduleID ?? destination)
+        do {
+            return try await library.importHeldWriting(target, expecting: current)
+        } catch LampLibraryError.moduleNotFound {
+            guard current == nil else { return nil }
+            throw LampLibraryError.invalidPersonalContent(
+                "The collection chosen for new writing is no longer here. Import again and choose another."
+            )
+        }
+    }
+
+    func recordWritingsPresent(_ ids: [String]) async throws {
+        try await library.recordWritingsPresent(ids)
+    }
+
+    func deleteImportedWriting(id: String, expecting current: LampDevotional) async throws -> Bool {
+        try await library.deleteImportedWriting(id: id, expecting: current)
+    }
+
+    func storeImportedMedia(from url: URL, writingID: String) async throws -> String {
+        try await library.storeImportedMedia(from: url, writingID: writingID)
+    }
+
+    func removeImportedMedia(writingID: String, filename: String) async throws {
+        try await library.removeImportedMedia(writingID: writingID, filename: filename)
+    }
+
+    func importableDecks() async throws -> [LampPresentationDeck] {
+        supportsDecks ? try await library.importableDecks() : []
+    }
+
+    func saveImportedDeck(
+        _ deck: LampPresentationDeck, assets: [String: URL], expecting current: LampPresentationDeck?
+    ) async throws -> Bool {
+        guard supportsDecks else { throw LampLibraryError.invalidPersonalContent("Decks are imported on the Mac.") }
+        return try await library.saveImportedDeck(deck, assets: assets, expecting: current)
+    }
+
+    func deleteImportedDeck(id: String, expecting current: LampPresentationDeck) async throws -> Bool {
+        guard supportsDecks else { throw LampLibraryError.invalidPersonalContent("Decks are imported on the Mac.") }
+        return try await library.deleteImportedDeck(id: id, expecting: current)
     }
 }
 

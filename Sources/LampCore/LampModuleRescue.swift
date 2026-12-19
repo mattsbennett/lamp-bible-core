@@ -91,7 +91,8 @@ struct LampModuleRescue {
     // case no file in the old folder is ours to copy.
     static func copyWriting(
         _ writing: LampDevotional, using files: LampRescueFiles, claimed: Bool = false,
-        rescuedID: String? = nil, follow: Bool = false
+        rescuedID: String? = nil, follow: Bool = false,
+        moduleID: String = LampPersonalModule.writing.id, title: String? = nil
     ) throws -> LampWritingRecovery {
         let target = follow ? rescuedID : nil
         let id = target ?? UUID().uuidString
@@ -100,10 +101,10 @@ struct LampModuleRescue {
         var media = Media(files: files, scope: .devotional, old: writing.id, new: id,
                           claimed: claimed, rescuedID: rescuedID)
         let json = try media.copyMetadata(writing.mediaJSON)
-        let collection = LampPersonalModule.writing
         let recovered = LampDevotional(
-            id: id, moduleID: collection.id, moduleName: collection.name,
-            title: media.clean(writing.title), subtitle: writing.subtitle.map { media.clean($0) },
+            id: id, moduleID: moduleID, moduleName: LampExactID.same(moduleID, writing.moduleID)
+                ? writing.moduleName : LampPersonalModule.writing.name,
+            title: title ?? media.clean(writing.title), subtitle: writing.subtitle.map { media.clean($0) },
             author: writing.author, date: writing.date, tags: writing.tags, category: writing.category,
             seriesName: writing.seriesName, seriesOrder: writing.seriesOrder, keyScriptures: writing.keyScriptures,
             summary: writing.summary.map { media.clean($0) }, content: media.clean(writing.content),
@@ -315,6 +316,7 @@ final class LampRescueFiles {
     private let root: URL
     private let placement: LampExclusivePlacement
     private var placed: [(URL, LampExclusivePlacement.FileIdentity)] = []
+    private var newFolders: [URL] = []
 
     init(root: URL, staging: URL, beforeMoving: (@Sendable (URL) -> Void)? = nil) {
         self.root = root.standardizedFileURL
@@ -374,19 +376,26 @@ final class LampRescueFiles {
             }
             if LampExactID.same(old, new) { return true }
             try fm.createDirectory(at: staging, withIntermediateDirectories: true)
+            defer { try? fm.removeItem(at: staged) }
             try fm.copyItem(at: file, to: staged)
+            if !fm.fileExists(atPath: folder.path) { newFolders.append(folder) }
             let result = try placement.placeIdentifying(staged: staged, at: destination)
             if let identity = result.moved { placed.append((destination, identity)) }
             return result.outcome == .placed || result.outcome == .alreadyHere
         } catch { return false }
     }
 
-    func commit() { placed.removeAll() }
+    func commit() {
+        placed.removeAll()
+        newFolders.removeAll()
+    }
 
     func discardUncommittedCopies() {
-        defer { placed.removeAll() }
+        defer { commit() }
         for (url, identity) in placed where LampExclusivePlacement.FileIdentity(of: url) == identity {
             try? FileManager.default.removeItem(at: url)
         }
+        // Only remove empty folders, since another writer may have placed a file.
+        for folder in newFolders { _ = rmdir(folder.path) }
     }
 }
