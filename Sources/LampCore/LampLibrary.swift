@@ -7735,8 +7735,13 @@ public actor LampLibrary {
 
     /// Return the other publication names to retire with this set. A
     /// client with its own deletion queue needs these after the rows go.
+    ///
+    /// Every device derives the same ID for a default set, so one that has
+    /// never been synced here can be another device's old one. With
+    /// `keepingSetElsewhere`, only the marks and themes held here are
+    /// recorded as deleted: those are what the reader was shown.
     @discardableResult
-    public func deleteHighlightSet(id: String) throws -> [String] {
+    public func deleteHighlightSet(id: String, keepingSetElsewhere: Bool = false) throws -> [String] {
         let queue = try openUserDatabase()
         return try queue.write { db in
             // A changed phone file can have arrived since the fold. If
@@ -7771,7 +7776,7 @@ public actor LampLibrary {
             // At the clock, not after the set's second: the pass queues the
             // set's file for deletion at this time, and one dated ahead would
             // tombstone another set published at that path meanwhile.
-            try Self.recordDeletion(db, .highlightSet, id)
+            if !keepingSetElsewhere { try Self.recordDeletion(db, .highlightSet, id) }
             try db.execute(sql: "DELETE FROM highlights WHERE set_id = ?", arguments: [id])
             try db.execute(sql: "DELETE FROM highlight_themes WHERE set_id = ?", arguments: [id])
             try db.execute(sql: "DELETE FROM highlight_sets WHERE id = ?", arguments: [id])

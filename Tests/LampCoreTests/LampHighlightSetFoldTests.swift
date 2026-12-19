@@ -1022,6 +1022,55 @@ struct LampHighlightSetFoldTests {
         try await fresh.expectQuietPass()
     }
 
+    /// A new phone's first set has the ID of the Mac's old one.
+    @Test func deletingAnUnsyncedDefaultLeavesTheOtherDevicesSet() async throws {
+        let mac = try Client()
+        let phone = try Client(sharing: mac.store)
+        defer { mac.remove(); phone.remove() }
+        try await mark(mac, nil, 0)
+        try await mark(mac, nil, 1)
+        try await theme(mac, reader, "Promises")
+        _ = try await mac.pass()
+        try await mark(phone, nil, 2)
+        #expect(try await phone.library.deleteHighlightSet(id: reader, keepingSetElsewhere: true) == [])
+        #expect(try await phone.library.highlightSets().isEmpty)
+        for _ in 0..<2 {
+            _ = try await phone.pass()
+            _ = try await mac.pass()
+        }
+        for c in [phone, mac] {
+            try await c.expectQuietPass()
+            try await check(c, reader, offsets: [0, 1])
+            #expect(try await c.library.highlightThemes(setID: reader).map(\.name) == ["Promises"])
+        }
+    }
+
+    @Test func anUnsyncedDefaultStillRetiresWhatFoldedIntoItAndKeepsItsMarksDeleted() async throws {
+        let c = try Client()
+        defer { c.remove() }
+        try await LampLibrary.$fixedMilliseconds.withValue(early - 2000) {
+            try await phoneSet(c)
+            try await mark(c, nil, 5)
+            try await mark(c, "other", 1)
+            try await mark(c, "other", 3)
+        }
+        _ = try #require(try await c.library.foldHighlightSet("phone", into: reader, keepingSurvivorName: true))
+        let retired = try await LampLibrary.$fixedMilliseconds.withValue(early) {
+            try await c.library.deleteHighlightSet(id: reader, keepingSetElsewhere: true)
+        }
+        #expect(retired == [module])
+        let ledger = try await c.library.personalDeletionLedger()
+        #expect(ledger.entry(.highlightSet, "phone")?.deletedAt == early)
+        #expect(ledger.entry(.highlightSet, reader)?.deletedAt == nil)
+        // The reader removed these marks, not a set that held them. A fold
+        // into the default made again must not bring them back.
+        try await LampLibrary.$fixedMilliseconds.withValue(early + 1000) {
+            _ = try await c.library.ensureDefaultHighlightSet(translationID: "KJVs")
+        }
+        _ = try #require(try await c.library.foldHighlightSet("other", into: reader))
+        #expect(try await marks(c).map(\.startOffset) == [3])
+    }
+
     @Test func aTombstoneAtAPathNoSetHoldsIsDoneAndQuiet() async throws {
         let c = try Client()
         defer { c.remove() }

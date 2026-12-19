@@ -49,5 +49,10 @@ revision claimed without an export. A changed revision comes down for the
 next gather. If an older build deletes only the default, the claim lapses
 and the surviving phone file comes down again. Deleting the default here
 also retires the folded IDs and queues their paths. A phone set that has
-come back renamed now stands on its own. Erasing local highlights clears
+come back renamed now stands on its own.
+
+Two devices can each make the default before either has synced. Deleting
+it on a device that has never synced it deletes the marks and themes that
+device holds, and leaves the set to the others. If another device has an
+identical mark, that mark goes too. Erasing local highlights clears
 the fold rows without publishing a deletion.
