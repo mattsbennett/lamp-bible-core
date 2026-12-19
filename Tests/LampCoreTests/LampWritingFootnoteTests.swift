@@ -10,15 +10,20 @@ struct LampWritingFootnoteTests {
     private let definitions = "[^é]: First\n[^b]: Second"
     private let words = "First\n\nSecond"
     private var body: String { "See here[^é] and there[^b].\n\n" + definitions }
+    private let blocks = """
+        [{"content":{"text":"See here[^é] and there[^b]."},"type":"heading"},\
+        {"content":{"text":"[^é]: First\\n[^b]: Second"},"type":"paragraph"}]
+        """
     private let second = 1_800_000_000
 
     private func writing(
         _ field: String? = nil, title: String = "Dawn", module: String = LampPersonalModule.writing.id,
-        modified: Int? = nil
+        modified: Int? = nil, contentJSON: String? = nil
     ) -> LampDevotional {
         LampDevotional(
             id: "dawn", moduleID: module, moduleName: "My Writing", title: title,
-            content: body, footnotes: field, created: Date(timeIntervalSince1970: Double(second)),
+            content: body, contentJSON: contentJSON, footnotes: field,
+            created: Date(timeIntervalSince1970: Double(second)),
             lastModified: Date(timeIntervalSince1970: Double(modified ?? second)), isEditable: true
         )
     }
@@ -81,12 +86,41 @@ struct LampWritingFootnoteTests {
             #expect(writing().differingAuthoredFields(from: repeated).isEmpty)
             #expect(repeated.differingAuthoredFields(from: writing("Correction")) == ["footnotes"])
             #expect(repeated.differingAuthoredFields(from: writing("null")) == ["footnotes"])
-            #expect(repeated.differingAuthoredFields(from: repeated.withContent("Other")) == ["text", "footnotes"])
+            #expect(repeated.differingAuthoredFields(from: repeated.withContent("Other")) == ["text"])
+            #expect(repeated.differingAuthoredFields(from: writing().withContent("Other")) == ["text"])
+            #expect(writing().differingAuthoredFields(from: repeated.withContent("Other")) == ["text", "footnotes"])
         }
-        let a = writing("[^é]: Other")
-        let b = writing("[^e\u{301}]: Other")
-        #expect(a.differingAuthoredFields(from: b) == ["footnotes"])
-        #expect(LampSyncConflict.differences(between: a, and: b) == [.footnotes])
+    }
+
+    @Test func repeatedFieldsAgreeAcrossAllBodyFormats() throws {
+        let wrapper = try LampPersonalWritingFile.contentJSON(for: writing())
+        let copies = [nil, wrapper, blocks].flatMap { json in
+            [writing(contentJSON: json), writing(definitions, contentJSON: json)]
+        }
+        for local in copies {
+            for incoming in copies {
+                #expect(local.differingAuthoredFields(from: incoming).isEmpty)
+            }
+        }
+    }
+
+    @Test func matchingFieldsStillAgreeWhenOnlyOneBodyDefinesThem() {
+        let plain = writing(definitions)
+        var other = plain.withContent("Other")
+        other.contentJSON = #"[{"content":{"text":"Other"},"type":"heading"}]"#
+        for (a, b) in [(plain, other), (other, plain)] {
+            #expect(a.differingAuthoredFields(from: b) == ["text"])
+            #expect(!LampSyncConflict.differences(between: a, and: b).contains(.footnotes))
+        }
+    }
+
+    @Test func markdownLabelsCompareByBytes() {
+        let composed = writing("[^é]: Other", contentJSON: blocks)
+        let decomposed = writing("[^e\u{301}]: Other", contentJSON: blocks)
+        for (a, b) in [(composed, decomposed), (decomposed, composed)] {
+            #expect(a.differingAuthoredFields(from: b) == ["footnotes"])
+            #expect(LampSyncConflict.differences(between: a, and: b) == [.footnotes])
+        }
     }
 
     @Test func aPlainWritingAndItsExportAgree() throws {
@@ -130,6 +164,82 @@ struct LampWritingFootnoteTests {
         }
         #expect(LampExactID.same(actual, field), "Writing at second \(expected)")
         #expect(modified == expected)
+    }
+
+    private func checkCopy(_ client: Client, matches expected: LampDevotional) async throws {
+        let stored = try #require(try await client.library.personalDevotional(id: expected.id))
+        #expect(LampLibrary.sameWritingCopy(stored, expected))
+    }
+
+    private func merge(_ incoming: LampDevotional, into client: Client) async throws {
+        let file = client.root.appendingPathComponent("incoming.lamp")
+        try LampPersonalWritingFile.archive([incoming], normalizingMediaIn: client.root).write(to: file)
+        try await client.library.importPersonalDevotional(from: file, forSync: true)
+    }
+
+    @Test func onlyRealBlocksKeepTheFieldOnDisk() async throws {
+        let wrapper = try LampPersonalWritingFile.contentJSON(for: writing())
+        try await withClients { a, _ in
+            for json in [nil, wrapper, blocks] {
+                let copy = writing(definitions, contentJSON: json)
+                try await a.library.savePersonalDevotional(copy, preserveLastModified: true)
+                try await checkRow(a, at: second, field: json == blocks ? definitions : nil)
+            }
+        }
+    }
+
+    @Test func extraDefinitionInBlocksIsSetAside() async throws {
+        try await withClients { a, _ in
+            let local = writing()
+            let incoming = writing(definitions + "\n[^c]: Third", contentJSON: blocks)
+            #expect(local.differingAuthoredFields(from: incoming) == ["footnotes"])
+            try await a.library.savePersonalDevotional(local)
+            try await merge(incoming, into: a)
+            let conflict = try #require(try await a.library.pendingSyncConflicts().first)
+            #expect(conflict.differences == [.footnotes, .formatting])
+            try await checkCopy(a, matches: local)
+        }
+    }
+
+    @Test(arguments: [false, true])
+    func fillingBlocksTakesTheirFieldWithoutRedating(seeded: Bool) async throws {
+        try await withClients { a, _ in
+            try await a.library.savePersonalDevotional(writing())
+            if seeded { try await seed(definitions, in: a) }
+            let before = try #require(try await a.library.writingDeletion(id: "dawn"))
+            try await watchConflicts(a)
+            let incoming = writing(definitions, contentJSON: blocks)
+            try await merge(incoming, into: a)
+            try await requireNoConflicts(a)
+            try await checkRow(a, at: second, field: definitions)
+            try await checkCopy(a, matches: incoming)
+            #expect(try await a.library.writingDeletion(id: "dawn") == before)
+        }
+    }
+
+    @Test func meetingPlainTextLeavesBlocksAndRevisionAlone() async throws {
+        try await withClients { a, _ in
+            let local = writing(definitions, contentJSON: blocks)
+            try await a.library.savePersonalDevotional(local)
+            try await watchConflicts(a)
+            let before = try await a.library.personalRevision(of: .devotional)
+            try await merge(writing(), into: a)
+            try await requireNoConflicts(a)
+            try await checkCopy(a, matches: local)
+            #expect(try await a.library.personalRevision(of: .devotional) == before)
+        }
+    }
+
+    @Test func fillingOnlyMediaKeepsTheLocalField() async throws {
+        try await withClients { a, _ in
+            var local = writing(definitions, contentJSON: blocks)
+            try await a.library.savePersonalDevotional(local)
+            var incoming = writing()
+            incoming.mediaJSON = "[]"
+            try await merge(incoming, into: a)
+            local.mediaJSON = incoming.mediaJSON
+            try await checkCopy(a, matches: local)
+        }
     }
 
     @Test func everyWriteDropsRepeatsAtTheSavesOwnSecond() async throws {
@@ -207,6 +317,18 @@ struct LampWritingFootnoteTests {
         }
     }
 
+    @Test func importAndUndoIgnoreOnlyTheRepeatedFieldInBlocks() {
+        let stored = writing(contentJSON: blocks)
+        let repeated = writing(definitions, contentJSON: blocks)
+        let extra = writing(definitions + "\n[^c]: Third", contentJSON: blocks)
+        let markdown = writing().withContent("# " + body)
+        #expect(LampWritingImport.asWritten(repeated).differingAuthoredFields(from: markdown).isEmpty)
+        #expect(LampWritingImport.asWritten(extra).differingAuthoredFields(from: markdown) == ["footnotes"])
+        #expect(LampWritingImport.sameStoredCopy(stored, repeated))
+        #expect(!LampWritingImport.sameStoredCopy(stored, extra))
+        #expect(!LampWritingImport.sameStoredCopy(stored, writing()))
+    }
+
     @Test func undoRestoresTheEarlierWritingWithoutItsRepeat() async throws {
         try await withClients { a, _ in
             try await a.library.savePersonalDevotional(writing())
@@ -273,6 +395,35 @@ struct LampWritingFootnoteTests {
             try #require(down.isEmpty)
             try #require(downloads() == before)
         }
+    }
+
+    private func syncBlocksAndPlainText(seeded: Bool, plainFirst: Bool, plainSecond: Int) async throws {
+        try await withClients { plain, rich in
+            try await plain.library.savePersonalDevotional(writing(modified: plainSecond), preserveLastModified: true)
+            if seeded { try await seed(definitions, in: plain) }
+            try await rich.library.savePersonalDevotional(writing(definitions, contentJSON: blocks))
+            let order = plainFirst ? [plain, rich] : [rich, plain]
+            for client in order { try await watchConflicts(client) }
+            for client in order { try await pass(client) }
+            try await pass(order[0])
+            for client in order {
+                try await checkRow(client, at: plainSecond, field: definitions)
+                try await checkCopy(client, matches: writing(definitions, modified: plainSecond, contentJSON: blocks))
+            }
+            for _ in 0..<3 {
+                for client in order { try await pass(client, quiet: true) }
+            }
+        }
+    }
+
+    @Test(arguments: [false, true], [false, true])
+    func blocksAndPlainTextGoQuiet(seeded: Bool, plainFirst: Bool) async throws {
+        try await syncBlocksAndPlainText(seeded: seeded, plainFirst: plainFirst, plainSecond: second)
+    }
+
+    @Test(arguments: [false, true])
+    func newerPlainTextKeepsTheOlderBlocksAndField(plainFirst: Bool) async throws {
+        try await syncBlocksAndPlainText(seeded: false, plainFirst: plainFirst, plainSecond: second + 1)
     }
 
     private func olderExport(_ client: Client) async throws -> URL {

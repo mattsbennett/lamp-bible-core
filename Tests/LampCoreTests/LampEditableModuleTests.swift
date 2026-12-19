@@ -1500,7 +1500,7 @@ struct LampEditableModuleTests {
             // Conditional writes read the same key back. Ledger deletions span modules.
             "select module_id from personal_devotionals where id = ?",
             "select last_modified from personal_devotionals indexed by idx_personal_devotionals_modified where id = ?",
-            "select content, content_json, media_json from personal_devotionals where id = ?",
+            "select content, content_json, footnotes, media_json from personal_devotionals where id = ?",
             "select * from personal_devotionals where id = ?",
             "delete from personal_devotionals where id = ?",
             "select id, module_id, last_modified from personal_devotionals where id in ( select item_key from personal_sync_ledger where kind = 'devotional' and deleted_at is not null )",

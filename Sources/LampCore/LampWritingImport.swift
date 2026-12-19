@@ -1142,13 +1142,22 @@ public enum LampWritingImport {
 
 extension LampDevotional {
     var effectiveFootnotes: String? {
-        LampDevotionalFootnotes.fieldRepeatsBody(footnotes: footnotes, content: content, contentJSON: contentJSON)
+        footnotesBeyondBody(blocks: contentJSON)
+    }
+
+    private func footnotesBeyondBody(blocks: String?) -> String? {
+        LampDevotionalFootnotes.fieldRepeatsBody(footnotes: footnotes, content: content, contentJSON: blocks)
             ? nil : footnotes
     }
 
     func sameFootnotes(as other: LampDevotional) -> Bool {
-        let left = effectiveFootnotes
-        let right = other.effectiveFootnotes
+        // A text edit can leave the field unchanged. Compare repeats against
+        // plain text so missing blocks alone cannot turn one into an edit.
+        Self.sameFootnotes(footnotes, other.footnotes)
+            || Self.sameFootnotes(footnotesBeyondBody(blocks: nil), other.footnotesBeyondBody(blocks: nil))
+    }
+
+    private static func sameFootnotes(_ left: String?, _ right: String?) -> Bool {
         guard let left, let right else {
             // Even a literal "null" can be someone's footnote.
             return (left ?? right)?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true
@@ -1194,11 +1203,15 @@ extension LampDevotional {
 extension LampDevotional {
     /// The same writing with other text.
     func withContent(_ newContent: String) -> LampDevotional {
+        withBody(content: newContent, contentJSON: nil, footnotes: footnotes)
+    }
+
+    func withBody(content: String, contentJSON: String?, footnotes: String?) -> LampDevotional {
         LampDevotional(
             id: id, moduleID: moduleID, moduleName: moduleName, title: title,
             subtitle: subtitle, author: author, date: date, tags: tags, category: category,
             seriesName: seriesName, seriesOrder: seriesOrder, keyScriptures: keyScriptures,
-            summary: summary, content: newContent, contentJSON: nil, footnotes: footnotes,
+            summary: summary, content: content, contentJSON: contentJSON, footnotes: footnotes,
             mediaJSON: mediaJSON, created: created, lastModified: lastModified, isEditable: isEditable
         )
     }

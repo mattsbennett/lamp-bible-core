@@ -455,6 +455,25 @@ struct LampSyncConflictTests {
         #expect(conflict.differsBeyondBody)
     }
 
+    @Test(arguments: [false, true])
+    func aWritingChoiceNamesFormattingOnlyWhenItWouldReplaceBlocks(wrapper: Bool) async throws {
+        let devices = try Devices()
+        defer { devices.remove() }
+        let moment = Date(timeIntervalSince1970: 1_700_000_000)
+        var local = writing("w", title: "Here", body: "Body", modified: moment)
+        local.contentJSON = #"[{"content":{"text":"Body"},"type":"heading"}]"#
+        var incoming = writing("w", title: "There", body: "Body", modified: moment)
+        if wrapper { incoming.contentJSON = try LampPersonalWritingFile.contentJSON(for: incoming) }
+        try await devices.a.savePersonalDevotional(local, preserveLastModified: true)
+        try await stashWriting(incoming, in: devices.a)
+        let conflict = try #require(try await devices.a.pendingSyncConflicts().first)
+        #expect(conflict.differences == (wrapper ? [.title, .formatting] : [.title]))
+        _ = try await devices.a.resolveSyncConflict(id: conflict.id, keeping: .otherDevice)
+        let kept = try #require(try await devices.a.personalDevotional(id: "w"))
+        #expect(kept.title == incoming.title)
+        #expect(LampExactID.same(kept.contentJSON, wrapper ? incoming.contentJSON : local.contentJSON))
+    }
+
     @Test func aNoteConflictNamesItsText() async throws {
         let devices = try Devices()
         defer { devices.remove() }

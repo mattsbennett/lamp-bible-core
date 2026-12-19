@@ -3334,11 +3334,12 @@ public actor LampLibrary {
         /// writing's own time when there is none.
         func writeRow(_ db: Database, moduleName: String, stamp: Int64?) throws -> (saved: LampDevotional, storedSecond: Int) {
             let prior = try Row.fetchOne(
-                db, sql: "SELECT content, content_json, media_json FROM personal_devotionals WHERE id = ?",
+                db, sql: "SELECT content, content_json, footnotes, media_json FROM personal_devotionals WHERE id = ?",
                 arguments: [identifier]
             )
             let priorContent: String? = prior?["content"]
             let storedContentJSON: String? = prior?["content_json"]
+            let storedFootnotes: String? = prior?["footnotes"]
             let storedMediaJSON: String? = prior?["media_json"]
             let now = Date(timeIntervalSince1970: Double(Self.nowMilliseconds()) / 1_000)
             let created = devotional.created ?? now
@@ -3351,6 +3352,13 @@ public actor LampLibrary {
             let repeatsBody = LampDevotionalFootnotes.fieldRepeatsBody(
                 footnotes: devotional.footnotes, content: devotional.content, contentJSON: contentJSON
             )
+            // Kept blocks keep the field their markers read. A plain copy
+            // left it out because the same words are already in its text.
+            let keptBlocks = !exact && devotional.contentJSON == nil && contentJSON != nil
+            let keptFootnotes = keptBlocks && devotional.footnotes?.nilIfBlank == nil
+                && LampDevotionalFootnotes.fieldRepeatsBody(
+                    footnotes: storedFootnotes, content: devotional.content, contentJSON: nil
+                ) ? storedFootnotes : nil
             let saved = LampDevotional(
                 id: identifier,
                 moduleID: devotional.moduleID,
@@ -3368,7 +3376,7 @@ public actor LampLibrary {
                 summary: devotional.summary?.nilIfBlank,
                 content: devotional.content,
                 contentJSON: contentJSON,
-                footnotes: repeatsBody ? nil : devotional.footnotes?.nilIfBlank,
+                footnotes: keptFootnotes ?? (repeatsBody ? nil : devotional.footnotes?.nilIfBlank),
                 mediaJSON: exact ? devotional.mediaJSON : devotional.mediaJSON ?? storedMediaJSON,
                 created: created,
                 lastModified: stamp.map { Date(timeIntervalSince1970: Double($0) / 1_000) }
@@ -3866,12 +3874,17 @@ public actor LampLibrary {
             if var local = try storedWriting(db, moduleID: destination, id: devotional.id) {
                 // Fill missing fields before deciding. A difference in the
                 // other field can still require a conflict or a newer copy.
-                let enrich = (local.mediaJSON == nil && devotional.mediaJSON != nil
-                              || local.contentJSON == nil && devotional.contentJSON != nil)
+                let fillBlocks = local.contentJSON == nil && devotional.contentJSON != nil
+                let enrich = (fillBlocks || local.mediaJSON == nil && devotional.mediaJSON != nil)
                     && local.differingAuthoredFields(from: devotional).isEmpty
                 if enrich {
                     local.mediaJSON = local.mediaJSON ?? devotional.mediaJSON
-                    local.contentJSON = local.contentJSON ?? devotional.contentJSON
+                    if fillBlocks {
+                        // The blocks can rely on a field the plain copy omitted.
+                        local = local.withBody(
+                            content: local.content, contentJSON: devotional.contentJSON, footnotes: devotional.footnotes
+                        )
+                    }
                     if !forSync { return try saveImported(local) }
                 }
                 let comparison = Self.compareWriting(local, devotional)

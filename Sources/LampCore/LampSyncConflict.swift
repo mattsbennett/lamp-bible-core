@@ -330,7 +330,8 @@ enum LampSyncConflictPayload {
 /// Each comparison matches the merge rule that led to `.conflict`. Only
 /// optional fields of a writing treat empty and missing values as equal,
 /// because export omits empty fields. Note titles are compared exactly.
-/// An incoming writing that omits blocks or attachments says nothing about them.
+/// Keeping the other writing preserves omitted attachments. It preserves
+/// omitted blocks only while the text is unchanged.
 extension LampSyncConflict {
     static func differences(
         between local: LampDevotional,
@@ -350,7 +351,9 @@ extension LampSyncConflict {
         if local.content != incoming.content { differences.append(.body) }
         if !local.sameFootnotes(as: incoming) { differences.append(.footnotes) }
         if local.contentJSON != incoming.contentJSON,
-           LampPersonalWritingFile.hasBlocks(incoming.contentJSON, beyond: incoming.content) {
+           incoming.contentJSON != nil || local.content != incoming.content,
+           LampPersonalWritingFile.hasBlocks(local.contentJSON, beyond: local.content)
+            || LampPersonalWritingFile.hasBlocks(incoming.contentJSON, beyond: incoming.content) {
             differences.append(.formatting)
         }
         if incoming.mediaJSON != nil,
