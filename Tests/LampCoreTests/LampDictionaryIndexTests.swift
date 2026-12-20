@@ -38,6 +38,17 @@ struct LampDictionaryIndexTests {
         #expect(index.sections(matching: "beth").flatMap(\.entries).map(\.title) == ["Beth El", "Beth Zur"])
     }
 
+    @Test func readerWordUsesFilingOrderWithoutMergingSpellings() {
+        let marked = Index.Headword(moduleID: "words", key: "one", title: "ʾĀDÔN")
+        let plain = Index.Headword(moduleID: "words", key: "two", title: "Adon")
+        let index = Index([[marked, .init(moduleID: "words", key: "three", title: "Adam")]])
+        #expect(index.entry(named: "adon") == nil)
+        #expect(index.entry(forReaderWord: "adon")?.headwords == [marked])
+        #expect(index.entry(forReaderWord: "  ‘Ａdon  ")?.headwords == [marked])
+        #expect(index.entry(forReaderWord: "ado") == nil)
+        #expect(Index([[marked, plain]]).entry(forReaderWord: "ʾadon")?.headwords == [marked])
+    }
+
     @Test func openingMarksAffectIdentityButNotFiling() {
         let titles = ["Zion", "Aaron", "ʾĀDÔN", "Adam", "Adon", "ʿAhab", "ʼAbel", "“GREAT COMMISSION”",
                       "“I AM”", "(Isaiah)", "Grace", "Greece", "☀"]

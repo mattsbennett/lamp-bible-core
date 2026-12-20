@@ -133,6 +133,23 @@ public struct LampDictionaryIndex: Sendable {
         return nil
     }
 
+    /// A word in the reader may omit a headword’s opening marks. Prefer
+    /// its own spelling, then search the printed section in filing order.
+    public func entry(forReaderWord word: String) -> Entry? {
+        if let exact = entry(named: word) { return exact }
+        let key = Self.filingKey(Self.folded(word))
+        guard !key.isEmpty,
+              let section = sections.first(where: { $0.id == Self.sectionLetter(key) }) else { return nil }
+        let rows = section.entries
+        var lower = 0, upper = rows.count
+        while lower < upper {
+            let middle = lower + (upper - lower) / 2
+            if Self.filingKey(rows[middle].id) < key { lower = middle + 1 } else { upper = middle }
+        }
+        guard lower < rows.count, Self.filingKey(rows[lower].id) == key else { return nil }
+        return rows[lower]
+    }
+
     public func sections(matching filter: String) -> [Section] {
         let needle = Self.folded(filter)
         guard !needle.isEmpty else { return sections }
