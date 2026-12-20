@@ -39,7 +39,7 @@ struct InstalledModuleIndex: Codable {
         let isBundled: Bool
         let tagsStrongs: Bool
         let coveredBooks: [Int: Int]
-        let commentary: LampCommentaryMetadata
+        let commentary: LampCommentaryMetadata?
 
         init(_ module: LampInstalledModule) {
             id = module.id
@@ -54,8 +54,10 @@ struct InstalledModuleIndex: Codable {
             commentary = module.commentary
         }
 
-        var module: LampInstalledModule {
-            LampInstalledModule(
+        var module: LampInstalledModule? {
+            // Only a commentary needs its coverage and front matter to be reusable.
+            guard kind != .commentary || commentary != nil else { return nil }
+            return LampInstalledModule(
                 id: id,
                 kind: kind,
                 name: name,
@@ -65,7 +67,7 @@ struct InstalledModuleIndex: Codable {
                 isBundled: isBundled,
                 tagsStrongs: tagsStrongs,
                 coveredBooks: coveredBooks,
-                commentary: commentary
+                commentary: commentary ?? .init()
             )
         }
     }

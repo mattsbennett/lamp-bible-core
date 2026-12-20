@@ -32,7 +32,7 @@ struct LampCommentaryShelfTests {
         #expect(!row.hasFrontMatter)
     }
 
-    @Test func thePickerAndShelfKeepOnlyVisibleDistinctCommentaries() {
+    @Test func theShelfExcludesCrossReferencesHiddenModulesAndExactDuplicates() {
         let excluded: [LampInstalledModule] = [
             .init(id: "Bible", kind: .translation, name: "Bible"),
             volume("crossrefs", [1]), volume("tske", [1]), volume("Hidden", [1]),
@@ -42,7 +42,6 @@ struct LampCommentaryShelfTests {
         #expect(LampCommentaryShelf(excluded, hiddenIDs: ["Hidden"]).sections.isEmpty)
         let pair = [volume("é", [1]), volume("e\u{301}", [2])]
         let modules = excluded + pair + pair
-        #expect(LampCommentaryShelf.choices(modules, hiddenIDs: ["Hidden"]) == pair)
         let shelf = LampCommentaryShelf(modules, hiddenIDs: ["Hidden"])
         #expect(shelf.sections.flatMap(\.rows).map(\.id) == pair.map { LampExactID($0.id) })
     }
@@ -56,6 +55,18 @@ struct LampCommentaryShelfTests {
         #expect(row.hasFrontMatter)
         #expect(row.openingBook(current: 43, introduction: true) == 43)
         #expect(row.openingBook(current: 40, introduction: true) == 42)
+    }
+
+    @Test func booksBeyondRevelationAreNamedAlongsideTestamentCoverage() {
+        let shelf = LampCommentaryShelf([
+            volume("All", Set(1...67)), volume("Old", Set(1...39).union([67])),
+            volume("New", Set(40...67)), volume("Partial", [43, 67]), volume("Extra", [67])
+        ])
+        let rows = shelf.sections.flatMap(\.rows)
+        #expect(rows.map(\.coverage) == [.wholeBible, .oldTestament, .newTestament, .books(2), .books(1)])
+        #expect(rows.map(\.coverageLine) == [
+            "Whole Bible, Book 67", "Old Testament, Book 67", "New Testament, Book 67", "John, Book 67", "Book 67"
+        ])
     }
 
     @Test func aCompiledVolumeAndSeriesKeepTheirMetadataAcrossLaunches() async throws {
@@ -101,12 +112,12 @@ struct LampCommentaryShelfTests {
         try await DatabaseQueue(path: database.path).write { db in
             try db.execute(sql: """
                 CREATE TABLE modules(id TEXT, type TEXT, name TEXT, series_abbrev TEXT);
-                INSERT INTO modules VALUES ('A', 'commentary', 'John', 'GOS'), ('a', 'commentary', 'Genesis', 'LAW');
+                INSERT INTO modules VALUES ('A', 'commentary', 'John', 'GOS'), ('a', 'commentary', 'Tobit', 'TOB');
                 CREATE TABLE commentary_books(module_id TEXT COLLATE NOCASE, book_number INTEGER, series_full TEXT);
-                INSERT INTO commentary_books VALUES ('A', 43, 'Gospels'), ('a', 1, 'Law'), ('A', 2.5, 'Bad');
+                INSERT INTO commentary_books VALUES ('A', 43, 'Gospels'), ('a', 67, 'Studies'), ('A', 2.5, 'Bad');
                 CREATE TABLE commentary_front_matter(
                     id, module_id TEXT COLLATE NOCASE, book_number, section_id, parent_id, title, depth, order_index, blocks_json);
-                INSERT INTO commentary_front_matter(module_id, book_number) VALUES ('A', 43), ('a', 'bad');
+                INSERT INTO commentary_front_matter(module_id, book_number) VALUES ('A', 43), ('a', 67), ('a', 'bad');
                 """)
         }
         let archive = root.appendingPathComponent("bundled_modules.db.zlib")
@@ -114,8 +125,12 @@ struct LampCommentaryShelfTests {
         let library = LampLibrary(rootURL: root.appendingPathComponent("Library"), bundledModulesArchiveURL: archive)
         let shelf = LampCommentaryShelf(try await library.installedModules())
         let rows = shelf.sections.flatMap(\.rows)
-        #expect(shelf.sections.map(\.title) == ["Gospels", "Law"])
-        #expect(rows.map(\.books) == [[43], [1]])
-        #expect(rows.map(\.frontMatterBooks) == [[43], []])
+        #expect(shelf.sections.map(\.title) == ["Gospels", "Studies"])
+        #expect(rows.map(\.books) == [[43], [67]])
+        #expect(rows.map(\.frontMatterBooks) == [[43], [67]])
+        #expect(try await library.commentaryFrontMatterBooks(moduleID: "a") == [67])
+        let row = try #require(rows.first { $0.moduleID == "a" })
+        #expect(row.openingBook(current: 43) == 67)
+        #expect(row.openingBook(current: 43, introduction: true) == 67)
     }
 }

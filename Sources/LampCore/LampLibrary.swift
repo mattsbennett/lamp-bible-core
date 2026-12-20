@@ -293,7 +293,8 @@ public actor LampLibrary {
             readInstalledModuleIndex = true
             for (path, entry) in InstalledModuleIndex.read(at: installedModuleIndexURL).entries
             where livePaths.contains(path) && installedMetadata[path] == nil {
-                installedMetadata[path] = (entry.revision, entry.byteCount, entry.module.module)
+                guard let module = entry.module.module else { continue }
+                installedMetadata[path] = (entry.revision, entry.byteCount, module)
             }
         }
         installedMetadata = installedMetadata.filter { livePaths.contains($0.key) }

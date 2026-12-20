@@ -137,7 +137,7 @@ extension LampCommentaryReader {
         return try Int.fetchAll(db, sql: """
             SELECT DISTINCT book_number FROM commentary_front_matter
             WHERE \(scoped ? "module_id = ? COLLATE BINARY AND" : "")
-                  \(isWhole("book_number")) AND book_number BETWEEN 1 AND 66
+                  \(isWhole("book_number")) AND book_number > 0
             ORDER BY book_number
             """, arguments: scoped ? [module.id] : [])
     }

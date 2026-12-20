@@ -1,7 +1,7 @@
 import Foundation
 import LampModuleKit
 
-/// The Commentary tool's choices, grouped by the books and series they name.
+/// The Library's commentaries, grouped by the books and series they name.
 public struct LampCommentaryShelf: Equatable, Sendable {
     public struct Row: Identifiable, Equatable, Sendable {
         public let id: LampExactID
@@ -14,15 +14,7 @@ public struct LampCommentaryShelf: Equatable, Sendable {
         public let frontMatterBooks: [Int]
         public var hasFrontMatter: Bool { !frontMatterBooks.isEmpty }
 
-        public var coverageLine: String? {
-            switch coverage {
-            case .wholeBible: "Whole Bible"
-            case .oldTestament: "Old Testament"
-            case .newTestament: "New Testament"
-            case .books(0): nil
-            case .books: books.compactMap { LampCanonicalBooks.book($0)?.name }.joined(separator: ", ")
-            }
-        }
+        public let coverageLine: String?
 
         /// Keep the reader's book where possible, otherwise start with the
         /// first volume. A series may have front matter for only some books.
@@ -32,7 +24,7 @@ public struct LampCommentaryShelf: Equatable, Sendable {
             return available.first
         }
 
-        fileprivate init(_ module: LampInstalledModule) {
+        fileprivate init(_ module: LampInstalledModule, bookName: (Int) -> String) {
             id = LampExactID(module.id)
             abbreviation = module.abbreviation
             name = module.name
@@ -40,6 +32,18 @@ public struct LampCommentaryShelf: Equatable, Sendable {
             books = module.commentary.books.sorted()
             series = module.commentary.series
             frontMatterBooks = module.commentary.frontMatterBooks.sorted()
+
+            let group: String? = switch coverage {
+            case .wholeBible: "Whole Bible"
+            case .oldTestament: "Old Testament"
+            case .newTestament: "New Testament"
+            case .books: nil
+            }
+            var labels = group.map { [$0] } ?? []
+            for book in books where group == nil || book > LampCanonicalBooks.all.count {
+                labels.append(bookName(book))
+            }
+            coverageLine = labels.isEmpty ? nil : labels.joined(separator: ", ")
         }
     }
 
@@ -70,8 +74,11 @@ public struct LampCommentaryShelf: Equatable, Sendable {
         }
     }
 
-    public init(_ modules: [LampInstalledModule], hiddenIDs: Set<String> = []) {
-        let rows = Self.choices(modules, hiddenIDs: hiddenIDs).map(Row.init)
+    public init(
+        _ modules: [LampInstalledModule], hiddenIDs: Set<String> = [],
+        bookName: (Int) -> String = LampBibleReferenceFormatter.bookName
+    ) {
+        let rows = Self.choices(modules, hiddenIDs: hiddenIDs).map { Row($0, bookName: bookName) }
         var sections: [Section] = []
         let whole = rows.filter { $0.coverage == .wholeBible }
         if !whole.isEmpty {

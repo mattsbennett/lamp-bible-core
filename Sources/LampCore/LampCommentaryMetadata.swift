@@ -9,10 +9,10 @@ public struct LampCommentaryMetadata: Equatable, Sendable, Codable {
     public let frontMatterBooks: Set<Int>
 
     public init(books: Set<Int> = [], series: String? = nil, frontMatterBooks: Set<Int> = []) {
-        self.books = books.intersection(1...66)
+        self.books = books.filter { $0 > 0 }
         let title = series?.trimmingCharacters(in: .whitespacesAndNewlines)
         self.series = title == "" ? nil : title
-        self.frontMatterBooks = frontMatterBooks.intersection(1...66)
+        self.frontMatterBooks = frontMatterBooks.filter { $0 > 0 }
     }
 
     /// A series file has one name for all its volumes. Standalone volumes
@@ -32,7 +32,7 @@ public struct LampCommentaryMetadata: Equatable, Sendable, Codable {
             if columns.contains("book_number") {
                 let rows = try Row.fetchCursor(db, sql: """
                     SELECT \((["book_number"] + names).joined(separator: ", ")) FROM commentary_books
-                    WHERE book_number BETWEEN 1 AND 66
+                    WHERE book_number > 0
                     \(scoped ? "AND module_id = ? COLLATE BINARY" : "")
                     ORDER BY book_number
                     """, arguments: scoped ? [moduleID] : [])

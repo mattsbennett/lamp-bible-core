@@ -10,7 +10,8 @@ public struct LampBibleShelf: Equatable, Sendable {
             // In Septuagint numbering, Ezra (2 Esdras) 11–23 holds Nehemiah.
             // A translation simply missing Nehemiah is still a partial text.
             let joined = counts[16] == nil && counts[15] == 23
-            self.init(books: Set(counts.keys), joined: joined)
+            // Translation rows report books beyond Revelation separately.
+            self.init(books: Set(counts.keys).intersection(1...66), joined: joined)
         }
 
         init(books: Set<Int>, joined: Bool = false) {
@@ -23,7 +24,7 @@ public struct LampBibleShelf: Equatable, Sendable {
             } else if new && books.isDisjoint(with: 1...39) {
                 self = .newTestament
             } else {
-                self = .books(books.intersection(1...66).count)
+                self = .books(books.count)
             }
         }
 

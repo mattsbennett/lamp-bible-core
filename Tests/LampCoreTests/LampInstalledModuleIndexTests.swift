@@ -56,6 +56,42 @@ struct LampInstalledModuleIndexTests {
         #expect(await next.installedModuleInspections == 0)
     }
 
+    @Test func missingCommentaryMetadataOnlyInvalidatesCommentaries() async throws {
+        let root = try fixture()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let libraryRoot = root.appendingPathComponent("Library")
+        let first = LampLibrary(rootURL: libraryRoot)
+        try await install("A", title: "Alpha", in: root, library: first)
+        let archive = root.appendingPathComponent("EXR_John.lamp")
+        let example = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+            .deletingLastPathComponent().appendingPathComponent("Schemas/commentary_rich_example.json")
+        _ = try LampModuleCompiler().compile(
+            data: Data(contentsOf: example), sourceFilename: "EXR_John.json", destinationURL: archive
+        )
+        _ = try await first.install(from: archive)
+        _ = try await first.installedModules()
+
+        let index = libraryRoot.appendingPathComponent("Indexes/InstalledModules.json")
+        let json = try JSONSerialization.jsonObject(with: Data(contentsOf: index))
+        var entries = try #require((json as? [String: Any])?["entries"] as? [String: [String: Any]])
+        try #require(entries.count == 2)
+        for path in entries.keys {
+            var module = try #require(entries[path]?["module"] as? [String: Any])
+            module["commentary"] = nil
+            entries[path]?["module"] = module
+        }
+        try JSONSerialization.data(withJSONObject: ["entries": entries]).write(to: index)
+
+        let next = LampLibrary(rootURL: libraryRoot)
+        let modules = try await next.installedModules()
+        #expect(modules.first { $0.id == "A" }?.name == "Alpha")
+        #expect(modules.first { $0.id == "EXR_John" }?.commentary.frontMatterBooks == [43])
+        #expect(await next.installedModuleInspections == 1)
+        let after = LampLibrary(rootURL: libraryRoot)
+        #expect(try await after.installedModules() == modules)
+        #expect(await after.installedModuleInspections == 0)
+    }
+
     @Test func aChangedFileIsInspectedAgain() async throws {
         let root = try fixture()
         defer { try? FileManager.default.removeItem(at: root) }
