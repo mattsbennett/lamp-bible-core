@@ -1459,12 +1459,13 @@ struct LampSyncLibraryPassInstallChecksTests {
         var lastOutcome: LampSyncBundlePass.Outcome? { lastResult?.outcome }
         let source = LampSyncFileRecords.webDAVSource(URL(string: "https://dav.example.com/sync/")!)
 
-        init(sharing store: MemoryStore = MemoryStore()) throws {
+        init(sharing store: MemoryStore = MemoryStore(), movesWritingFiles: Bool = true) throws {
             self.store = store
             root = FileManager.default.temporaryDirectory
                 .appendingPathComponent("lamp-library-pass-checks-\(UUID().uuidString)", isDirectory: true)
             try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
-            library = LampLibrary(rootURL: root.appendingPathComponent("Library", isDirectory: true))
+            library = LampLibrary(rootURL: root.appendingPathComponent("Library", isDirectory: true),
+                                  movesWritingFiles: movesWritingFiles)
         }
 
         func remove() {

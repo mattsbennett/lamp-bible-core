@@ -35,55 +35,72 @@ public struct LampSyncWritingFiles: Sendable {
         }
         let files = try LampWorkspaceSources.childFilesIfPresent(of: folder, fileManager: fm)
             .filter(LampWorkspaceSources.isPortableDocument)
-        let marks = try reviews.paths().filter {
-            LampExactID.same(LampSyncFolderLayout.reviewTarget(ofPath: $0)?.writingID, old)
+        var marks: [String?: String] = [:]
+        for record in try reviews.reviewed() where LampExactID.same(record.writingID, old) {
+            marks[record.documentKey] = try LampSyncFolderLayout.writingReviewPath(
+                writingID: old, documentKey: record.documentKey)
         }
-        var paths = marks
+        let stamp = LampSyncSavedAt.milliseconds(date)
+        var paths: [String: Int64] = [:]
+        let prose = marks.removeValue(forKey: nil)
+        if let prose { paths[prose] = stamp }
+        var pairs: [(URL, String?)] = []
         for file in files {
-            paths.append(try LampWritingWorkspaceLayout.documentPath(writingID: old, name: file.lastPathComponent))
+            let name = file.lastPathComponent.precomposedStringWithCanonicalMapping
+            paths[try LampWritingWorkspaceLayout.documentPath(writingID: old, name: name)] = stamp
+            let key = LampSyncFolderLayout.reviewDocumentKey(writingID: old, document: name)
+            let review = marks.removeValue(forKey: key)
+            if let review { paths[review] = stamp }
+            pairs.append((file, review))
         }
-        if !paths.isEmpty {
-            let stamp = LampSyncSavedAt.milliseconds(date)
-            try queue(Dictionary(paths.map { ($0, stamp) }, uniquingKeysWith: max))
-        }
-        var complete = true
-        for file in files {
-            if try !moveDocument(file, to: new, device: device, at: date) { complete = false }
-        }
-        for path in marks {
-            let source = reviews.rootURL.appendingPathComponent(path)
-            try LampWritingReviewStore.locks.holding(source) {
-                guard try LampWritingDocumentStore.regularFileIsPresent(at: source) else { return }
-                var incoming = try LampWritingReview.decoded(from: Data(contentsOf: source))
-                guard LampExactID.same(incoming.writingID, old),
-                      try reviews.url(writingID: old, document: incoming.document) == source
-                else { throw LampWritingReviewStore.StoreError.notThisDocument }
-                incoming.writingID = new
-                let target = try reviews.url(writingID: new, document: incoming.document)
-                try LampWritingReviewStore.locks.holding(target) {
-                    _ = try LampWritingDocumentStore.regularFileIsPresent(at: target)
-                    let held = try reviews.review(writingID: new, document: incoming.document)
-                    guard LampExactID.same(held.writingID, new), held.document == incoming.document
-                    else { throw LampWritingReviewStore.StoreError.notThisDocument }
-                    try reviews.save(held.merged(with: incoming))
-                    try fm.removeItem(at: source)
-                }
+        if !paths.isEmpty { try queue(paths) }
+        // A record can arrive before its document. Leave it off the removal
+        // queue until we know which file will take it.
+        var complete = marks.isEmpty
+        for (file, review) in pairs {
+            if try !moveDocument(file, review: review, from: old, to: new, device: device, at: date) {
+                complete = false
             }
         }
+        if let prose { try moveMarks(prose, from: old, to: new, document: nil) }
         return complete
+    }
+
+    private func moveMarks(_ path: String, from old: String, to new: String, document: String?) throws {
+        let source = reviews.rootURL.appendingPathComponent(path)
+        try LampWritingReviewStore.locks.holding(source) {
+            guard try LampWritingDocumentStore.regularFileIsPresent(at: source) else { return }
+            var incoming = try LampWritingReview.decoded(from: Data(contentsOf: source))
+            guard LampExactID.same(incoming.writingID, old),
+                  try reviews.url(writingID: old, document: incoming.document) == source
+            else { throw LampWritingReviewStore.StoreError.notThisDocument }
+            incoming.writingID = new
+            incoming.document = document
+            let target = try reviews.url(writingID: new, document: document)
+            try LampWritingReviewStore.locks.holding(target) {
+                _ = try LampWritingDocumentStore.regularFileIsPresent(at: target)
+                let held = try reviews.review(writingID: new, document: document)
+                guard LampExactID.same(held.writingID, new), LampExactID.same(held.document, document)
+                else { throw LampWritingReviewStore.StoreError.notThisDocument }
+                try reviews.save(held.merged(with: incoming))
+                try FileManager.default.removeItem(at: source)
+            }
+        }
     }
 
     // A test can force the cross-volume path and interrupt it after placement.
     @TaskLocal static var rename = LampExclusivePlacement.Moves.system.rename
     @TaskLocal static var afterCopy: (@Sendable (URL) throws -> Void)?
 
-    private func moveDocument(_ source: URL, to new: String, device: String?, at date: Date) throws -> Bool {
+    private func moveDocument(
+        _ source: URL, review: String?, from old: String, to new: String, device: String?, at date: Date
+    ) throws -> Bool {
         let fm = FileManager.default
         let locks = LampWritingDocumentStore.locks
         let folder = documents.folderURL(writingID: new)
         let name = source.lastPathComponent.precomposedStringWithCanonicalMapping
         return try locks.holding(source) {
-            guard try LampWritingDocumentStore.regularFileIsPresent(at: source) else { return true }
+            guard try LampWritingDocumentStore.regularFileIsPresent(at: source) else { return review == nil }
             let data = try Data(contentsOf: source)
             let before = LampDocumentPublication.Observation(at: source, data: data)
             try fm.createDirectory(at: folder, withIntermediateDirectories: true)
@@ -92,12 +109,12 @@ public struct LampSyncWritingFiles: Sendable {
                 let target = try documents.url(writingID: new, name: candidate)
                 return try locks.holding(target) {
                     let empty = LampDocumentPublication.Observation(at: target, data: nil)
-                    let failure = Self.rename(source.path, target.path)
-                    var placed = failure == 0
-                    if failure != 0 && failure != EEXIST {
-                        // Across volumes, or when the volume lacks exclusive
-                        // rename, stage beside the target. Placement can use
-                        // a hard link there without exposing a partial file.
+                    // Keep the original until its marks are safe. A retry
+                    // can then find a kept copy by its bytes and timestamp.
+                    let renamed = review == nil && Self.rename(source.path, target.path) == 0
+                    var placed = renamed
+                    if !renamed && !fm.fileExists(atPath: target.path) {
+                        // Staging beside the target also works across volumes.
                         let staged = folder.appendingPathComponent(".move-\(UUID().uuidString)")
                         defer { try? fm.removeItem(at: staged) }
                         try fm.copyItem(at: source, to: staged)
@@ -108,10 +125,11 @@ public struct LampSyncWritingFiles: Sendable {
                         placed = status == 0
                         if placed { try Self.afterCopy?(target) }
                     }
-                    if failure != 0 {
+                    if !renamed {
                         guard try LampWritingDocumentStore.regularFileIsPresent(at: target),
                               try Data(contentsOf: target) == data else { return false }
                         guard try Data(contentsOf: source) == data else { throw CocoaError(.fileReadUnknown) }
+                        if let review { try moveMarks(review, from: old, to: new, document: candidate) }
                         try fm.removeItem(at: source)
                     }
                     if placed {

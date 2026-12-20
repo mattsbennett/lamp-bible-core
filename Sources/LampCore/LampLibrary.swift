@@ -176,7 +176,7 @@ public actor LampLibrary {
         rootURL: URL? = nil,
         bundledModulesArchiveURL: URL? = nil,
         fileManager: FileManager = .default,
-        movesWritingFiles: Bool = true
+        movesWritingFiles: Bool = false
     ) {
         self.movesWritingFiles = movesWritingFiles
         self.fileManager = fileManager
@@ -10808,6 +10808,30 @@ public actor LampLibrary {
         return queue
     }
 
+    static func prepareWritingFileMoves(_ db: Database) throws {
+        // Another process can finish a move between a schema check and
+        // taking the write lock. Replaying it could take a later owner's files.
+        try db.inTransaction(.immediate) {
+            // GRDB can have cached the schema before the other writer committed.
+            db.clearSchemaCache()
+            if try !db.tableExists("writing_file_moves") {
+                try db.execute(sql: """
+                    CREATE TABLE IF NOT EXISTS writing_file_moves (old_id TEXT PRIMARY KEY NOT NULL, new_id TEXT NOT NULL);
+                    INSERT INTO writing_file_moves (old_id, new_id)
+                        SELECT item_key, new_key FROM rescued_items WHERE kind = 'devotional';
+                    """)
+            }
+            try db.execute(sql: """
+                CREATE INDEX IF NOT EXISTS idx_writing_file_moves_destination ON writing_file_moves(new_id);
+                CREATE TRIGGER IF NOT EXISTS writing_file_move_deleted AFTER DELETE ON personal_devotionals
+                WHEN OLD.module_id = 'personal-devotionals' BEGIN
+                    DELETE FROM writing_file_moves WHERE new_id = OLD.id;
+                END;
+                """)
+            return .commit
+        }
+    }
+
     private static func prepareUserTables(_ db: Database) throws {
         try db.execute(sql: """
             CREATE TABLE IF NOT EXISTS selected_plans (
@@ -10994,18 +11018,7 @@ public actor LampLibrary {
             CREATE INDEX IF NOT EXISTS idx_personal_devotionals_module
             ON personal_devotionals(module_id, id, last_modified)
             """)
-        // Creation and the one-time import must survive a quit together.
-        // Replaying a finished link could take a later owner's documents.
-        if try !db.tableExists("writing_file_moves") {
-            try db.inSavepoint {
-                try db.execute(sql: """
-                    CREATE TABLE writing_file_moves (old_id TEXT PRIMARY KEY NOT NULL, new_id TEXT NOT NULL);
-                    INSERT INTO writing_file_moves (old_id, new_id)
-                        SELECT item_key, new_key FROM rescued_items WHERE kind = 'devotional';
-                    """)
-                return .commit
-            }
-        }
+        try prepareWritingFileMoves(db)
         // Forget the link even if the ID is reused before another removal.
         // All writers, including a pass applying the ledger, delete through SQLite.
         try db.execute(sql: """
