@@ -221,6 +221,9 @@ public enum LampBookMediaFiles {
         // An upload may have failed or been held back even though the archive
         // deletion reached us. Check the live bytes against this server alone.
         var directories = [folder]
+        var uninspected = 0
+        var kept = 0
+        var examples: [String] = []
         var next = 0
         while next < directories.count {
             let directory = directories[next]
@@ -228,12 +231,17 @@ public enum LampBookMediaFiles {
             guard isReachedWithoutLinks(directory, from: folder, anchor: folders.anchor, fileManager: fileManager),
                   let entries = try? fileManager.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)
             else {
-                log("Could not inspect \(directory.path) during sync picture cleanup.")
+                uninspected += 1
                 continue
             }
             for url in entries {
-                if (try? fileManager.attributesOfItem(atPath: url.path)[.type] as? FileAttributeType) == .typeDirectory {
+                let type = try? fileManager.attributesOfItem(atPath: url.path)[.type] as? FileAttributeType
+                if type == .typeDirectory {
                     directories.append(url)
+                    continue
+                }
+                // Finder's metadata never syncs, so waiting for an agreed digest would keep the folder forever.
+                if type == .typeRegular, url.lastPathComponent == ".DS_Store", unlink(url.path) == 0 {
                     continue
                 }
                 guard let relative = LampPath.relativePath(of: url, under: folder),
@@ -244,16 +252,27 @@ public enum LampBookMediaFiles {
                       let read = try? LampVerifiedFileRead.read(url), read.digest == digest,
                       (try? LampFileIdentity(regularFileAt: url)) == read.identity,
                       unlink(url.path) == 0 else {
-                    log("Kept \(url.path) during sync picture cleanup.")
+                    kept += 1
+                    if examples.count < 3 { examples.append(url.path) }
                     continue
                 }
             }
         }
+        if kept > 0 {
+            let noun = kept == 1 ? "file" : "files"
+            log("Kept \(kept) \(noun) during sync picture cleanup, including \(examples.joined(separator: ", ")).")
+        }
+        if uninspected > 0 {
+            let noun = uninspected == 1 ? "folder" : "folders"
+            log("Could not inspect \(uninspected) \(noun) during sync picture cleanup under \(folder.path).")
+        }
         // A picture can arrive after the listing. Only rmdir leaves it alone.
         for directory in directories.reversed()
         where isReachedWithoutLinks(directory, from: folder, anchor: folders.anchor, fileManager: fileManager) {
-            if rmdir(directory.path) != 0 && errno != ENOTEMPTY && errno != ENOENT {
-                log("Could not remove picture folder \(directory.path) (errno \(errno)).")
+            guard rmdir(directory.path) != 0 else { continue }
+            let code = errno
+            if code != ENOTEMPTY && code != ENOENT {
+                log("Could not remove picture folder \(directory.path) (errno \(code)).")
             }
         }
     }

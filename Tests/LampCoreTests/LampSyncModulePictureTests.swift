@@ -272,6 +272,30 @@ struct LampSyncModulePictureTests {
         #expect(try Data(contentsOf: client.library.rootURL.appendingPathComponent("Media/Books/B/two.png")) == bytes)
     }
 
+    @Test func aRemovalFromSyncClearsFinderMetadataAlongsideAgreedPictures() async throws {
+        let peer = try Client()
+        defer { peer.remove() }
+        let module = Module.commentary
+        let installed = try await install(module, in: peer)
+        _ = try await peer.pass()
+        let client = try Client(sharing: peer.store)
+        defer { client.remove() }
+        _ = try await client.pass()
+        let picture = module.local(in: client.library)
+        try #require(try Data(contentsOf: picture) == bytes)
+        let folder = picture.deletingLastPathComponent()
+        try Data("finder".utf8).write(to: folder.appendingPathComponent(".DS_Store"))
+
+        try LampSyncRemovedModules.record(
+            installed, inLibraryAt: peer.library.rootURL, at: Date(timeIntervalSince1970: 4_000_000_000)
+        )
+        try await peer.library.remove(moduleID: module.id)
+        _ = try await peer.pass()
+        _ = try await client.pass()
+        #expect(client.lastOutcome?.deletedLocally == [module.archive])
+        #expect(!FileManager.default.fileExists(atPath: folder.path))
+    }
+
     @Test func aRemovalFromSyncKeepsPicturesTheServerDoesNotHave() async throws {
         final class Store: LampSyncLibraryPassInstallChecksTests.MemoryStore, @unchecked Sendable {
             override func write(fileAt url: URL, to path: String, condition: LampSyncWriteCondition) async throws -> String? {
