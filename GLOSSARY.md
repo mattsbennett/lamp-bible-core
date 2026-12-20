@@ -104,6 +104,11 @@ Commentary, Verse and Notes follow the verse, and Lexicon follows a tapped word.
 _Avoid_: inspector, sidebar
 _In code_: `LampStudyPane`, shown on the Mac by `StudyInspectorView`
 
+**Verse tool**:
+The **Study pane** tool that brings together the **Translation**’s **Footnotes**,
+original-language words and **Cross-references** for the verse being read.
+_In code_: `LampVerseStudy`
+
 **Pinned item**:
 The one item a Mac reader tab or a phone reader keeps in its **Study pane**
 as the passage changes. It can be an **Entry** in a **Bible dictionary** or

@@ -1535,7 +1535,7 @@ public actor LampLibrary {
             return LampVerseStudyData(
                 translationID: requested,
                 reference: reference,
-                annotations: verseAnnotations(from: annotationsJSON, verseText: verseText),
+                annotations: Self.verseAnnotations(from: annotationsJSON, verseText: verseText),
                 footnotes: apparatus.footnotes,
                 footnoteReferences: apparatus.footnoteReferences,
                 crossReferences: apparatus.crossReferences
@@ -12120,7 +12120,7 @@ public actor LampLibrary {
             number: row["number"],
             text: text,
             beginsParagraph: paragraph == 1,
-            annotations: verseAnnotations(from: annotationsJSON, verseText: text),
+            annotations: Self.verseAnnotations(from: annotationsJSON, verseText: text),
             hasFootnotes: hasJSONArrayEntries(footnotesJSON)
                 || hasJSONArrayEntries(footnoteReferencesJSON),
             poetry: versePoetry(from: poetryJSON, text: text),
@@ -12424,12 +12424,12 @@ public actor LampLibrary {
 
     /// A word's gloss or lettered number that is only space says nothing,
     /// and is not passed on as an empty key.
-    private func nonBlank(_ value: String?) -> String? {
+    private static func nonBlank(_ value: String?) -> String? {
         guard let value = value?.trimmingCharacters(in: .whitespacesAndNewlines), !value.isEmpty else { return nil }
         return value
     }
 
-    private func verseAnnotations(from json: String?, verseText: String) -> [LampVerseAnnotation] {
+    static func verseAnnotations(from json: String?, verseText: String) -> [LampVerseAnnotation] {
         guard let values = jsonArray(from: json) else { return [] }
         var offsets: ScalarOffsets?
         return values.compactMap { value in
@@ -12748,7 +12748,7 @@ public actor LampLibrary {
               let annotationJSON = String(data: annotationData, encoding: .utf8) else {
             return (text, [])
         }
-        return (text, verseAnnotations(from: annotationJSON, verseText: text))
+        return (text, Self.verseAnnotations(from: annotationJSON, verseText: text))
     }
 
     private func integerArray(fromJSONString json: String?) -> [Int] {
