@@ -770,16 +770,18 @@ theorem failedWipeRequestsBackendRollback :
   simp [rollbackAttempted, deferredBackendWipe,
     backendActivationOccurs, runTrace]
 
--- The local module database holds the previous provider before the provider
--- database changes. Its wipe transaction deletes content and marker together.
--- A remaining marker suspends sync until restoring the previous provider.
-def pendingBackendMarker (prepared wipeCommitted rollbackCleared : Bool) : Bool :=
-  prepared && !wipeCommitted && !rollbackCleared
+-- The phone records the previous provider in its switch journal before the
+-- provider database changes. The wipe's final transaction erases the rows, and
+-- clearing the marker is a separate write after it, so a stop between the two
+-- leaves rows erased with the marker still there. A remaining marker suspends
+-- sync until the previous provider is restored.
+def pendingBackendMarker (prepared markerCleared rollbackCleared : Bool) : Bool :=
+  prepared && !markerCleared && !rollbackCleared
 
-def newBackendAvailable (persisted wipeCommitted markerPresent : Bool) : Bool :=
-  persisted && wipeCommitted && !markerPresent
+def newBackendAvailable (persisted rowsWiped markerPresent : Bool) : Bool :=
+  persisted && rowsWiped && !markerPresent
 
-theorem committedBackendWipeClearsMarker (rollbackCleared : Bool) :
+theorem clearedMarkerIsNotPending (rollbackCleared : Bool) :
     pendingBackendMarker true true rollbackCleared = false := by
   simp [pendingBackendMarker]
 
@@ -787,14 +789,50 @@ theorem failedBackendWipeRetainsMarker :
     pendingBackendMarker true false false = true := by
   simp [pendingBackendMarker]
 
-theorem pendingMarkerSuspendsNewBackend (persisted wipeCommitted : Bool) :
-    newBackendAvailable persisted wipeCommitted true = false := by
+theorem pendingMarkerSuspendsNewBackend (persisted rowsWiped : Bool) :
+    newBackendAvailable persisted rowsWiped true = false := by
   simp [newBackendAvailable]
 
 theorem failedWipeCannotExposeNewBackend (persisted rollbackCleared : Bool) :
     newBackendAvailable persisted false
       (pendingBackendMarker true false rollbackCleared) = false := by
   simp [newBackendAvailable]
+
+-- The switch in the order the phone runs it. A stop after any step leaves
+-- the steps before it done. Moving the marker's clear before the final
+-- transaction breaks the first and last theorems below.
+inductive BackendSwitchStep where
+  | journal | persist | forgetRecords | eraseLibrary | finalTransaction | clearMarker
+  deriving DecidableEq, Repr
+
+def backendSwitchSteps : List BackendSwitchStep :=
+  [.journal, .persist, .forgetRecords, .eraseLibrary, .finalTransaction, .clearMarker]
+
+def backendSwitchDone (stop : Nat) (step : BackendSwitchStep) : Bool :=
+  (backendSwitchSteps.take stop).contains step
+
+def backendMarkerAt (stop : Nat) : Bool :=
+  pendingBackendMarker (backendSwitchDone stop .journal) (backendSwitchDone stop .clearMarker) false
+
+def newBackendAt (stop : Nat) : Bool :=
+  newBackendAvailable (backendSwitchDone stop .persist)
+    (backendSwitchDone stop .finalTransaction) (backendMarkerAt stop)
+
+-- Once the new provider is saved, a stop either leaves the marker for
+-- recovery or comes after the rows are wiped.
+theorem backendSwitchStopKeepsMarkerOrWipedRows :
+    ∀ stop : Fin 7, backendSwitchDone stop.val .persist = true →
+      backendMarkerAt stop.val = true ∨ backendSwitchDone stop.val .finalTransaction = true := by
+  decide
+
+theorem newBackendOnlyAfterTheWholeSwitch :
+    ∀ stop : Fin 7, newBackendAt stop.val = true ↔ stop.val = 6 := by
+  decide
+
+theorem wipedRowsKeepMarkerUntilCleared :
+    backendSwitchDone 5 .finalTransaction = true ∧ backendMarkerAt 5 = true ∧
+      newBackendAt 5 = false := by
+  decide
 
 -- iOS keeps unresolved module record conflicts in its local database. A
 -- matching remote hash is not permission to publish while any row remains.

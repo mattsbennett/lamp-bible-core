@@ -824,19 +824,32 @@ requests a rollback of the provider choice
 `failedWipeRequestsBackendRollback`).
 
 For a switch without migration the phone records the previous settings in
-the module database before saving the new choice. Under the pass gate it
-sets writing documents aside and forgets the sync records for personal
-module paths at every source. It then erases the library's claimed personal
-rows, keeping the deletion ledger. A final transaction in the old store
-rechecks the database generation and claims, clears unclaimed personal
-rows, forgets those records again and removes the switch marker.
+its switch journal in user.db before saving the new choice. Under the pass
+gate it sets writing documents aside and forgets the sync records for
+personal module paths at every source. It then erases the library's claimed
+personal rows, keeping the deletion ledger. A final transaction in the old
+store rechecks the database generation and claims, clears unclaimed personal
+rows and forgets the records again. Clearing the journal's marker is a
+separate write after that, the last step recovery depends on; the erase
+list's cleanup follows it.
 
-The marker covers that final transaction. An interruption can leave the
-marker in place after the records or library rows are gone. On launch or
-before sync, a surviving marker calls for restoring the documents and the
-previous provider. Sync stays suspended if recovery fails
-(`committedBackendWipeClearsMarker`, `failedBackendWipeRetainsMarker`,
-`pendingMarkerSuspendsNewBackend`). This assumes SQLite transaction durability.
+An interruption or a failed clear can leave the marker in place after the
+records or rows are gone, including after the final transaction. On launch
+or before sync, a surviving marker calls for restoring the documents and
+the previous provider. Sync stays suspended if recovery fails. The model
+runs the switch as an ordered trace: once the new provider is saved, every
+stop either leaves the marker or comes after the rows are wiped, and the
+new provider is available only after the whole switch
+(`clearedMarkerIsNotPending`, `failedBackendWipeRetainsMarker`,
+`pendingMarkerSuspendsNewBackend`, `backendSwitchStopKeepsMarkerOrWipedRows`,
+`newBackendOnlyAfterTheWholeSwitch`, `wipedRowsKeepMarkerUntilCleared`).
+This assumes SQLite transaction durability.
+
+The model doesn't say why restoring the previous provider over erased rows
+is safe; the phone's boundary does. The switch forgot every personal kind's
+records at every source, and the claimed kinds' paths also stay in core's
+pending erasure, so the old provider's first pass has no agreed record and
+can't publish over the server's copy.
 
 `LampSyncEngine.run` checks cancellation before each phase. Cancellation
 after the pull prevents publication, and cancellation after publication
@@ -973,8 +986,9 @@ and writes a literal leading U+FEFF behind one so it survives reopening.
     devices, not code.
   - Decisions made in the apps are held by the apps' own tests: the phone's
     import checks (`sqliteImportAllowed`, `importSchemaAllows` and their kin)
-    and the Mac's settings recovery (`recoverMacSettings`). A table needs the
-    decision moved into core first.
+    and the Mac's settings recovery (`recoverMacSettings`). The phone's
+    provider switch is held the same way, though the model traces its order
+    (`backendSwitchSteps`). A table needs the decision moved into core first.
   - Core decisions still held only by Swift unit tests:
     - settings and preferences without a shared base (`chooseWithoutBase`,
       `choosePreference`, `explicitPreferenceValue`,
@@ -984,9 +998,7 @@ and writes a literal leading U+FEFF behind one so it survives reopening.
     - which kinds each app reports a save time for: the obligation is
       modelled, the reporting is each app's.
     - portable media import (`mediaImportChoice`, `portableMediaMayCommit`,
-      `mediaMetadataAfterBridge`);
-    - the provider-switch marker (`pendingBackendMarker`,
-      `newBackendAvailable`).
+      `mediaMetadataAfterBridge`).
 
     For module reads (`pairedModuleImport`, `contentModuleImport`), pairing a
     body with its own revision is fixed by the function's signature, so there
@@ -1014,7 +1026,7 @@ and writes a literal leading U+FEFF behind one so it survives reopening.
 | Module files and import | `LampSyncModuleFiles`, `LampSyncModuleFolder`, `LampPortableModuleInspector` | `selectedCandidateIndex`, `needsImportByToken`, `moduleFolderListing` (conformance), `supersededCanonicalCannotHideActiveLegacy`, `missingRemoteRevisionRequiresImport`, `canonicalModuleRequiresEmbeddedIdentity`, `foreignSQLiteOwnerKeepsInstalled`, `sqliteImportAllowed`, `sqliteReplacementResult`, `failedEditableMergePreservesWholeState` | SQLite execution and JSON decoding |
 | Phone translation JSON | `LampSyncContentRevision` for the file revision; one GRDB transaction for metadata, books, verses and headings | `translationSchemaAllowed`, `failedTranslationSchemaReplacementKeepsInstalled`, `foreignImportKeyCollisionKeepsInstalled` | JSON decoding and SQLite execution |
 | Writing content and media | `LampPortableDevotionalContent`, `LampDevotionalMediaReference`, `LampPortableDevotionalMedia`, `LampSyncReferencedMedia`, `LampSyncDevotionalMedia`, `LampSyncPersonalExport` | `richDevotionalBlocksKeepTheirContent`, `unchangedRichDevotionalBlockIsExact`, `movedRichSectionKeepsIdentity`, `iosRichEditStoresRevisedBlocks`, `bracketedMarkdownWithoutBlockSchemaKeepsMarkdown`, `existingMediaMetadataIsPreserved`, `mediaBatchComplete` (conformance), `failedMediaTransferBlocksCompletion`, `macHighlightAllowsPublish` (conformance), `emptyMacHighlightSetMayBeSkipped` | Media has no merge base; local media files and SQLite rows are separate writes |
-| Phone provider switching | `LampSyncBackendTransition`, `LampSyncEngine`, local recovery record | `deferredBackendWipe`, `backendActivationOccurs`, `backendTransition` and `cancellableRunTrace` (conformance), `pendingBackendMarker` | Two local databases remain separate; sync is suspended until a failed rollback can be recovered |
+| Phone provider switching | `LampSyncBackendTransition`, `LampSyncEngine`, local recovery record | `deferredBackendWipe`, `backendActivationOccurs`, `backendTransition` and `cancellableRunTrace` (conformance), `pendingBackendMarker`, `newBackendAt` | The switch spans user.db, the old module store and the library, with no transaction across them; sync is suspended until a failed rollback can be recovered |
 | Personal deletions (notes, writing, highlights, themes, sets) | `LampPersonalDeletionLedger`, `LampLibrary` ledger merge and apply, `LampSyncBundleLedgers` | `tombstoneDeletes` and `mergeTombstone` (conformance: `tombstone`, `tombstoneMerge`), `mergeTombstone_comm`, `mergeTombstone_assoc`, `mergeTombstone_idem`, `exchangedLedgersAgree`, `editAfterDeletionSurvives`, `equalTimeFavoursDeletion` | Device clocks are assumed comparable; the SQL upsert is the Swift `merged(with:)` rule |
 | Slide decks | `LampPresentationDeckDeletionLedger`, `LampPresentationDeckPortablePull`, macOS `LampPresentationDeckSync` | `tombstoneDeletes` (conformance: `tombstone`), `deckPull`, `deckPullNeverKeepsADeletedDeck`, `deckPullIgnoresArrivalOrder` | Assets have no ledger and are kept while any deck names them |
 | Workspace files | Core’s `LampWorkspaceFileLedger`, `LampWorkspaceSources` and `LampWorkspaceSync` | `tombstoneDeletes`, `workspaceDeletionTime`, `documentDeletionSparesALaterEdit`, `sourceAttachment`, `sourceDeletionTime`, `sourceRemoval`, `mergeFile` | Swift tests check that the inventory confirms a supported document’s absence before inferring deletion. Sources require explicit removal. |
