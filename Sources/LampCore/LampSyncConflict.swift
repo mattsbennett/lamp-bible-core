@@ -329,7 +329,8 @@ enum LampSyncConflictPayload {
 ///
 /// Each comparison matches the merge rule that led to `.conflict`. Only
 /// optional fields of a writing treat empty and missing values as equal,
-/// because export omits empty fields. Note titles are compared exactly.
+/// because export omits empty fields. A writing's title and tags compare as
+/// the library stores them, trimmed. Note titles are compared exactly.
 /// Keeping the other writing preserves omitted attachments. It preserves
 /// omitted blocks only while the text is unchanged.
 extension LampSyncConflict {
@@ -338,11 +339,15 @@ extension LampSyncConflict {
         and incoming: LampDevotional
     ) -> [Difference] {
         var differences: [Difference] = []
-        if local.title != incoming.title { differences.append(.title) }
+        if LampDevotional.storedTitle(local.title) != LampDevotional.storedTitle(incoming.title) {
+            differences.append(.title)
+        }
         if !same(local.subtitle, incoming.subtitle) { differences.append(.subtitle) }
         if !same(local.author, incoming.author) { differences.append(.author) }
         if !same(local.date, incoming.date) { differences.append(.date) }
-        if local.tags != incoming.tags { differences.append(.tags) }
+        if LampDevotional.storedTags(local.tags) != LampDevotional.storedTags(incoming.tags) {
+            differences.append(.tags)
+        }
         if !same(local.category, incoming.category) { differences.append(.category) }
         if !same(local.seriesName, incoming.seriesName)
             || local.seriesOrder != incoming.seriesOrder { differences.append(.series) }

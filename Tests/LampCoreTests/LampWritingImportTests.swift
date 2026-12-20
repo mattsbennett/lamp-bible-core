@@ -1360,6 +1360,27 @@ struct LampWritingImportTests {
         }
     }
 
+    @Test func aTitleAndTagsCompareAsTheLibraryStoresThem() {
+        func writing(title: String, tags: [String]) -> LampDevotional {
+            LampDevotional(
+                id: "w-1", moduleID: "personal-devotionals", moduleName: "My Writing",
+                title: title, subtitle: nil, author: nil, date: nil, tags: tags, category: nil,
+                seriesName: nil, seriesOrder: nil, keyScriptures: [], summary: nil,
+                content: "Text.", created: nil, lastModified: nil, isEditable: true
+            )
+        }
+        let stored = writing(title: "Morning", tags: ["Matthew", "readiness"])
+        // A device still on the old store keeps the spacing as typed.
+        let typed = writing(title: " Morning \n", tags: [" Matthew", "", "readiness ", "  "])
+        #expect(typed.differingAuthoredFields(from: stored).isEmpty)
+        #expect(stored.differingAuthoredFields(from: typed).isEmpty)
+        // The conflict pane lists the same differences the merge saw.
+        #expect(LampSyncConflict.differences(between: stored, and: typed.withContent("Other.")) == [.body])
+        #expect(writing(title: "  ", tags: []).differingAuthoredFields(from: writing(title: "Untitled", tags: [])).isEmpty)
+        #expect(writing(title: "Evening", tags: ["Matthew", "readiness"]).differingAuthoredFields(from: stored) == ["title"])
+        #expect(writing(title: "Morning", tags: ["readiness", "Matthew"]).differingAuthoredFields(from: stored) == ["tags"])
+    }
+
     @Test func aRowOfTheSyncFileReadsBackAsTheWritingItCameFrom() throws {
         let writing = LampDevotional(
             id: "w-1", moduleID: "personal-devotionals", moduleName: "My Writing",

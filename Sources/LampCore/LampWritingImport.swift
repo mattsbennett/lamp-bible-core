@@ -1179,11 +1179,11 @@ extension LampDevotional {
                 == b?.trimmingCharacters(in: .whitespacesAndNewlines).nilIfEmpty
         }
         var fields: [String] = []
-        if title != other.title { fields.append("title") }
+        if Self.storedTitle(title) != Self.storedTitle(other.title) { fields.append("title") }
         if !same(subtitle, other.subtitle) { fields.append("subtitle") }
         if !same(author, other.author) { fields.append("author") }
         if !same(date, other.date) { fields.append("date") }
-        if tags != other.tags { fields.append("tags") }
+        if Self.storedTags(tags) != Self.storedTags(other.tags) { fields.append("tags") }
         if !same(category, other.category) { fields.append("category") }
         if !same(seriesName, other.seriesName) { fields.append("series") }
         if seriesOrder != other.seriesOrder { fields.append("series order") }
@@ -1192,6 +1192,17 @@ extension LampDevotional {
         if content != other.content { fields.append(Self.textField) }
         if !sameFootnotes(as: other) { fields.append(Self.footnotesField) }
         return fields
+    }
+
+    /// A title as the library stores it. Titles and tags compare this way,
+    /// since a device still on the old store keeps the spacing a person typed.
+    static func storedTitle(_ title: String) -> String {
+        title.trimmingCharacters(in: .whitespacesAndNewlines).nilIfEmpty ?? "Untitled"
+    }
+
+    /// Tags as the library stores them: each trimmed, blank ones dropped.
+    static func storedTags(_ tags: [String]) -> [String] {
+        tags.compactMap { $0.trimmingCharacters(in: .whitespacesAndNewlines).nilIfEmpty }
     }
 
     static let textField = "text"
