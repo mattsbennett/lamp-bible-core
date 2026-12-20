@@ -109,6 +109,19 @@ struct LampModuleBundleTests {
         }
     }
 
+    @Test func memberSuffixCanShareAGraphemeWithTheID() throws {
+        let id = "x\u{0D4E}"
+        let name = id + ".lamp"
+        #expect(LampModuleIdentifier.isValid(id))
+        #expect(LampModuleBundle.isMemberName(name))
+        try withFiles([(name, Data())]) { members, url in
+            let written = try LampModuleBundle.write(members + members, to: url)
+            #expect(written == [name, id + "-2.lamp"])
+            let contents = try Contents(fileAt: url)
+            #expect(contents.members.map(\.name) == written)
+        }
+    }
+
     @Test func resolvesCollisionsByUTF8Bytes() throws {
         let long = "a" + String(repeating: "é", count: 124) + "x.lamp"
         let names = ["x.lamp", "x.lamp", "x-2.lamp", "x.lamp", "café.lamp", "cafe\u{301}.lamp", long, long]
@@ -214,6 +227,19 @@ struct LampModuleBundleTests {
 extension LampModuleBundleTests {
     private typealias Contents = LampModuleBundle.Contents
     private typealias ReadError = LampModuleBundle.ReadError
+
+    @Test func errorMessages() {
+        typealias WriteError = LampModuleBundle.WriteError
+        #expect(WriteError.invalidName("").localizedDescription == "A module has an invalid filename.")
+        #expect(WriteError.tooLarge.localizedDescription == "These modules are too large to share as one file.")
+        #expect(WriteError.changedWhileRead("a.lamp").localizedDescription
+            == "A module changed while it was being shared. Try again.")
+        #expect(ReadError.notABundle.localizedDescription == "This isn't a Lamp module bundle.")
+        #expect(ReadError.damaged.localizedDescription == "This module bundle is damaged and can't be opened.")
+        #expect(ReadError.newerFormat.localizedDescription
+            == "This module bundle was made by a newer version of Lamp. Update Lamp to open it.")
+        #expect(ReadError.empty.localizedDescription == "This module bundle holds no modules.")
+    }
 
     @Test func unpacksInOrderAcrossBufferBoundaries() throws {
         var large = Data(repeating: 0xAA, count: 1 << 20)
@@ -390,6 +416,36 @@ extension LampModuleBundleTests {
             try refuses(locator, at: url, as: .newerFormat, "ZIP64 locator")
             let tooMany = (0...LampModuleBundle.mostMembers).map { ("\($0).lamp", Data(), false) }
             try refuses(makeZip(tooMany), at: url, as: .newerFormat, "entry limit")
+        }
+    }
+
+    @Test func refusesOversizedDirectoryBeforeParsingIt() throws {
+        try withFiles([]) { _, url in
+            // The comment inflates the directory while keeping its end offset exact.
+            // Reaching the deflated entry would report newerFormat.
+            let zip = makeZip([("a.lamp", Data([1]), true)], firstComment: Data(count: 65_535))
+            try refuses(zip, at: url, as: .damaged, "oversized directory")
+        }
+    }
+
+    @Test func refusesOverlongNameWithinDirectoryBudget() throws {
+        try withFiles([]) { _, url in
+            let name = String(repeating: "é", count: 128)
+            let zip = makeZip([("a.lamp", Data(), false), (name, Data(), false)])
+            try refuses(zip, at: url, as: .damaged, "256-byte name")
+        }
+    }
+
+    @Test func unpackRefusesFileThatGrewAfterOpening() throws {
+        try withFiles(pair) { members, url in
+            try LampModuleBundle.write(members, to: url)
+            let contents = try Contents(fileAt: url)
+            var zip = try Data(contentsOf: url)
+            zip.append(0)
+            try zip.write(to: url)
+            let folder = url.appendingPathExtension("out")
+            #expect(throws: ReadError.damaged) { try contents.unpack(into: folder) }
+            #expect(!FileManager.default.fileExists(atPath: folder.path))
         }
     }
 

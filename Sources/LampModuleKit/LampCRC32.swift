@@ -12,10 +12,15 @@ struct LampCRC32 {
     var value: UInt32 { ~state }
 
     mutating func update(_ bytes: UnsafeRawBufferPointer) {
+        guard let input = bytes.baseAddress?.assumingMemoryBound(to: UInt8.self) else { return }
         var word = state
-        for byte in bytes {
-            let index = UInt8(truncatingIfNeeded: word) ^ byte
-            word = Self.table[Int(index)] ^ (word >> 8)
+        Self.table.withUnsafeBufferPointer { buffer in
+            // The UInt8 index always fits the 256-entry table.
+            let table = buffer.baseAddress!
+            for i in 0..<bytes.count {
+                let index = UInt8(truncatingIfNeeded: word) ^ input[i]
+                word = table[Int(index)] ^ (word >> 8)
+            }
         }
         state = word
     }

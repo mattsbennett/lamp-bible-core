@@ -31,8 +31,13 @@ public enum LampModuleBundle {
     }
 
     public static func isMemberName(_ name: String) -> Bool {
-        name.utf8.count <= maximumNameBytes && name.hasSuffix(memberSuffix)
-            && LampModuleIdentifier.isValid(String(name.dropLast(memberSuffix.count)))
+        memberStem(name) != nil
+    }
+
+    private static func memberStem(_ name: String) -> String? {
+        guard name.utf8.count <= maximumNameBytes, LampPath.hasSuffix(memberSuffix, in: name) else { return nil }
+        let stem = String(decoding: name.utf8.dropLast(memberSuffix.utf8.count), as: UTF8.self)
+        return LampModuleIdentifier.isValid(stem) ? stem : nil
     }
 
     private static func filename(stem: String, suffix: String) -> String {
@@ -47,13 +52,12 @@ public enum LampModuleBundle {
     private static func uniqueNames(_ names: [String]) throws -> [String] {
         var nextNumber: [LampExactID: Int] = [:]
         return try names.map { name in
-            guard isMemberName(name) else { throw WriteError.invalidName(name) }
+            guard let stem = memberStem(name) else { throw WriteError.invalidName(name) }
             let key = LampExactID(name)
             guard var number = nextNumber[key] else {
                 nextNumber[key] = 2
                 return name
             }
-            let stem = String(name.dropLast(memberSuffix.count))
             var candidate: String
             repeat {
                 candidate = filename(stem: stem, suffix: "-\(number)" + memberSuffix)
@@ -77,10 +81,18 @@ public enum LampModuleBundle {
         return offset <= UInt32.max
     }
 
-    public enum WriteError: Error, Equatable {
+    public enum WriteError: LocalizedError, Equatable {
         case invalidName(String)
         case tooLarge
         case changedWhileRead(String)
+
+        public var errorDescription: String? {
+            switch self {
+            case .invalidName: "A module has an invalid filename."
+            case .tooLarge: "These modules are too large to share as one file."
+            case .changedWhileRead: "A module changed while it was being shared. Try again."
+            }
+        }
     }
 
     /// Returns the names as stored. The callback receives each completed member's zero-based index.
@@ -189,10 +201,10 @@ public enum LampModuleBundle {
 
         public var errorDescription: String? {
             switch self {
-            case .notABundle: "This isn't a Lamp bundle."
-            case .damaged: "This bundle is damaged and can't be opened."
-            case .newerFormat: "This bundle was made by a newer version of Lamp. Update Lamp to open it."
-            case .empty: "This bundle holds no modules."
+            case .notABundle: "This isn't a Lamp module bundle."
+            case .damaged: "This module bundle is damaged and can't be opened."
+            case .newerFormat: "This module bundle was made by a newer version of Lamp. Update Lamp to open it."
+            case .empty: "This module bundle holds no modules."
             }
         }
     }
@@ -344,7 +356,7 @@ public enum LampModuleBundle {
                 var crc = LampCRC32()
                 var copied: Int64 = 0
                 while copied < entry.size {
-                    let count = min(buffer.count, Int(Int64(entry.size) - copied))
+                    let count = Int(min(Int64(buffer.count), Int64(entry.size) - copied))
                     let chunk = UnsafeMutableRawBufferPointer(rebasing: buffer[..<count])
                     try Self.readAll(input, url, at: start + copied, into: chunk)
                     let bytes = UnsafeRawBufferPointer(chunk)
