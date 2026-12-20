@@ -284,7 +284,51 @@ struct LampSyncDocumentPassTests {
         }
     }
 
-    @Test func aLaterEditKeepingTheNameKeepsItsMarks() async throws {
+    @Test(arguments: [false, true])
+    func anUploadFinishingAfterDeletionDoesNotRestoreOldMarks(pending: Bool) async throws {
+        try await withClients { a, _, store in
+            let reviews = LampWritingReviewStore(rootURL: a.library.rootURL)
+            let marks = LampWritingReview(writingID: "w", document: "outline.md").markingAssistantChange(
+                from: "Plan", to: "Draft", at: Date(timeIntervalSince1970: 1_000)
+            )
+            let reviewPath = try LampSyncFolderLayout.writingReviewPath(writingID: "w", document: "outline.md")
+            try reviews.save(marks)
+            try await publish(a)
+            var records = LampSyncFileRecords.load(fromLibraryAt: a.library.rootURL)
+            try write(a, edit, replacing: draft, at: deletion - 1_000)
+            store.onUpload = {
+                try remove(a, at: deletion)
+                try reviews.remove(writingID: "w", document: "outline.md")
+                try LampSyncRemovedModules.update(inLibraryAt: a.library.rootURL) {
+                    $0.record(reviewPath, at: deletion)
+                }
+            }
+            _ = try await LampLibrary.$fixedMilliseconds.withValue(deletion + 1_000) { try await a.pass() }
+            let entry = try #require(a.lastOutcome?.written?.bundle.manifest.entry(at: path))
+            let revision = try #require(entry.revision)
+            if pending {
+                // The server can take the bundle before this device saves its confirmation.
+                records.recordUpload(
+                    path, in: a.source, digest: LampSyncContentRevision.digest(for: edit), revision: revision
+                )
+                try records.save(toLibraryAt: a.library.rootURL)
+            }
+            try #require(a.record(path)?.effectiveRevision == revision)
+            let written = try #require(entry.presentSince)
+            try #require(written > deletion)
+            try #require(store.body(at: reviewPath) != nil)
+            try write(a, draft, at: deletion + 2_000)
+
+            _ = try await a.pass()
+            #expect(store.body(at: path) == draft)
+            #expect(a.lastOutcome?.tombstoned.contains(reviewPath) == true)
+            #expect(store.body(at: reviewPath) == nil)
+            #expect(try reviews.review(writingID: "w", document: "outline.md").marks.isEmpty)
+        }
+    }
+
+    @Test(arguments: [false, true])
+    func aLaterEditKeepingTheNameKeepsItsMarks(clockBehind: Bool) async throws {
         try await withClients { a, b, store in
             let reviewsA = LampWritingReviewStore(rootURL: a.library.rootURL)
             let reviewsB = LampWritingReviewStore(rootURL: b.library.rootURL)
@@ -304,10 +348,15 @@ struct LampSyncDocumentPassTests {
             try LampSyncRemovedModules.update(inLibraryAt: a.library.rootURL) {
                 $0.record(reviewPath, at: deletion)
             }
-            try write(b, edit, replacing: draft, at: deletion + 1_000)
-            _ = try await LampLibrary.$fixedMilliseconds.withValue(deletion + 2_000) { try await b.pass() }
-            let written = try #require(b.lastOutcome?.written?.bundle.manifest.entry(at: path)?.presentSince)
-            try #require(written > deletion)
+            let now = clockBehind ? deletion - 2_000 : deletion + 2_000
+            try write(b, edit, replacing: draft, at: now - 1_000)
+            _ = try await LampLibrary.$fixedMilliseconds.withValue(now) { try await b.pass() }
+            let entry = try #require(b.lastOutcome?.written?.bundle.manifest.entry(at: path))
+            let written = try #require(entry.presentSince)
+            let revision = try #require(a.record(path)?.effectiveRevision)
+            let remote = try #require(entry.revision)
+            try #require(!LampSyncConditionalWrite.namesSameRevision(remote, revision))
+            try #require(clockBehind ? written < deletion : written > deletion)
             try write(a, draft, at: deletion + 3_000)
 
             _ = try await LampLibrary.$fixedMilliseconds.withValue(deletion + 4_000) { try await a.pass() }

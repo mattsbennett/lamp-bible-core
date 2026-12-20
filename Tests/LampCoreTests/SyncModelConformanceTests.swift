@@ -1676,6 +1676,7 @@ struct SyncModelConformanceTests {
             let fate = LampWritingDocumentReview.fate(
                 held: f[0] == "true",
                 madeAgain: f[7] == "true", marksHeld: f[8] == "true",
+                agreedDocumentRevision: f[9] == "-" ? nil : "W/\"\(f[9])\"",
                 deletedHere: deletedHere,
                 document: document,
                 documentWritten: time(f[5]),
@@ -1688,7 +1689,7 @@ struct SyncModelConformanceTests {
             case .cancelled: name = "cancelled"
             case .none: name = "none"
             }
-            return name == f[9]
+            return name == f[10]
         }
     }
 

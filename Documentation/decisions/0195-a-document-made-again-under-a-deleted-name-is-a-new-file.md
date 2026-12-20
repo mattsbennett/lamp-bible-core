@@ -17,7 +17,10 @@ under a copy’s name even if the clock was slow.
 The document brings its local marks back with it, even if someone deleted
 those marks elsewhere. A later unsent change to the marks keeps its own
 date when the records show the change. If the old marks were deleted here,
-their queued deletion stands so the new file cannot fetch them. If the
-library holds a document written after that request, cancel it because
-the later edit keeps the name and its marks. Marks still here also cancel
-the request because a move can stop after queuing it.
+their queued deletion stands so the new file cannot fetch them. Cancel it
+if the library holds a different revision from this device’s last upload
+or install, because that edit keeps the name and its marks. A slow clock
+can date that edit before the request, and our own upload can finish after
+it. Only without a recorded revision do we use a write after the request
+as evidence of another edit. Marks still here also cancel the request
+because a move can stop after queuing it.

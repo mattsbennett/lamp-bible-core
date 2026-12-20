@@ -1354,6 +1354,7 @@ public struct LampSyncLibraryPass {
             switch LampWritingDocumentReview.fate(
                 held: heldDocuments[documentPath] != nil,
                 madeAgain: result.gathered.madeAgain.contains(documentPath), marksHeld: kept.marksHeld,
+                agreedDocumentRevision: agreed.record(documentPath, in: source)?.effectiveRevision,
                 // The revision the deletion was of, which the manifest
                 // keeps: without it a deletion is weighed by time alone
                 // and the one distinction that settles it is lost.

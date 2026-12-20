@@ -5156,6 +5156,10 @@ structure ReviewPlace where
   deletedRevisionStands : Bool
   documentNamed : Bool
   documentIsMember : Bool
+  /-- Compare the manifest with this device's pending or installed
+  revision because the two devices' clocks can disagree. Only a missing
+  agreement leaves the date to decide. -/
+  documentRevisionChanged : Option Bool
   /-- When the library last saw **the document**, never the record.
   Whether a deletion still stands is a question about the document:
   another device saving it since overtakes the deletion, and the record
@@ -5169,8 +5173,9 @@ def reviewFate (p : ReviewPlace) (now : Nat) : ReviewFate :=
     match p.asked with
     | none => .none
     | some a =>
-      let newer := p.documentNamed && p.documentIsMember && p.documentWritten.any (· > a)
-      if p.madeAgain && !p.marksHeld && !newer then .deleted a else .cancelled
+      let changed := p.documentRevisionChanged.getD (p.documentWritten.any (· > a))
+      let keepsName := p.documentNamed && p.documentIsMember && changed
+      if p.madeAgain && !p.marksHeld && !keepsName then .deleted a else .cancelled
   else match p.deletedHere with
     | some at_ =>
       let stands :=
@@ -5195,16 +5200,19 @@ theorem adocumentThatIsHereNeverLosesItsMarks (p : ReviewPlace) (now : Nat)
 
 theorem aNewDocumentDoesNotReclaimDeletedMarks (p : ReviewPlace) (now a : Nat)
     (held : p.held = true) (made : p.madeAgain = true) (gone : p.marksHeld = false)
-    (asked : p.asked = some a) (notLater : p.documentWritten.any (· > a) = false) :
+    (asked : p.asked = some a)
+    (same : p.documentRevisionChanged = some false ∨
+      (p.documentRevisionChanged = none ∧ p.documentWritten.any (· > a) = false)) :
     reviewFate p now = .deleted a := by
-  simp [reviewFate, held, made, gone, asked, notLater]
+  rcases same with h | ⟨h, date⟩ <;> simp_all [reviewFate]
 
-theorem aLaterDocumentWriteKeepsItsMarks (p : ReviewPlace) (now a w : Nat)
+theorem aLaterDocumentWriteKeepsItsMarks (p : ReviewPlace) (now a : Nat)
     (held : p.held = true) (asked : p.asked = some a)
     (named : p.documentNamed = true) (member : p.documentIsMember = true)
-    (written : p.documentWritten = some w) (later : w > a) :
+    (changed : p.documentRevisionChanged = some true ∨
+      (p.documentRevisionChanged = none ∧ p.documentWritten.any (· > a) = true)) :
     reviewFate p now = .cancelled := by
-  simp [reviewFate, held, asked, named, member, written, later]
+  rcases changed with h | ⟨h, date⟩ <;> simp_all [reviewFate]
 
 /-- A document the library holds never loses its marks either, whatever
 deletion of them was asked for before: another device making it again
@@ -8198,18 +8206,21 @@ def reviewFateName : ReviewFate → String
                 for madeAgain in [false, true] do
                   if madeAgain && !held then continue
                   for marksHeld in [false, true] do
-                    let place : ReviewPlace :=
-                      { held := held, madeAgain := madeAgain, marksHeld := marksHeld,
-                        deletedHere := mine, deletedRevisionStands := stands,
-                        documentNamed := named, documentIsMember := member,
-                        documentWritten := written, asked := asked }
-                    IO.println <| conformanceLine "reviewFate"
-                      [toString held,
-                       (match mine with | some v => toString v | none => "-"),
-                       toString stands, toString named, toString member,
-                       (match written with | some v => toString v | none => "-"),
-                       (match asked with | some v => toString v | none => "-"),
-                       toString madeAgain, toString marksHeld, reviewFateName (reviewFate place 500)]
+                    for changed in [Option.none, some false, some true] do
+                      let place : ReviewPlace :=
+                        { held := held, madeAgain := madeAgain, marksHeld := marksHeld,
+                          deletedHere := mine, deletedRevisionStands := stands,
+                          documentNamed := named, documentIsMember := member,
+                          documentRevisionChanged := changed, documentWritten := written, asked := asked }
+                      IO.println <| conformanceLine "reviewFate"
+                        [toString held,
+                         (match mine with | some v => toString v | none => "-"),
+                         toString stands, toString named, toString member,
+                         (match written with | some v => toString v | none => "-"),
+                         (match asked with | some v => toString v | none => "-"),
+                         toString madeAgain, toString marksHeld,
+                         (match changed with | none => "-" | some false => "r1" | some true => "r2"),
+                         reviewFateName (reviewFate place 500)]
 
 def documentDecisionName : DocumentDecision → String
   | .keep => "keep" | .take => "take" | .takeKeepingHeld => "takeKeepingHeld"
