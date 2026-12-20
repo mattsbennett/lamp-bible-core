@@ -1,4 +1,5 @@
 import Foundation
+import GRDB
 import LampCore
 import LampModuleKit
 import Testing
@@ -94,5 +95,21 @@ struct BookLibraryTests {
         #expect(results.first?.kind == .book)
         #expect(results.first?.title == "Creation and Grace")
         #expect(results.first?.startReference == 1_001_001)
+
+        // A database without the compiler's unique constraint can have two
+        // matches. Its title index puts the second row first.
+        let database = try #require(library.installedDatabaseURL(moduleID: "TEST_BOOK"))
+        let queue = try DatabaseQueue(path: database.path)
+        try await queue.write { db in
+            try db.execute(sql: """
+                ALTER TABLE book_sections RENAME TO original;
+                CREATE TABLE book_sections AS SELECT * FROM original ORDER BY rowid;
+                UPDATE book_sections SET section_id = 'shared';
+                CREATE INDEX by_title ON book_sections(module_id, section_id, title);
+                """)
+        }
+        try queue.close()
+        let first = try await library.bookSection(moduleID: "TEST_BOOK", sectionID: "shared")
+        #expect(first?.id == "TEST_BOOK:part-one")
     }
 }

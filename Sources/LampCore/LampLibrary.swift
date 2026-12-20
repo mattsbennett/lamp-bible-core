@@ -3011,6 +3011,7 @@ public actor LampLibrary {
             return try Row.fetchOne(db, sql: """
                 SELECT * FROM book_sections
                 WHERE module_id = ? AND section_id = ?
+                ORDER BY rowid
                 LIMIT 1
                 """, arguments: [moduleID, sectionID]).map(decodeBookSection)
         }
