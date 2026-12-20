@@ -17,5 +17,7 @@ under a copy’s name even if the clock was slow.
 The document brings its local marks back with it, even if someone deleted
 those marks elsewhere. A later unsent change to the marks keeps its own
 date when the records show the change. If the old marks were deleted here,
-their queued deletion stands so the new file cannot fetch them. Marks
-still here cancel that request because a move can stop after queuing it.
+their queued deletion stands so the new file cannot fetch them. If the
+library holds a document written after that request, cancel it because
+the later edit keeps the name and its marks. Marks still here also cancel
+the request because a move can stop after queuing it.

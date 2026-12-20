@@ -284,6 +284,43 @@ struct LampSyncDocumentPassTests {
         }
     }
 
+    @Test func aLaterEditKeepingTheNameKeepsItsMarks() async throws {
+        try await withClients { a, b, store in
+            let reviewsA = LampWritingReviewStore(rootURL: a.library.rootURL)
+            let reviewsB = LampWritingReviewStore(rootURL: b.library.rootURL)
+            let marks = LampWritingReview(writingID: "w", document: "outline.md").markingAssistantChange(
+                from: "Plan", to: "Draft", at: Date(timeIntervalSince1970: 1_000)
+            )
+            let reviewPath = try LampSyncFolderLayout.writingReviewPath(writingID: "w", document: "outline.md")
+            try #require(!marks.marks.isEmpty)
+            try reviewsA.save(marks)
+            try await publish(a)
+            let bytes = try #require(store.body(at: reviewPath))
+            _ = try await b.pass()
+            try #require(try reviewsB.review(writingID: "w", document: "outline.md").marks == marks.marks)
+
+            try remove(a, at: deletion)
+            try reviewsA.remove(writingID: "w", document: "outline.md")
+            try LampSyncRemovedModules.update(inLibraryAt: a.library.rootURL) {
+                $0.record(reviewPath, at: deletion)
+            }
+            try write(b, edit, replacing: draft, at: deletion + 1_000)
+            _ = try await LampLibrary.$fixedMilliseconds.withValue(deletion + 2_000) { try await b.pass() }
+            let written = try #require(b.lastOutcome?.written?.bundle.manifest.entry(at: path)?.presentSince)
+            try #require(written > deletion)
+            try write(a, draft, at: deletion + 3_000)
+
+            _ = try await LampLibrary.$fixedMilliseconds.withValue(deletion + 4_000) { try await a.pass() }
+            let held = try documents(a).documents(writingID: "w")
+            #expect(held.first { $0.name == "outline.md" }?.data == edit)
+            #expect(held.filter { $0.name != "outline.md" }.map(\.data) == [draft])
+            #expect(a.lastOutcome?.written?.bundle.manifest.entry(at: reviewPath)?.isMember == true)
+            #expect(store.body(at: reviewPath) == bytes)
+            _ = try await b.pass()
+            #expect(try reviewsB.review(writingID: "w", document: "outline.md").marks == marks.marks)
+        }
+    }
+
     @Test func onlyUnsentMarksOfAHeldDocumentGetTheirOwnDate() async throws {
         try await withClients { a, _, _ in
             let files = LampSyncWritingFiles(libraryRoot: a.library.rootURL)

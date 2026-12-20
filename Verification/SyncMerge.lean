@@ -5141,7 +5141,12 @@ inductive ReviewFate where
   | none
   deriving DecidableEq
 
-/-- A queued request concerns the old document's marks when the name
+/-- `documentWritten` dates the library's last write of the document,
+because a later save can keep the document even if its marks never
+changed. `asked` dates the queued deletion of the marks. `deletedHere`
+dates this device's deletion of the document and `deletedRevisionStands`
+says whether the library still holds the revision it deleted.
+A queued request concerns the old document's marks when the name
 was made again and no marks remain here. -/
 structure ReviewPlace where
   held : Bool
@@ -5163,7 +5168,9 @@ def reviewFate (p : ReviewPlace) (now : Nat) : ReviewFate :=
   if p.held then
     match p.asked with
     | none => .none
-    | some a => if p.madeAgain && !p.marksHeld then .deleted a else .cancelled
+    | some a =>
+      let newer := p.documentNamed && p.documentIsMember && p.documentWritten.any (· > a)
+      if p.madeAgain && !p.marksHeld && !newer then .deleted a else .cancelled
   else match p.deletedHere with
     | some at_ =>
       let stands :=
@@ -5188,8 +5195,16 @@ theorem adocumentThatIsHereNeverLosesItsMarks (p : ReviewPlace) (now : Nat)
 
 theorem aNewDocumentDoesNotReclaimDeletedMarks (p : ReviewPlace) (now a : Nat)
     (held : p.held = true) (made : p.madeAgain = true) (gone : p.marksHeld = false)
-    (asked : p.asked = some a) : reviewFate p now = .deleted a := by
-  simp [reviewFate, held, made, gone, asked]
+    (asked : p.asked = some a) (notLater : p.documentWritten.any (· > a) = false) :
+    reviewFate p now = .deleted a := by
+  simp [reviewFate, held, made, gone, asked, notLater]
+
+theorem aLaterDocumentWriteKeepsItsMarks (p : ReviewPlace) (now a w : Nat)
+    (held : p.held = true) (asked : p.asked = some a)
+    (named : p.documentNamed = true) (member : p.documentIsMember = true)
+    (written : p.documentWritten = some w) (later : w > a) :
+    reviewFate p now = .cancelled := by
+  simp [reviewFate, held, asked, named, member, written, later]
 
 /-- A document the library holds never loses its marks either, whatever
 deletion of them was asked for before: another device making it again
@@ -8177,7 +8192,7 @@ def reviewFateName : ReviewFate → String
       for stands in [false, true] do
         for named in [false, true] do
           for member in [false, true] do
-            for written in [Option.none, some 100, some 300] do
+            for written in [Option.none, some 100, some 200, some 300] do
               for asked in [Option.none, some 200] do
                 if !named && member then continue
                 for madeAgain in [false, true] do

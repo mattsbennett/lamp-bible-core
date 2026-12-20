@@ -14,6 +14,13 @@ struct LampWritingReviewFileTests {
 
     // MARK: Documents beside the writing
 
+    @Test func aDocumentMadeAgainPresumesItsMarksAreStillHeld() {
+        #expect(LampWritingDocumentReview.fate(
+            held: true, madeAgain: true, deletedHere: nil,
+            document: nil, documentWritten: nil, asked: 200, now: 500
+        ) == .cancelled)
+    }
+
     /// A document's marks are their own file, and the writing's own file
     /// keeps the name it has always had — every record already on a server
     /// goes on being found.
