@@ -130,6 +130,11 @@ The **Modules** that ship inside the app, installed with no download.
 _Avoid_: built-ins, defaults
 _In code_: the bundled archive (`LampBundledModules`)
 
+**Module bundle**:
+One `.lampbundle` file holding several **Modules** for sharing together.
+_Avoid_: bundle (alone), **Bundled modules**, sync settings bundle
+_In code_: `LampModuleBundle`
+
 **Media files**:
 The pictures and recordings named by a book, a **Commentary** or an
 **Article**, kept beside the **Module**. A shared book or **Commentary** may carry them inside.

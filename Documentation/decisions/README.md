@@ -427,3 +427,6 @@ retire the phone file.
 
 0190 (a writing keeps footnotes it defines in the body only once) covers
 when the field repeats the body and why flattened text has no labels to check.
+
+0191 (a module bundle stores whole modules in share order) covers the
+file format chosen for sharing several modules together.
