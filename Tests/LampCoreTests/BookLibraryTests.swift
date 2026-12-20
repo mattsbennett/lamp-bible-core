@@ -72,6 +72,11 @@ struct BookLibraryTests {
         #expect(markdown.contains("A quotation:\n    its second line"), "\(markdown)")
         #expect(sections.last?.keyScriptures.first?.displayDescription == "Genesis 1:1–3")
 
+        let chapter = try await library.bookSection(moduleID: "TEST_BOOK", sectionID: "chapter-one")
+        #expect(chapter == sections.last)
+        #expect(try await library.bookSection(moduleID: "TEST_BOOK", sectionID: "TEST_BOOK:chapter-one") == nil)
+        #expect(try await library.bookSection(moduleID: "TEST_BOOK", sectionID: "missing") == nil)
+
         // A "continue reading" row names the section without reading the book.
         let title = try await library.bookSectionTitle(
             moduleID: "TEST_BOOK", sectionID: "TEST_BOOK:chapter-one"

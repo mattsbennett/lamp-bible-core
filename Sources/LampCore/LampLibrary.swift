@@ -2999,26 +2999,41 @@ public actor LampLibrary {
                 SELECT * FROM book_sections
                 WHERE module_id = ?
                 ORDER BY rowid
-                """, arguments: [moduleID]).map { row in
-                    let scripturesJSON: String? = row["key_scriptures_json"]
-                    let contentJSON: String = row["content_json"]
-                    return LampBookSection(
-                        id: row["id"],
-                        moduleID: row["module_id"],
-                        sectionID: row["section_id"],
-                        parentID: row["parent_id"],
-                        type: row["section_type"],
-                        number: row["number"],
-                        title: row["title"],
-                        subtitle: row["subtitle"],
-                        depth: row["depth"],
-                        orderIndex: row["order_index"],
-                        keyScriptures: devotionalScriptureLinks(from: scripturesJSON),
-                        contentJSON: contentJSON,
-                        content: LampModuleText.bookSectionText(fromContentJSON: contentJSON)
-                    )
-                }
+                """, arguments: [moduleID]).map(decodeBookSection)
         }
+    }
+
+    /// Links and pins use the author's section ID, scoped to the book.
+    public func bookSection(moduleID: String, sectionID: String) throws -> LampBookSection? {
+        let queue = try openDatabase(moduleID: moduleID)
+        return try queue.read { db in
+            guard try tableNames(in: db).contains("book_sections") else { return nil }
+            return try Row.fetchOne(db, sql: """
+                SELECT * FROM book_sections
+                WHERE module_id = ? AND section_id = ?
+                LIMIT 1
+                """, arguments: [moduleID, sectionID]).map(decodeBookSection)
+        }
+    }
+
+    private func decodeBookSection(_ row: Row) -> LampBookSection {
+        let scripturesJSON: String? = row["key_scriptures_json"]
+        let contentJSON: String = row["content_json"]
+        return LampBookSection(
+            id: row["id"],
+            moduleID: row["module_id"],
+            sectionID: row["section_id"],
+            parentID: row["parent_id"],
+            type: row["section_type"],
+            number: row["number"],
+            title: row["title"],
+            subtitle: row["subtitle"],
+            depth: row["depth"],
+            orderIndex: row["order_index"],
+            keyScriptures: devotionalScriptureLinks(from: scripturesJSON),
+            contentJSON: contentJSON,
+            content: LampModuleText.bookSectionText(fromContentJSON: contentJSON)
+        )
     }
 
     /// One section's title, without the text under it.
