@@ -57,7 +57,7 @@ struct LampCommentaryShelfTests {
         #expect(row.openingBook(current: 40, introduction: true) == 42)
     }
 
-    @Test func booksBeyondRevelationAreNamedAlongsideTestamentCoverage() {
+    @Test func booksBeyondRevelationAreNamedOnlyForPartialCoverage() {
         let shelf = LampCommentaryShelf([
             volume("All", Set(1...67)), volume("Old", Set(1...39).union([67])),
             volume("New", Set(40...67)), volume("Partial", [43, 67]), volume("Extra", [67])
@@ -65,7 +65,8 @@ struct LampCommentaryShelfTests {
         let rows = shelf.sections.flatMap(\.rows)
         #expect(rows.map(\.coverage) == [.wholeBible, .oldTestament, .newTestament, .books(2), .books(1)])
         #expect(rows.map(\.coverageLine) == [
-            "Whole Bible, Book 67", "Old Testament, Book 67", "New Testament, Book 67", "John, Book 67", "Book 67"
+            "Whole Bible with Apocrypha", "Old Testament with Apocrypha", "New Testament with Apocrypha",
+            "John, Book 67", "Book 67"
         ])
     }
 

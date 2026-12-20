@@ -39,6 +39,9 @@ struct InstalledModuleIndex: Codable {
         let isBundled: Bool
         let tagsStrongs: Bool
         let coveredBooks: [Int: Int]
+        // Bump when the rules for inspecting commentary metadata change.
+        private static let currentCommentaryVersion = 1
+        let commentaryVersion: Int?
         let commentary: LampCommentaryMetadata?
 
         init(_ module: LampInstalledModule) {
@@ -51,12 +54,14 @@ struct InstalledModuleIndex: Codable {
             isBundled = module.isBundled
             tagsStrongs = module.tagsStrongs
             coveredBooks = module.coveredBooks
+            commentaryVersion = kind == .commentary ? Self.currentCommentaryVersion : nil
             commentary = module.commentary
         }
 
         var module: LampInstalledModule? {
-            // Only a commentary needs its coverage and front matter to be reusable.
-            guard kind != .commentary || commentary != nil else { return nil }
+            if kind == .commentary {
+                guard commentaryVersion == Self.currentCommentaryVersion, commentary != nil else { return nil }
+            }
             return LampInstalledModule(
                 id: id,
                 kind: kind,

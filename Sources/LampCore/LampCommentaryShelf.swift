@@ -33,17 +33,12 @@ public struct LampCommentaryShelf: Equatable, Sendable {
             series = module.commentary.series
             frontMatterBooks = module.commentary.frontMatterBooks.sorted()
 
-            let group: String? = switch coverage {
-            case .wholeBible: "Whole Bible"
-            case .oldTestament: "Old Testament"
-            case .newTestament: "New Testament"
-            case .books: nil
+            if case .books = coverage {
+                coverageLine = books.isEmpty ? nil : books.map(bookName).joined(separator: ", ")
+            } else {
+                let extra = books.contains { $0 > LampCanonicalBooks.all.count }
+                coverageLine = coverage.label(includesApocrypha: extra, markTestamentOnly: false)
             }
-            var labels = group.map { [$0] } ?? []
-            for book in books where group == nil || book > LampCanonicalBooks.all.count {
-                labels.append(bookName(book))
-            }
-            coverageLine = labels.isEmpty ? nil : labels.joined(separator: ", ")
         }
     }
 

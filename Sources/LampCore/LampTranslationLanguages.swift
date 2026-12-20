@@ -60,6 +60,10 @@ public enum LampTranslationLanguages {
         return code.split(whereSeparator: { $0 == "-" || $0 == "_" }).first.map(String.init)
     }
 
+    public static func isEnglish(_ code: String?) -> Bool {
+        primary(code) == "en"
+    }
+
     public static func isBiblical(_ code: String?) -> Bool {
         primary(code).map(biblicalCodes.contains) ?? false
     }

@@ -28,12 +28,12 @@ public struct LampBibleShelf: Equatable, Sendable {
             }
         }
 
-        fileprivate func label(includesApocrypha: Bool) -> String? {
+        func label(includesApocrypha: Bool, markTestamentOnly: Bool = true) -> String? {
             let text: String
             switch self {
             case .wholeBible: text = "Whole Bible"
-            case .oldTestament: text = includesApocrypha ? "Old Testament" : "Old Testament only"
-            case .newTestament: text = includesApocrypha ? "New Testament" : "New Testament only"
+            case .oldTestament: text = includesApocrypha || !markTestamentOnly ? "Old Testament" : "Old Testament only"
+            case .newTestament: text = includesApocrypha || !markTestamentOnly ? "New Testament" : "New Testament only"
             case .books(0): return includesApocrypha ? "Apocrypha" : nil
             case .books(1): text = "1 book"
             case .books(let count): text = "\(count) books"

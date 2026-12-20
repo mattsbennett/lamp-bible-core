@@ -56,7 +56,8 @@ struct LampInstalledModuleIndexTests {
         #expect(await next.installedModuleInspections == 0)
     }
 
-    @Test func missingCommentaryMetadataOnlyInvalidatesCommentaries() async throws {
+    @Test(arguments: ["missing metadata", "missing version", "old version"])
+    func staleCommentaryMetadataOnlyInvalidatesCommentaries(_ scenario: String) async throws {
         let root = try fixture()
         defer { try? FileManager.default.removeItem(at: root) }
         let libraryRoot = root.appendingPathComponent("Library")
@@ -77,7 +78,11 @@ struct LampInstalledModuleIndexTests {
         try #require(entries.count == 2)
         for path in entries.keys {
             var module = try #require(entries[path]?["module"] as? [String: Any])
-            module["commentary"] = nil
+            if scenario == "missing metadata" {
+                module["commentary"] = nil
+            } else {
+                module["commentaryVersion"] = scenario == "old version" ? 0 : nil
+            }
             entries[path]?["module"] = module
         }
         try JSONSerialization.data(withJSONObject: ["entries": entries]).write(to: index)
