@@ -5,7 +5,7 @@ import Testing
 
 struct LampStudyPaneTests {
     private let villages = LampPinnedItem(
-        kind: .bibleDictionaryArticle, moduleID: "ISBE", key: "villages", title: "Villages of Judea"
+        kind: .bibleDictionaryEntry, moduleID: "ISBE", key: "villages", title: "Villages of Judea"
     )
     private let bethany = LampPinnedItem(
         kind: .lexiconEntry, moduleID: "Strong", key: "G963", title: "Bethany"
@@ -140,11 +140,13 @@ struct LampStudyPaneTests {
         }.applying(.openChat).pane
         let phone = try JSONDecoder().decode(LampStudyPane.self, from: JSONEncoder().encode(pane))
         #expect(phone == pane)
+        #expect(phone.gated(aiEnabled: true) == pane)
+        #expect(phone.gated(aiEnabled: false) == pane.applying(.closeChat).pane)
 
         var tabs = LampReaderTabCollection()
         let first = tabs.selectedID
         var sidebar = LampReaderTabSidebar(dictionaryKeys: ["G963"])
-        sidebar.setStudyPane(pane)
+        sidebar.setStudyPane(pane, isOpen: true)
         tabs.updateSelected(sidebar: sidebar)
         tabs.addBlank()
         var saved = try JSONDecoder().decode(LampReaderTabCollection.self, from: JSONEncoder().encode(tabs))
@@ -162,7 +164,7 @@ struct LampStudyPaneTests {
         var tab = LampReaderTab(location: .init(translationID: "WEB", bookNumber: 1, chapterNumber: 2),
                                 name: "Genesis", chatID: UUID())
         tab.sidebar.setStudyPane(LampStudyPane(tool: .verse).applying(.pin(villages)).pane
-            .applying(.pin(writing)).pane.applying(.openChat).pane)
+            .applying(.pin(writing)).pane.applying(.openChat).pane, isOpen: true)
         let json = String(decoding: try JSONEncoder().encode(tab), as: UTF8.self)
         let future = json.replacingOccurrences(of: "\"writing\"", with: "\"map\"")
         let restored = try JSONDecoder().decode(LampReaderTab.self, from: Data(future.utf8))
@@ -171,7 +173,10 @@ struct LampStudyPaneTests {
         #expect(restored.name == tab.name && restored.chatID == tab.chatID)
         #expect(study.pinned == nil)
         #expect(study.isChatOpen)
-        #expect(study.applying(.closeChat).pane.showing == .tool(.verse))
+        let uncovered = study.applying(.closeChat).pane
+        #expect(uncovered.showing == .tool(.verse))
+        #expect(uncovered.applying(.follow(section)).pane == uncovered)
+        #expect(uncovered.applying(.back).pane == uncovered)
         #expect(study.backSteps == [villages])
         let recovered = study.applying(.chooseRecent(villages.id, from: [villages])).pane
         #expect(recovered.showing == .pinned(villages))
@@ -227,19 +232,101 @@ struct LampStudyPaneTests {
         var two = LampReaderTabSidebar()
         let pin = one.studyPane().applying(.pin(villages))
         #expect(second.entries.isEmpty)
-        one.setStudyPane(pin.pane)
+        one.setStudyPane(pin.pane, isOpen: true)
+        #expect(one.pane == .study)
         first.record(pin.toRecord)
         #expect(second.entries == [villages])
 
         let other = two.studyPane().applying(.pin(writing))
         second.record(other.toRecord)
         let choice = other.pane.applying(.chooseRecent(villages.id, from: second.entries))
-        two.setStudyPane(choice.pane)
+        two.setStudyPane(choice.pane, isOpen: true)
         second.record(choice.toRecord)
         #expect(first.entries == [villages, writing])
         #expect(two.studyPane().backSteps == [writing])
         #expect(one.studyPane() == pin.pane)
         let json = String(decoding: try JSONEncoder().encode(two), as: UTF8.self)
         #expect(!json.contains("\"recent\""))
+    }
+
+    @Test func savedPaneRecoversFieldsIndependently() throws {
+        func decode(_ json: String) throws -> LampStudyPane {
+            try JSONDecoder().decode(LampStudyPane.self, from: Data(json.utf8))
+        }
+        let entry = #"{"kind":"bibleDictionaryEntry","moduleID":"ISBE","key":"villages","title":"Villages of Judea"}"#
+        let previous = String(decoding: try JSONEncoder().encode(writing), as: UTF8.self)
+        let pin = #"{"item":\#(entry),"isShowing":true,"backSteps":[42,\#(previous)]}"#
+        let expected = LampStudyPane().applying(.pin(writing)).pane.applying(.pin(villages)).pane
+        #expect(try decode(#"{"tool":"map","pins":\#(pin)}"#) == expected)
+        #expect(try decode(#"{"pins":\#(pin)}"#) == expected)
+        #expect(try decode(#"{"tool":"verse","isChatOpen":true,"pins":42}"#)
+                == LampStudyPane(tool: .verse, isChatOpen: true))
+        let broken = try decode(#"{"pins":{"item":false,"isShowing":true,"backSteps":[42,\#(entry)]}}"#)
+        #expect(broken.pinned == nil)
+        #expect(broken.backSteps == [villages])
+        var sidebar = LampReaderTabSidebar()
+        sidebar.setStudyPane(broken, isOpen: false)
+        #expect(sidebar.studyPane() == broken)
+    }
+
+    @Test func rebuildingSidebarPreservesPinsAndLookupAndOmitsEmptyPins() throws {
+        let pane = LampStudyPane(tool: .verse).applying(.pin(section)).pane.applying(.follow(writing)).pane
+        var sidebar = LampReaderTabSidebar(pane: .chat, studyTool: "dictionary", dictionaryQuery: "Beth",
+                                           dictionaryKeys: ["G963"], dictionaryWord: "Bethany", analysisKeys: ["G964"])
+        sidebar.setPins(from: pane)
+        let data = try JSONEncoder().encode(sidebar)
+        var decoded = try JSONDecoder().decode(LampReaderTabSidebar.self, from: data)
+        let study = decoded.studyPane()
+        #expect(study.isChatOpen && study.tool == .lexicon)
+        #expect(study.showing == .pinned(writing))
+        #expect(study.backSteps == [section])
+        decoded.setStudyPane(study, isOpen: true)
+        let encoded = try JSONEncoder().encode(decoded)
+        #expect(try JSONDecoder().decode(LampReaderTabSidebar.self, from: encoded) == sidebar)
+        decoded.setStudyPane(LampStudyPane(), isOpen: true)
+        let empty = try JSONSerialization.jsonObject(with: JSONEncoder().encode(decoded)) as? [String: Any]
+        #expect(try #require(empty)["pins"] == nil)
+    }
+
+    @Test func closingReturnsOnlyTheClosedTabsPinForRecent() {
+        var tabs = LampReaderTabCollection()
+        let first = tabs.selectedID
+        var sidebar = LampReaderTabSidebar()
+        sidebar.setStudyPane(LampStudyPane().applying(.pin(section)).pane, isOpen: false)
+        tabs.updateSelected(sidebar: sidebar)
+        #expect(tabs.closeWithRecent(first).toRecord.isEmpty)
+        tabs.addBlank()
+        #expect(tabs.closeWithRecent(first).toRecord == [section])
+        #expect(tabs.closeWithRecent(first).toRecord.isEmpty)
+    }
+
+    @Test func choosingTheCurrentPinMovesItToTheTopOfRecent() {
+        let pane = LampStudyPane().applying(.pin(section)).pane
+        let items = [writing, section]
+        for action in [LampStudyPane.Action.pin(section), .chooseRecent(section.id, from: items)] {
+            let result = pane.applying(action)
+            #expect(result.toRecord == [section])
+            #expect(result.pane == pane)
+        }
+    }
+
+    @Test func recentWritesAndNotifiesOnlyWhenEntriesChange() async throws {
+        let suite = TemporaryDefaults("LampRecentPinsChanges")
+        defer { suite.remove() }
+        let recent = LampRecentPins(defaults: suite.defaults)
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = .prettyPrinted
+        let original = try encoder.encode([writing])
+        suite.defaults.set(original, forKey: LampRecentPins.key)
+        await confirmation(expectedCount: 1) { changed in
+            let center = NotificationCenter.default
+            let observer = center.addObserver(forName: LampRecentPins.didChange, object: suite.defaults,
+                                              queue: nil) { _ in changed() }
+            defer { center.removeObserver(observer) }
+            recent.record([writing])
+            #expect(suite.defaults.data(forKey: LampRecentPins.key) == original)
+            recent.record([section])
+            #expect(recent.entries == [section, writing])
+        }
     }
 }

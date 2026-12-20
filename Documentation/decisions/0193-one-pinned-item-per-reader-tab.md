@@ -1,14 +1,16 @@
 # 0193. Each reader tab keeps one pinned item
 
 The reader needs to keep a place open while moving through a passage.
-Each tab saves one pinned item alongside the tools that follow the verse
-or a tapped word. Back and Recent let the reader change places without
-having to choose where a new item will land.
+`LampStudyPane` keeps one pinned item alongside the tools that follow the
+verse or a tapped word. The phone can save the pane directly.
+On the Mac, `LampReaderTabSidebar` holds it for each tab. Back and Recent
+let the reader change places without choosing where a new item will land.
 
 Back retraces links and pin choices in one tab. Recent lets the reader
-reopen a place from another tab, even after closing that tab. Both apps
-use one local `UserDefaults` key in core for the 12 most recent distinct
-pins, newest first. Like search history, Recent stays on the device.
+reopen a place from another tab, even after closing that tab. `LampRecentPins`
+keeps the 12 most recent distinct pins, newest first, under one local
+`UserDefaults` key in the app's suite. Like search history, Recent stays
+on the device.
 
 ## Considered options
 
@@ -23,7 +25,7 @@ the pane and gives back the tool or pinned item when closed. Writing chats
 stay with their writing.
 
 Folding Lexicon into Verse would save space at the cost of direct access
-to the tapped word. Opening a Bible dictionary there would displace the
-entry for that word. Lexicon stays a tool of its own, for lexicons alone.
+to the tapped word. Opening a Bible dictionary in Lexicon would displace
+the entry for that word. Lexicon stays a tool of its own, for lexicons alone.
 A matching headword offers a peek into the Bible dictionaries, keeping
 the article out of every reader tool.

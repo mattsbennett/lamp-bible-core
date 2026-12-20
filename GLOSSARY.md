@@ -98,20 +98,21 @@ _Avoid_: attachment, embed
 ## Study pane
 
 **Study pane**:
-The part of a reader tab that shows a tool or its **Pinned item**.
+The part of the reader that shows a tool or a **Pinned item**.
+Each Mac reader tab has its own pane, as does each reader on the phone.
 Commentary, Verse and Notes follow the verse, and Lexicon follows a tapped word.
 _Avoid_: inspector, sidebar
-_In code_: study inspector
+_In code_: `LampStudyPane`, shown on the Mac by `StudyInspectorView`
 
 **Pinned item**:
-The one item a reader tab keeps in its **Study pane** as the passage changes.
-It can be an **Article** in a **Bible dictionary**, an **Entry** in a
+The one item a Mac reader tab or a phone reader keeps in its **Study pane**
+as the passage changes. It can be an **Entry** in a **Bible dictionary** or
 **Lexicon**, a book section or a **Writing**.
 _Avoid_: Beside (except in “Pin Beside Reader”)
 
 **Recent**:
 The 12 most recent distinct **Pinned items** on this device, newest first.
-All reader tabs share the list.
+All readers on the device share the list.
 _Avoid_: reading history, **Continue**
 
 **Away**:

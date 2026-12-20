@@ -76,17 +76,23 @@ public struct LampReaderTabSidebar: Codable, Equatable, Sendable {
     public func studyPane(defaultTool: String = "commentary", aiEnabled: Bool = true) -> LampStudyPane {
         var study = LampStudyPane(
             tool: LampStudyPane.Tool(rawValue: studyTool ?? defaultTool) ?? .commentary,
-            isChatOpen: pane == .chat && aiEnabled
+            isChatOpen: pane == .chat
         )
         if let pins { study.pins = pins }
-        return study
+        return study.gated(aiEnabled: aiEnabled)
     }
 
     /// Closing the column keeps its selection and the word being studied.
-    public mutating func setStudyPane(_ study: LampStudyPane, isOpen: Bool = true) {
+    public mutating func setStudyPane(_ study: LampStudyPane, isOpen: Bool) {
         pane = isOpen ? (study.isChatOpen ? .chat : .study) : nil
         studyTool = study.tool.rawValue
-        pins = study.pins == .init() ? nil : study.pins
+        setPins(from: study)
+    }
+
+    /// Carry the pin and Back into a rebuilt sidebar, leaving its column
+    /// and tool choices alone.
+    public mutating func setPins(from study: LampStudyPane) {
+        pins = study.pinned == nil && study.backSteps.isEmpty ? nil : study.pins
     }
 
     public init(
@@ -362,18 +368,25 @@ public struct LampReaderTabCollection: Codable, Equatable, Sendable {
 
     /// A reader always keeps one tab. Closing the selected tab chooses the tab to
     /// its right, or the previous tab when the closed tab was last.
+    /// Use closeWithRecent when keeping the closed pin in Recent.
     @discardableResult
     public mutating func close(_ id: UUID) -> LampReaderLocation? {
+        closeWithRecent(id).location
+    }
+
+    /// Pass toRecord to LampRecentPins after closing, just as for a pane
+    /// action. A long-held pin may have fallen out of Recent.
+    public mutating func closeWithRecent(_ id: UUID) -> (location: LampReaderLocation?, toRecord: [LampPinnedItem]) {
         guard tabs.count > 1,
               let index = tabs.firstIndex(where: { $0.id == id }) else {
-            return selectedTab?.location
+            return (selectedTab?.location, [])
         }
         let wasSelected = selectedID == id
-        tabs.remove(at: index)
+        let closed = tabs.remove(at: index)
         if wasSelected {
             selectedID = tabs[min(index, tabs.count - 1)].id
         }
-        return selectedTab?.location
+        return (selectedTab?.location, closed.sidebar.studyPane().pinned.map { [$0] } ?? [])
     }
 }
 

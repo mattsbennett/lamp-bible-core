@@ -3,7 +3,7 @@ import LampModuleKit
 /// A place in a module, with the title to show even before the module opens.
 public struct LampPinnedItem: Codable, Identifiable, Equatable, Sendable {
     public enum Kind: String, Codable, Sendable {
-        case bibleDictionaryArticle, lexiconEntry, bookSection, writing, unknown
+        case bibleDictionaryEntry, lexiconEntry, bookSection, writing, unknown
 
         public init(from decoder: Decoder) throws {
             let name = try decoder.singleValueContainer().decode(String.self)
@@ -39,7 +39,7 @@ public struct LampPinnedItem: Codable, Identifiable, Equatable, Sendable {
     }
 }
 
-/// One reader tab's study pane. The phone can save this value on its own.
+/// One study pane per Mac reader tab or phone reader.
 public struct LampStudyPane: Codable, Equatable, Sendable {
     /// Raw values are the Mac's saved tool IDs.
     public enum Tool: String, Codable, CaseIterable, Sendable {
@@ -80,11 +80,25 @@ public struct LampStudyPane: Codable, Equatable, Sendable {
         self.isChatOpen = isChatOpen
     }
 
+    public init(from decoder: Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        tool = (try? values.decode(Tool.self, forKey: .tool)) ?? .commentary
+        isChatOpen = (try? values.decode(Bool.self, forKey: .isChatOpen)) ?? false
+        pins = (try? values.decode(Pins.self, forKey: .pins)) ?? Pins()
+    }
+
+    /// Apply the current AI setting after restoring a saved pane.
+    public func gated(aiEnabled: Bool) -> Self {
+        var pane = self
+        if !aiEnabled { pane.isChatOpen = false }
+        return pane
+    }
+
     /// The phone kept a writing collection but no selected writing to pin.
     public init(phoneMode: String?, aiEnabled: Bool = true) {
         switch phoneMode {
         case "Notes": self.init(tool: .notes)
-        case "Chat": self.init(isChatOpen: aiEnabled)
+        case "Chat": self = Self(isChatOpen: true).gated(aiEnabled: aiEnabled)
         case "Commentary", "Devotionals": self.init()
         default: self.init()
         }
@@ -94,6 +108,7 @@ public struct LampStudyPane: Codable, Equatable, Sendable {
     /// Only after accepting the change, pass toRecord to LampRecentPins.
     public func applying(_ action: Action) -> (pane: Self, replaced: LampPinnedItem?, toRecord: [LampPinnedItem]) {
         var next = self
+        var explicitPin = false
         var replaced: LampPinnedItem?
         switch action {
         case .openChat:
@@ -111,6 +126,7 @@ public struct LampStudyPane: Codable, Equatable, Sendable {
         case .pin(let item):
             guard item.kind != .unknown else { break }
             next.isChatOpen = false
+            explicitPin = true
             replaced = next.pins.visit(item)
         case .chooseRecent(let id, let recent):
             guard let item = recent.first(where: { $0.id == id }) else { break }
@@ -119,8 +135,6 @@ public struct LampStudyPane: Codable, Equatable, Sendable {
             guard !isChatOpen, pinned != nil else { break }
             next.pins = Pins()
         case .follow(let item):
-            // Links in a tool peek. Only a link in the visible pin can
-            // change it without an explicit Pin Beside Reader.
             guard !isChatOpen, pins.isShowing, item.kind != .unknown else { break }
             _ = next.pins.visit(item)
         case .back:
@@ -131,7 +145,7 @@ public struct LampStudyPane: Codable, Equatable, Sendable {
         // Keep the new pin available to other tabs and the displaced
         // place available even if it had fallen out of Recent.
         var toRecord: [LampPinnedItem] = []
-        if let current = next.pinned, current != pinned { toRecord.append(current) }
+        if let current = next.pinned, explicitPin || current != pinned { toRecord.append(current) }
         if let pinned, pinned.id != next.pinned?.id { toRecord.append(pinned) }
         return (next, replaced, toRecord)
     }
@@ -156,8 +170,8 @@ public struct LampStudyPane: Codable, Equatable, Sendable {
                 backSteps.insert(previous, at: 0)
                 if backSteps.count > backLimit { backSteps.removeLast() }
             } else if backSteps.first?.id == destination.id {
-                // The saved pin was unreadable and the reader has chosen
-                // the first surviving step from Recent.
+                // After losing the saved pin, revisiting the first surviving
+                // step consumes it so Back still goes somewhere.
                 backSteps.removeFirst()
             }
             item = destination

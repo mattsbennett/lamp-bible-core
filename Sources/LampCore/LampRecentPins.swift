@@ -6,9 +6,14 @@ public struct LampRecentPins {
     public static let key = "study.recentPins"
     public static let capacity = 12
 
+    /// Posted with the writing UserDefaults as its object. Observe with a nil
+    /// object to refresh across windows using separate handles to one suite.
+    public static let didChange = Notification.Name("LampRecentPins.didChange")
+
     private static let lock = NSLock()
     private let defaults: UserDefaults
 
+    /// Apps should pass their own defaults suite, shared by their windows.
     public init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
     }
@@ -21,12 +26,17 @@ public struct LampRecentPins {
     /// Record a pane transition's places in newest-first order.
     public func record(_ items: [LampPinnedItem]) {
         guard !items.isEmpty else { return }
-        Self.lock.lock()
-        defer { Self.lock.unlock() }
-        var history = History()
-        for item in items + entries { history.append(item) }
-        if let data = try? JSONEncoder().encode(history.items) {
+        let changed = Self.lock.withLock {
+            let previous = entries
+            var history = History()
+            for item in items + previous { history.append(item) }
+            guard history.items != previous,
+                  let data = try? JSONEncoder().encode(history.items) else { return false }
             defaults.set(data, forKey: Self.key)
+            return true
+        }
+        if changed {
+            NotificationCenter.default.post(name: Self.didChange, object: defaults)
         }
     }
 
