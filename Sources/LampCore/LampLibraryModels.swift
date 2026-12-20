@@ -23,7 +23,7 @@ public struct LampInstalledModule: Identifiable, Equatable, Sendable {
     /// Whether a translation holds all 66 books, so a picker can put whole
     /// Bibles before a Septuagint or a New Testament.
     public var holdsWholeBible: Bool {
-        LampCanonicalBooks.holdsEveryBook(coveredBooks.keys)
+        LampBibleShelf.Coverage(coveredBooks) == .wholeBible
     }
 
     public init(

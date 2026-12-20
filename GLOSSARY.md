@@ -9,6 +9,7 @@ folder on their own server.
 
 **Translation**:
 A Bible text in one language and edition, which the reader reads.
+The **Bibles** place names the shelf of editions.
 _Avoid_: version, Bible (for one edition)
 
 **Companion**:

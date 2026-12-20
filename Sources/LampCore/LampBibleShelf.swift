@@ -6,7 +6,7 @@ public struct LampBibleShelf: Equatable, Sendable {
     public enum Coverage: Equatable, Sendable {
         case wholeBible, oldTestament, newTestament, books(Int)
 
-        fileprivate init(_ counts: [Int: Int]) {
+        init(_ counts: [Int: Int]) {
             let books = Set(counts.keys)
             // In Septuagint numbering, Ezra (2 Esdras) 11–23 holds Nehemiah.
             // A translation simply missing Nehemiah is still a partial text.
@@ -20,18 +20,21 @@ public struct LampBibleShelf: Equatable, Sendable {
             } else if new && books.isDisjoint(with: 1...39) {
                 self = .newTestament
             } else {
-                self = .books(books.count)
+                self = .books(books.intersection(1...66).count)
             }
         }
 
-        fileprivate var label: String {
+        fileprivate func label(includesApocrypha: Bool) -> String? {
+            let text: String
             switch self {
-            case .wholeBible: "Whole Bible"
-            case .oldTestament: "Old Testament only"
-            case .newTestament: "New Testament only"
-            case .books(1): "1 book"
-            case .books(let count): "\(count) books"
+            case .wholeBible: text = "Whole Bible"
+            case .oldTestament: text = includesApocrypha ? "Old Testament" : "Old Testament only"
+            case .newTestament: text = includesApocrypha ? "New Testament" : "New Testament only"
+            case .books(0): return includesApocrypha ? "Apocrypha" : nil
+            case .books(1): text = "1 book"
+            case .books(let count): text = "\(count) books"
             }
+            return includesApocrypha ? "\(text) with Apocrypha" : text
         }
     }
 
@@ -45,8 +48,8 @@ public struct LampBibleShelf: Equatable, Sendable {
         public let includesApocrypha: Bool
         public let tagsStrongs: Bool
 
-        public var coverageLine: String {
-            includesApocrypha ? "\(coverage.label) with Apocrypha" : coverage.label
+        public var coverageLine: String? {
+            coverage.label(includesApocrypha: includesApocrypha)
         }
 
         fileprivate init(_ module: LampInstalledModule) {
@@ -80,11 +83,10 @@ public struct LampBibleShelf: Equatable, Sendable {
         sections = LampTranslationLanguages.grouped(
             rows, language: \.language, holdsWholeBible: { $0.coverage == .wholeBible }, locale: locale
         ).map { group in
-            if group.id == "biblical" {
-                let originals = group.items.sorted { $0.originalTextOrder < $1.originalTextOrder }
-                return Section(id: group.id, title: "Original Texts", rows: originals)
-            }
-            return Section(id: group.id, title: group.title, rows: group.items)
+            let rows = group.id == "biblical"
+                ? group.items.sorted { $0.originalTextOrder < $1.originalTextOrder }
+                : group.items
+            return Section(id: group.id, title: group.title, rows: rows)
         }
     }
 }

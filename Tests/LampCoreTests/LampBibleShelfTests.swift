@@ -15,7 +15,7 @@ struct LampBibleShelfTests {
         return books
     }
 
-    @Test func sectionsFollowThePickerThenOriginalTexts() throws {
+    @Test func sectionsFollowThePickerWithBiblicalLanguagesLast() throws {
         let shelf = LampBibleShelf([
             .init(id: "LXX", kind: .translation, name: "Septuagint", language: "grc", coveredBooks: septuagint),
             .init(id: "Brenton", kind: .translation, name: "Brenton", language: "en", coveredBooks: septuagint),
@@ -27,7 +27,7 @@ struct LampBibleShelfTests {
                   language: "en-US", isBundled: true, tagsStrongs: true, coveredBooks: counts(1...66)),
         ], locale: Locale(identifier: "fr_FR"))
         #expect(shelf.sections.map(\.id) == ["fr", "en", "other", "biblical"])
-        #expect(shelf.sections.last?.title == "Original Texts")
+        #expect(shelf.sections.last?.title == "Biblical Languages")
         #expect(shelf.sections.map { $0.rows.map(\.moduleID) } == [
             ["LSG"], ["WEB", "Brenton"], ["Unknown"], ["OT", "NT", "LXX"]
         ])
@@ -69,9 +69,28 @@ struct LampBibleShelfTests {
         books[67] = 14
         let old = try row(books)
         #expect(old.includesApocrypha)
-        #expect(old.coverageLine == "Old Testament only with Apocrypha")
+        #expect(old.coverageLine == "Old Testament with Apocrypha")
         #expect(try row(counts(1...67)).coverageLine == "Whole Bible with Apocrypha")
-        #expect(try row(counts(2...67)).coverage == .books(66))
+        #expect(try row(counts(40...67)).coverageLine == "New Testament with Apocrypha")
+        let partial = try row(counts(2...67))
+        #expect(partial.coverage == .books(65))
+        #expect(partial.coverageLine == "65 books with Apocrypha")
+        #expect(try row(counts([67])).coverageLine == "Apocrypha")
+    }
+
+    @Test func noListedBooksOmitsCoverage() throws {
+        #expect(try row([:]).coverageLine == nil)
+    }
+
+    @Test func pickerAndShelfRecognizeNehemiahWithinEzra() throws {
+        var books = septuagint.merging(counts(40...66)) { old, _ in old }
+        for chapters in [23, 10] {
+            books[15] = chapters
+            let module = LampInstalledModule(id: "T", kind: .translation, name: "Text", coveredBooks: books)
+            let shelf = try row(books)
+            #expect(module.holdsWholeBible == (chapters == 23))
+            #expect(module.holdsWholeBible == (shelf.coverage == .wholeBible))
+        }
     }
 
     @Test func otherModulesLeaveTheShelfEmpty() {
