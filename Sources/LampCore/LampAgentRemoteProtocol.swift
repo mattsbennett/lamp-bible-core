@@ -374,6 +374,8 @@ public struct LampAgentRemoteChatSummary: Codable, Equatable, Identifiable, Send
     public var title: String
     /// What the chat is about, under its title: a passage, or a writing's name.
     public var subtitle: String?
+    /// Where to resume a reader chat. Older chats may only have a title.
+    public var reading: LampAgentRemoteReading?
     /// `reader`, `writing`, or a kind a later Lamp knows.
     public var kind: String
     /// On a writing chat: the writing it works on, by the id both apps sync
