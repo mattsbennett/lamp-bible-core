@@ -13,6 +13,44 @@ struct LampZipArchive {
         var isDirectory: Bool { path.hasSuffix("/") }
     }
 
+    struct CentralRecord {
+        let flags: UInt16
+        let method: UInt16
+        let crc: UInt32
+        let compressedSize: UInt32
+        let uncompressedSize: UInt32
+        let localHeaderOffset: UInt32
+        let nameBytes: ArraySlice<UInt8>
+        let nameLength: Int
+        let extraLength: Int
+        let commentLength: Int
+        let disk: UInt16
+
+        var length: Int { 46 + nameLength + extraLength + commentLength }
+        var hasZIP64SizeOrOffset: Bool {
+            compressedSize == .max || uncompressedSize == .max || localHeaderOffset == .max
+        }
+
+        init(_ bytes: [UInt8], at offset: Int) throws {
+            guard offset >= 0, offset <= bytes.count - 46, uint32(bytes, offset) == 0x0201_4B50 else {
+                throw ReadError.damaged
+            }
+            flags = uint16(bytes, offset + 8)
+            method = uint16(bytes, offset + 10)
+            crc = uint32(bytes, offset + 16)
+            compressedSize = uint32(bytes, offset + 20)
+            uncompressedSize = uint32(bytes, offset + 24)
+            nameLength = Int(uint16(bytes, offset + 28))
+            extraLength = Int(uint16(bytes, offset + 30))
+            commentLength = Int(uint16(bytes, offset + 32))
+            disk = uint16(bytes, offset + 34)
+            localHeaderOffset = uint32(bytes, offset + 42)
+            let start = offset + 46
+            guard start + nameLength <= bytes.count else { throw ReadError.damaged }
+            nameBytes = bytes[start..<(start + nameLength)]
+        }
+    }
+
     enum ReadError: Error, Equatable {
         case notAZipArchive
         case damaged
@@ -43,37 +81,25 @@ struct LampZipArchive {
 
         var entries: [Entry] = []
         for _ in 0..<entryCount {
-            guard offset + 46 <= bytes.count, Self.uint32(bytes, offset) == 0x0201_4B50 else {
-                throw ReadError.damaged
-            }
-            let flags = Self.uint16(bytes, offset + 8)
-            let method = Self.uint16(bytes, offset + 10)
-            let compressedSize = Self.uint32(bytes, offset + 20)
-            let uncompressedSize = Self.uint32(bytes, offset + 24)
-            let nameLength = Int(Self.uint16(bytes, offset + 28))
-            let extraLength = Int(Self.uint16(bytes, offset + 30))
-            let commentLength = Int(Self.uint16(bytes, offset + 32))
-            let localHeaderOffset = Self.uint32(bytes, offset + 42)
-            guard offset + 46 + nameLength <= bytes.count else { throw ReadError.damaged }
-            guard compressedSize != 0xFFFF_FFFF, uncompressedSize != 0xFFFF_FFFF,
-                  localHeaderOffset != 0xFFFF_FFFF else { throw ReadError.unsupported }
+            let record = try CentralRecord(bytes, at: offset)
+            guard !record.hasZIP64SizeOrOffset else { throw ReadError.unsupported }
 
-            let nameBytes = bytes[(offset + 46)..<(offset + 46 + nameLength)]
+            let nameBytes = record.nameBytes
             // Bit 11 marks a UTF-8 name; older tools wrote code page 437,
             // which matches Latin-1 for the ASCII names Bible archives use.
-            let path = flags & 0x0800 != 0
+            let path = record.flags & 0x0800 != 0
                 ? String(decoding: nameBytes, as: UTF8.self)
                 : String(bytes: nameBytes, encoding: .isoLatin1) ?? String(decoding: nameBytes, as: UTF8.self)
-            if flags & 0x0001 == 0 {
+            if record.flags & 0x0001 == 0 {
                 entries.append(Entry(
                     path: path,
-                    method: method,
-                    compressedSize: Int(compressedSize),
-                    uncompressedSize: Int(uncompressedSize),
-                    localHeaderOffset: Int(localHeaderOffset)
+                    method: record.method,
+                    compressedSize: Int(record.compressedSize),
+                    uncompressedSize: Int(record.uncompressedSize),
+                    localHeaderOffset: Int(record.localHeaderOffset)
                 ))
             }
-            offset += 46 + nameLength + extraLength + commentLength
+            offset += record.length
         }
         self.entries = entries
     }
@@ -116,11 +142,11 @@ struct LampZipArchive {
         return nil
     }
 
-    private static func uint16(_ bytes: [UInt8], _ offset: Int) -> UInt16 {
+    static func uint16(_ bytes: [UInt8], _ offset: Int) -> UInt16 {
         UInt16(bytes[offset]) | UInt16(bytes[offset + 1]) << 8
     }
 
-    private static func uint32(_ bytes: [UInt8], _ offset: Int) -> UInt32 {
+    static func uint32(_ bytes: [UInt8], _ offset: Int) -> UInt32 {
         UInt32(bytes[offset]) | UInt32(bytes[offset + 1]) << 8
             | UInt32(bytes[offset + 2]) << 16 | UInt32(bytes[offset + 3]) << 24
     }
