@@ -95,11 +95,24 @@ A figure, table, picture or recording inside a **Commentary note**, a book
 section, **Front matter** or an **Article**, drawn as one piece in the text.
 _Avoid_: attachment, embed
 
+## Study pane
+
 **Study pane**:
-The pane beside the reader holding the Commentary, Verse, Notes and Dictionary
-tools.
+The part of a reader tab that shows a tool or its **Pinned item**.
+Commentary, Verse and Notes follow the verse, and Lexicon follows a tapped word.
 _Avoid_: inspector, sidebar
 _In code_: study inspector
+
+**Pinned item**:
+The one item a reader tab keeps in its **Study pane** as the passage changes.
+It can be an **Article** in a **Bible dictionary**, an **Entry** in a
+**Lexicon**, a book section or a **Writing**.
+_Avoid_: Beside (except in “Pin Beside Reader”)
+
+**Recent**:
+The 12 most recent distinct **Pinned items** on this device, newest first.
+All reader tabs share the list.
+_Avoid_: reading history, **Continue**
 
 **Away**:
 The **Study pane** showing a place other than the reader's own chapter — a

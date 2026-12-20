@@ -69,6 +69,25 @@ public struct LampReaderTabSidebar: Codable, Equatable, Sendable {
     /// last: each companion followed from an analysis goes on the end, and
     /// Back takes it off. Empty when the entry itself is showing.
     public var analysisKeys: [String]
+    private var pins: LampStudyPane.Pins?
+
+    /// Only a tab without a choice inherits the window's last tool. A
+    /// retired tool ID falls back to Commentary, as on a new installation.
+    public func studyPane(defaultTool: String = "commentary", aiEnabled: Bool = true) -> LampStudyPane {
+        var study = LampStudyPane(
+            tool: LampStudyPane.Tool(rawValue: studyTool ?? defaultTool) ?? .commentary,
+            isChatOpen: pane == .chat && aiEnabled
+        )
+        if let pins { study.pins = pins }
+        return study
+    }
+
+    /// Closing the column keeps its selection and the word being studied.
+    public mutating func setStudyPane(_ study: LampStudyPane, isOpen: Bool = true) {
+        pane = isOpen ? (study.isChatOpen ? .chat : .study) : nil
+        studyTool = study.tool.rawValue
+        pins = study.pins == .init() ? nil : study.pins
+    }
 
     public init(
         pane: Pane? = nil,
@@ -87,7 +106,7 @@ public struct LampReaderTabSidebar: Codable, Equatable, Sendable {
     }
 
     private enum CodingKeys: String, CodingKey {
-        case pane, studyTool, dictionaryQuery, dictionaryKeys, dictionaryWord, analysisKeys
+        case pane, studyTool, dictionaryQuery, dictionaryKeys, dictionaryWord, analysisKeys, pins
     }
 
     public init(from decoder: Decoder) throws {
@@ -103,6 +122,7 @@ public struct LampReaderTabSidebar: Codable, Equatable, Sendable {
         dictionaryKeys = lenient([String].self, .dictionaryKeys) ?? []
         dictionaryWord = lenient(String.self, .dictionaryWord)
         analysisKeys = lenient([String].self, .analysisKeys) ?? []
+        pins = lenient(LampStudyPane.Pins.self, .pins)
     }
 }
 
