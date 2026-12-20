@@ -48,6 +48,27 @@ struct LampNotesAndHighlightsTests {
         try LampPersonalLedgerStore.recordSave(db, .highlight, key, at: 15_001)
     }
 
+    @Test func phoneVerseLabelsLeaveRoomForNoteText() throws {
+        try phone().write { db in
+            try db.execute(sql: """
+                INSERT INTO note_entries (id, module_id, verse_id, book, chapter, verse, title, content, last_modified) VALUES
+                    ('a', 'mine', 1001000, 1, 1, 0, 'General Notes', 'Overview', 10),
+                    ('b', 'mine', 1001001, 1, 1, 1, 'v.1', 'First light', 11),
+                    ('c', 'mine', 1001002, 1, 1, 2, 'v.2 and beyond', 'More light', 12),
+                    ('d', 'mine', 1001003, 1, 1, 3, 'vv.3-5', 'Evening', 13);
+                """)
+            let page = try Query().page(in: db)
+            #expect(page.items.map(\.excerpt) == ["Overview", "First light", "v.2 and beyond\nMore light", "Evening"])
+            let search = Query(text: "light")
+            let first = try search.page(in: db, limit: 1)
+            #expect(first.items.first?.excerpt == "First light")
+            let cursor = try #require(first.next)
+            let last = try search.page(in: db, after: cursor, limit: 1)
+            #expect(last.items.first?.excerpt == "v.2 and beyond\nMore light")
+            #expect(last.next == nil)
+        }
+    }
+
     @Test func emptyAndZeroLimitsHaveNoContinuation() throws {
         try phone().write { db in
             let empty = try Query().page(in: db)

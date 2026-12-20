@@ -133,6 +133,16 @@ public struct LampNotesAndHighlights: Equatable, Sendable {
         return result
     }
 
+    /// A title the notes panel made from a note's verses.
+    public static func isVerseLabel(_ title: String) -> Bool {
+        title == "General Notes" || title.wholeMatch(of: #/vv?\.\d+(-\d+)?/#) != nil
+    }
+
+    private static let noteTitle = DatabaseFunction("lampNoteTitle", argumentCount: 1, pure: true) { values in
+        guard let title = String.fromDatabaseValue(values[0]), !title.isEmpty, !isVerseLabel(title) else { return nil }
+        return title
+    }
+
     private func notes(
         _ db: Database, tables: Set<String>, module: LampInstalledModule?, after: Cursor?, limit: Int
     ) throws -> Page {
@@ -161,7 +171,8 @@ public struct LampNotesAndHighlights: Equatable, Sendable {
         }
         let owner = module == nil ? "n.module_id" : "?"
         if let module { arguments += [module.id] }
-        let prose = "COALESCE(NULLIF(\(title), '') || char(10), '') || n.content"
+        db.add(function: Self.noteTitle)
+        let prose = "COALESCE(lampNoteTitle(\(title)) || char(10), '') || n.content"
         let excerpt: String
         if needle.isEmpty {
             excerpt = "substr(\(prose), 1, 320)"
