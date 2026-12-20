@@ -88,6 +88,18 @@ public enum LampDictionaryReader {
         return columns.isSuperset(of: articleColumns)
     }
 
+    static func hasUsableArticle(in db: Database, module: Module) throws -> Bool {
+        guard try hasArticles(in: db) else { return false }
+        let keys = try String.fetchCursor(db, sql: """
+            SELECT key FROM dictionary_articles WHERE \(address) AND \(articleFilter)
+            """, arguments: [module.id])
+        while let key = try keys.next() {
+            try Task.checkCancellation()
+            if module.accepts(key) { return true }
+        }
+        return false
+    }
+
     // The index holds the stored spelling. Only a miss needs the ASCII
     // case fold, with a stable choice where several spellings match.
     static func storedKey(
@@ -284,24 +296,42 @@ extension LampDictionaryReader {
         }
     }
 
-    /// Compare the first ASCII digit run without converting it to a fixed-width integer.
-    /// A bare prefix precedes its numbered keys, including zero. Suffixes are literal.
     fileprivate struct EntryRow: Sendable {
-        let key: String
-        let lemma: String
         let bytes: [UInt8]
+        let lemma: String
+
+        var key: String { String(decoding: bytes, as: UTF8.self) }
+
+        var display: (title: String, folded: String) {
+            let folded = LampDictionaryIndex.folded(lemma)
+            if !folded.isEmpty { return (lemma, folded) }
+            let key = self.key
+            return (key, LampDictionaryIndex.folded(key))
+        }
+    }
+
+    // Only the sort and the cursor boundary need folded titles or digit offsets.
+    fileprivate struct EntryPosition: Hashable, Sendable {
+        let bytes: [UInt8]
+        let foldedTitle: String?
         let start: Int
         let significant: Int
         let end: Int
 
-        init(_ row: Row, utf8: Bool, headword: Bool) {
-            key = row["key"]
-            lemma = row["lemma"]
-            let raw = utf8 ? Array(row["key_bytes"] as Data) : Array(key.utf8)
+        init(_ row: EntryRow, headword: Bool) {
+            let raw = row.bytes
             bytes = raw
-            // Headword dictionaries keep their binary key order.
+            if headword {
+                foldedTitle = row.display.folded
+                start = 0
+                significant = 0
+                end = 0
+                return
+            }
+            foldedTitle = nil
+            // Compare the first ASCII digit run without a fixed-width integer.
             var i = 0
-            while i < raw.count && (headword || !(48...57).contains(raw[i])) { i += 1 }
+            while i < raw.count && !(48...57).contains(raw[i]) { i += 1 }
             start = i
             while i < raw.count && raw[i] == 48 { i += 1 }
             significant = i
@@ -310,9 +340,11 @@ extension LampDictionaryReader {
         }
 
         func precedes(_ other: Self) -> Bool {
+            if let lhs = foldedTitle, let rhs = other.foldedTitle {
+                return lhs == rhs ? bytes.lexicographicallyPrecedes(other.bytes) : lhs < rhs
+            }
             let prefix = bytes[..<start], rhsPrefix = other.bytes[..<other.start]
             if prefix != rhsPrefix { return prefix.lexicographicallyPrecedes(rhsPrefix) }
-            if (start == end) != (other.start == other.end) { return start == end }
             let digits = bytes[significant..<end], rhsDigits = other.bytes[other.significant..<other.end]
             if digits.count != rhsDigits.count { return digits.count < rhsDigits.count }
             if digits != rhsDigits { return digits.lexicographicallyPrecedes(rhsDigits) }
@@ -322,24 +354,32 @@ extension LampDictionaryReader {
         }
     }
 
-    public struct EntryCursor: Sendable {
+    public struct EntryCursor: Hashable, Sendable {
         fileprivate let moduleID: LampExactID
+        fileprivate let position: EntryPosition
         fileprivate let name: LampExactID
-        fileprivate let isHeadword: Bool
         fileprivate let revision: LampDatabaseFileRevision?
         fileprivate let memory: MemoryDatabase?
         fileprivate let remaining: ArraySlice<EntryRow>
 
-        fileprivate func matches(_ module: Module, db: Database, revision: LampDatabaseFileRevision?) -> Bool {
-            moduleID == LampExactID(module.id) && name == LampExactID(module.name)
-                && isHeadword == module.isHeadword && self.revision == revision
-                && (memory?.matches(db) ?? true)
+        // Like BrowseCursor, identity is a place in the module, independent of the cache.
+        public static func == (lhs: Self, rhs: Self) -> Bool {
+            lhs.moduleID == rhs.moduleID && lhs.position == rhs.position
+        }
+
+        public func hash(into hasher: inout Hasher) {
+            hasher.combine(moduleID)
+            hasher.combine(position)
+        }
+
+        fileprivate func isCurrent(_ module: Module, db: Database, revision: LampDatabaseFileRevision?) -> Bool {
+            name == LampExactID(module.name) && self.revision == revision && (memory?.matches(db) ?? true)
         }
     }
 
     public struct EntrySection: Sendable {
         public let letter: String
-        public fileprivate(set) var entries: [LampDictionaryIndex.Headword]
+        public internal(set) var entries: [LampDictionaryIndex.Headword]
     }
 
     public struct EntryPage: Sendable {
@@ -349,67 +389,108 @@ extension LampDictionaryReader {
         static let empty = EntryPage(sections: [], next: nil)
     }
 
-    private static func sortedEntries(in db: Database, module: Module) throws -> ArraySlice<EntryRow> {
+    private static func sortedEntries(
+        in db: Database, module: Module, after: EntryPosition?, limits: LampDictionaryIndex.Limits,
+        onComparison: () -> Void
+    ) throws -> ArraySlice<EntryRow> {
         guard try LampModuleText.columnNames(in: db, table: "dictionary_entries")
             .isSuperset(of: ["module_id", "key", "lemma"]) else { return [] }
         let utf8 = try String.fetchOne(db, sql: "PRAGMA encoding") == "UTF-8"
-        let bytes = utf8 ? ", CAST(key AS BLOB) AS key_bytes" : ""
+        let keyColumn = utf8 ? "CAST(key AS BLOB)" : "key"
         let cursor = try Row.fetchCursor(db, sql: """
-            SELECT key, lemma\(bytes) FROM dictionary_entries
+            SELECT \(keyColumn) AS entry_key, lemma FROM dictionary_entries
             WHERE \(address) AND \(text("lemma"))
             """, arguments: [module.id])
-        var rows: [EntryRow] = []
-        let limits = LampDictionaryIndex.Limits()
-        var budget = limits.titleBytes
+        var rows: [(position: EntryPosition, lemma: String)] = []
+        var budget = limits
         while let row = try cursor.next() {
             try Task.checkCancellation()
-            let entry = EntryRow(row, utf8: utf8, headword: module.isHeadword)
-            budget -= entry.bytes.count + entry.key.utf8.count + entry.lemma.utf8.count
-            guard rows.count < limits.headwords, budget >= 0 else {
+            let bytes = utf8 ? Array(row["entry_key"] as Data) : Array((row["entry_key"] as String).utf8)
+            let entry = EntryRow(bytes: bytes, lemma: row["lemma"])
+            let size = bytes.count + entry.lemma.utf8.count
+            guard budget.headwords > 0, size <= budget.titleBytes else {
                 throw DatabaseError(resultCode: .SQLITE_TOOBIG, message: "Dictionary entry list exceeds browse limits")
             }
-            rows.append(entry)
+            budget.headwords -= 1
+            budget.titleBytes -= size
+            let position = EntryPosition(entry, headword: module.isHeadword)
+            if let after, !after.precedes(position) { continue }
+            rows.append((position, entry.lemma))
         }
         try rows.sort {
+            onComparison()
             try Task.checkCancellation()
-            return $0.precedes($1)
+            return $0.position.precedes($1.position)
         }
-        return rows[...]
+        return rows.map { EntryRow(bytes: $0.position.bytes, lemma: $0.lemma) }[...]
     }
 
-    /// Up to 200 keys in natural lexicon order or binary headword order.
-    /// The first page snapshots at most 250,000 rows and 16 MiB of text and key bytes.
-    /// Follow next even when all keys on a page were rejected.
+    /// Up to 200 rows in natural lexicon order or by folded title then key bytes
+    /// for headwords. Follow next even if every key on a page was rejected.
+    /// A cursor from another module or sort order is refused. A changed edition
+    /// or database revision rebuilds the snapshot and resumes strictly after the
+    /// last returned row, even if it has disappeared. An all-rejected page
+    /// advances past its last scanned row.
+    ///
+    /// Each snapshot allows 250,000 rows and 16 MiB of UTF-8 keys and lemmas
+    /// combined. Either excess throws SQLITE_TOOBIG without a partial page,
+    /// unlike the merged index, which truncates. In addition to that payload
+    /// a cursor can retain 250,000 row records (about 6 MB on 64-bit platforms)
+    /// plus allocation overhead. Building a snapshot also takes linear sort
+    /// space and up to 250,000 temporary folded titles. During replacement
+    /// both snapshots can coexist. Holding older cursors retains their storage.
     public static func entries(
         in db: Database, module: Module, after: EntryCursor? = nil, limit: Int = 100
     ) throws -> EntryPage {
+        try entries(in: db, module: module, after: after, limit: limit, limits: .init())
+    }
+
+    static func entries(
+        in db: Database, module: Module, after: EntryCursor? = nil, limit: Int = 100,
+        limits: LampDictionaryIndex.Limits, onComparison: () -> Void = {}
+    ) throws -> EntryPage {
         try Task.checkCancellation()
         guard limit > 0, validID(module.id) else { return .empty }
+        if let after {
+            guard after.moduleID == LampExactID(module.id),
+                  (after.position.foldedTitle != nil) == module.isHeadword else { return .empty }
+        }
         let path = try String.fetchOne(db, sql: "SELECT file FROM pragma_database_list WHERE name = 'main'") ?? ""
         let revision = path.isEmpty ? nil : try LampDatabaseFileRevision(url: URL(fileURLWithPath: path))
-        guard after?.matches(module, db: db, revision: revision) ?? true else { return .empty }
-        let rows = try after?.remaining ?? sortedEntries(in: db, module: module)
-        let count = min(limit, 200)
+        let rows: ArraySlice<EntryRow>
+        if let after, after.isCurrent(module, db: db, revision: revision) {
+            rows = after.remaining
+        } else {
+            rows = try sortedEntries(in: db, module: module, after: after?.position, limits: limits,
+                                     onComparison: onComparison)
+        }
+        let page = rows.prefix(min(limit, 200))
         var sections: [EntrySection] = []
-        for row in rows.prefix(count) {
+        var lastReturned: EntryRow?
+        for row in page {
             try Task.checkCancellation()
             let key = row.key
             guard module.accepts(key) else { continue }
-            let lemma = row.lemma
-            let folded = LampDictionaryIndex.folded(lemma)
-            let title = folded.isEmpty ? key : lemma
-            let letter = LampDictionaryIndex.sectionLetter(folded.isEmpty ? LampDictionaryIndex.folded(key) : folded)
+            lastReturned = row
+            let (title, folded) = row.display
+            let letter = LampDictionaryIndex.sectionLetter(folded)
             if sections.last?.letter != letter {
                 sections.append(EntrySection(letter: letter, entries: []))
             }
             sections[sections.count - 1].entries.append(.init(moduleID: module.id, key: key, title: title))
         }
+        var next: EntryCursor?
+        if page.count < rows.count, let last = lastReturned ?? page.last {
+            var remaining = rows.dropFirst(page.count)
+            // Release consumed rows at each halving, for linear total copying.
+            if remaining.count <= rows.endIndex / 2 { remaining = Array(remaining)[...] }
+            next = EntryCursor(
+                moduleID: LampExactID(module.id), position: EntryPosition(last, headword: module.isHeadword),
+                name: LampExactID(module.name), revision: revision, memory: revision == nil ? MemoryDatabase(db) : nil,
+                remaining: remaining
+            )
+        }
         try Task.checkCancellation()
-        let next = rows.count > count ? EntryCursor(
-            moduleID: LampExactID(module.id), name: LampExactID(module.name), isHeadword: module.isHeadword,
-            revision: revision, memory: revision == nil ? MemoryDatabase(db) : nil,
-            remaining: rows.dropFirst(count)
-        ) : nil
         return EntryPage(sections: sections, next: next)
     }
 }

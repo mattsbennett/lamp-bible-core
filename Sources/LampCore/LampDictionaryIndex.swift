@@ -123,8 +123,12 @@ public struct LampDictionaryIndex: Sendable {
         }
     }
 
+    /// Supply entries for senses-only dictionaries. Without a reader their
+    /// sources are reported as unreadable, just like a missing article page.
     public static func load(
         _ sources: [LampDictionarySource], limits: Limits = Limits(),
+        entries: @Sendable (LampDictionarySource, LampDictionaryReader.EntryCursor?) async throws
+            -> LampDictionaryReader.EntryPage? = { _, _ in nil },
         page: @Sendable (LampDictionarySource, LampDictionaryReader.BrowseCursor?) async throws
             -> LampDictionaryReader.BrowsePage?
     ) async throws -> LampDictionaryIndex {
@@ -136,19 +140,27 @@ public struct LampDictionaryIndex: Sendable {
             // A failed page discards the source's earlier pages and restores their budget.
             var budget = remaining
             var pending: [Headword] = []
-            var cursor: LampDictionaryReader.BrowseCursor?
+            var articleCursor: LampDictionaryReader.BrowseCursor?
+            var entryCursor: LampDictionaryReader.EntryCursor?
             do {
                 repeat {
                     try Task.checkCancellation()
-                    guard let result = try await page(source, cursor) else { throw ReadError.missingPage }
+                    let batch: [Headword]
+                    if source.listsEntries {
+                        guard let result = try await entries(source, entryCursor) else { throw ReadError.missingPage }
+                        entryCursor = result.next
+                        batch = result.sections.flatMap(\.entries)
+                    } else {
+                        guard let result = try await page(source, articleCursor) else { throw ReadError.missingPage }
+                        articleCursor = result.next
+                        batch = result.divisions.flatMap(\.articles).map(Headword.init)
+                    }
                     try Task.checkCancellation()
-                    for article in result.divisions.lazy.flatMap(\.articles) {
-                        let word = Headword(article)
+                    for word in batch {
                         guard budget.take(word) else { break }
                         pending.append(word)
                     }
-                    cursor = result.next
-                } while cursor != nil && !budget.refused
+                } while (entryCursor != nil || articleCursor != nil) && !budget.refused
                 words.append(contentsOf: pending)
                 remaining = budget
             } catch is CancellationError {

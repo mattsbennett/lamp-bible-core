@@ -28,7 +28,37 @@ func dictionaryPages(
     }
 }
 
+func dictionaryEntryPages(_ keys: [String]) throws -> [LampDictionaryReader.EntryPage] {
+    try DatabaseQueue().write { db in
+        try db.execute(sql: "CREATE TABLE dictionary_entries(module_id TEXT, key TEXT, lemma TEXT)")
+        for key in keys {
+            try db.execute(sql: "INSERT INTO dictionary_entries VALUES ('legacy', ?, ?)", arguments: [key, key])
+        }
+        let module = LampDictionaryReader.Module(id: "legacy", name: "Legacy", isHeadword: true)
+        var pages: [LampDictionaryReader.EntryPage] = []
+        repeat {
+            pages.append(try LampDictionaryReader.entries(in: db, module: module, after: pages.last?.next, limit: 1))
+        } while pages.last?.next != nil
+        return pages
+    }
+}
+
 struct LampDictionaryArticleListTests {
+    @Test func splitEntrySectionsJoin() throws {
+        let pages = try dictionaryEntryPages(["Ark", "Ash", "Beth"])
+        var list = LampDictionaryEntryList()
+        #expect(list.hasMore)
+        list.append(pages[0])
+        #expect(list.next == pages[0].next)
+        #expect(list.hasMore)
+        list.append(pages[1])
+        list.append(pages[2])
+        #expect(list.next == nil)
+        #expect(!list.hasMore)
+        #expect(list.sections.map(\.letter) == ["A", "B"])
+        #expect(list.sections.map { $0.entries.map(\.key) } == [["Ark", "Ash"], ["Beth"]])
+    }
+
     @Test(arguments: [nil, "A"] as [String?])
     func splitDivisionsJoin(division: String?) throws {
         let pages = try dictionaryPages(["Ark", "Ash"], division: division)

@@ -325,9 +325,10 @@ struct LampDictionaryReaderTests {
         private var value = 0
         var count: Int { lock.withLock { value } }
 
-        func install(in db: Database, name: String = "counted") {
+        func install(in db: Database, name: String = "counted", cancelAt: Int? = nil) {
             db.add(function: DatabaseFunction(name, argumentCount: 1) { values in
                 self.lock.withLock { self.value += 1 }
+                if let cancelAt, self.count == cancelAt { withUnsafeCurrentTask { $0?.cancel() } }
                 return values[0]
             })
         }
@@ -591,6 +592,73 @@ struct LampDictionaryReaderTests {
         }
     }
 
+    @Test func entrySnapshotEnforcesRowAndByteLimitsExactly() throws {
+        try DatabaseQueue().write { db in
+            try db.execute(sql: entryTable)
+            try db.execute(sql: """
+                INSERT INTO dictionary_entries(module_id,key) VALUES ('words','H1'),('words','H2')
+                """)
+            let exact = try Reader.entries(in: db, module: numbers, limits: .init(headwords: 2, titleBytes: 12))
+            #expect(exact.sections.first?.entries.count == 2)
+            for limit in [LampDictionaryIndex.Limits(headwords: 1), .init(titleBytes: 11)] {
+                let error = #expect(throws: DatabaseError.self) {
+                    try Reader.entries(in: db, module: numbers, limit: 1, limits: limit)
+                }
+                #expect(error?.resultCode == .SQLITE_TOOBIG)
+            }
+        }
+    }
+
+    @Test func entryReadStopsAtTheCancellingRow() async throws {
+        let reads = Counter()
+        let task = Task {
+            try DatabaseQueue().write { db in
+                reads.install(in: db, cancelAt: 5)
+                try db.execute(sql: """
+                    CREATE VIEW dictionary_entries AS
+                    WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i < 20)
+                    SELECT 'words' AS module_id, 'H'||i AS key, 'Word' AS lemma FROM n WHERE counted(i)
+                    """)
+                return try Reader.entries(in: db, module: numbers)
+            }
+        }
+        await #expect(throws: CancellationError.self) { try await task.value }
+        #expect(reads.count == 5)
+    }
+
+    @Test func entrySortStopsAtTheCancellingComparison() async throws {
+        let task = Task {
+            try DatabaseQueue().write { db in
+                try db.execute(sql: entryTable)
+                try db.execute(sql: """
+                    INSERT INTO dictionary_entries(module_id,key) VALUES
+                    ('words','H10'),('words','H3'),('words','H9'),('words','H1')
+                    """)
+                var comparisons = 0
+                defer { #expect(comparisons == 2) }
+                return try Reader.entries(in: db, module: numbers, limits: .init()) {
+                    comparisons += 1
+                    if comparisons == 2 { withUnsafeCurrentTask { $0?.cancel() } }
+                }
+            }
+        }
+        await #expect(throws: CancellationError.self) { try await task.value }
+    }
+
+    @Test func headwordEntriesSortByFoldedTitleThenKeyBytes() throws {
+        try DatabaseQueue().write { db in
+            try db.execute(sql: entryTable)
+            try db.execute(sql: """
+                INSERT INTO dictionary_entries(module_id,key,lemma) VALUES
+                ('words','Zion','Zion'),('words','abba','abba'),('words','Éden','Éden'),
+                ('words','z','EDEN'),('words','a','ÉDEN'),('words','Beth',' ')
+                """)
+            let page = try Reader.entries(in: db, module: words)
+            #expect(page.sections.map(\.letter) == ["A", "B", "E", "Z"])
+            #expect(page.sections.flatMap(\.entries).map(\.key) == ["abba", "Beth", "a", "z", "Éden", "Zion"])
+        }
+    }
+
     @Test func entriesRejectDamagedMetadataAndInvalidRequests() throws {
         try DatabaseQueue().write { db in
             #expect(try Reader.entries(in: db, module: words).sections.isEmpty)
@@ -600,7 +668,7 @@ struct LampDictionaryReaderTests {
                 ('words','','empty'), ('words','bad'||char(0)||'key','nul'), ('words',x'61','blob'),
                 ('words','nul','a'||char(0)), ('words','blob',x'61'), ('words',?,'long'),
                 ('words','long',?), ('WORDS','foreign','word'), ('words','good',?),
-                ('words','G26','skip'), ('words','th123','skip')
+                ('words','G26','A'), ('words','th123','skip')
                 """, arguments: [metadata + "x", metadata + "x", metadata])
             let first = try Reader.entries(in: db, module: words, limit: 1)
             #expect(first.sections.isEmpty)
@@ -651,12 +719,12 @@ struct LampDictionaryReaderTests {
             try db.execute(sql: "PRAGMA encoding = '\(encoding)'")
             try db.execute(sql: entryTable)
             #expect(try String.fetchOne(db, sql: "PRAGMA encoding") == encoding)
-            try db.execute(sql: "INSERT INTO dictionary_entries(module_id,key) VALUES ('words','א'),('words','ב')")
-            let first = try Reader.entries(in: db, module: words, limit: 1)
-            #expect(first.sections.first?.entries.first?.key == "א")
+            try db.execute(sql: "INSERT INTO dictionary_entries(module_id,key) VALUES ('words','H9'),('words','H10')")
+            let first = try Reader.entries(in: db, module: numbers, limit: 1)
+            #expect(first.sections.first?.entries.first?.key == "H9")
             let cursor = try #require(first.next)
-            let last = try Reader.entries(in: db, module: words, after: cursor, limit: 1)
-            #expect(last.sections.first?.entries.first?.key == "ב")
+            let last = try Reader.entries(in: db, module: numbers, after: cursor, limit: 1)
+            #expect(last.sections.first?.entries.first?.key == "H10")
             #expect(last.next == nil)
         }
     }
@@ -668,16 +736,16 @@ struct LampDictionaryReaderTests {
                 INSERT INTO dictionary_entries(module_id,key,lemma) VALUES
                 ('words',CAST(X'FF' AS TEXT),'last'),('words',CAST(X'FE' AS TEXT),'first')
                 """)
-            let first = try Reader.entries(in: db, module: words, limit: 1)
+            let first = try Reader.entries(in: db, module: numbers, limit: 1)
             #expect(first.sections.first?.entries.first?.title == "first")
             let cursor = try #require(first.next)
-            let last = try Reader.entries(in: db, module: words, after: cursor, limit: 1)
+            let last = try Reader.entries(in: db, module: numbers, after: cursor, limit: 1)
             #expect(last.sections.first?.entries.first?.title == "last")
             #expect(last.next == nil)
         }
     }
 
-    @Test func entryCursorRejectsAnotherModuleOrEdition() throws {
+    @Test func entryCursorRejectsForeignModulesAndResumesAcrossEditions() throws {
         func dictionary() throws -> DatabaseQueue {
             let queue = try DatabaseQueue()
             try queue.write { db in
@@ -696,11 +764,56 @@ struct LampDictionaryReaderTests {
             #expect(try Reader.entries(in: db, module: numbers, after: cursor).sections.isEmpty)
         }
         try dictionary().read { db throws in
-            #expect(try Reader.entries(in: db, module: words, after: cursor).sections.isEmpty)
+            let resumed = try Reader.entries(in: db, module: words, after: cursor)
+            #expect(resumed.sections.flatMap(\.entries).map(\.key) == ["b"])
+            let same = try #require(try Reader.entries(in: db, module: words, limit: 1).next)
+            #expect(Set([cursor, same]).count == 1)
         }
         try queue.write { db in
-            try db.execute(sql: "UPDATE dictionary_entries SET lemma = 'Revised'")
-            #expect(try Reader.entries(in: db, module: words, after: cursor).sections.isEmpty)
+            try db.execute(sql: "UPDATE dictionary_entries SET lemma = 'Zion' WHERE key = 'b'")
+            let renamed = Reader.Module(id: words.id, name: "Revised", isHeadword: true)
+            let resumed = try Reader.entries(in: db, module: renamed, after: cursor)
+            #expect(resumed.sections.flatMap(\.entries).map(\.title) == ["Zion"])
+        }
+    }
+
+    @Test func entryCursorResumesFromTheLastVisibleRowOrAdvancesPastAnEmptyPage() throws {
+        try DatabaseQueue().write { db in
+            try db.execute(sql: entryTable)
+            try db.execute(sql: """
+                INSERT INTO dictionary_entries(module_id,key,lemma) VALUES
+                ('words','ark','Ark'), ('words','G26','Love'), ('words','zion','Zion')
+                """)
+            let first = try Reader.entries(in: db, module: words, limit: 2)
+            let cursor = try #require(first.next)
+            try db.execute(sql: "INSERT INTO dictionary_entries(module_id,key,lemma) VALUES ('words','beth','Beth')")
+            let middle = try Reader.entries(in: db, module: words, after: cursor, limit: 1)
+            #expect(middle.sections.first?.entries.map(\.key) == ["beth"])
+            let next = try #require(middle.next)
+            let empty = try Reader.entries(in: db, module: words, after: next, limit: 1)
+            #expect(empty.sections.isEmpty)
+            let skipped = try #require(empty.next)
+            try db.execute(sql: "INSERT INTO dictionary_entries(module_id,key,lemma) VALUES ('words','ash','Ash')")
+            let last = try Reader.entries(in: db, module: words, after: skipped, limit: 1)
+            #expect(last.sections.first?.entries.map(\.key) == ["zion"])
+            #expect(last.next == nil)
+        }
+    }
+
+    @Test func numericCursorResumesAfterADeletedBoundary() throws {
+        try DatabaseQueue().write { db in
+            try db.execute(sql: entryTable)
+            try db.execute(sql: """
+                INSERT INTO dictionary_entries(module_id,key) VALUES ('words','H9'),('words','H11')
+                """)
+            let cursor = try #require(try Reader.entries(in: db, module: numbers, limit: 1).next)
+            try db.execute(sql: """
+                DELETE FROM dictionary_entries WHERE key = 'H9';
+                INSERT INTO dictionary_entries(module_id,key) VALUES ('words','H8'),('words','H10')
+                """)
+            let rest = try Reader.entries(in: db, module: numbers, after: cursor)
+            #expect(rest.sections.flatMap(\.entries).map(\.key) == ["H10", "H11"])
+            #expect(rest.next == nil)
         }
     }
 
@@ -853,7 +966,7 @@ struct LampDictionaryReaderTests {
         }
     }
 
-    @Test func entryPagesListTheInstalledFolderOnceAndRejectAReinstall() async throws {
+    @Test func entryPagesListTheInstalledFolderOnceAndResumeAfterReinstall() async throws {
         final class Listings: FileManager, @unchecked Sendable {
             private let lock = NSLock()
             private var value = 0
@@ -883,14 +996,21 @@ struct LampDictionaryReaderTests {
 
         let revised = Data(#"""
             {"meta":{"schemaVersion":"3.1","id":"example-articles","name":"Example Bible Dictionary","type":"dictionary","keyType":"headword","language":"english"},
-             "entries":[{"key":"zion","lemma":"Zion","senses":[{"id":"1","gloss":"Hill"}]}]}
+             "entries":[{"key":"ark","lemma":"Ark","senses":[{"id":"1","gloss":"Boat"}]},
+                        {"key":"sanctuary","lemma":"Sanctuary","senses":[{"id":"1","gloss":"Holy place"}]},
+                        {"key":"temple","lemma":"Temple","senses":[{"id":"1","gloss":"Temple"}]},
+                        {"key":"hill","lemma":"Zion","senses":[{"id":"1","gloss":"Hill"}]}]}
             """#.utf8)
         _ = try LampModuleCompiler().compile(data: revised, sourceFilename: "revised.json", destinationURL: archive)
         _ = try await installer.install(from: archive)
-        let stale = try await library.dictionaryEntries(moduleID: example.id, after: cursor)
-        #expect(stale.sections.isEmpty)
+        let middle = try await library.dictionaryEntries(moduleID: example.id, after: cursor, limit: 1)
+        let next = try #require(middle.next)
+        let last = try await library.dictionaryEntries(moduleID: example.id, after: next, limit: 1)
+        let keys = [first, middle, last].flatMap(\.sections).flatMap(\.entries).map(\.key)
+        #expect(keys == ["sanctuary", "temple", "hill"])
+        #expect(last.next == nil)
         let fresh = try await library.dictionaryEntries(moduleID: example.id)
-        #expect(fresh.sections.first?.entries.first?.title == "Zion")
+        #expect(fresh.sections.first?.entries.first?.title == "Ark")
         #expect(try await library.dictionarySources().first?.listsEntries == true)
     }
 
@@ -1037,6 +1157,28 @@ struct LampDictionaryReaderTests {
         #expect(!sources.contains { $0.moduleID == "words" && $0.isBundled })
         #expect(shelf.dictionaries.first { $0.moduleID == "words" }?.name == "Words")
         #expect(!shelf.lexicons.contains { $0.moduleID == "words" })
+    }
+
+    @Test func dictionarySourcesFallBackToEntriesWhenNoArticleIsUsable() async throws {
+        let root = try folder()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let queue = try compile(in: root, data: mixed)
+        try await queue.write { db in
+            try db.execute(sql: """
+                UPDATE dictionary_articles SET blocks_json = x'00';
+                INSERT INTO dictionary_articles(id,module_id,key,title,order_index,blocks_json) VALUES
+                ('number','words','G26','Number',1,'[]'), ('empty','words','','Empty',2,'[]')
+                """)
+        }
+        try queue.close()
+        let archive = root.appendingPathComponent("words.lamp")
+        try LampZlib.compress(Data(contentsOf: URL(fileURLWithPath: queue.path))).write(to: archive)
+        let library = LampLibrary(rootURL: root.appendingPathComponent("Library"))
+        _ = try await library.install(from: archive)
+        let source = try #require(try await library.dictionarySources().first)
+        #expect(source.listsEntries)
+        let page = try await library.dictionaryEntries(moduleID: source.moduleID)
+        #expect(page.sections.first?.entries.map(\.key) == ["word"])
     }
 
     @Test func dictionarySourcesListLocalArticlesBeforeBundledLexicons() async throws {

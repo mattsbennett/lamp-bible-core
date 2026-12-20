@@ -100,6 +100,28 @@ struct LampDictionaryIndexTests {
         #expect(index.isTruncated)
     }
 
+    @Test func loadMergesSensesOnlyDictionariesAcrossEntryPages() async throws {
+        let legacy = LampDictionarySource(moduleID: "legacy", name: "Legacy", isHeadword: true, hasArticles: false)
+        let articles = try dictionaryPages(["Ark"])
+        let pages = try dictionaryEntryPages(["Árk", "G26", "Zion"])
+        let reads = Reads()
+        let index = try await Index.load([words, legacy], entries: { source, cursor in
+            #expect(source == legacy)
+            let i = await reads.next()
+            guard i < pages.count else { return nil }
+            #expect(cursor == (i == 0 ? nil : pages[i - 1].next))
+            return pages[i]
+        }) { source, _ in
+            #expect(source == words)
+            return articles[0]
+        }
+        #expect(await reads.count == 3)
+        #expect(index.unreadable.isEmpty)
+        #expect(index.sections.map(\.id) == ["A", "Z"])
+        #expect(index.entry(named: "ark")?.headwords.map(\.moduleID) == ["words", "legacy"])
+        #expect(index.entry(named: "Zion")?.title == "Zion")
+    }
+
     @Test func cancellationStopsBeforeAnotherPage() async throws {
         let pages = try dictionaryPages(["Ark", "Ash"])
         let reads = Reads()

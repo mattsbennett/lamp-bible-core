@@ -39,3 +39,23 @@ public struct LampDictionaryArticleList: Sendable {
         }
     }
 }
+
+public struct LampDictionaryEntryList: Sendable {
+    public private(set) var sections: [LampDictionaryReader.EntrySection] = []
+    public private(set) var next: LampDictionaryReader.EntryCursor?
+    public private(set) var hasMore = true
+
+    public init() {}
+
+    public mutating func append(_ page: LampDictionaryReader.EntryPage?) {
+        for section in page?.sections ?? [] {
+            if let last = sections.indices.last, sections[last].letter == section.letter {
+                sections[last].entries.append(contentsOf: section.entries)
+            } else {
+                sections.append(section)
+            }
+        }
+        next = page?.next
+        hasMore = next != nil
+    }
+}

@@ -2546,10 +2546,7 @@ public actor LampLibrary {
             guard LampDictionaryReader.validID(item.id),
                   let module = try dictionaryModule(in: db, moduleID: item.id, bundled: item.isBundled)
             else { return nil }
-            let hasArticles = try module.isHeadword && LampDictionaryReader.hasArticles(in: db)
-                && Int.fetchOne(db, sql: """
-                    SELECT 1 FROM dictionary_articles WHERE module_id COLLATE BINARY = ? LIMIT 1
-                    """, arguments: [module.id]) != nil
+            let hasArticles = try module.isHeadword && LampDictionaryReader.hasUsableArticle(in: db, module: module)
             return LampDictionarySource(
                 moduleID: module.id, name: module.name, isHeadword: module.isHeadword,
                 language: item.language, isBundled: item.isBundled, hasArticles: hasArticles
