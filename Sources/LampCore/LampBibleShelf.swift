@@ -7,10 +7,13 @@ public struct LampBibleShelf: Equatable, Sendable {
         case wholeBible, oldTestament, newTestament, books(Int)
 
         init(_ counts: [Int: Int]) {
-            let books = Set(counts.keys)
             // In Septuagint numbering, Ezra (2 Esdras) 11–23 holds Nehemiah.
             // A translation simply missing Nehemiah is still a partial text.
             let joined = counts[16] == nil && counts[15] == 23
+            self.init(books: Set(counts.keys), joined: joined)
+        }
+
+        init(books: Set<Int>, joined: Bool = false) {
             let old = (1...39).allSatisfy { books.contains($0) || ($0 == 16 && joined) }
             let new = books.isSuperset(of: 40...66)
             if old && new {

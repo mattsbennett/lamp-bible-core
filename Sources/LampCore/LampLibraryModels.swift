@@ -20,6 +20,9 @@ public struct LampInstalledModule: Identifiable, Equatable, Sendable {
     /// open. Empty for any other kind of module.
     public let coveredBooks: [Int: Int]
 
+    /// A commentary lists volumes by book, without translation chapter counts.
+    public let commentary: LampCommentaryMetadata
+
     /// Whether a translation holds all 66 books, so a picker can put whole
     /// Bibles before a Septuagint or a New Testament.
     public var holdsWholeBible: Bool {
@@ -35,7 +38,8 @@ public struct LampInstalledModule: Identifiable, Equatable, Sendable {
         compressedByteCount: Int = 0,
         isBundled: Bool = false,
         tagsStrongs: Bool = false,
-        coveredBooks: [Int: Int] = [:]
+        coveredBooks: [Int: Int] = [:],
+        commentary: LampCommentaryMetadata = .init()
     ) {
         self.id = id
         self.kind = kind
@@ -46,6 +50,7 @@ public struct LampInstalledModule: Identifiable, Equatable, Sendable {
         self.isBundled = isBundled
         self.tagsStrongs = tagsStrongs
         self.coveredBooks = coveredBooks
+        self.commentary = commentary
     }
 
     /// Whether a module's `features_json` declares Strong's tagging.

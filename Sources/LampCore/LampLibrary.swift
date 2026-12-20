@@ -10407,9 +10407,12 @@ public actor LampLibrary {
                     """).compactMap { row in
                         let type: String = row["type"]
                         guard let kind = LampModuleKind(schemaValue: type) else { return nil }
+                        let id: String = row["id"]
                         return LampInstalledModule(
-                            id: row["id"], kind: kind, name: row["name"],
-                            abbreviation: row["series_abbrev"], isBundled: true
+                            id: id, kind: kind, name: row["name"],
+                            abbreviation: row["series_abbrev"], isBundled: true,
+                            commentary: kind == .commentary
+                                ? try LampCommentaryMetadata.read(in: db, moduleID: id) : .init()
                         )
                     }
             }
@@ -11502,13 +11505,15 @@ public actor LampLibrary {
             }
             if tables.contains("series_meta"),
                let row = try Row.fetchOne(db, sql: "SELECT * FROM series_meta LIMIT 1") {
+                let id: String = formatID ?? row["id"]
                 return LampInstalledModule(
-                    id: formatID ?? row["id"],
+                    id: id,
                     kind: declaredKind ?? .commentary,
                     name: row["name"],
                     abbreviation: row["abbreviation"],
                     language: row["language"],
-                    compressedByteCount: compressedByteCount
+                    compressedByteCount: compressedByteCount,
+                    commentary: try LampCommentaryMetadata.read(in: db, moduleID: id)
                 )
             }
             if tables.contains("commentary_books"),
@@ -11524,7 +11529,8 @@ public actor LampLibrary {
                     kind: declaredKind ?? .commentary,
                     name: title ?? id,
                     abbreviation: seriesAbbreviation,
-                    compressedByteCount: compressedByteCount
+                    compressedByteCount: compressedByteCount,
+                    commentary: try LampCommentaryMetadata.read(in: db, moduleID: id)
                 )
             }
             if tables.contains("book_modules"),

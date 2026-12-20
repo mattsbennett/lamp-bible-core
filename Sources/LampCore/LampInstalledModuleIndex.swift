@@ -39,6 +39,7 @@ struct InstalledModuleIndex: Codable {
         let isBundled: Bool
         let tagsStrongs: Bool
         let coveredBooks: [Int: Int]
+        let commentary: LampCommentaryMetadata
 
         init(_ module: LampInstalledModule) {
             id = module.id
@@ -50,6 +51,7 @@ struct InstalledModuleIndex: Codable {
             isBundled = module.isBundled
             tagsStrongs = module.tagsStrongs
             coveredBooks = module.coveredBooks
+            commentary = module.commentary
         }
 
         var module: LampInstalledModule {
@@ -62,7 +64,8 @@ struct InstalledModuleIndex: Codable {
                 compressedByteCount: compressedByteCount,
                 isBundled: isBundled,
                 tagsStrongs: tagsStrongs,
-                coveredBooks: coveredBooks
+                coveredBooks: coveredBooks,
+                commentary: commentary
             )
         }
     }
