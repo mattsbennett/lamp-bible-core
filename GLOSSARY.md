@@ -127,6 +127,11 @@ Everything installed on one device: the modules, and the reader's own writing,
 notes and decks.
 _Avoid_: collection, account
 
+**Continue**:
+The strip on Today and in the iPhone’s **Library** sheet with today’s reading,
+then items and whole collections the reader keeps there, then recent items.
+_Avoid_: pins, favourites, bookmarks
+
 **Module**:
 One installable piece of content — a **Translation**, a **Commentary**, a book,
 a **Lexicon** or a **Bible dictionary** — kept as one `.lamp` file.
