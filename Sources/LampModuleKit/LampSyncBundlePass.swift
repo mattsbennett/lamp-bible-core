@@ -263,6 +263,16 @@ public struct LampSyncBundlePass {
     public struct Gathered {
         /// Every local file: its remote path, its kind and its digest.
         public var local: [LampSyncLocalFile] = []
+        /// A queued deletion took the old document, even if its replacement
+        /// has identical bytes. Keep the revision for conditional writes.
+        public var madeAgain: Set<String> = []
+
+        func clearDocumentAgreements(in records: inout LampSyncFileRecords, source: String) {
+            for path in madeAgain {
+                records.sources[source]?.files[path]?.uploadedDigest = nil
+            }
+        }
+
         /// For module rescue only, the recorded `uploadedDigest` values at
         /// each byte-exact path across all sources, including the active endpoint.
         /// Use format-4 paths, mapping format-3 `Devotionals/` keys to `Writing/`.
@@ -426,6 +436,7 @@ public struct LampSyncBundlePass {
         // Only now: the library has had the other devices' deletions applied
         // to it, so this is what it actually holds.
         let gathered = try await gathering()
+        gathered.clearDocumentAgreements(in: &records, source: source)
         // A download in this pass can establish a new agreement at the same path.
         for path in gathered.localOnlyModuleRemovals { records.forgetRemovedModule(path) }
         let manifest = opened.bundle.manifest

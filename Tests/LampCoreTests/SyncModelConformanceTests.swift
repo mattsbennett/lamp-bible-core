@@ -97,6 +97,7 @@ struct SyncModelConformanceTests {
     /// Every rule the model prints, with the Swift decision it describes.
     static let checkedRules: Set<String> = [
         "installedChoice", "arrivalAgreed", "adoptedItem",
+        "documentSavedAt", "documentAgreement", "documentMarksSavedAt",
         "moduleRecord", "moduleRecordStamp", "moduleFileReadOnly", "adoptsInstalled", "arrivalRoute", "moduleExportAgreed", "moduleRemoval", "removalFate",
         "fileAnswers", "exportAnswersTheFile", "offersSomethingNew", "decide", "importOutcome", "staleSetAside",
         "landing", "tombstone", "tombstoneSecondsCopy", "tombstoneMerge", "baselessReading",
@@ -1149,6 +1150,37 @@ struct SyncModelConformanceTests {
                 digest: f[0], record: record, modified: Date(timeIntervalSince1970: Double(f[3])! / 1_000)
             )
             return saved == Int64(f[4])
+        }
+    }
+
+    @Test func documentSavedAt() throws {
+        try conform("documentSavedAt") { f in
+            LampSyncSavedAt.documentSavedAt(
+                digest: f[0], agreedDigest: f[1] == "-" ? nil : f[1],
+                modified: Date(timeIntervalSince1970: Double(f[2])! / 1_000), madeAgain: f[3] == "true"
+            ) == Int64(f[4])
+        }
+    }
+
+    @Test func documentAgreement() throws {
+        try conform("documentAgreement") { f in
+            var records = LampSyncFileRecords()
+            let path = try LampWritingWorkspaceLayout.documentPath(writingID: "w", name: "outline.md")
+            records.recordInstall(path, in: "server", revision: "old", digest: f[0] == "-" ? nil : f[0])
+            var gathered = LampSyncBundlePass.Gathered()
+            if f[1] == "true" { gathered.madeAgain.insert(path) }
+            gathered.clearDocumentAgreements(in: &records, source: "server")
+            let record = records.record(path, in: "server")
+            return record?.installedRevision == "old" && record?.uploadedDigest == (f[2] == "-" ? nil : f[2])
+        }
+    }
+
+    @Test func documentMarksSavedAt() throws {
+        try conform("documentMarksSavedAt") { f in
+            LampSyncSavedAt.documentMarksSavedAt(
+                document: Int64(f[0]), digest: f[1], agreedDigest: f[2] == "-" ? nil : f[2],
+                modified: Double(f[3]).map { Date(timeIntervalSince1970: $0 / 1_000) }
+            ) == Int64(f[4])
         }
     }
 

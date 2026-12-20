@@ -439,3 +439,6 @@ passage, what stays put and what Chat gives back.
 
 0194 (a writing's documents and marks follow its words) covers the move
 after rescue or editor recovery and why an open editor can defer it.
+
+0195 (a document made again under a deleted name is a new file) covers
+when a document and its marks survive a deletion elsewhere.

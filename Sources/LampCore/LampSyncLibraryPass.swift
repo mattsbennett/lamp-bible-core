@@ -378,7 +378,7 @@ public struct LampSyncLibraryPass {
         // deleting the set behind it needs the set's own ID.
         let recorded = records.highlightModuleIDs(in: source)
         let highlightModuleIDs = LampSyncHighlightModules.exactModuleIDs(recorded)
-        // Skills use the active source. A module may have arrived from
+        // Skills and documents use the active source. A module may have arrived from
         // any source, so its digest is checked against them all.
         let agreedAtStart = records
         // Built from the sets that *exist*, not from the whole mapping.
@@ -685,10 +685,17 @@ public struct LampSyncLibraryPass {
         // reporting the committed manifest. A failed clear can be retried.
         try await library.clearPendingErasure(erased)
         if !repicked.isEmpty {
-            // Independent archive failures are reported with the path as
-            // their label. Keep those picks dated for the retry too.
+            // A failed document merge is reported for the whole group.
+            // Only a completed action on this path can retire its removal.
+            let completed = Set(outcome.uploaded + outcome.installed + outcome.reconciled
+                + outcome.alreadyInStep + outcome.deletedLocally)
             let finished = repicked.keys.filter { path in
-                !outcome.changedDuringPass.contains(path) && !outcome.failures.contains { $0.hasPrefix("\(path): ") }
+                guard !outcome.changedDuringPass.contains(path) else { return false }
+                if LampSyncFolderLayout.kind(of: path) == .writingDocument {
+                    return completed.contains(path)
+                }
+                // Independent archive failures are labelled with the path.
+                return !outcome.failures.contains { $0.hasPrefix("\(path): ") }
             }
             try LampSyncRemovedModules.forget(
                 finished, carried: repicked, inLibraryAt: library.rootURL, fileManager: fileManager
@@ -1185,12 +1192,10 @@ public struct LampSyncLibraryPass {
         // and a highlight set each leave a trace in the personal ledger as
         // they go, and a deck in its own, but removing a module leaves none.
         // A writing's documents deleted here are written down the same way.
-        // One that is here again, restored or brought back by a newer write
-        // elsewhere, is no longer deleted, and is forgotten. The pass dates
-        // one still gone past the server's write of the copy this device last
-        // had (core's `queuedDeletionTime`), so neither a slow clock here nor
-        // an upload sent while it was deleted brings it back.
-        let heldDocuments = Set((try? documentStore.held().keys).map(Array.init) ?? [])
+        // A deletion must postdate the server's write of the copy this
+        // device last held, or a slow clock or an upload still in flight
+        // could bring the document back.
+        let heldDocuments = (try? documentStore.held()) ?? [:]
         // A tool's output under a writing's sources — `node_modules` and the
         // like — is no longer gathered, and a copy already on the server is
         // removed from it, queued as a reader's removal would be: left there
@@ -1207,11 +1212,17 @@ public struct LampSyncLibraryPass {
             log(.info, "Queued \(toolOutput.count) tool-output file(s) for removal from the server", nil)
         }
         var removals = LampSyncRemovedModules.load(fromLibraryAt: library.rootURL, fileManager: fileManager).removedAt
-        // The queued removal dated the pick, even for agreed bytes. Keep
-        // that evidence on disk until the pass succeeds. A restore at the
-        // epoch has no date, and a later removal still has to go out.
-        for (path, time) in inspected where installedTimes[path] != nil {
+        // A queued removal distinguishes a new document or a fresh pick
+        // from the agreed copy even with identical bytes. Keep that evidence
+        // on disk until the pass succeeds. An archive restored at the epoch
+        // has no date, and a later removal still has to go out.
+        for (path, time) in inspected {
             guard let removed = removals[path], removed <= time else { continue }
+            if heldDocuments[path] != nil {
+                result.gathered.madeAgain.insert(path)
+            } else if installedTimes[path] == nil {
+                continue
+            }
             removals[path] = nil
             result.repicked[path] = time
         }
@@ -1268,7 +1279,7 @@ public struct LampSyncLibraryPass {
             if let review = LampSyncFolderLayout.reviewTarget(ofPath: path), review.documentKey == nil {
                 return fileManager.fileExists(atPath: library.rootURL.appendingPathComponent(path).path)
             }
-            return heldDocuments.contains(path) || heldSources.contains(path) || heldSkillFiles.contains(path)
+            return heldSources.contains(path) || heldSkillFiles.contains(path)
         }
         if !restored.isEmpty {
             try LampSyncRemovedModules.forget(
@@ -1287,7 +1298,7 @@ public struct LampSyncLibraryPass {
         // Not what was restored above either: forgetting it in the queue on
         // disk is for later passes, and this one read the queue first.
         let restoredNow = Set(restored)
-        for (path, removedAt) in removals where !heldDocuments.contains(path) && !restoredNow.contains(path) {
+        for (path, removedAt) in removals where heldDocuments[path] == nil && !restoredNow.contains(path) {
             result.gathered.deletedLocally[path] = removedAt
         }
         // What becomes of each document's review record, decided by
@@ -1336,7 +1347,7 @@ public struct LampSyncLibraryPass {
             else { continue }
             let entry = manifest.entry(at: documentPath)
             switch LampWritingDocumentReview.fate(
-                held: heldDocuments.contains(documentPath),
+                held: heldDocuments[documentPath] != nil,
                 // The revision the deletion was of, which the manifest
                 // keeps: without it a deletion is weighed by time alone
                 // and the one distinction that settles it is lost.
@@ -1458,6 +1469,12 @@ public struct LampSyncLibraryPass {
                 result.gathered.savedAt[file.path] = saved
             }
         }
+
+        let writingFiles = LampSyncWritingFiles(reviews: reviewStore, documents: documentStore)
+        let dates = writingFiles.savedAt(
+            for: result.gathered, heldDocuments: heldDocuments, agreed: agreed, source: source
+        )
+        result.gathered.savedAt.merge(dates, uniquingKeysWith: max)
 
         // The paths no folder listing reaches: the manifest names them, and
         // their folders are listed for them — one request a folder rather

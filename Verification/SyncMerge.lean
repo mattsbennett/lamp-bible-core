@@ -4361,6 +4361,46 @@ def installedChoice (removedHere readable : Bool) (digest : Nat)
 def arrivalAgreed (removedHere readable : Bool) (digest : Nat) (record : Option (Option Nat)) : Bool :=
   !removedHere && readable && record == some (some digest)
 
+-- A queued deletion took the copy the device agreed on. The revision
+-- still identifies the server write, but its digest cannot stand for a
+-- document the writer made again under that name.
+def documentAgreement (agreed : Option Nat) (madeAgain : Bool) : Option Nat :=
+  if madeAgain then none else agreed
+
+def documentSavedAt (digest : Nat) (agreed : Option Nat) (modified : Nat)
+    (madeAgain : Bool) : Option Nat :=
+  if documentAgreement agreed madeAgain = some digest then none else some modified
+
+def documentMarksSavedAt (document : Option Nat) (digest : Nat)
+    (agreed modified : Option Nat) : Option Nat :=
+  later document (if agreed = some digest then none else modified)
+
+theorem aCopyAsTakenInIsNeverDated (digest modified : Nat) :
+    documentSavedAt digest (some digest) modified false = none := by
+  simp [documentSavedAt, documentAgreement]
+
+theorem aDocumentMadeAgainIsDatedWhateverItsBytes (digest modified : Nat) (agreed : Option Nat) :
+    documentSavedAt digest agreed modified true = some modified := by
+  simp [documentSavedAt, documentAgreement]
+
+-- The old revision may still be on the server or already reaped.
+theorem aDocumentWrittenAfterItsDeletionGoesBackUp (changed madeAgain : Bool)
+    (digest modified d : Nat) (agreed last listed : Option Nat)
+    (written : documentAgreement agreed madeAgain ≠ some digest) (after : d < modified) :
+    filePlanAction .unlisted (some ⟨none, none, some d, listed⟩)
+      (some ⟨changed, last, documentSavedAt digest agreed modified madeAgain⟩) none listed =
+        { uploadAction (listed.map WriteCondition.ifRevision |>.getD .ifAbsent) with supersede := some d } := by
+  cases listed <;> simp [filePlanAction, entryIsMember, deletesRevision, savedAfter,
+    documentSavedAt, written, after]
+
+theorem marksOutliveTheDeletionTheirDocumentOutlives (saved d digest : Nat)
+    (agreed modified : Option Nat) (after : d < saved) :
+    ∃ s, documentMarksSavedAt (some saved) digest agreed modified = some s ∧ d < s := by
+  unfold documentMarksSavedAt
+  cases (if agreed = some digest then none else modified) with
+  | none => exact ⟨saved, rfl, after⟩
+  | some m => exact ⟨max saved m, rfl, Nat.lt_of_lt_of_le after (Nat.le_max_left _ _)⟩
+
 theorem anAgreedCopyIsNeverAChoice (removedHere readable : Bool) (digest modified : Nat)
     (record : Option (Option Nat)) (agreed : arrivalAgreed removedHere readable digest record = true) :
     installedChoice removedHere readable digest record modified = none := by
@@ -5499,6 +5539,15 @@ def documentDeletionKeeps (held agreed : Option Nat) : Option Nat :=
 theorem aDeletionNeverLosesAnEditMadeHere (h : Nat) (agreed : Option Nat) (edited : agreed ≠ some h) :
     documentDeletionKeeps (some h) agreed = some h := by
   simp [documentDeletionKeeps, edited]
+
+theorem aDocumentMadeAgainIsNeverTakenForTheCopyThatWent (h incoming : Nat)
+    (agreed : Option Nat) (differs : h ≠ incoming) :
+    documentAfter (some h) incoming (documentAgreement agreed true) = (some incoming, some h) :=
+  anEditHeldHereIsNeverLost h incoming _ (by simp [documentAgreement]) differs
+
+theorem aDocumentMadeAgainIsKeptOnDeletion (h : Nat) (agreed : Option Nat) :
+    documentDeletionKeeps (some h) (documentAgreement agreed true) = some h :=
+  aDeletionNeverLosesAnEditMadeHere h _ (by simp [documentAgreement])
 
 -- And a copy unedited since it last agreed is simply deleted.
 theorem anUneditedDocumentIsDeleted (h : Nat) : documentDeletionKeeps (some h) (some h) = none := by
@@ -7941,6 +7990,21 @@ def manifestEntries : List ManifestEntry :=
         IO.println <| conformanceLine "pruneTombstone"
           [entryCode e, toString now, toString listed, toString present,
            toString (pruneTombstone e now listed present)]
+
+#eval show IO Unit from do
+  for agreed in [none, some 1, some 2] do
+    for madeAgain in [false, true] do
+      IO.println <| conformanceLine "documentAgreement"
+        [optNat agreed, toString madeAgain, optNat (documentAgreement agreed madeAgain)]
+      for modified in [0, 1250] do
+        IO.println <| conformanceLine "documentSavedAt"
+          ["1", optNat agreed, toString modified, toString madeAgain,
+           optNat (documentSavedAt 1 agreed modified madeAgain)]
+    for document in [none, some 0, some 1250, some 2500] do
+      for modified in [none, some 0, some 1250] do
+        IO.println <| conformanceLine "documentMarksSavedAt"
+          [optNat document, "1", optNat agreed, optNat modified,
+           optNat (documentMarksSavedAt document 1 agreed modified)]
 
 #eval show IO Unit from do
   for record in [none, some none, some (some 1), some (some 2)] do

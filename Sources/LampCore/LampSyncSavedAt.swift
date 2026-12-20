@@ -24,6 +24,24 @@ public enum LampSyncSavedAt {
         Int64(date.timeIntervalSince1970 * 1_000)
     }
 
+    /// A download dates the file on arrival. Only changed bytes or a
+    /// deletion of the agreed copy tell us the writer saved it here.
+    public static func documentSavedAt(
+        digest: String, agreedDigest: String?, modified: Date, madeAgain: Bool
+    ) -> Int64? {
+        guard madeAgain || digest != agreedDigest else { return nil }
+        return milliseconds(modified)
+    }
+
+    /// Marks follow a surviving document even when unchanged. A later
+    /// unsent edit of the marks can also survive a deletion on its own.
+    public static func documentMarksSavedAt(
+        document: Int64?, digest: String, agreedDigest: String?, modified: Date?
+    ) -> Int64? {
+        guard digest != agreedDigest, let modified else { return document }
+        return max(document ?? .min, milliseconds(modified))
+    }
+
     /// A download can arrive after its deletion elsewhere. Even picking the
     /// agreed bytes again looks like a touch. Only a new path or a known
     /// change of bytes dates a choice, on this device's clock. Pass the
