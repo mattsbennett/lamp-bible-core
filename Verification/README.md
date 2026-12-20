@@ -846,10 +846,12 @@ new provider is available only after the whole switch
 This assumes SQLite transaction durability.
 
 The model doesn't say why restoring the previous provider over erased rows
-is safe; the phone's boundary does. The switch forgot every personal kind's
-records at every source, and the claimed kinds' paths also stay in core's
-pending erasure, so the old provider's first pass has no agreed record and
-can't publish over the server's copy.
+is safe; the phone's boundary does. Without the sync claim the switch
+forgot every personal kind's records at every source. With it, the old
+tables stay frozen, and before planning core applies the library's pending
+erasure to every source's records, clearing it only after saving them.
+Either way the old provider's first pass has no agreed record for what was
+erased and can't publish over the server's copy.
 
 `LampSyncEngine.run` checks cancellation before each phase. Cancellation
 after the pull prevents publication, and cancellation after publication
