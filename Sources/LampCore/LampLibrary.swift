@@ -1100,11 +1100,48 @@ public actor LampLibrary {
         return false
     }
 
+    /// A storage key alone cannot tell us which spelling of an ID owns
+    /// a folder. If the catalog missed an install, keep the pictures.
+    private func remainingPictureOwners() throws -> [String]? {
+        let local = try installedDatabases()
+        let known = Set(local.map { $0.moduleFileURL.deletingPathExtension().lastPathComponent })
+        for (directory, suffix) in [(databasesURL, ".sqlite"), (modulesURL, ".lamp")] {
+            for name in try fileManager.contentsOfDirectory(atPath: directory.path) where name.hasSuffix(suffix) {
+                let key = name.dropLast(suffix.count)
+                guard key.utf8.count == 64, key.allSatisfy(\.isHexDigit) else { continue }
+                if !known.contains(String(key)) { return nil }
+            }
+        }
+        return try local.map(\.module.id) + bundledModules().map(\.id)
+    }
+
+    /// A removal during a download must not leave a new folder behind.
+    /// Reuse the catalog's inspection while the same database is in place.
+    func withInstalledPictureOwner(
+        id: String, kind: LampModuleKind, place: @Sendable () throws -> Void
+    ) throws {
+        let lock = try lockModuleIDs()
+        defer { lock.unlock() }
+        if let database = installedDatabaseURL(moduleID: id),
+           let cached = installedMetadata[database.path],
+           cached.module.kind == kind, LampExactID.same(cached.module.id, id),
+           cached.revision == (try? LampDatabaseFileRevision(url: database)) {
+            try place()
+            return
+        }
+        guard try installedModules().contains(where: { $0.kind == kind && LampExactID.same($0.id, id) })
+        else { throw LampSyncBundlePass.ChangedDuringPass() }
+        try place()
+    }
+
     /// Removes an installed module at the reader's request. For an identifiable
     /// plan with no bundled plan of the same ID, stops following it, unticks
     /// its readings and records both changes in the plan-progress ledger.
     /// Does not queue a sync removal or write to the personal deletion ledger.
     public func remove(moduleID: String) throws {
+        // An install must not claim the folder between checking its owners and removing it.
+        let lock = try lockModuleIDs()
+        defer { lock.unlock() }
         try removeInstalledFiles(moduleID: moduleID, recordingChoice: true)
     }
 
@@ -1157,10 +1194,10 @@ public actor LampLibrary {
         // no reason to untick the plan's readings on every device. An
         // unreadable module leaves the progress alone: stray rows are
         // harmless, a recorded deselection travels.
-        let removedKind = recordingChoice && fileManager.fileExists(atPath: databaseURL.path)
+        let removed = recordingChoice && fileManager.fileExists(atPath: databaseURL.path)
             ? (try? Self.inspectDatabase(
                 at: databaseURL, fallbackID: nil, compressedByteCount: 0, verifyIntegrity: false
-            ))?.kind
+            ))
             : nil
         if fileManager.fileExists(atPath: databaseURL.path) {
             try fileManager.removeItem(at: databaseURL)
@@ -1170,6 +1207,18 @@ public actor LampLibrary {
         }
         try? fileManager.removeItem(at: derivedWordListsURL(for: databaseURL))
         guard recordingChoice else { return }
+
+        // Ask after removal so a bundled copy shadowed by this install counts too.
+        if let removed, LampExactID.same(removed.id, moduleID),
+           let kind = LampBookMediaFiles.Kind.allCases.first(where: { $0.moduleKind == removed.kind }) {
+            let folders = LampBookMediaFiles.libraryFolders(
+                libraryRootURL: rootURL, moduleID: moduleID, kind: kind, otherModulesOfKind: []
+            )
+            if let owners = try remainingPictureOwners() {
+                try LampBookMediaFiles.removePictures(in: folders, remainingModuleIDs: owners, fileManager: fileManager)
+            }
+            return
+        }
 
         // An installed plan can shadow a bundled one of the same ID, and
         // removing it uncovers the bundled plan rather than taking the plan
@@ -1182,7 +1231,7 @@ public actor LampLibrary {
         if try bundledModules().contains(where: { $0.kind == .plan && $0.id == moduleID }) {
             return
         }
-        guard removedKind == .plan else { return }
+        guard removed?.kind == .plan else { return }
 
         let userQueue = try openUserDatabase()
         try userQueue.write { db in
@@ -5719,7 +5768,7 @@ public actor LampLibrary {
                     do {
                         try cancelRemoval(id: module.id, kind: module.kind)
                         try Self.beforeRemovingAdoptedInstall?(module.id)
-                        try remove(moduleID: module.id)
+                        try removeInstalledFiles(moduleID: module.id, recordingChoice: true)
                     } catch {
                         try Task.checkCancellation()
                         verdict = .adoptedInstallPending
@@ -6588,7 +6637,7 @@ public actor LampLibrary {
         }
         // The storage key still identifies both files if the database is
         // damaged or the previous removal stopped after deleting it.
-        try remove(moduleID: id)
+        try removeInstalledFiles(moduleID: id, recordingChoice: true)
     }
 
     /// Records each item's deletion in the personal ledger and returns the

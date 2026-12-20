@@ -395,7 +395,7 @@ public struct LampSyncLibraryPass {
             highlightModuleIDs,
             existingSetIDs: try await library.highlightSetIDsForSync(backfillingFrom: recorded)
         )
-        let passLibrary = LampSyncLibrarySide(
+        var passLibrary = LampSyncLibrarySide(
             library: library, workspace: staging, fileManager: fileManager, defaults: defaults, learned: learned,
             pendingErasure: erased, highlightSetIDsByModule: setIDsByModule,
             deviceName: deviceName, syncsWorkspaceFiles: syncsWorkspaceFiles,
@@ -416,6 +416,8 @@ public struct LampSyncLibraryPass {
             }
             return file.data
         }
+
+        passLibrary.checksPictureOwners = true
 
         // What `receiving` prepared against. A contribution is computed from
         // the bundle as read — the preference merge in particular — so
@@ -938,11 +940,16 @@ public struct LampSyncLibraryPass {
         // file to publish: one whose file has gone is still read from its
         // database, and still keeps pictures under its ID.
         let modulesHere = try await library.installedModules()
+        let installedByKind = Dictionary(grouping: modulesHere, by: \.kind).mapValues {
+            Set($0.map { LampExactID($0.id) })
+        }
+        try result.gathered.selectModulePictures(in: manifest, installed: installedByKind)
         candidates += try await passLibrary.installedWritingPictures(
             claimedBy: mediaMembers, installed: modulesHere, collections: collections, fileManager: fileManager
         )
 
-        // Walk the picture folders off the main thread.
+        // Keep the manifest's names in the gather even for an arriving book.
+        // A picture already here must count as held before the download plan.
         let books = Set(modules.filter { $0.module.kind == .book }.map(\.module.id))
         let otherModules = Set(modulesHere.filter { $0.kind != .book }.map(\.id))
         let remotePaths = manifest.members.map(\.path)
@@ -1008,7 +1015,9 @@ public struct LampSyncLibraryPass {
             }
             candidates += found.candidates
             result.gaps += found.unplaceable
-            for refusal in found.refused { result.gathered.refused[refusal.path] = refusal.reason }
+            for refusal in found.refused where !result.gathered.withheld.contains(refusal.path) {
+                result.gathered.refused[refusal.path] = refusal.reason
+            }
         }
 
         let decks = syncsDecks
@@ -1501,12 +1510,12 @@ public struct LampSyncLibraryPass {
                     guard let kind = member.kind, !kind.isListed, !withheld.contains(member.path) else { return false }
                     return syncs(kind)
                 }
-                // Skip commentary and lexicon pictures. The plan decides one by
+                // Skip module pictures. The plan decides one by
                 // whether this device holds it, never by its revision
                 // (`LampSyncFilePlan.change` for media), and on a folder
                 // provider asking would read, and on iCloud download, every
                 // picture the manifest names on every pass.
-                .filter { $0.kind != .commentaryMedia && $0.kind != .dictionaryMedia }
+                .filter { $0.kind != .bookMedia && $0.kind != .commentaryMedia && $0.kind != .dictionaryMedia }
                 .map(\.path),
             from: store
         )

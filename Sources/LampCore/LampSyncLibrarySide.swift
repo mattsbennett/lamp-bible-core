@@ -406,6 +406,9 @@ public struct LampSyncLibrarySide: LampSyncSourceLibrary {
     private let readRemote: (String) async throws -> Data
     /// Set by the gather; see `Placement`.
     public let placement: Placement
+    // Standalone clients can place pictures before the archive arrives.
+    // A library pass has already required the owner and must recheck it.
+    var checksPictureOwners = false
     /// Set by the gather; see `Gathered`.
     let gathered = Gathered()
     private let beforePlacingAPicture: (@Sendable (URL) -> Void)?
@@ -769,7 +772,7 @@ public struct LampSyncLibrarySide: LampSyncSourceLibrary {
             try installFile(from: url, to: deckStore.assetsDirectoryURL, named: path)
             return nil
         case .bookMedia:
-            try installBookMedia(from: url, remotePath: path)
+            try await installBookMedia(from: url, remotePath: path)
             return nil
         case .commentaryMedia:
             try await installPlainMedia(.commentary, from: url, remotePath: path)
@@ -986,12 +989,12 @@ public struct LampSyncLibrarySide: LampSyncSourceLibrary {
         try fileManager.copyItem(at: url, to: destination)
     }
 
-    private func installBookMedia(from url: URL, remotePath: String) throws {
+    private func installBookMedia(from url: URL, remotePath: String) async throws {
         let root = library.rootURL
         guard let destination = LampBookMediaFiles.installURL(forRemotePath: remotePath, folders: {
             LampBookMediaFiles.libraryFolders(libraryRootURL: root, moduleID: $0)
         }) else { throw PassError.unsupported(remotePath) }
-        try place(url, at: destination)
+        try await placeModulePicture(.book, from: url, at: destination, remotePath: remotePath)
     }
 
     private func installPlainMedia(_ kind: LampBookMediaFiles.Kind, from url: URL, remotePath: String) async throws {
@@ -1002,7 +1005,20 @@ public struct LampSyncLibrarySide: LampSyncSourceLibrary {
               let moduleID = LampPath.components(remotePath).dropFirst().first,
               owner.isStillNamedAsItself(moduleID)
         else { throw PassError.unsupported(remotePath) }
-        try placeIfAbsent(url, at: destination, remotePath: remotePath)
+        try await placeModulePicture(kind, from: url, at: destination, remotePath: remotePath)
+    }
+
+    private func placeModulePicture(
+        _ kind: LampBookMediaFiles.Kind, from url: URL, at destination: URL, remotePath: String
+    ) async throws {
+        // The archive may itself have carried a picture to this path.
+        guard checksPictureOwners else {
+            return try placeIfAbsent(url, at: destination, remotePath: remotePath)
+        }
+        let id = LampPath.components(remotePath)[1]
+        try await library.withInstalledPictureOwner(id: id, kind: kind.moduleKind) {
+            try placeIfAbsent(url, at: destination, remotePath: remotePath)
+        }
     }
 
     /// Puts a picture where nothing is, and never over anything.

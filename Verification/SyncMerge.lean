@@ -3530,6 +3530,11 @@ structure PlanAction where
 
 def uploadAction (c : WriteCondition) : PlanAction := { upload := some c }
 
+-- For a missing picture member, the media download below also needs its
+-- module. A listing alone can install an archive before it becomes a member.
+def fetchModulePicture (installed liveArchive installedThisPass : Bool) : Bool :=
+  installed || (liveArchive && installedThisPass)
+
 -- A member, or a file being adopted: this client's copy against the server's.
 def changeAction (cls : FileClass) (held : Option HeldFile) (listed : Option Nat) : PlanAction :=
   match cls, held, listed with
@@ -8068,6 +8073,12 @@ def manifestEntries : List ManifestEntry :=
     for saved in [none, some 4, some 5, some 6, some 9, some 10] do
       IO.println <| conformanceLine "prefersLocalInstall"
         [optNat saved, optEntryCode entry, toString (prefersLocalInstall saved entry)]
+  for installed in [false, true] do
+    for liveArchive in [false, true] do
+      for installedThisPass in [false, true] do
+        IO.println <| conformanceLine "fetchModulePicture"
+          [toString installed, toString liveArchive, toString installedThisPass,
+           toString (fetchModulePicture installed liveArchive installedThisPass)]
   let helds : List (Option HeldFile) :=
     [none, some ⟨false, some 1, some 6⟩, some ⟨true, some 1, some 8⟩, some ⟨false, some 2, some 6⟩,
      some ⟨true, none, some 8⟩, some ⟨false, none, none⟩]

@@ -157,12 +157,9 @@ public enum LampBookMediaFiles {
     /// A list, not a `Set`: a set of strings holds `é` and `e\u{301}` as one
     /// ID, so the second spelling would never be seen.
     ///
-    /// Removing a module leaves its folder here, since the library deletes
-    /// its file and database and not its media. A commentary `study`
-    /// installed later never takes what a removed `Study` left, on a volume
-    /// that ignores case: its folder is used only under its own spelling
-    /// (`isNamedAsItself`). Removing a module's media with it is a tidier
-    /// follow-up.
+    /// A shared folder can outlive a removal. A later commentary `study`
+    /// must never take what `Study` left, so a commentary's folder is used
+    /// only under its own spelling (`isNamedAsItself`).
     public static func libraryFolders(
         libraryRootURL: URL,
         moduleID: String,
@@ -186,6 +183,27 @@ public enum LampBookMediaFiles {
         paths.append("Modules/\(moduleID)/media")
         let read = paths.map { libraryRootURL.appendingPathComponent($0, isDirectory: true) }
         return Folders(read: read, install: read[1], anchor: libraryRootURL, kindOnly: [read[1]])
+    }
+
+    /// Only the dedicated install folder belongs to the module. Older book
+    /// search locations can contain another kind's files or unrelated data.
+    package static func removePictures(
+        in folders: Folders, remainingModuleIDs: [String], fileManager: FileManager
+    ) throws {
+        let folder = folders.install
+        let key = fileSystemKey(folder.lastPathComponent)
+        guard folders.kindOnly.contains(folder),
+              !remainingModuleIDs.contains(where: { fileSystemKey($0) == key }),
+              isReachedWithoutLinks(folder, from: folder, anchor: folders.anchor, fileManager: fileManager),
+              !folders.kind.usesPlainNames || isNamedAsItself(folder, fileManager: fileManager)
+        else { return }
+        do {
+            guard try fileManager.attributesOfItem(atPath: folder.path)[.type] as? FileAttributeType == .typeDirectory
+            else { return }
+            try fileManager.removeItem(at: folder)
+        } catch CocoaError.fileReadNoSuchFile {
+            return
+        }
     }
 
     /// A phone's folders for a module, by the rules `libraryFolders` keeps

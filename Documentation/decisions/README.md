@@ -442,3 +442,6 @@ after rescue or editor recovery and why an open editor can defer it.
 
 0195 (a document made again under a deleted name is a new file) covers
 when a document and its marks survive a deletion elsewhere.
+
+0196 (a removed module leaves its pictures on the server) covers local
+folder ownership and how a reinstall recovers the pictures.

@@ -349,6 +349,46 @@ public struct LampSyncBundlePass {
         /// inference: it asserts nothing about *why* the file is absent.
         public var withheld: Set<String> = []
 
+        /// A live archive can still lose to a queued removal or fail to install.
+        /// Wait for the actual install before asking for any of its pictures.
+        private(set) var pictureArchives: [String: LampExactID] = [:]
+
+        /// Include modules read from a database alone. Match kind and ID
+        /// exactly, but keep the archive's actual extension spelling so a
+        /// successful .LAMP install also releases its pictures (`fetchModulePicture`).
+        public mutating func selectModulePictures(
+            in manifest: LampSyncLibraryManifest, installed: [LampModuleKind: Set<LampExactID>]
+        ) throws {
+            var archives: [LampSyncContentKind: [LampExactID: LampExactID]] = [:]
+            for member in manifest.members {
+                try Task.checkCancellation()
+                guard case .module(let kind) = member.kind,
+                      let id = LampSyncFolderLayout.remoteModuleID(of: member.path) else { continue }
+                archives[kind, default: [:]][LampExactID(id)] = LampExactID(member.path)
+            }
+            // An old client could tombstone a picture. The file plan treats
+            // that refused deletion as a member, so apply the same gate to it.
+            for member in manifest.entries.values {
+                try Task.checkCancellation()
+                let media = member.kind
+                guard let kind = LampBookMediaFiles.Kind.allCases.first(where: { $0.mediaKind == media })?.moduleKind,
+                      let id = LampSyncFolderLayout.remoteModuleID(of: member.path) else { continue }
+                let owner = LampExactID(id)
+                if installed[kind]?.contains(owner) == true { continue }
+                if let archive = archives[LampSyncContentKind(kind)]?[owner] {
+                    pictureArchives[member.path] = archive
+                } else {
+                    withheld.insert(member.path)
+                }
+            }
+        }
+
+        func canDownload(_ path: String, installedThisPass: Set<LampExactID>) -> Bool {
+            guard !withheld.contains(path) else { return false }
+            guard let archive = pictureArchives[path] else { return true }
+            return installedThisPass.contains(archive)
+        }
+
         /// Paths this client holds something at and will not sync, by the
         /// reason to tell the person, which is reported once per pass.
         ///
@@ -657,7 +697,15 @@ public struct LampSyncBundlePass {
         //    (`Verification/SyncMerge.lean`: `aPartialTreeImportIsCompletedByTheNextPass`.)
         var staged: [(path: String, revision: String?, digest: String?)] = []
         var kept: [String: (file: URL, revision: String)] = [:]
-        for path in plan.downloads.sorted() {
+        // BookMedia sorts before Books. Take dependent pictures last so a
+        // first pass can install both, even when only some archives succeed.
+        var downloads = plan.downloads.sorted()
+        if !gathered.pictureArchives.isEmpty {
+            downloads.sort { gathered.pictureArchives[$0] == nil && gathered.pictureArchives[$1] != nil }
+        }
+        var installedThisPass = Set<LampExactID>()
+        for path in downloads {
+            guard gathered.canDownload(path, installedThisPass: installedThisPass) else { continue }
             if let media = gathered.fetchedMedia?(path),
                (try? LampSyncOpenFile.with(media.url) { try $0.digest() }) == media.digest {
                 records.recordInstall(path, in: source, revision: media.revision, digest: media.digest)
@@ -704,11 +752,18 @@ public struct LampSyncBundlePass {
                         }
                     }
                     outcome.installed.append(path)
+                    if !gathered.pictureArchives.isEmpty, case .module = LampSyncFolderLayout.kind(of: path) {
+                        installedThisPass.insert(LampExactID(path))
+                    }
                 }
+            } catch is ChangedDuringPass where LampSyncFolderLayout.kind(of: path)?.isMedia == true {
+                outcome.changedDuringPass.append(path)
             } catch {
                 outcome.failures.append("\(path): \(error.localizedDescription)")
             }
         }
+
+        outcome.fetchedAgain.removeAll { !gathered.canDownload($0, installedThisPass: installedThisPass) }
 
         // 2. A refused replacement must leave the editable collections
         //    free to merge, publish and record their own agreement.

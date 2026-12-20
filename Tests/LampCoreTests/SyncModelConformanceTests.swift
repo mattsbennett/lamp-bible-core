@@ -108,7 +108,7 @@ struct SyncModelConformanceTests {
         "selectedCandidateIndex", "moduleFolderListing", "initialSync",
         "mediaBatchComplete", "macHighlightAllowsPublish", "archiveCaptureChoice",
         "sameColumn", "manifestMerge", "recordWrite", "adoptFile", "pruneTombstone",
-        "filePlanAction", "installedModuleSavedAt", "prefersLocalInstall", "deleteTarget", "listedRevision", "fetchedAgain", "recordsAdeletion",
+        "filePlanAction", "fetchModulePicture", "installedModuleSavedAt", "prefersLocalInstall", "deleteTarget", "listedRevision", "fetchedAgain", "recordsAdeletion",
         "reviewWording", "reviewRouting", "reviewFate",
         "deletionNotCarriedOut", "settingsUpdate", "bundlePathHolds", "directoryWrite",
         "directoryDelete", "emptyBundlePath", "versionMerges", "settingsWrite", "versionMerge",
@@ -1247,6 +1247,29 @@ struct SyncModelConformanceTests {
         }
     }
 
+    @Test func fetchModulePicture() throws {
+        try conform("fetchModulePicture") { f in
+            for (kind, archive, picture) in [
+                (LampModuleKind.book, "Books/m.LAMP", "BookMedia/m/plates/a.png"),
+                (.commentary, "Commentaries/m.lamp", "CommentaryMedia/m/a.png"),
+                (.dictionary, "Dictionaries/m.lamp", "DictionaryMedia/m/a.png")
+            ] {
+                var manifest = try LampSyncLibraryManifest().recordingWrite(
+                    picture, revision: nil, replacing: nil, at: 1
+                )
+                if f[1] == "true" {
+                    manifest = try manifest.recordingWrite(archive, revision: nil, replacing: nil, at: 1)
+                }
+                let owner = LampExactID(archive)
+                var gathered = LampSyncBundlePass.Gathered()
+                try gathered.selectModulePictures(in: manifest, installed: [kind: [LampExactID(f[0] == "true" ? "m" : "M")]])
+                let fetch = gathered.canDownload(picture, installedThisPass: f[2] == "true" ? [owner] : [])
+                if fetch != (f[3] == "true") { return false }
+            }
+            return true
+        }
+    }
+
     @Test func filePlanAction() throws {
         // Real paths of each class, deletable by a library or not: every
         // kind a class stands for, so a kind added to one is held to the
@@ -1255,6 +1278,7 @@ struct SyncModelConformanceTests {
             "media:true": [try LampSyncFolderLayout.deckAssetPath(filename: "a.png")],
             "media:false": [
                 "WritingMedia/m/w/a.png",
+                "BookMedia/b/plates/a.png",
                 try LampSyncFolderLayout.commentaryMediaPath(moduleID: "c", filename: "a.png"),
                 "DictionaryMedia/d/a.png",
             ],
