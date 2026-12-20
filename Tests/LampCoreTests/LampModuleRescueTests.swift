@@ -893,6 +893,25 @@ struct LampModuleRescueTests {
         }
     }
 
+    @Test func aStuckMarksMoveDoesNotUploadTheOriginalDocumentAgain() async throws {
+        try await withClients(.devotional) { a, _ in
+            let files = LampSyncWritingFiles(libraryRoot: a.library.rootURL)
+            let new = try await pending(a)
+            let path = try LampWritingWorkspaceLayout.documentPath(writingID: "original", name: "A.md")
+            try files.documents.write(Data([1]), writingID: "original", name: "A.md", replacing: nil)
+            try files.reviews.save(marked("original", document: "A.md"))
+            let url = try files.reviews.url(writingID: "original", document: "A.md")
+            try marked("different", document: "A.md").encoded().write(to: url)
+
+            _ = try await a.pass()
+            try #require(a.lastOutcome?.uploaded.contains(path) == true)
+            _ = try await a.pass()
+            #expect(try await moves(a) == [new])
+            #expect(try files.documents.documents(writingID: "original").map(\.data) == [Data([1])])
+            #expect(a.lastOutcome?.uploaded.contains(path) == false)
+        }
+    }
+
     @Test func aFailedReviewMoveFindsTheSameKeptCopyOnRetry() async throws {
         try await withClients(.devotional) { a, _ in
             let files = LampSyncWritingFiles(libraryRoot: a.library.rootURL)

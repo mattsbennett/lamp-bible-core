@@ -6890,6 +6890,12 @@ public actor LampLibrary {
                        arguments: [old, new])
     }
 
+    func pendingWritingMoveSourceIDs() throws -> [String] {
+        try openUserDatabase().read { db in
+            try String.fetchAll(db, sql: "SELECT old_id FROM writing_file_moves")
+        }
+    }
+
     /// A client keeping files outside the library supplies both stores and
     /// its queued paths so a retry can recognize an interrupted document move.
     public func moveRescuedWritingFiles(

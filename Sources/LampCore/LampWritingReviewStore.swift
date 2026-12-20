@@ -521,6 +521,8 @@ extension LampWritingDocumentReview {
         case none
     }
 
+    /// A held document made again can only reclaim marks still held
+    /// locally because the queued removal belongs to the previous file.
     /// `held` whether this device has the document; `deletedHere` the
     /// deletion this device has recorded for it, if any, with the
     /// revision it deleted; `document` what the library's manifest says
@@ -537,15 +539,19 @@ extension LampWritingDocumentReview {
     /// same thing in the same wrong words, so the table agreed with it.
     public static func fate(
         held: Bool,
+        madeAgain: Bool = false, marksHeld: Bool = false,
         deletedHere: (at: Int64, revision: String?)?,
         document: (revision: String?, isMember: Bool)?,
         documentWritten: Int64?,
         asked: Int64?,
         now: Int64
     ) -> Fate {
-        // The document is here, so its marks are its own, and any
-        // deletion asked for earlier is taken back.
-        if held { return asked == nil ? .none : .cancelled }
+        if held {
+            guard let asked else { return .none }
+            // A new file must not fetch the old file's marks. Marks still
+            // here can belong to a move interrupted after it queued them.
+            return madeAgain && !marksHeld ? .deleted(at: asked) : .cancelled
+        }
         if let deletedHere {
             // A deletion this device made. It stands unless the library
             // holds a newer write of the document than the one deleted,

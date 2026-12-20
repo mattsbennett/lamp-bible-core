@@ -1667,8 +1667,6 @@ struct SyncModelConformanceTests {
     /// one costing a live document every mark on it. It is one rule in
     /// core now, and this holds it to the model.
     @Test func reviewFate() throws {
-        // The rows come from the model, which now cancels where the
-        // library holds the document and a deletion was asked for.
         func time(_ f: String) -> Int64? { f == "-" ? nil : Int64(f) }
         try conform("reviewFate") { f in
             let deletedHere = time(f[1]).map { (at: $0, revision: f[2] == "true" ? "r1" : "r2") }
@@ -1677,6 +1675,7 @@ struct SyncModelConformanceTests {
                 : nil
             let fate = LampWritingDocumentReview.fate(
                 held: f[0] == "true",
+                madeAgain: f[7] == "true", marksHeld: f[8] == "true",
                 deletedHere: deletedHere,
                 document: document,
                 documentWritten: time(f[5]),
@@ -1689,7 +1688,7 @@ struct SyncModelConformanceTests {
             case .cancelled: name = "cancelled"
             case .none: name = "none"
             }
-            return name == f[7]
+            return name == f[9]
         }
     }
 

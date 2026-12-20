@@ -504,7 +504,7 @@ public struct LampSyncLibraryPass {
                     library: library, store: store, source: source,
                     exports: exports, staging: staging,
                     highlightModuleIDs: highlightModuleIDs, manifest: manifest,
-                    agreed: agreedAtStart, canDateInstalls: loaded != nil,
+                    agreed: agreedAtStart, recordsReadable: loaded != nil,
                     passLibrary: passLibrary, learned: learned
                 )
                 migratedInstalledDates = gathered.migratedInstalledDates
@@ -735,7 +735,7 @@ public struct LampSyncLibraryPass {
         staging: URL,
         highlightModuleIDs: [LampExactID: String],
         manifest: LampSyncLibraryManifest,
-        agreed: LampSyncFileRecords, canDateInstalls: Bool,
+        agreed: LampSyncFileRecords, recordsReadable: Bool,
         passLibrary: LampSyncLibrarySide,
         learned: LampSyncLibrarySide.Learned
     ) async throws -> GatheredLibrary {
@@ -1071,9 +1071,9 @@ public struct LampSyncLibraryPass {
                 guard case .module = file.kind, installedArchives.contains(file.url) else { return }
                 times[file.path] = passLibrary.noteInstalledArchive(
                     file, identity: identity,
-                    records: canDateInstalls ? agreed : nil, source: source, removedHere: inspected[file.path] != nil
+                    records: recordsReadable ? agreed : nil, source: source, removedHere: inspected[file.path] != nil
                 )
-                guard canDateInstalls else { return }
+                guard recordsReadable else { return }
                 observed += 1
                 if agreed.migratedInstalledModuleDates != true, times[file.path] == nil,
                    LampFileModification.date(of: identity).timeIntervalSince1970 != 0,
@@ -1188,13 +1188,8 @@ public struct LampSyncLibraryPass {
                 result.gathered.deletedLocally[path] = Int64(deletedAt.timeIntervalSince1970 * 1_000)
             }
         }
-        // Modules removed here. Nothing else records them: a note, a writing
-        // and a highlight set each leave a trace in the personal ledger as
-        // they go, and a deck in its own, but removing a module leaves none.
-        // A writing's documents deleted here are written down the same way.
-        // A deletion must postdate the server's write of the copy this
-        // device last held, or a slow clock or an upload still in flight
-        // could bring the document back.
+        // The documents left after the sweep tell us which names were
+        // made again and where to read their save dates.
         let heldDocuments = (try? documentStore.held()) ?? [:]
         // A tool's output under a writing's sources — `node_modules` and the
         // like — is no longer gathered, and a copy already on the server is
@@ -1211,7 +1206,13 @@ public struct LampSyncLibraryPass {
         if !toolOutput.isEmpty {
             log(.info, "Queued \(toolOutput.count) tool-output file(s) for removal from the server", nil)
         }
+        // Removed modules and individual documents share a queue because
+        // neither deletion leaves a trace in the personal ledger.
         var removals = LampSyncRemovedModules.load(fromLibraryAt: library.rootURL, fileManager: fileManager).removedAt
+        // A move queues its sources before copying. If moving the marks
+        // failed, the original document is still waiting there for a retry.
+        let movingIDs = inspected.isEmpty ? [] : try await library.pendingWritingMoveSourceIDs()
+        let movingFolders = Set(movingIDs.map(LampWritingWorkspaceLayout.directoryName))
         // A queued removal distinguishes a new document or a fresh pick
         // from the agreed copy even with identical bytes. Keep that evidence
         // on disk until the pass succeeds. An archive restored at the epoch
@@ -1219,6 +1220,8 @@ public struct LampSyncLibraryPass {
         for (path, time) in inspected {
             guard let removed = removals[path], removed <= time else { continue }
             if heldDocuments[path] != nil {
+                if let document = LampWritingWorkspaceLayout.document(ofPath: path),
+                   movingFolders.contains(document.folder) { continue }
                 result.gathered.madeAgain.insert(path)
             } else if installedTimes[path] == nil {
                 continue
@@ -1295,9 +1298,11 @@ public struct LampSyncLibraryPass {
         let manifestTimes = Dictionary(
             manifest.members.map { ($0.path, $0.presentSince ?? 0) }, uniquingKeysWith: max
         )
-        // Not what was restored above either: forgetting it in the queue on
-        // disk is for later passes, and this one read the queue first.
+        // This pass read the queue before forgetting the restored files.
         let restoredNow = Set(restored)
+        // The engine advances a document's deletion past the server write
+        // of the copy last held here so a slow clock or an upload in flight
+        // cannot bring it back (`queuedDeletionTime`).
         for (path, removedAt) in removals where heldDocuments[path] == nil && !restoredNow.contains(path) {
             result.gathered.deletedLocally[path] = removedAt
         }
@@ -1317,7 +1322,7 @@ public struct LampSyncLibraryPass {
         // never take its deletion back — and a document that came back
         // after a failed pass would lose its marks on the server.
         var toWeigh = ((try? reviewStore.reviewed()) ?? []).map {
-            (writingID: $0.writingID, documentKey: $0.documentKey)
+            (writingID: $0.writingID, documentKey: $0.documentKey, marksHeld: true)
         }
         let queued = Set(removals.keys).union(result.gathered.deletedLocally.keys)
         for path in queued {
@@ -1327,7 +1332,7 @@ public struct LampSyncLibraryPass {
                       $0.writingID == target.writingID && $0.documentKey == target.documentKey
                   })
             else { continue }
-            toWeigh.append((target.writingID, target.documentKey))
+            toWeigh.append((target.writingID, target.documentKey, false))
         }
         for kept in toWeigh {
             guard let key = kept.documentKey,
@@ -1348,6 +1353,7 @@ public struct LampSyncLibraryPass {
             let entry = manifest.entry(at: documentPath)
             switch LampWritingDocumentReview.fate(
                 held: heldDocuments[documentPath] != nil,
+                madeAgain: result.gathered.madeAgain.contains(documentPath), marksHeld: kept.marksHeld,
                 // The revision the deletion was of, which the manifest
                 // keeps: without it a deletion is weighed by time alone
                 // and the one distinction that settles it is lost.
@@ -1364,7 +1370,9 @@ public struct LampSyncLibraryPass {
                 now: Int64(Date().timeIntervalSince1970 * 1_000)
             ) {
             case .deleted(let at):
-                try? reviewStore.remove(writingID: kept.writingID, documentKey: key)
+                if kept.marksHeld {
+                    try? reviewStore.remove(writingID: kept.writingID, documentKey: key)
+                }
                 let dated = manifestTimes[reviewPath].map { max(at, $0 + 1) } ?? at
                 result.gathered.deletedLocally[reviewPath] = dated
                 // Written down beside the documents' own removals, so a
@@ -1472,7 +1480,7 @@ public struct LampSyncLibraryPass {
 
         let writingFiles = LampSyncWritingFiles(reviews: reviewStore, documents: documentStore)
         let dates = writingFiles.savedAt(
-            for: result.gathered, heldDocuments: heldDocuments, agreed: agreed, source: source
+            for: result.gathered, heldDocuments: heldDocuments, agreed: recordsReadable ? agreed : nil, source: source
         )
         result.gathered.savedAt.merge(dates, uniquingKeysWith: max)
 

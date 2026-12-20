@@ -5141,12 +5141,12 @@ inductive ReviewFate where
   | none
   deriving DecidableEq
 
-/-- What this device holds and what the library says. `written` is when
-the library last saw the record; `asked` a deletion of it already
-queued; `deletedHere` this device's own deletion of the document, with
-whether the library's copy is the revision that deletion removed. -/
+/-- A queued request concerns the old document's marks when the name
+was made again and no marks remain here. -/
 structure ReviewPlace where
   held : Bool
+  madeAgain : Bool
+  marksHeld : Bool
   deletedHere : Option Nat
   deletedRevisionStands : Bool
   documentNamed : Bool
@@ -5160,7 +5160,10 @@ structure ReviewPlace where
   asked : Option Nat
 
 def reviewFate (p : ReviewPlace) (now : Nat) : ReviewFate :=
-  if p.held then (if p.asked.isSome then .cancelled else .none)
+  if p.held then
+    match p.asked with
+    | none => .none
+    | some a => if p.madeAgain && !p.marksHeld then .deleted a else .cancelled
   else match p.deletedHere with
     | some at_ =>
       let stands :=
@@ -5176,14 +5179,17 @@ def reviewFate (p : ReviewPlace) (now : Nat) : ReviewFate :=
         (if p.asked.isSome then .cancelled else .none)
       else .deleted (max (p.asked.getD now) now)
 
-/-- A document this device holds never loses its marks, however a
-deletion of it came to be queued. -/
-theorem adocumentThatIsHereNeverLosesItsMarks (p : ReviewPlace) (now : Nat) (h : p.held = true) :
+/-- Even an interrupted move can leave a queued deletion alongside
+the document and its marks. Those marks still belong to it. -/
+theorem adocumentThatIsHereNeverLosesItsMarks (p : ReviewPlace) (now : Nat)
+    (held : p.held = true) (own : p.madeAgain = false ∨ p.marksHeld = true) :
     reviewFate p now = .cancelled ∨ reviewFate p now = .none := by
-  simp [reviewFate, h]
-  by_cases hasked : p.asked = Option.none
-  · exact Or.inr hasked
-  · exact Or.inl hasked
+  rcases own with h | h <;> cases ha : p.asked <;> simp [reviewFate, held, h, ha]
+
+theorem aNewDocumentDoesNotReclaimDeletedMarks (p : ReviewPlace) (now a : Nat)
+    (held : p.held = true) (made : p.madeAgain = true) (gone : p.marksHeld = false)
+    (asked : p.asked = some a) : reviewFate p now = .deleted a := by
+  simp [reviewFate, held, made, gone, asked]
 
 /-- A document the library holds never loses its marks either, whatever
 deletion of them was asked for before: another device making it again
@@ -8174,17 +8180,21 @@ def reviewFateName : ReviewFate → String
             for written in [Option.none, some 100, some 300] do
               for asked in [Option.none, some 200] do
                 if !named && member then continue
-                let place : ReviewPlace :=
-                  { held := held, deletedHere := mine, deletedRevisionStands := stands,
-                    documentNamed := named, documentIsMember := member,
-                    documentWritten := written, asked := asked }
-                IO.println <| conformanceLine "reviewFate"
-                  [toString held,
-                   (match mine with | some v => toString v | none => "-"),
-                   toString stands, toString named, toString member,
-                   (match written with | some v => toString v | none => "-"),
-                   (match asked with | some v => toString v | none => "-"),
-                   reviewFateName (reviewFate place 500)]
+                for madeAgain in [false, true] do
+                  if madeAgain && !held then continue
+                  for marksHeld in [false, true] do
+                    let place : ReviewPlace :=
+                      { held := held, madeAgain := madeAgain, marksHeld := marksHeld,
+                        deletedHere := mine, deletedRevisionStands := stands,
+                        documentNamed := named, documentIsMember := member,
+                        documentWritten := written, asked := asked }
+                    IO.println <| conformanceLine "reviewFate"
+                      [toString held,
+                       (match mine with | some v => toString v | none => "-"),
+                       toString stands, toString named, toString member,
+                       (match written with | some v => toString v | none => "-"),
+                       (match asked with | some v => toString v | none => "-"),
+                       toString madeAgain, toString marksHeld, reviewFateName (reviewFate place 500)]
 
 def documentDecisionName : DocumentDecision → String
   | .keep => "keep" | .take => "take" | .takeKeepingHeld => "takeKeepingHeld"

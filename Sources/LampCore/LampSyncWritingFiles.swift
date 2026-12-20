@@ -19,19 +19,22 @@ public struct LampSyncWritingFiles: Sendable {
         documentRoot = libraryRoot
     }
 
-    /// Use the digest of the copy being sent, but the date of the original.
-    /// Staging can give the copy a new date even when nothing has changed.
+    /// Staging can change a document's date, so read it from the original.
+    /// Pass nil for unreadable records because only a queued removal can
+    /// then distinguish a save from a download.
     public func savedAt(
         for gathered: LampSyncBundlePass.Gathered, heldDocuments: [String: URL],
-        agreed: LampSyncFileRecords, source: String
+        agreed: LampSyncFileRecords?, source: String
     ) -> [String: Int64] {
         var dates: [String: Int64] = [:]
         for file in gathered.local where file.kind == .writingDocument {
-            guard gathered.deletedLocally[file.path] == nil, let url = heldDocuments[file.path],
+            let madeAgain = gathered.madeAgain.contains(file.path)
+            guard agreed != nil || madeAgain,
+                  gathered.deletedLocally[file.path] == nil, let url = heldDocuments[file.path],
                   let modified = LampFileModification.date(of: url) else { continue }
             dates[file.path] = LampSyncSavedAt.documentSavedAt(
-                digest: file.digest, agreedDigest: agreed.record(file.path, in: source)?.uploadedDigest,
-                modified: modified, madeAgain: gathered.madeAgain.contains(file.path)
+                digest: file.digest, agreedDigest: agreed?.record(file.path, in: source)?.uploadedDigest,
+                modified: modified, madeAgain: madeAgain
             )
         }
         for file in gathered.local where file.kind == .writingReview {
@@ -44,10 +47,14 @@ public struct LampSyncWritingFiles: Sendable {
                   )?.document,
                   let path = try? LampWritingWorkspaceLayout.documentPath(writingID: target.writingID, name: name),
                   heldDocuments[path] != nil, gathered.deletedLocally[path] == nil else { continue }
+            guard let agreed else {
+                dates[file.path] = dates[path]
+                continue
+            }
             dates[file.path] = LampSyncSavedAt.documentMarksSavedAt(
                 document: dates[path], digest: file.digest,
                 agreedDigest: agreed.record(file.path, in: source)?.uploadedDigest,
-                modified: LampFileModification.date(of: reviews.rootURL.appendingPathComponent(file.path))
+                modified: LampFileModification.date(of: file.url)
             )
         }
         return dates

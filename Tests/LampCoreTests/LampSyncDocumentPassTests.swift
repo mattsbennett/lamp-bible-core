@@ -130,6 +130,37 @@ struct LampSyncDocumentPassTests {
         }
     }
 
+    @Test(arguments: [false, true])
+    func unreadableRecordsDateOnlyADocumentMadeAgainAndItsMarks(madeAgain: Bool) async throws {
+        try await withClients { a, b, store in
+            let marks = try LampSyncFolderLayout.writingReviewPath(writingID: "w", document: "outline.md")
+            try LampWritingReviewStore(rootURL: b.library.rootURL).save(
+                LampWritingReview(writingID: "w", document: "outline.md")
+            )
+            try await publish(b)
+            _ = try await a.pass()
+            try #require(a.record(marks)?.uploadedDigest != nil)
+            try await deleteFromServer(b)
+            try #require(store.body(at: marks) == nil)
+            if madeAgain {
+                try makeAgain(a, at: deletion + 1_000)
+            } else {
+                try date(a, at: deletion + 1_000)
+            }
+            try FileManager.default.setAttributes(
+                [.modificationDate: Date(timeIntervalSince1970: Double(deletion) / 1_000 + 2)],
+                ofItemAtPath: a.library.rootURL.appendingPathComponent(marks).path
+            )
+            try Data("broken".utf8).write(to: LampSyncFileRecords.url(inLibraryAt: a.library.rootURL))
+
+            _ = try await a.pass()
+            #expect(a.lastOutcome?.deletedLocally.contains(path) == !madeAgain)
+            #expect(a.lastOutcome?.deletedLocally.contains(marks) == !madeAgain)
+            #expect((store.body(at: path) != nil) == madeAgain)
+            #expect((store.body(at: marks) != nil) == madeAgain)
+        }
+    }
+
     @Test func aDocumentMadeAgainOutlivesAnEarlierDeletionElsewhere() async throws {
         try await withClients { a, b, _ in
             try await publish(a)
@@ -154,6 +185,8 @@ struct LampSyncDocumentPassTests {
             #expect(held.map(\.data) == [draft])
             #expect(!held.contains { $0.name == "outline.md" })
             #expect(store.body(at: path) == nil)
+            #expect(a.lastOutcome?.deletedLocally.contains(path) == true)
+            #expect(LampSyncRemovedModules.load(fromLibraryAt: a.library.rootURL).removedAt[path] == nil)
         }
     }
 
@@ -226,6 +259,31 @@ struct LampSyncDocumentPassTests {
         }
     }
 
+    @Test(arguments: [false, true])
+    func aDocumentMadeAgainKeepsOnlyMarksStillHere(marksHeld: Bool) async throws {
+        try await withClients { a, _, store in
+            let reviews = LampWritingReviewStore(rootURL: a.library.rootURL)
+            let marks = LampWritingReview(writingID: "w", document: "outline.md").markingAssistantChange(
+                from: "Plan", to: "Draft", at: Date(timeIntervalSince1970: 1_000)
+            )
+            let reviewPath = try LampSyncFolderLayout.writingReviewPath(writingID: "w", document: "outline.md")
+            try reviews.save(marks)
+            try await publish(a)
+            let bytes = try #require(store.body(at: reviewPath))
+            try makeAgain(a, at: deletion + 1_000)
+            if !marksHeld { try reviews.remove(writingID: "w", document: "outline.md") }
+            try LampSyncRemovedModules.update(inLibraryAt: a.library.rootURL) {
+                $0.record(reviewPath, at: deletion - 5_000)
+            }
+
+            _ = try await a.pass()
+            #expect(a.lastOutcome?.tombstoned.contains(reviewPath) == !marksHeld)
+            #expect(store.body(at: reviewPath) == (marksHeld ? bytes : nil))
+            #expect(try reviews.review(writingID: "w", document: "outline.md").marks == (marksHeld ? marks.marks : []))
+            #expect(LampSyncRemovedModules.load(fromLibraryAt: a.library.rootURL).removedAt[reviewPath] == nil)
+        }
+    }
+
     @Test func onlyUnsentMarksOfAHeldDocumentGetTheirOwnDate() async throws {
         try await withClients { a, _, _ in
             let files = LampSyncWritingFiles(libraryRoot: a.library.rootURL)
@@ -233,15 +291,16 @@ struct LampSyncDocumentPassTests {
             let held = try files.documents.held()
             let document = try #require(held[path])
             let marks = try LampSyncFolderLayout.writingReviewPath(writingID: "w", document: "outline.md")
-            try files.reviews.save(LampWritingReview(writingID: "w", document: "outline.md"))
-            try files.reviews.save(LampWritingReview(writingID: "w"))
-            let url = try files.reviews.url(writingID: "w", document: "outline.md")
+            let reviews = LampWritingReviewStore(rootURL: a.root)
+            try reviews.save(LampWritingReview(writingID: "w", document: "outline.md"))
+            try reviews.save(LampWritingReview(writingID: "w"))
+            let url = try reviews.url(writingID: "w", document: "outline.md")
             try FileManager.default.setAttributes(
                 [.modificationDate: Date(timeIntervalSince1970: 1_250)], ofItemAtPath: url.path
             )
             var gathered = LampSyncBundlePass.Gathered()
             gathered.local = LampSyncLocalFiles.describe(
-                LampSyncLocalFiles.writingReviews(inLibraryAt: a.library.rootURL)
+                LampSyncLocalFiles.writingReviews(inLibraryAt: reviews.rootURL)
             ).files
             try #require(gathered.local.count == 2)
             let staged = a.root.appendingPathComponent("staged")
@@ -257,11 +316,11 @@ struct LampSyncDocumentPassTests {
                 files.savedAt(for: gathered, heldDocuments: held, agreed: agreed, source: a.source)
             }
             #expect(dates() == [marks: 1_250_000])
-            gathered.deletedLocally[path] = deletion
-            #expect(dates().isEmpty)
-            gathered.deletedLocally[path] = nil
             agreed.recordInstall(marks, in: a.source, revision: "2",
                                  digest: try LampSyncContentRevision.digest(forFileAt: url))
+            #expect(dates().isEmpty)
+            agreed = LampSyncFileRecords()
+            gathered.deletedLocally[path] = deletion
             #expect(dates().isEmpty)
         }
     }
