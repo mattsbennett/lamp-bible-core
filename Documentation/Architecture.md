@@ -31,6 +31,12 @@ UIKit, AppKit, WidgetKit, application lifecycle, camera/photo pickers, share she
 
 The current installable `.lamp` format is raw-DEFLATE-compressed SQLite. Version 1 output must remain readable by the shipping iOS importer. New metadata columns must be additive, and legacy files without them must remain supported.
 
+`LampModuleBundle` stores whole `.lamp` files in share order in a `.lampbundle`
+zip without further compression. Opening reads the end record and central
+directory, lists the modules and counts safe names it doesn't recognise.
+Unpacking checks the local headers and streams each module into its own
+numbered folder. A CRC-32 mismatch or any other failure rolls back the unpack.
+
 Before a compiler is considered complete, fixture tests must perform this round trip:
 
 ```text

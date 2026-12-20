@@ -210,3 +210,232 @@ struct LampModuleBundleTests {
         }
     }
 }
+
+extension LampModuleBundleTests {
+    private typealias Contents = LampModuleBundle.Contents
+    private typealias ReadError = LampModuleBundle.ReadError
+
+    @Test func unpacksInOrderAcrossBufferBoundaries() throws {
+        var large = Data(repeating: 0xAA, count: 1 << 20)
+        large.append(contentsOf: [1, 2, 3])
+        let originals = [("z.lamp", large), ("a.lamp", Data()), ("z.lamp", Data([9]))]
+        try withFiles(originals) { members, url in
+            let names = try LampModuleBundle.write(members, to: url)
+            let contents = try Contents(fileAt: url)
+            #expect(contents.members.map(\.name) == names)
+            #expect(contents.members.map(\.byteCount) == originals.map { Int64($0.1.count) })
+            #expect(contents.unknownEntries == 0)
+            let folder = url.appendingPathExtension("out")
+            let files = try contents.unpack(into: folder)
+            try #require(files.count == originals.count)
+            for i in files.indices {
+                #expect(files[i].path == folder.path + "/\(i)/\(names[i])")
+                #expect(try Data(contentsOf: files[i]) == originals[i].1)
+            }
+        }
+    }
+
+    @Test func opensWriterNamesByteForByte() throws {
+        let names = [
+            "..lamp", "...lamp", "a..b.lamp", " .lamp", "A_b-2.lamp", "a_b-2.lamp",
+            "café.lamp", "cafe\u{301}.lamp", "書.lamp", String(repeating: "é", count: 125) + ".lamp"
+        ]
+        try withFiles(names.map { ($0, Data()) }) { members, url in
+            let written = try LampModuleBundle.write(members + members, to: url)
+            let contents = try Contents(fileAt: url)
+            #expect(contents.members.map { LampExactID($0.name) } == written.map(LampExactID.init))
+        }
+    }
+
+    @Test func skipsUnknownEntriesWithoutGivingThemFolders() throws {
+        try withFiles([]) { _, url in
+            let zip = makeZip([("manifest.json", Data([1]), false), ("x.lamp", Data(), false)])
+            try zip.write(to: url)
+            let contents = try Contents(fileAt: url)
+            #expect(contents.unknownEntries == 1)
+            #expect(contents.members.map(\.name) == ["x.lamp"])
+            let folder = url.appendingPathExtension("out")
+            let files = try contents.unpack(into: folder)
+            #expect(files.map(\.path) == [folder.path + "/0/x.lamp"])
+            #expect(try FileManager.default.subpathsOfDirectory(atPath: folder.path).sorted() == ["0", "0/x.lamp"])
+
+            var badHeader = zip
+            badHeader[30] ^= 1
+            try badHeader.write(to: url)
+            let changed = try Contents(fileAt: url)
+            #expect(throws: ReadError.damaged) { try changed.unpack(into: folder.appendingPathExtension("bad")) }
+        }
+    }
+
+    @Test func corruptSecondBodyOpensButRollsBackBothFiles() throws {
+        try withFiles(fixture) { members, url in
+            try LampModuleBundle.write(members, to: url)
+            var zip = try Data(contentsOf: url)
+            let second = 30 + members[0].name.utf8.count + fixture[0].1.count
+            zip[second + 30 + members[1].name.utf8.count] ^= 1
+            try zip.write(to: url)
+            let contents = try Contents(fileAt: url)
+            let folder = url.appendingPathExtension("out")
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
+            #expect(throws: ReadError.damaged) { try contents.unpack(into: folder) }
+            #expect(try FileManager.default.contentsOfDirectory(atPath: folder.path).isEmpty)
+        }
+    }
+
+    @Test func outputCollisionRollsBackOnlyNewFiles() throws {
+        try withFiles(fixture) { members, url in
+            try LampModuleBundle.write(members, to: url)
+            let contents = try Contents(fileAt: url)
+            let folder = url.appendingPathExtension("out")
+            let existing = folder.appendingPathComponent("1")
+            try FileManager.default.createDirectory(at: existing, withIntermediateDirectories: true)
+            let file = existing.appendingPathComponent(members[1].name)
+            try Data([42]).write(to: file)
+            #expect(throws: (any Error).self) { try contents.unpack(into: folder) }
+            #expect(try FileManager.default.contentsOfDirectory(atPath: folder.path) == ["1"])
+            #expect(try Data(contentsOf: file) == Data([42]))
+        }
+    }
+
+    private func refuses(
+        _ data: Data, at url: URL, as error: ReadError, _ reason: String,
+        sourceLocation: SourceLocation = #_sourceLocation
+    ) throws {
+        try data.write(to: url)
+        #expect(throws: error, "\(reason)", sourceLocation: sourceLocation) { try Contents(fileAt: url) }
+    }
+
+    @Test func distinguishesEmptyFromNonBundles() throws {
+        try withFiles([]) { _, url in
+            try refuses(Data([0]), at: url, as: .notABundle, "short")
+            try refuses(Data(count: 64), at: url, as: .notABundle, "not a zip")
+            try refuses(makeZip([]), at: url, as: .empty, "no entries")
+            try refuses(makeZip([("manifest.json", Data(), false)]), at: url, as: .empty, "only unknown")
+        }
+    }
+
+    @Test func refusesUnsafeAndDuplicateNamesEvenAmongUnknownEntries() throws {
+        try withFiles([]) { _, url in
+            for name in ["", ".", "..", "/x.lamp", "a/b.lamp", "../x.lamp", "a\\b", "a\0b", "x.lamp", "manifest.json"] {
+                let zip = makeZip([("x.lamp", Data(), false), ("manifest.json", Data(), false), (name, Data(), false)])
+                try refuses(zip, at: url, as: .damaged, name)
+            }
+        }
+    }
+
+    private var pair: [(String, Data)] { [("a.lamp", Data([1])), ("b.lamp", Data([2]))] }
+
+    @Test func refusesNoncanonicalLayout() throws {
+        try withFiles(pair) { members, url in
+            try LampModuleBundle.write(members, to: url)
+            let zip = try Data(contentsOf: url)
+            let end = zip.count - 22
+            let first = 2 * (30 + 6 + 1)
+            let second = first + 46 + 6
+            func damaged(_ reason: String, _ change: (inout Data) -> Void) throws {
+                var copy = zip
+                change(&copy)
+                try refuses(copy, at: url, as: .damaged, reason)
+            }
+            try damaged("truncated") { $0.removeLast() }
+            try damaged("trailing byte") { $0.append(0) }
+            try damaged("end comment") { $0[end + 20] = 1; $0.append(65) }
+            try damaged("end comment length") { $0[end + 20] = 1 }
+            try damaged("disk count") { $0[end + 8] = 1 }
+            try damaged("wrong count") { $0[end + 8] = 1; $0[end + 10] = 1 }
+            try damaged("directory size") { $0[end + 12] += 1 }
+            try damaged("directory offset") { $0[end + 16] -= 1 }
+            try damaged("signature") { $0[first] = 0 }
+            try damaged("timestamp") { $0[first + 14] = 0 }
+            try damaged("not UTF-8") { $0[first + 46] = 0xFF }
+            try damaged("missing UTF-8 flag") { $0[first + 9] = 0 }
+            try damaged("different sizes") { $0[first + 24] = 2 }
+            try damaged("same local header") { $0[second + 42] = 0 }
+            try damaged("gap between entries") {
+                $0[second + 42] += 1
+                $0[end + 16] += 1
+                $0.insert(0, at: 37)
+            }
+            try damaged("gap before directory") {
+                $0[end + 16] += 1
+                $0.insert(0, at: first)
+            }
+            let entry = [("a.lamp", Data(), false)]
+            try refuses(makeZip(entry, firstExtra: Data([1, 0, 0, 0])), at: url, as: .damaged, "extra")
+            try refuses(makeZip(entry, firstComment: Data([1])), at: url, as: .damaged, "comment")
+        }
+    }
+
+    @Test func refusesNewerFeaturesAndZIP64() throws {
+        try withFiles(pair) { members, url in
+            try LampModuleBundle.write(members, to: url)
+            let zip = try Data(contentsOf: url)
+            let end = zip.count - 22
+            let first = 2 * (30 + 6 + 1)
+            for (index, bit) in [(10, 8), (8, 1), (8, 8)] {
+                var changed = zip
+                changed[index - 2] |= UInt8(bit)
+                changed[first + index] |= UInt8(bit)
+                try refuses(changed, at: url, as: .newerFormat, "field \(index) bit \(bit)")
+            }
+            for (offset, width) in [(end + 4, 2), (end + 6, 2), (end + 8, 2), (end + 10, 2),
+                                    (end + 12, 4), (end + 16, 4), (first + 20, 4), (first + 24, 4),
+                                    (first + 34, 2), (first + 42, 4)] {
+                var marked = zip
+                marked.replaceSubrange(offset..<(offset + width), with: repeatElement(0xFF, count: width))
+                try refuses(marked, at: url, as: .newerFormat, "ZIP64 field at \(offset)")
+            }
+            var locator = zip
+            locator.insert(contentsOf: Data([0x50, 0x4B, 6, 7]) + Data(count: 16), at: end)
+            try refuses(locator, at: url, as: .newerFormat, "ZIP64 locator")
+            let tooMany = (0...LampModuleBundle.mostMembers).map { ("\($0).lamp", Data(), false) }
+            try refuses(makeZip(tooMany), at: url, as: .newerFormat, "entry limit")
+        }
+    }
+
+    @Test func directoryMustFitWithinTheWriterLimit() throws {
+        try withFiles([]) { _, url in
+            let size = UInt32.max - 37
+            let offset = size + 36
+            var tail = Data(makeZip([("a.lamp", Data(), false)]).dropFirst(36))
+            func set(_ value: UInt32, at index: Int) {
+                withUnsafeBytes(of: value.littleEndian) {
+                    tail.replaceSubrange(index..<(index + 4), with: $0)
+                }
+            }
+            set(size, at: 20)
+            set(size, at: 24)
+            set(offset, at: tail.count - 6)
+            // Leave the body as a hole. Opening reads only the directory and end.
+            try Data().write(to: url)
+            let file = try FileHandle(forWritingTo: url)
+            defer { try? file.close() }
+            try file.seek(toOffset: UInt64(offset))
+            try file.write(contentsOf: tail)
+            #expect(throws: ReadError.newerFormat) { try Contents(fileAt: url) }
+        }
+    }
+
+    @Test func checksLocalHeadersOnlyWhenUnpacking() throws {
+        try withFiles(pair) { members, url in
+            try LampModuleBundle.write(members, to: url)
+            let zip = try Data(contentsOf: url)
+            for field in [0, 6, 8, 14, 18, 22, 26, 28, 30] {
+                let folder = url.appendingPathExtension("out-\(field)")
+                var changed = zip
+                changed[37 + field] ^= 1
+                try changed.write(to: url)
+                let contents = try Contents(fileAt: url)
+                #expect(throws: ReadError.damaged, "local field \(field)") { try contents.unpack(into: folder) }
+                #expect(!FileManager.default.fileExists(atPath: folder.path))
+            }
+            for field in [18, 22] {
+                var marked = zip
+                marked.replaceSubrange(field..<(field + 4), with: repeatElement(0xFF, count: 4))
+                try marked.write(to: url)
+                let contents = try Contents(fileAt: url)
+                #expect(throws: ReadError.newerFormat) { try contents.unpack(into: url.appendingPathExtension("out")) }
+            }
+        }
+    }
+}
