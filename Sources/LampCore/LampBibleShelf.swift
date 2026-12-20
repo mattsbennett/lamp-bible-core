@@ -6,7 +6,8 @@ public struct LampBibleShelf: Equatable, Sendable {
     public enum Coverage: Equatable, Sendable {
         case wholeBible, oldTestament, newTestament, books(Int)
 
-        init(_ counts: [Int: Int]) {
+        /// Classify a translation by book number and chapter count.
+        public init(_ counts: [Int: Int]) {
             // In Septuagint numbering, Ezra (2 Esdras) 11–23 holds Nehemiah.
             // A translation simply missing Nehemiah is still a partial text.
             let joined = counts[16] == nil && counts[15] == 23

@@ -88,6 +88,7 @@ struct LampBibleShelfTests {
             books[15] = chapters
             let module = LampInstalledModule(id: "T", kind: .translation, name: "Text", coveredBooks: books)
             let shelf = try row(books)
+            #expect((LampBibleShelf.Coverage(books) == .wholeBible) == (chapters == 23))
             #expect(module.holdsWholeBible == (chapters == 23))
             #expect(module.holdsWholeBible == (shelf.coverage == .wholeBible))
         }
