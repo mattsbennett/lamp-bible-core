@@ -7,6 +7,13 @@ struct LampDictionaryIndexTests {
     private let words = LampDictionarySource(moduleID: "words", name: "Words", isHeadword: true)
     private let other = LampDictionarySource(moduleID: "other", name: "Other", isHeadword: true)
 
+    private static func unexpectedEntries(
+        _ source: LampDictionarySource, _ cursor: LampDictionaryReader.EntryCursor?
+    ) -> LampDictionaryReader.EntryPage? {
+        Issue.record("Expected only article pages")
+        return nil
+    }
+
     @Test func foldedHeadwordsKeepEveryKeyInShelfOrder() throws {
         let first = Index.Headword(moduleID: "z", key: "one", title: "Bethany")
         let second = Index.Headword(moduleID: "a", key: "two", title: "BETHANY")
@@ -45,9 +52,11 @@ struct LampDictionaryIndexTests {
         for limit in [Index.Limits(headwords: 1), .init(titleBytes: 3)] {
             #expect(!Index([[word]], limits: limit).isTruncated)
             #expect(Index([[word, word]], limits: limit).isTruncated)
-            let exact = try await Index.load([words], limits: limit) { _, _ in page }
+            let exact = try await Index.load([words], limits: limit, entries: Self.unexpectedEntries) { _, _ in page }
             #expect(!exact.isTruncated)
-            let over = try await Index.load([words, other], limits: limit) { _, _ in page }
+            let over = try await Index.load(
+                [words, other], limits: limit, entries: Self.unexpectedEntries
+            ) { _, _ in page }
             #expect(over.isTruncated)
         }
     }
@@ -74,7 +83,7 @@ struct LampDictionaryIndexTests {
         let pages = try dictionaryPages((0..<450).map { "word\($0)" }, limit: 200)
         let reads = Reads()
         let lexicon = LampDictionarySource(moduleID: "n", name: "Numbers", isHeadword: false)
-        let index = try await Index.load([lexicon, words]) { source, cursor in
+        let index = try await Index.load([lexicon, words], entries: Self.unexpectedEntries) { source, cursor in
             let i = await reads.next()
             #expect(source == words)
             guard i < pages.count else { return nil }
@@ -89,7 +98,9 @@ struct LampDictionaryIndexTests {
     @Test func loadFollowsEmptyPagesAndStopsAtFirstRefusal() async throws {
         let pages = try dictionaryPages(["G26", "Ark", "Ash"])
         let reads = Reads()
-        let index = try await Index.load([words, other], limits: .init(headwords: 1)) { _, cursor in
+        let index = try await Index.load(
+            [words, other], limits: .init(headwords: 1), entries: Self.unexpectedEntries
+        ) { _, cursor in
             let i = await reads.next()
             guard i < pages.count else { return nil }
             #expect(cursor == (i == 0 ? nil : pages[i - 1].next))
@@ -126,7 +137,7 @@ struct LampDictionaryIndexTests {
         let pages = try dictionaryPages(["Ark", "Ash"])
         let reads = Reads()
         let task = Task {
-            try await Index.load([words]) { _, cursor in
+            try await Index.load([words], entries: Self.unexpectedEntries) { _, cursor in
                 _ = await reads.next()
                 withUnsafeCurrentTask { $0?.cancel() }
                 return cursor == nil ? pages[0] : pages[1]
@@ -135,7 +146,7 @@ struct LampDictionaryIndexTests {
         await #expect(throws: CancellationError.self) { try await task.value }
         #expect(await reads.count == 1)
         await #expect(throws: CancellationError.self) {
-            try await Index.load([words]) { _, _ in throw CancellationError() }
+            try await Index.load([words], entries: Self.unexpectedEntries) { _, _ in throw CancellationError() }
         }
     }
 
@@ -143,7 +154,9 @@ struct LampDictionaryIndexTests {
         enum Failure: Error { case damaged }
         let pages = try dictionaryPages(["Ark", "Ash"])
         let absent = LampDictionarySource(moduleID: "absent", name: "Absent", isHeadword: true)
-        let index = try await Index.load([other, absent, words], limits: .init(headwords: 2)) { source, cursor in
+        let index = try await Index.load(
+            [other, absent, words], limits: .init(headwords: 2), entries: Self.unexpectedEntries
+        ) { source, cursor in
             if source == absent { return nil }
             if source == words { return pages[1] }
             if cursor != nil { throw Failure.damaged }

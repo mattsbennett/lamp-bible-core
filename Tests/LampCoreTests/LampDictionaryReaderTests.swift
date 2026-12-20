@@ -645,6 +645,19 @@ struct LampDictionaryReaderTests {
         await #expect(throws: CancellationError.self) { try await task.value }
     }
 
+    @Test func entriesUseTheKeyForNullLemmas() throws {
+        try DatabaseQueue().write { db in
+            try db.execute(sql: entryTable)
+            try db.execute(sql: """
+                INSERT INTO dictionary_entries(module_id,key,lemma) VALUES
+                ('words','Beth',NULL),('words','Zion','Ark')
+                """)
+            let page = try Reader.entries(in: db, module: words)
+            #expect(page.sections.map(\.letter) == ["A", "B"])
+            #expect(page.sections.flatMap(\.entries).map(\.title) == ["Ark", "Beth"])
+        }
+    }
+
     @Test func headwordEntriesSortByFoldedTitleThenKeyBytes() throws {
         try DatabaseQueue().write { db in
             try db.execute(sql: entryTable)
@@ -761,7 +774,11 @@ struct LampDictionaryReaderTests {
         try queue.read { db throws in
             let other = Reader.Module(id: "WORDS", name: words.name, isHeadword: true)
             #expect(try Reader.entries(in: db, module: other, after: cursor).sections.isEmpty)
-            #expect(try Reader.entries(in: db, module: numbers, after: cursor).sections.isEmpty)
+            let restarted = try Reader.entries(in: db, module: numbers, after: cursor, limit: 1)
+            #expect(restarted.sections.flatMap(\.entries).map(\.key) == ["a"])
+            let numeric = try #require(restarted.next)
+            let headwords = try Reader.entries(in: db, module: words, after: numeric)
+            #expect(headwords.sections.flatMap(\.entries).map(\.key) == ["a", "b"])
         }
         try dictionary().read { db throws in
             let resumed = try Reader.entries(in: db, module: words, after: cursor)

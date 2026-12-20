@@ -58,4 +58,18 @@ public struct LampDictionaryEntryList: Sendable {
         next = page?.next
         hasMore = next != nil
     }
+
+    public static func nextPage(
+        after cursor: LampDictionaryReader.EntryCursor?,
+        read: @Sendable (LampDictionaryReader.EntryCursor?) async throws -> LampDictionaryReader.EntryPage?
+    ) async throws -> LampDictionaryReader.EntryPage? {
+        var after = cursor
+        while true {
+            try Task.checkCancellation()
+            let page = try await read(after)
+            try Task.checkCancellation()
+            guard page?.sections.isEmpty == true, let next = page?.next else { return page }
+            after = next
+        }
+    }
 }

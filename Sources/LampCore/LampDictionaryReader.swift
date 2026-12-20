@@ -357,7 +357,6 @@ extension LampDictionaryReader {
     public struct EntryCursor: Hashable, Sendable {
         fileprivate let moduleID: LampExactID
         fileprivate let position: EntryPosition
-        fileprivate let name: LampExactID
         fileprivate let revision: LampDatabaseFileRevision?
         fileprivate let memory: MemoryDatabase?
         fileprivate let remaining: ArraySlice<EntryRow>
@@ -372,8 +371,8 @@ extension LampDictionaryReader {
             hasher.combine(position)
         }
 
-        fileprivate func isCurrent(_ module: Module, db: Database, revision: LampDatabaseFileRevision?) -> Bool {
-            name == LampExactID(module.name) && self.revision == revision && (memory?.matches(db) ?? true)
+        fileprivate func isCurrent(db: Database, revision: LampDatabaseFileRevision?) -> Bool {
+            self.revision == revision && (memory?.matches(db) ?? true)
         }
     }
 
@@ -399,14 +398,14 @@ extension LampDictionaryReader {
         let keyColumn = utf8 ? "CAST(key AS BLOB)" : "key"
         let cursor = try Row.fetchCursor(db, sql: """
             SELECT \(keyColumn) AS entry_key, lemma FROM dictionary_entries
-            WHERE \(address) AND \(text("lemma"))
+            WHERE \(address) AND (\(text("lemma")) OR lemma IS NULL)
             """, arguments: [module.id])
         var rows: [(position: EntryPosition, lemma: String)] = []
         var budget = limits
         while let row = try cursor.next() {
             try Task.checkCancellation()
             let bytes = utf8 ? Array(row["entry_key"] as Data) : Array((row["entry_key"] as String).utf8)
-            let entry = EntryRow(bytes: bytes, lemma: row["lemma"])
+            let entry = EntryRow(bytes: bytes, lemma: row["lemma"] ?? "")
             let size = bytes.count + entry.lemma.utf8.count
             guard budget.headwords > 0, size <= budget.titleBytes else {
                 throw DatabaseError(resultCode: .SQLITE_TOOBIG, message: "Dictionary entry list exceeds browse limits")
@@ -427,10 +426,12 @@ extension LampDictionaryReader {
 
     /// Up to 200 rows in natural lexicon order or by folded title then key bytes
     /// for headwords. Follow next even if every key on a page was rejected.
-    /// A cursor from another module or sort order is refused. A changed edition
-    /// or database revision rebuilds the snapshot and resumes strictly after the
-    /// last returned row, even if it has disappeared. An all-rejected page
-    /// advances past its last scanned row.
+    /// A cursor from another module is refused. Switching between lexicon and
+    /// headword order restarts at the top because the positions are incomparable.
+    /// Otherwise a changed revision rebuilds the snapshot and resumes after the
+    /// last returned sort position, even if that row disappeared. Across editions
+    /// a headword whose title changed can therefore be skipped or repeated.
+    /// An all-rejected page advances past its last scanned row.
     ///
     /// Each snapshot allows 250,000 rows and 16 MiB of UTF-8 keys and lemmas
     /// combined. Either excess throws SQLITE_TOOBIG without a partial page,
@@ -451,17 +452,15 @@ extension LampDictionaryReader {
     ) throws -> EntryPage {
         try Task.checkCancellation()
         guard limit > 0, validID(module.id) else { return .empty }
-        if let after {
-            guard after.moduleID == LampExactID(module.id),
-                  (after.position.foldedTitle != nil) == module.isHeadword else { return .empty }
-        }
+        if let after, after.moduleID != LampExactID(module.id) { return .empty }
+        let cursor = after.flatMap { ($0.position.foldedTitle != nil) == module.isHeadword ? $0 : nil }
         let path = try String.fetchOne(db, sql: "SELECT file FROM pragma_database_list WHERE name = 'main'") ?? ""
         let revision = path.isEmpty ? nil : try LampDatabaseFileRevision(url: URL(fileURLWithPath: path))
         let rows: ArraySlice<EntryRow>
-        if let after, after.isCurrent(module, db: db, revision: revision) {
-            rows = after.remaining
+        if let cursor, cursor.isCurrent(db: db, revision: revision) {
+            rows = cursor.remaining
         } else {
-            rows = try sortedEntries(in: db, module: module, after: after?.position, limits: limits,
+            rows = try sortedEntries(in: db, module: module, after: cursor?.position, limits: limits,
                                      onComparison: onComparison)
         }
         let page = rows.prefix(min(limit, 200))
@@ -486,7 +485,7 @@ extension LampDictionaryReader {
             if remaining.count <= rows.endIndex / 2 { remaining = Array(remaining)[...] }
             next = EntryCursor(
                 moduleID: LampExactID(module.id), position: EntryPosition(last, headword: module.isHeadword),
-                name: LampExactID(module.name), revision: revision, memory: revision == nil ? MemoryDatabase(db) : nil,
+                revision: revision, memory: revision == nil ? MemoryDatabase(db) : nil,
                 remaining: remaining
             )
         }

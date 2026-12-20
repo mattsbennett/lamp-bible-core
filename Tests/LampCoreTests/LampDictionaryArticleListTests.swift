@@ -44,6 +44,36 @@ func dictionaryEntryPages(_ keys: [String]) throws -> [LampDictionaryReader.Entr
 }
 
 struct LampDictionaryArticleListTests {
+    @Test func nextEntryPageSkipsRejectedRows() async throws {
+        let pages = try dictionaryEntryPages(["Ark", "G26", "H1", "Zion"])
+        let result = try await LampDictionaryEntryList.nextPage(after: pages[0].next) { cursor in
+            if cursor == pages[0].next { return pages[1] }
+            if cursor == pages[1].next { return pages[2] }
+            return cursor == pages[2].next ? pages[3] : nil
+        }
+        #expect(result?.sections.first?.entries.first?.title == "Zion")
+        let end = try await LampDictionaryEntryList.nextPage(after: nil) { _ in nil }
+        #expect(end == nil)
+    }
+
+    @Test func nextEntryPageChecksCancellationBeforeAndAfterReading() async throws {
+        let before = Task {
+            withUnsafeCurrentTask { $0?.cancel() }
+            return try await LampDictionaryEntryList.nextPage(after: nil) { _ in
+                Issue.record("Cancelled before reading")
+                return nil
+            }
+        }
+        await #expect(throws: CancellationError.self) { try await before.value }
+        let during = Task {
+            try await LampDictionaryEntryList.nextPage(after: nil) { _ in
+                withUnsafeCurrentTask { $0?.cancel() }
+                return nil
+            }
+        }
+        await #expect(throws: CancellationError.self) { try await during.value }
+    }
+
     @Test func splitEntrySectionsJoin() throws {
         let pages = try dictionaryEntryPages(["Ark", "Ash", "Beth"])
         var list = LampDictionaryEntryList()

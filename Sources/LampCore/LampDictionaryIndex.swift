@@ -123,12 +123,11 @@ public struct LampDictionaryIndex: Sendable {
         }
     }
 
-    /// Supply entries for senses-only dictionaries. Without a reader their
-    /// sources are reported as unreadable, just like a missing article page.
+    /// Read senses-only dictionaries through entries and article dictionaries through page.
     public static func load(
         _ sources: [LampDictionarySource], limits: Limits = Limits(),
         entries: @Sendable (LampDictionarySource, LampDictionaryReader.EntryCursor?) async throws
-            -> LampDictionaryReader.EntryPage? = { _, _ in nil },
+            -> LampDictionaryReader.EntryPage?,
         page: @Sendable (LampDictionarySource, LampDictionaryReader.BrowseCursor?) async throws
             -> LampDictionaryReader.BrowsePage?
     ) async throws -> LampDictionaryIndex {
