@@ -7304,6 +7304,36 @@ public actor LampLibrary {
         "\(moduleID):\(reference)"
     }
 
+    /// Page personal rows and each installed file before fetching the words
+    /// of the highlights that made the combined page.
+    public func notesAndHighlights(
+        _ query: LampNotesAndHighlights = .init(),
+        after: LampNotesAndHighlights.Cursor? = nil, limit: Int = 50
+    ) throws -> LampNotesAndHighlights.Page {
+        try Task.checkCancellation()
+        var page = try openUserDatabase().read { db in
+            try query.page(in: db, after: after, limit: limit)
+        }
+        guard limit > 0 else { return page }
+        let editable = try query.readsNotes ? Set(editableModules(kind: .notes).map { LampExactID($0.id) }) : []
+        for module in try installedModules() {
+            switch module.kind {
+            case .notes where query.readsNotes && !editable.contains(LampExactID(module.id)): break
+            case .highlights where query.readsHighlights: break
+            default: continue
+            }
+            try Task.checkCancellation()
+            let part = try openDatabase(moduleID: module.id).read { db in
+                try query.page(in: db, installedModule: module, after: after, limit: limit)
+            }
+            page = page.merging(part)
+        }
+        return try page.resolvingHighlights { translation, references in
+            try Task.checkCancellation()
+            return (try? verseTexts(moduleID: translation, references: references)) ?? [:]
+        }
+    }
+
     // MARK: - Verse notes
 
     // The editor takes the first row the reader shows for a verse.

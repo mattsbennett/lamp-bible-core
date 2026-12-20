@@ -74,11 +74,14 @@ public enum LampHighlightSearch {
     public static func markedSnippet(
         text: String, startOffset: Int, endOffset: Int
     ) -> String {
-        guard startOffset >= 0, endOffset > startOffset,
-              endOffset <= text.count else { return "<mark>\(text)</mark>" }
+        "<mark>\(words(text: text, startOffset: startOffset, endOffset: endOffset))</mark>"
+    }
+
+    static func words(text: String, startOffset: Int, endOffset: Int) -> Substring {
+        guard startOffset >= 0, endOffset > startOffset, endOffset <= text.count else { return text[...] }
         let start = text.index(text.startIndex, offsetBy: startOffset)
         let end = text.index(text.startIndex, offsetBy: endOffset)
-        return "<mark>\(text[start..<end])</mark>"
+        return text[start..<end]
     }
 }
 
