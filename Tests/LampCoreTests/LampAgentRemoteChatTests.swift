@@ -8,6 +8,46 @@ struct LampAgentRemoteChatTests {
         id: "chat", title: "t", kind: LampAgentRemoteChatSummary.reader,
         provider: "claude", providerName: "Claude Code", acceptsMessages: true
     )
+
+    @Test func summaryWithoutReadingDecodesWithNoPassage() throws {
+        let json = """
+        {
+            "id": "chat", "title": "t", "kind": "reader",
+            "provider": "claude", "providerName": "Claude Code",
+            "isRunning": false, "acceptsMessages": true
+        }
+        """
+        let decoded = try JSONDecoder().decode(LampAgentRemoteChatSummary.self, from: Data(json.utf8))
+        #expect(decoded.reading == nil)
+        #expect(decoded == summary)
+    }
+
+    @Test func olderSummaryIgnoresReading() throws {
+        struct OlderSummary: Decodable {
+            let id, title: String
+            let subtitle: String?
+            let kind: String
+            let writingID: String?
+            let provider, providerName: String
+            let model, effort: String?
+            let updatedAt: Date?
+            let preview: String?
+            let isRunning, acceptsMessages: Bool
+        }
+
+        var chat = summary
+        chat.reading = LampAgentRemoteReading(verse: 43_001_001, chapter: 43_001_000, translationID: "T")
+        let data = try JSONEncoder().encode(chat)
+        let json = try #require(JSONSerialization.jsonObject(with: data) as? [String: Any])
+        let reading = try #require(json["reading"] as? [String: Any])
+        #expect(reading["verse"] as? Int == 43_001_001)
+        let decoded = try JSONDecoder().decode(OlderSummary.self, from: data)
+        #expect(decoded.id == chat.id)
+        #expect(decoded.title == chat.title)
+        #expect(decoded.kind == chat.kind)
+        #expect(decoded.acceptsMessages)
+    }
+
     private func said(_ text: String, _ role: String, _ minutes: Double) -> LampAgentRemoteChatMessage {
         LampAgentRemoteChatMessage(role: role, text: text, date: Date(timeIntervalSince1970: 1_800_000_000 + minutes * 60))
     }
