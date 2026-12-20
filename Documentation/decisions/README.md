@@ -431,5 +431,8 @@ when the field repeats the body and why flattened text has no labels to check.
 0191 (a module bundle stores whole modules in share order) covers the
 file format chosen for sharing several modules together.
 
+0192 (the iPhone opens the Library as a sheet) covers why the phone has no
+tab bar and keeps its places a tap from Today.
+
 0193 (each reader tab keeps one pinned item) covers what follows the
 passage, what stays put and what Chat gives back.

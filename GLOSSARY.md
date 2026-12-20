@@ -128,8 +128,8 @@ notes and decks.
 _Avoid_: collection, account
 
 **Continue**:
-The strip on Today and in the iPhone’s **Library** sheet with today’s reading,
-then items and whole collections the reader keeps there, then recent items.
+The strip on Today and in the iPhone’s Library sheet with today’s reading,
+then the places and items the reader keeps there, then recent items.
 _Avoid_: pins, favourites, bookmarks
 
 **Module**:
