@@ -14,6 +14,14 @@ struct LampSyncDocumentPassTests {
     private final class Store: LampSyncLibraryPassInstallChecksTests.MemoryStore, @unchecked Sendable {
         @MainActor var onUpload: (() throws -> Void)?
 
+        struct BundleFailure: Error {}
+        @MainActor var rejectBundle = false
+
+        override func write(_ data: Data, to path: String, condition: LampSyncWriteCondition) async throws -> String? {
+            if path == LampSyncFolderLayout.bundlePath, await rejectBundle { throw BundleFailure() }
+            return try await super.write(data, to: path, condition: condition)
+        }
+
         override func write(fileAt url: URL, to path: String, condition: LampSyncWriteCondition) async throws -> String? {
             if LampSyncFolderLayout.kind(of: path) == .writingDocument {
                 try await MainActor.run {
@@ -317,6 +325,40 @@ struct LampSyncDocumentPassTests {
             let written = try #require(entry.presentSince)
             try #require(written > deletion)
             try #require(store.body(at: reviewPath) != nil)
+            try write(a, draft, at: deletion + 2_000)
+
+            _ = try await a.pass()
+            #expect(store.body(at: path) == draft)
+            #expect(a.lastOutcome?.tombstoned.contains(reviewPath) == true)
+            #expect(store.body(at: reviewPath) == nil)
+            #expect(try reviews.review(writingID: "w", document: "outline.md").marks.isEmpty)
+        }
+    }
+
+    @Test func anUploadMissingFromTheManifestDoesNotRestoreOldMarks() async throws {
+        try await withClients { a, _, store in
+            let reviews = LampWritingReviewStore(rootURL: a.library.rootURL)
+            let marks = LampWritingReview(writingID: "w", document: "outline.md").markingAssistantChange(
+                from: "Plan", to: "Draft", at: Date(timeIntervalSince1970: 1_000)
+            )
+            let reviewPath = try LampSyncFolderLayout.writingReviewPath(writingID: "w", document: "outline.md")
+            try reviews.save(marks)
+            try await publish(a)
+            let installed = try #require(a.lastOutcome?.written?.bundle.manifest.entry(at: path)?.revision)
+            try write(a, edit, replacing: draft, at: deletion - 1_000)
+            store.rejectBundle = true
+            await #expect(throws: Store.BundleFailure.self) { try await a.pass() }
+            store.rejectBundle = false
+            let pending = try #require(a.record(path)?.pendingRevision)
+            try #require(a.record(path)?.installedRevision == installed)
+            try #require(!LampSyncConditionalWrite.namesSameRevision(installed, pending))
+            try #require(store.body(at: path) == edit)
+
+            try remove(a, at: deletion)
+            try reviews.remove(writingID: "w", document: "outline.md")
+            try LampSyncRemovedModules.update(inLibraryAt: a.library.rootURL) {
+                $0.record(reviewPath, at: deletion)
+            }
             try write(a, draft, at: deletion + 2_000)
 
             _ = try await a.pass()

@@ -1676,7 +1676,7 @@ struct SyncModelConformanceTests {
             let fate = LampWritingDocumentReview.fate(
                 held: f[0] == "true",
                 madeAgain: f[7] == "true", marksHeld: f[8] == "true",
-                agreedDocumentRevision: f[9] == "-" ? nil : "W/\"\(f[9])\"",
+                agreedDocumentRevisions: f[9] == "-" ? [] : ["r3", "W/\"\(f[9])\""],
                 deletedHere: deletedHere,
                 document: document,
                 documentWritten: time(f[5]),

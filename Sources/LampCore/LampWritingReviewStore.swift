@@ -524,8 +524,8 @@ extension LampWritingDocumentReview {
     /// A document made again can only reclaim marks still held locally.
     /// Assume the marks are held unless the caller knows they are gone,
     /// because a move can stop after queuing their removal.
-    /// `agreedDocumentRevision` is this device's last upload or install
-    /// at that name, including a write still awaiting confirmation.
+    /// `agreedDocumentRevisions` includes both the installed revision and
+    /// any pending upload because the manifest may still name either one.
     /// `held` whether this device has the document; `deletedHere` the
     /// deletion this device has recorded for it, if any, with the
     /// revision it deleted; `document` what the library's manifest says
@@ -543,7 +543,7 @@ extension LampWritingDocumentReview {
     public static func fate(
         held: Bool,
         madeAgain: Bool = false, marksHeld: Bool = true,
-        agreedDocumentRevision: String? = nil,
+        agreedDocumentRevisions: [String] = [],
         deletedHere: (at: Int64, revision: String?)?,
         document: (revision: String?, isMember: Bool)?,
         documentWritten: Int64?,
@@ -556,9 +556,11 @@ extension LampWritingDocumentReview {
             // A different revision keeps the name and its marks even if
             // its clock was slow. Our own upload can finish after deletion.
             guard let document, document.isMember else { return .deleted(at: asked) }
-            if let agreedDocumentRevision {
-                return LampSyncConditionalWrite.namesSameRevision(document.revision, agreedDocumentRevision)
-                    ? .deleted(at: asked) : .cancelled
+            if !agreedDocumentRevisions.isEmpty {
+                let ours = agreedDocumentRevisions.contains {
+                    LampSyncConditionalWrite.namesSameRevision(document.revision, $0)
+                }
+                return ours ? .deleted(at: asked) : .cancelled
             }
             if let documentWritten, documentWritten > asked { return .cancelled }
             return .deleted(at: asked)
