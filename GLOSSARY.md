@@ -281,6 +281,8 @@ _In code_: `EditableModuleAdoption`, `adoptsEditableModules`, `adoptsInstalled`,
 **Rescue**:
 Keeping a **Personal note** in My Notes or a **Writing** in My Writing
 when a deleted **Module**'s last agreed copy never held it in its current form.
+A rescued **Writing** has a new ID and keeps its **Documents** and review
+marks, while **Sources** and **Writing chats** stay under the original ID.
 _In code_: `recoverNote` and `recoverWriting` name the open editor's separate save.
 
 ## Chat

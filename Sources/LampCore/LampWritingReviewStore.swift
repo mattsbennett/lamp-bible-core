@@ -322,7 +322,7 @@ public struct LampWritingReviewStore: Sendable {
             .sorted { ($0.writingID, $0.documentKey ?? "") < ($1.writingID, $1.documentKey ?? "") }
     }
 
-    private static let locks = FileLocks()
+    static let locks = FileLocks()
 
     /// How long a retirement is kept before it is pruned: by `update`, on a
     /// write that changes the record, and by `takeIn` where the incoming

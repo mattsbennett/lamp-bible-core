@@ -413,6 +413,7 @@ public struct LampSyncLibrarySide: LampSyncSourceLibrary {
     private let deviceName: String
     private let here: String
     private let syncsWorkspaceFiles: Bool
+    private let openWritings: (@MainActor @Sendable () -> Set<String>)?
     private let receiver: (any LampDocumentPublicationReceiver)?
     private let log: LampSyncLog
 
@@ -430,6 +431,7 @@ public struct LampSyncLibrarySide: LampSyncSourceLibrary {
         placement: Placement = Placement(),
         deviceName: String = "This device",
         syncsWorkspaceFiles: Bool = false,
+        openWritings: (@MainActor @Sendable () -> Set<String>)? = nil,
         here: String = LampSyncLibraryPass.defaultHere,
         receiver: (any LampDocumentPublicationReceiver)? = nil,
         log: @escaping LampSyncLog = { _, _, _ in },
@@ -440,6 +442,7 @@ public struct LampSyncLibrarySide: LampSyncSourceLibrary {
         self.deviceName = deviceName
         self.here = here
         self.syncsWorkspaceFiles = syncsWorkspaceFiles
+        self.openWritings = openWritings
         self.receiver = receiver
         self.log = log
         self.exclusiveMoves = exclusiveMoves
@@ -1756,6 +1759,7 @@ public struct LampSyncLibrarySide: LampSyncSourceLibrary {
                     id: moduleID, kind: module.kind, ifUnchangedSince: revision,
                     moduleExportAgreed: revision != nil && moduleExportAgreed,
                     writingsRemovedByLedger: gathered.writingsRemovedByLedger(in: moduleID),
+                    open: await openWritings?() ?? [],
                     onRescue: { [learned] in learned.note(rescue: $0) }
                 ) else { throw LampSyncBundlePass.ChangedDuringPass() }
             } else {

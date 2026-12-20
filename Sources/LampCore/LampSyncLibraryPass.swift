@@ -181,6 +181,7 @@ public struct LampSyncLibraryPass {
     let syncsWorkspaceFiles: Bool
     private let syncsDecks: Bool
     private let adoptsEditableModules: Bool
+    private let openWritings: (@MainActor @Sendable () -> Set<String>)?
     let receiver: (any LampDocumentPublicationReceiver)?
     /// Nil where the library's filesystem keeps no identity worth trusting.
     let digests: LampSyncDigestCache?
@@ -211,6 +212,7 @@ public struct LampSyncLibraryPass {
         syncsWorkspaceFiles: Bool,
         syncsDecks: Bool = true,
         adoptsEditableModules: Bool = false,
+        openWritings: (@MainActor @Sendable () -> Set<String>)? = nil,
         here: String = LampSyncLibraryPass.defaultHere,
         settings: Settings = .macDefaults,
         confirmByReading: @escaping (LampSyncFileKind) -> Bool = { _ in false },
@@ -240,6 +242,7 @@ public struct LampSyncLibraryPass {
         self.syncsWorkspaceFiles = syncsWorkspaceFiles
         self.syncsDecks = syncsDecks
         self.adoptsEditableModules = adoptsEditableModules
+        self.openWritings = openWritings
         self.receiver = receiver
         self.digests = digests
         self.seedHighlightModuleIDs = seedHighlightModuleIDs
@@ -395,7 +398,8 @@ public struct LampSyncLibraryPass {
         let passLibrary = LampSyncLibrarySide(
             library: library, workspace: staging, fileManager: fileManager, defaults: defaults, learned: learned,
             pendingErasure: erased, highlightSetIDsByModule: setIDsByModule,
-            deviceName: deviceName, syncsWorkspaceFiles: syncsWorkspaceFiles, here: here, receiver: receiver,
+            deviceName: deviceName, syncsWorkspaceFiles: syncsWorkspaceFiles,
+            openWritings: openWritings, here: here, receiver: receiver,
             log: log
         ) { path in
             guard let file = try await store.read(path: path) else {
@@ -728,6 +732,9 @@ public struct LampSyncLibraryPass {
         passLibrary: LampSyncLibrarySide,
         learned: LampSyncLibrarySide.Learned
     ) async throws -> GatheredLibrary {
+        // A quit can leave the old files beside a committed rescue. Give
+        // them their new owner before any sweep sees a deleted writing.
+        try await library.moveRescuedWritingFiles(device: deviceName, open: openWritings?() ?? [])
         var result = GatheredLibrary()
         let modules = try await library.installedModuleFiles()
         let placed = LampSyncLocalFiles.installedModules(modules, here: here)
@@ -1250,8 +1257,13 @@ public struct LampSyncLibraryPass {
         let heldSkillFiles = Set(described.files.lazy.map(\.path).filter {
             LampWritingWorkspaceLayout.skillFile(ofPath: $0) != nil
         })
-        let restored = removals.keys.filter {
-            heldDocuments.contains($0) || heldSources.contains($0) || heldSkillFiles.contains($0)
+        // A quit can leave a removal queued before a move that a new
+        // holder cancels. Prose marks have no document to cancel it below.
+        let restored = removals.keys.filter { path in
+            if let review = LampSyncFolderLayout.reviewTarget(ofPath: path), review.documentKey == nil {
+                return fileManager.fileExists(atPath: library.rootURL.appendingPathComponent(path).path)
+            }
+            return heldDocuments.contains(path) || heldSources.contains(path) || heldSkillFiles.contains(path)
         }
         if !restored.isEmpty {
             try LampSyncRemovedModules.forget(

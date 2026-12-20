@@ -1483,6 +1483,7 @@ struct LampSyncLibraryPassInstallChecksTests {
             settings: LampSyncLibraryPass.Settings = .macDefaults,
             through link: URL? = nil, receiver: PublicationRecorder? = nil,
             secondStore: MemoryStore? = nil,
+            openWritings: (@MainActor @Sendable () -> Set<String>)? = nil,
             whileGathering: (@MainActor @Sendable () async -> Void)? = nil
         ) async throws -> Set<String> {
             let workspace = root.appendingPathComponent("pass-\(UUID().uuidString)", isDirectory: true)
@@ -1496,7 +1497,7 @@ struct LampSyncLibraryPassInstallChecksTests {
                     workspace: workspace, defaults: defaults, defaultsDomain: defaultsDomain ?? suiteName,
                     deviceName: "Test device", syncsWorkspaceFiles: syncsWorkspaceFiles,
                     syncsDecks: syncsDecks, adoptsEditableModules: adoptsEditableModules,
-                    here: here, settings: settings, receiver: receiver,
+                    openWritings: openWritings, here: here, settings: settings, receiver: receiver,
                     seedHighlightModuleIDs: seedHighlightModuleIDs, log: log
                 ).run()
             }

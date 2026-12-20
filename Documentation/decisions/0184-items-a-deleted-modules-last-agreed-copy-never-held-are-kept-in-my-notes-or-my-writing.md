@@ -45,7 +45,7 @@ agreed copy does not hold as it is now.
   those items until both phones delete item by item.
 - A personal note goes to My Notes on its verse, under a divider if a
   note is already there. A writing goes to My Writing under a fresh UUID
-  with its text and pictures. Documents, review marks, sources and chats
+  with its text, pictures, documents and review marks. Sources and chats
   stay under the old ID. The old media folder is swept after commit
   unless still shared. Even if the server holds a picture under the old
   ID, it cannot supply it under the new one. If the device cannot place
@@ -58,7 +58,7 @@ agreed copy does not hold as it is now.
   leave a conflict.
 - Only the new home records a save. The same write removes the module
   and leaves a notice with the new writing IDs or note verses. It tells
-  the reader where the work went, whether any workspace files stayed
+  the reader where the work went, whether any sources or chats stayed
   behind, whether a note was appended and whether any pictures could not
   be kept. Acknowledging a notice or erasing its kind clears it.
 - The removal records where each rescued item went in the same write.

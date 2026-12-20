@@ -88,6 +88,7 @@ public actor LampLibrary {
     public nonisolated let rootURL: URL
 
     private let fileManager: FileManager
+    private let movesWritingFiles: Bool
     private let bundledModulesArchiveURL: URL?
     private var cachedBundledDatabaseURL: URL?
     private var cachedBundledModules: [LampInstalledModule]?
@@ -174,8 +175,10 @@ public actor LampLibrary {
     public init(
         rootURL: URL? = nil,
         bundledModulesArchiveURL: URL? = nil,
-        fileManager: FileManager = .default
+        fileManager: FileManager = .default,
+        movesWritingFiles: Bool = true
     ) {
+        self.movesWritingFiles = movesWritingFiles
         self.fileManager = fileManager
         self.bundledModulesArchiveURL = bundledModulesArchiveURL
         if let rootURL {
@@ -6821,7 +6824,8 @@ public actor LampLibrary {
         func committed(_ copy: LampWritingRecovery) -> LampWritingRecovery {
             files.commit()
             if !claimed {
-                removeDeletedWritingFiles([draft.id], keepingWorkspaces: [LampExactID(draft.id)])
+                finishWritingMoves(queue, ids: [LampExactID(draft.id)], open: [])
+                removeDeletedWritingMedia([draft.id])
             }
             return copy
         }
@@ -6832,10 +6836,14 @@ public actor LampLibrary {
                 // A sync can install even an earlier second during the file copy.
                 guard try Int.fetchOne(db, sql: Self.heldWritingRevisionStatement,
                                        arguments: [link.id]) == link.newSecond else { return .refused }
-                return try writePersonalDevotional(
+                let write = try writePersonalDevotional(
                     copy.writing, preserveLastModified: false, condition: nil,
                     notNewerThan: Date(timeIntervalSince1970: Double(link.newSecond)),
                     mustBeStored: true, importingIn: db)
+                if !claimed, case .written(_, let stored?) = write {
+                    try Self.recordWritingMove(db, from: draft.id, to: stored.id)
+                }
+                return write
             }
             if case .written(_, let stored?) = result {
                 copy.writing = stored
@@ -6844,7 +6852,11 @@ public actor LampLibrary {
             files.discardUncommittedCopies()
         }
         var copy = try LampModuleRescue.copyWriting(draft, using: files, claimed: claimed, rescuedID: link?.id)
-        copy.writing = try queue.write { try saveRescuedWriting($0, copy.writing) }
+        copy.writing = try queue.write { db in
+            let stored = try saveRescuedWriting(db, copy.writing)
+            if !claimed { try Self.recordWritingMove(db, from: draft.id, to: stored.id) }
+            return stored
+        }
         return committed(copy)
     }
 
@@ -6868,6 +6880,72 @@ public actor LampLibrary {
             writing, preserveLastModified: false, condition: .some(nil), importingIn: db
         ) else { throw LampLibraryError.invalidPersonalContent(Self.otherWritingModule) }
         return stored
+    }
+
+    // An open editor may save beside a rescue. Its own destination then
+    // takes the place of the one waiting for the editor to close.
+    private static func recordWritingMove(_ db: Database, from old: String, to new: String) throws {
+        try db.execute(sql: "INSERT OR REPLACE INTO writing_file_moves (old_id, new_id) VALUES (?, ?)",
+                       arguments: [old, new])
+    }
+
+    /// A client keeping files outside the library supplies both stores and
+    /// its queue. Disabling automatic moves leaves the journal for that client.
+    public func moveRescuedWritingFiles(
+        in files: LampSyncWritingFiles? = nil, device: String?, open: Set<String> = [],
+        queueRemovals: (@Sendable ([String: Int64]) throws -> Void)? = nil
+    ) throws {
+        guard movesWritingFiles || files != nil else { return }
+        let lock = try lockModuleIDs()
+        defer { lock.unlock() }
+        try moveWritingFiles(try openUserDatabase(), in: files, device: device, open: open,
+                             queueRemovals: queueRemovals)
+    }
+
+    // A file failure after commit cannot undo a save. Retry at gather, when
+    // the client can also tell us which other editors are still open.
+    private func finishWritingMoves(_ queue: DatabaseQueue, ids: Set<LampExactID>, open: Set<String>) {
+        guard movesWritingFiles, !ids.isEmpty else { return }
+        do { try moveWritingFiles(queue, only: ids, in: nil, device: nil, open: open, queueRemovals: nil) }
+        catch { Self.logWritingCleanupFailure("Could not finish moving rescued writing files. Sync will retry.") }
+    }
+
+    private func moveWritingFiles(
+        _ queue: DatabaseQueue, only ids: Set<LampExactID>? = nil,
+        in stores: LampSyncWritingFiles?, device: String?, open: Set<String>,
+        queueRemovals: (@Sendable ([String: Int64]) throws -> Void)?
+    ) throws {
+        let moves = try queue.read { db in
+            try Row.fetchAll(db, sql: "SELECT old_id, new_id FROM writing_file_moves").map {
+                (old: $0["old_id"] as String, new: $0["new_id"] as String)
+            }
+        }
+        guard !moves.isEmpty else { return }
+        let held = try queue.read { db in
+            Set(try String.fetchAll(db, sql: "SELECT id FROM personal_devotionals").map(LampBookMediaFiles.fileSystemKey))
+        }
+        let files = stores ?? LampSyncWritingFiles(libraryRoot: rootURL)
+        let now = Date(timeIntervalSince1970: Double(Self.nowMilliseconds()) / 1_000)
+        var failure: Error?
+        for (old, new) in moves where ids?.contains(LampExactID(old)) != false {
+            do {
+                if !held.contains(LampBookMediaFiles.fileSystemKey(old)) {
+                    guard !open.contains(old) else { continue }
+                    let finished = try files.move(from: old, to: new, device: device, at: now) { paths in
+                        if let queueRemovals { return try queueRemovals(paths) }
+                        try LampSyncRemovedModules.update(inLibraryAt: rootURL) { removals in
+                            for (path, stamp) in paths { removals.record(path, at: stamp) }
+                        }
+                    }
+                    guard finished else { continue }
+                }
+                try queue.write { db in
+                    try db.execute(sql: "DELETE FROM writing_file_moves WHERE old_id = ? AND new_id = ?",
+                                   arguments: [old, new])
+                }
+            } catch { failure = error }
+        }
+        if let failure { throw failure }
     }
 
     private static func linkRescue(
@@ -6905,6 +6983,7 @@ public actor LampLibrary {
             guard let date = saved.lastModified else {
                 throw LampLibraryError.invalidPersonalContent("The writing has no save time.")
             }
+            try Self.recordWritingMove(db, from: origin.id, to: saved.id)
             try Self.linkRescue(db, kind: rescue.module.kind, moduleID: rescue.module.id, key: origin.id,
                                 oldSecond: origin.second, to: saved.id, at: date)
         }
@@ -6926,6 +7005,7 @@ public actor LampLibrary {
     func removeEditableModuleDeletedElsewhere(
         id: String, kind: LampModuleKind, ifUnchangedSince gathered: PersonalRevision?,
         moduleExportAgreed: Bool = false, writingsRemovedByLedger: [String] = [],
+        open: Set<String> = [],
         beforeMoving: (@Sendable (URL) -> Void)? = nil,
         onRescue: @Sendable (LampRescueNotice) -> Void = { _ in }
     ) throws -> Bool {
@@ -6965,7 +7045,9 @@ public actor LampLibrary {
         }
         guard let result else { return false }
         files.commit()
-        finishModuleRemoval(id: id, writings: result.writings, keepingWorkspaces: rescued)
+        finishWritingMoves(queue, ids: rescued, open: open)
+        finishModuleRemoval(id: id, writings: result.writings?.filter { !rescued.contains(LampExactID($0)) })
+        removeDeletedWritingMedia(rescue.writingOrigins.map(\.id))
         if let notice = result.notice { onRescue(notice) }
         return true
     }
@@ -6999,13 +7081,11 @@ public actor LampLibrary {
         return writings
     }
 
-    private func finishModuleRemoval(
-        id: String, writings: [String]?, keepingWorkspaces: Set<LampExactID> = []
-    ) {
+    private func finishModuleRemoval(id: String, writings: [String]?) {
         personalArchives["editable:\(id)"] = nil
         try? removeFromIndex(id, index: writings == nil ? Self.noteIndex : Self.writingIndex)
         if let writings {
-            removeDeletedWritingFiles(writings, keepingWorkspaces: keepingWorkspaces)
+            removeDeletedWritingFiles(writings)
         } else if let folder = LampPortableDevotionalMedia.folderURL(
             rootURL: rootURL, scope: .note, ownerID: Self.noteModuleMediaOwnerID(id)
         ) {
@@ -7045,7 +7125,7 @@ public actor LampLibrary {
     /// Run the same local sweeps as the next sync pass, after commit and
     /// before another writer can claim these IDs. Leave sources and chats alone.
     private func removeDeletedWritingFiles(
-        _ ids: [String], keepingSharedFiles: Bool = false, keepingWorkspaces: Set<LampExactID> = []
+        _ ids: [String], keepingSharedFiles: Bool = false
     ) {
         guard !ids.isEmpty else { return }
         let now = Self.nowMilliseconds()
@@ -7060,25 +7140,34 @@ public actor LampLibrary {
                 Self.logWritingCleanupFailure("Could not remove writing \(kind) (\(failure.domain) \(failure.code))")
             }
         }
-        let discarded = ids.filter { !keepingWorkspaces.contains(LampExactID($0)) }
-        if !keepingSharedFiles, !discarded.isEmpty, local(reviews.directoryURL) {
+        if !keepingSharedFiles, local(reviews.directoryURL) {
             sweep("review marks") {
-                _ = try reviews.deletions(deleted: Set(discarded), held: [], members: [:], now: now)
+                _ = try reviews.deletions(deleted: Set(ids), held: [], members: [:], now: now)
             }
         }
         let documents = LampWritingDocumentStore(rootURL: LampWritingWorkspace.root(libraryRootURL: rootURL))
         // Workspace folders use the ID's bytes. A Set would collapse equivalent spellings.
-        let installed = installedWritingFolders(among: ids)
-        for id in ids {
-            if !keepingWorkspaces.contains(LampExactID(id)), local(documents.folderURL(writingID: id)) {
-                sweep("documents") {
-                    _ = try documents.deletions(deleted: [id], held: [], members: [:], now: now)
-                }
+        for id in ids where local(documents.folderURL(writingID: id)) {
+            sweep("documents") {
+                _ = try documents.deletions(deleted: [id], held: [], members: [:], now: now)
             }
-            if !keepingSharedFiles, !installed.contains(LampBookMediaFiles.fileSystemKey(id)),
-               let folder = LampPortableDevotionalMedia.folderURL(rootURL: rootURL, scope: .devotional, ownerID: id),
-               local(folder), fileManager.fileExists(atPath: folder.path) {
-                sweep("media") { try fileManager.removeItem(at: folder) }
+        }
+        if !keepingSharedFiles { removeDeletedWritingMedia(ids) }
+    }
+
+    // Pictures have already been copied at commit. Documents and marks can
+    // still be waiting for an editor, a device name or a retry.
+    private func removeDeletedWritingMedia(_ ids: [String]) {
+        guard !ids.isEmpty else { return }
+        let installed = installedWritingFolders(among: ids)
+        for id in ids where !installed.contains(LampBookMediaFiles.fileSystemKey(id)) {
+            guard let folder = LampPortableDevotionalMedia.folderURL(rootURL: rootURL, scope: .devotional, ownerID: id),
+                  LampSyncLocalWork.isReachedWithoutALink(folder, from: rootURL.standardizedFileURL, fileManager: fileManager),
+                  fileManager.fileExists(atPath: folder.path) else { continue }
+            do { try fileManager.removeItem(at: folder) }
+            catch {
+                let failure = error as NSError
+                Self.logWritingCleanupFailure("Could not remove writing media (\(failure.domain) \(failure.code))")
             }
         }
     }
@@ -7222,6 +7311,7 @@ public actor LampLibrary {
             let item: LampPersonalItemKind = notes ? .note : .devotional
             try db.execute(sql: "DELETE FROM items_held_elsewhere WHERE kind = ?", arguments: [item.rawValue])
             try db.execute(sql: "DELETE FROM rescued_items WHERE kind = ?", arguments: [module.rawValue])
+            if !notes { try db.execute(sql: "DELETE FROM writing_file_moves") }
             try db.execute(sql: """
                 DELETE FROM rescue_notices
                 WHERE CASE WHEN json_valid(CAST(notice AS TEXT))
@@ -10904,6 +10994,18 @@ public actor LampLibrary {
             CREATE INDEX IF NOT EXISTS idx_personal_devotionals_module
             ON personal_devotionals(module_id, id, last_modified)
             """)
+        // Creation and the one-time import must survive a quit together.
+        // Replaying a finished link could take a later owner's documents.
+        if try !db.tableExists("writing_file_moves") {
+            try db.inSavepoint {
+                try db.execute(sql: """
+                    CREATE TABLE writing_file_moves (old_id TEXT PRIMARY KEY NOT NULL, new_id TEXT NOT NULL);
+                    INSERT INTO writing_file_moves (old_id, new_id)
+                        SELECT item_key, new_key FROM rescued_items WHERE kind = 'devotional';
+                    """)
+                return .commit
+            }
+        }
         // Forget the link even if the ID is reused before another removal.
         // All writers, including a pass applying the ledger, delete through SQLite.
         try db.execute(sql: """

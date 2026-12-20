@@ -439,7 +439,7 @@ public struct LampWritingDocumentStore: Sendable {
         return try Data(contentsOf: url)
     }
 
-    private static func regularFileIsPresent(at url: URL) throws -> Bool {
+    static func regularFileIsPresent(at url: URL) throws -> Bool {
         var info = stat()
         guard lstat(url.path, &info) == 0 else {
             if errno == ENOENT { return false }

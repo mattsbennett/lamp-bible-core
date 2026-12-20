@@ -586,7 +586,7 @@ struct LampModuleRescueTests {
         }
     }
 
-    @Test func writingGetsANewIDAndPicturesButLeavesItsWorkspace() async throws {
+    @Test func rescueMovesDocumentsAndMarksToTheNewID() async throws {
         try await withClients(.devotional) { a, b in
             _ = try await a.pass()
             let root = a.library.rootURL
@@ -606,8 +606,13 @@ struct LampModuleRescueTests {
                 mediaJSON: #"[{"id":"m","filename":"moon.png","future":1}]"#))
             let documents = LampWritingDocumentStore(rootURL: LampWritingWorkspace.root(libraryRootURL: root))
             let reviews = LampWritingReviewStore(rootURL: root)
-            try reviews.save(LampWritingReview(writingID: "original"))
+            let prose = marked("original")
+            let outline = marked("original", document: "Outline.md")
+            try reviews.save(prose)
+            try reviews.save(outline)
             try #require(try documents.write(Data([3]), writingID: "original", name: "Outline.md", replacing: nil))
+            let oldPaths = Set(try reviews.paths() + documents.held().keys)
+            try #require(oldPaths.count == 3)
             try await deleteElsewhere(b, path: "Writing/study.lamp")
             _ = try await a.pass()
             try #require(a.lastOutcome?.deletedLocally == ["Writing/study.lamp"])
@@ -620,15 +625,226 @@ struct LampModuleRescueTests {
             #expect(saved.mediaJSON?.contains("future") == true)
             #expect(try Data(contentsOf: media.appendingPathComponent("\(saved.id)/sun.png")) == Data([1]))
             #expect(try Data(contentsOf: media.appendingPathComponent("\(saved.id)/moon.png")) == Data([2]))
-            #expect(try Data(contentsOf: documents.url(writingID: "original", name: "Outline.md")) == Data([3]))
-            #expect(try FileManager.default.fileExists(atPath: reviews.url(writingID: "original").path))
-            #expect(!FileManager.default.fileExists(atPath: documents.folderURL(writingID: saved.id).path))
+            #expect(try documents.documents(writingID: "original").isEmpty)
+            #expect(try reviews.reviewed().map(\.writingID) == [saved.id, saved.id])
+            #expect(try documents.documents(writingID: saved.id).map(\.data) == [Data([3])])
+            #expect(Set(LampSyncRemovedModules.load(fromLibraryAt: root).removedAt.keys) == oldPaths)
             let notice = try #require(try await a.library.pendingRescueNotices().first)
             #expect(notice.kind == .devotional && notice.writingTitles == ["Dawn"])
-            #expect(notice.workspaceStayedUnderOldID && !notice.droppedPictures)
+            #expect(!notice.workspaceStayedUnderOldID && !notice.droppedPictures)
             #expect(notice.writingIDs == [saved.id] && notice.noteReferences.isEmpty)
             #expect(!FileManager.default.fileExists(atPath: folder.path))
             #expect(a.lastResult?.rescued == [notice])
+            _ = try await a.pass()
+            #expect(Set(a.lastOutcome?.tombstoned ?? []) == oldPaths)
+            #expect(LampSyncRemovedModules.load(fromLibraryAt: root).removedAt.isEmpty)
+            let c = try Client(sharing: a.store)
+            defer { c.remove() }
+            _ = try await c.pass()
+            for client in [a, c] {
+                let files = LampSyncWritingFiles(libraryRoot: client.library.rootURL)
+                #expect(try files.documents.documents(writingID: saved.id).map(\.data) == [Data([3])])
+                #expect(try files.reviews.review(writingID: saved.id).marks == prose.marks)
+                #expect(try files.reviews.review(writingID: saved.id, document: "Outline.md").marks == outline.marks)
+                #expect(try files.reviews.reviewed().map(\.writingID) == [saved.id, saved.id])
+                #expect(try files.documents.documents(writingID: "original").isEmpty)
+                _ = try await client.pass()
+                #expect(client.lastOutcome?.tombstoned == [])
+                try await client.expectQuietPass()
+                #expect(client.lastOutcome?.tombstoned == [])
+            }
+        }
+    }
+
+    private func marked(_ id: String, document: String? = nil) -> LampWritingReview {
+        LampWritingReview(writingID: id, document: document).markingAssistantChange(
+            from: "The fox.", to: "The red fox.", at: Date(timeIntervalSince1970: 1_000))
+    }
+
+    private func pending(_ a: Client) async throws -> String {
+        try await saveWriting(a, "Unsent")
+        let library = LampLibrary(rootURL: a.library.rootURL, movesWritingFiles: false)
+        try #require(try await library.removeEditableModuleDeletedElsewhere(
+            id: "study", kind: .devotional, ifUnchangedSince: nil))
+        return try #require(try await library.personalDevotionals().first?.id)
+    }
+
+    private func moves(_ a: Client) async throws -> [String] {
+        let db = try DatabaseQueue(path: a.library.rootURL.appendingPathComponent("UserData.sqlite").path)
+        return try await db.read { try String.fetchAll($0, sql: "SELECT new_id FROM writing_file_moves") }
+    }
+
+    @Test func aKillBeforeTheMoveIsFinishedByTheNextPass() async throws {
+        try await withClients(.devotional) { a, _ in
+            let files = LampSyncWritingFiles(libraryRoot: a.library.rootURL)
+            try files.documents.write(Data([1]), writingID: "original", name: "A.md", replacing: nil)
+            try files.reviews.save(marked("original"))
+            // Failing the journal insert must roll the rescue back with it.
+            let db = try DatabaseQueue(path: a.library.rootURL.appendingPathComponent("UserData.sqlite").path)
+            try await db.write { db in
+                try db.execute(sql: """
+                    CREATE TRIGGER interrupt BEFORE INSERT ON writing_file_moves
+                    BEGIN SELECT RAISE(ABORT, 'interrupted'); END
+                    """)
+            }
+            try await saveWriting(a, "Unsent")
+            do {
+                _ = try await a.library.removeEditableModuleDeletedElsewhere(
+                    id: "study", kind: .devotional, ifUnchangedSince: nil)
+                Issue.record("The rescue committed without its move")
+            } catch let error as DatabaseError {
+                #expect(error.message == "interrupted")
+            }
+            try #require(try await a.library.heldWriting(id: "original") != nil)
+            try await db.write { try $0.execute(sql: "DROP TRIGGER interrupt") }
+            let new = try await pending(a)
+            try #require(try await moves(a) == [new])
+            try #require(try files.documents.documents(writingID: "original").count == 1)
+            _ = try await a.pass()
+            #expect(try files.documents.documents(writingID: new).map(\.data) == [Data([1])])
+            #expect(try files.reviews.review(writingID: new).marks.count == 1)
+            #expect(try await moves(a).isEmpty)
+        }
+    }
+
+    @Test(arguments: [false, true])
+    func aKillMidMoveLeavesEachFileUnderOneID(taken: Bool) async throws {
+        try await withClients(.devotional) { a, _ in
+            let root = a.library.rootURL
+            let files = LampSyncWritingFiles(libraryRoot: root)
+            let new = try await pending(a)
+            let source = try files.documents.url(writingID: "original", name: "A.md")
+            if taken { try files.documents.write(Data([2]), writingID: new, name: "A.md", replacing: nil) }
+            try files.documents.write(Data([1]), writingID: "original", name: "A.md", replacing: nil)
+            try files.reviews.save(marked("original"))
+            let oldPaths = Set(try files.reviews.paths() + [
+                LampWritingWorkspaceLayout.documentPath(writingID: "original", name: "A.md")
+            ])
+            enum Stop: Error { case here }
+            do {
+                try await LampSyncWritingFiles.$rename.withValue({ _, _ in EXDEV }) {
+                    try await LampSyncWritingFiles.$afterCopy.withValue({ target in
+                        #expect(Set(LampSyncRemovedModules.load(fromLibraryAt: root).removedAt.keys) == oldPaths)
+                        #expect(FileManager.default.fileExists(atPath: source.path))
+                        #expect(try Data(contentsOf: target) == Data([1]))
+                        throw Stop.here
+                    }) {
+                        try await a.library.moveRescuedWritingFiles(device: "Mac")
+                    }
+                }
+                Issue.record("The move never reached the interruption")
+            } catch Stop.here {}
+            #expect(try await moves(a) == [new])
+            try await LampLibrary.$fixedMilliseconds.withValue(deletion + 120_000) {
+                try await a.library.moveRescuedWritingFiles(device: "Mac")
+            }
+            #expect(try files.documents.documents(writingID: "original").isEmpty)
+            let documents = try files.documents.documents(writingID: new)
+            #expect(documents.count == (taken ? 2 : 1))
+            #expect(documents.filter { $0.data == Data([1]) }.count == 1)
+            #expect(try files.reviews.reviewed().map(\.writingID) == [new])
+            #expect(try await moves(a).isEmpty)
+        }
+    }
+
+    @Test func aTakenNameKeepsBoth() async throws {
+        try await withClients(.devotional) { a, _ in
+            let files = LampSyncWritingFiles(libraryRoot: a.library.rootURL)
+            let new = try await pending(a)
+            try files.documents.write(Data([1]), writingID: "original", name: "A.md", replacing: nil)
+            try files.documents.write(Data([2]), writingID: new, name: "A.md", replacing: nil)
+            try await a.library.moveRescuedWritingFiles(device: nil)
+            #expect(try await moves(a) == [new])
+            #expect(try files.documents.documents(writingID: "original").count == 1)
+            _ = try await a.pass()
+            let documents = try files.documents.documents(writingID: new)
+            #expect(documents.filter(\.isKeptCopy).map(\.data) == [Data([1])])
+            #expect(documents.filter { $0.name == "A.md" }.map(\.data) == [Data([2])])
+            #expect(try files.documents.documents(writingID: "original").isEmpty)
+            #expect(try await moves(a).isEmpty)
+        }
+    }
+
+    @Test func marksMergeIntoMarksAlreadyThere() async throws {
+        try await withClients(.devotional) { a, _ in
+            let files = LampSyncWritingFiles(libraryRoot: a.library.rootURL)
+            let new = try await pending(a)
+            let old = marked("original")
+            let held = marked(new)
+            try files.reviews.save(old)
+            try files.reviews.save(held)
+            try await a.library.moveRescuedWritingFiles(device: nil)
+            let merged = try files.reviews.review(writingID: new)
+            #expect(merged.writingID == new)
+            #expect(Set(merged.marks.map(\.id)) == Set((old.marks + held.marks).map(\.id)))
+            #expect(try files.reviews.reviewed().map(\.writingID) == [new])
+        }
+    }
+
+    @Test func anOldIDHeldAgainIsNotMoved() async throws {
+        try await withClients(.devotional) { a, _ in
+            let new = try await pending(a)
+            let files = LampSyncWritingFiles(libraryRoot: a.library.rootURL)
+            try files.documents.write(Data([1]), writingID: "original", name: "A.md", replacing: nil)
+            let review = marked("original")
+            try files.reviews.save(review)
+            let mine = LampPersonalModule.writing
+            _ = try await a.library.savePersonalDevotional(LampDevotional(
+                id: "original", moduleID: mine.id, moduleName: mine.name, title: "Other", content: "Other"))
+            try await a.library.moveRescuedWritingFiles(device: "Mac")
+            #expect(try await moves(a).isEmpty)
+            #expect(try files.documents.documents(writingID: "original").count == 1)
+            #expect(try files.documents.documents(writingID: new).isEmpty)
+            #expect(LampSyncRemovedModules.load(fromLibraryAt: a.library.rootURL).removedAt.isEmpty)
+            // The move may already have queued its paths before a quit.
+            let path = try LampSyncFolderLayout.writingReviewPath(writingID: "original")
+            try LampSyncRemovedModules.update(inLibraryAt: a.library.rootURL) { $0.record(path, at: deletion) }
+            _ = try await a.pass()
+            #expect(a.lastOutcome?.tombstoned.contains(path) == false)
+            #expect(LampSyncRemovedModules.load(fromLibraryAt: a.library.rootURL).removedAt[path] == nil)
+            _ = try await a.pass()
+            #expect(try files.reviews.review(writingID: "original").marks == review.marks)
+        }
+    }
+
+    @Test(arguments: [true, false])
+    func anOpenWritingIsNotMovedUntilItRecovers(follows: Bool) async throws {
+        try await withClients(.devotional) { a, b in
+            _ = try await a.pass()
+            try await saveWriting(a, "Draft")
+            let held = try #require(try await a.library.heldWriting(id: "original")?.lastModified)
+            let files = LampSyncWritingFiles(libraryRoot: a.library.rootURL)
+            try files.documents.write(Data([1]), writingID: "original", name: "A.md", replacing: nil)
+            try files.reviews.save(marked("original"))
+            try await deleteElsewhere(b, path: "Writing/study.lamp")
+            _ = try await a.pass(openWritings: { ["original"] })
+            let new = try #require(a.lastResult?.rescued.first?.writingIDs.first)
+            try #require(try await moves(a) == [new])
+            _ = try await a.pass(openWritings: { ["original"] })
+            try #require(try files.documents.documents(writingID: "original").count == 1)
+            #expect(try files.reviews.reviewed().map(\.writingID) == ["original"])
+            let saved = try #require(try await a.library.recoverWriting(
+                dawn("After"), savedAt: follows ? held : nil)?.writing)
+            #expect((saved.id == new) == follows)
+            #expect(try files.documents.documents(writingID: saved.id).map(\.data) == [Data([1])])
+            #expect(try files.reviews.reviewed().map(\.writingID) == [saved.id])
+            #expect(try await moves(a).isEmpty)
+        }
+    }
+
+    @Test func standingLinksAreMovedOnce() async throws {
+        try await withClients(.devotional) { a, _ in
+            let files = LampSyncWritingFiles(libraryRoot: a.library.rootURL)
+            let new = try await pending(a)
+            let db = try DatabaseQueue(path: a.library.rootURL.appendingPathComponent("UserData.sqlite").path)
+            try await db.write { try $0.execute(sql: "DROP TABLE writing_file_moves") }
+            try files.documents.write(Data([1]), writingID: "original", name: "A.md", replacing: nil)
+            try await LampLibrary(rootURL: a.library.rootURL).moveRescuedWritingFiles(device: "Mac")
+            #expect(try files.documents.documents(writingID: new).map(\.data) == [Data([1])])
+            try #require(try files.documents.write(Data([2]), writingID: "original", name: "A.md", replacing: nil))
+            try await LampLibrary(rootURL: a.library.rootURL).moveRescuedWritingFiles(device: "Mac")
+            #expect(try files.documents.documents(writingID: "original").map(\.data) == [Data([2])])
+            #expect(try files.documents.documents(writingID: new).count == 1)
         }
     }
 
@@ -1309,8 +1525,12 @@ struct LampModuleRescueTests {
             let prior = try Data(contentsOf: file)
             try await remove(a, kind: .devotional)
             let notice = try #require(try await a.library.pendingRescueNotices().first)
-            #expect(notice.workspaceStayedUnderOldID == (item != "draft" && item != "cleared"))
-            #expect(try Data(contentsOf: file) == prior)
+            #expect(notice.workspaceStayedUnderOldID == (item == "source" || item == "chat"))
+            if ["document", "review", "cleared"].contains(item) {
+                #expect(!FileManager.default.fileExists(atPath: file.path))
+            } else {
+                #expect(try Data(contentsOf: file) == prior)
+            }
         }
     }
 

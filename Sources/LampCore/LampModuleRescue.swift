@@ -21,7 +21,7 @@ public struct LampRescueNotice: Identifiable, Codable, Equatable, Sendable {
     public var noteReferences: [Int] { destinations?.noteReferences ?? [] }
     /// New My Writing IDs, in the order of `writingTitles`. Older notices have no destinations.
     public var writingIDs: [String] { destinations?.writingIDs ?? [] }
-    /// At least one original writing still has documents, reviews, sources or chats.
+    /// At least one original writing still has sources or chats.
     public var workspaceStayedUnderOldID: Bool { destinations?.workspaceStayedUnderOldID ?? false }
 
     struct Destinations: Codable, Equatable, Sendable {
@@ -32,7 +32,7 @@ public struct LampRescueNotice: Identifiable, Codable, Equatable, Sendable {
     let destinations: Destinations?
 }
 
-/// An open editor's saved copy in My Writing. The old workspace stays with its original ID.
+/// An open editor's saved copy in My Writing. Sources and chats stay under the original ID.
 public struct LampWritingRecovery: Sendable {
     public enum Destination: Sendable {
         case rescuedCopy
@@ -333,20 +333,11 @@ final class LampRescueFiles {
         func regular(_ file: URL) -> Bool {
             (try? fm.attributesOfItem(atPath: file.path)[.type] as? FileAttributeType) == .typeRegular
         }
-        // The review file can outlive its last mark.
-        let reviews = LampWritingReviewStore(rootURL: root)
-        if local(reviews.directoryURL), let records = try? reviews.reviewed() {
-            for (id, key) in records where ids.contains(LampExactID(id)) {
-                guard let path = try? LampSyncFolderLayout.writingReviewPath(writingID: id, documentKey: key),
-                      regular(root.appendingPathComponent(path)),
-                      let review = try? reviews.review(writingID: id, documentKey: key) else { continue }
-                if !review.isEmpty { return true }
-            }
-        }
         for id in ids {
             let workspace = LampWritingWorkspace.url(libraryRootURL: root, writingID: id.string)
             guard local(workspace) else { continue }
-            if (try? LampWorkspaceSources.workspaceFiles(in: workspace, fileManager: fm).isEmpty) == false {
+            if let files = try? LampWorkspaceSources.workspaceFiles(in: workspace, fileManager: fm),
+               files.keys.contains(where: LampWorkspaceFileLedger.isContextKey) {
                 return true
             }
             let chats = LampAgentChatTranscriptStore.directory(in: workspace)
