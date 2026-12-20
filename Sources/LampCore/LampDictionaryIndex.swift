@@ -83,14 +83,18 @@ public struct LampDictionaryIndex: Sendable {
         var order: [String] = []
         var byLetter: [String: [Entry]] = [:]
         for entry in entries {
-            let first = entry.id.unicodeScalars.first.map { Character($0) }
-            let letter = first.flatMap { $0.isLetter ? $0.uppercased() : nil } ?? "#"
+            let letter = Self.sectionLetter(entry.id)
             if byLetter[letter] == nil { order.append(letter) }
             byLetter[letter, default: []].append(entry)
         }
         sections = order.map { Section(id: $0, entries: byLetter[$0]!) }
         isTruncated = truncated
         self.unreadable = unreadable
+    }
+
+    static func sectionLetter(_ folded: String) -> String {
+        guard let first = folded.unicodeScalars.first, Character(first).isLetter else { return "#" }
+        return Character(first).uppercased()
     }
 
     public static func folded(_ title: String) -> String {

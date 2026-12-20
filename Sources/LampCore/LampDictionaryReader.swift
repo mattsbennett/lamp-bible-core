@@ -266,3 +266,150 @@ extension LampDictionaryReader {
         return BrowsePage(divisions: divisions, next: next)
     }
 }
+
+extension LampDictionaryReader {
+    // File revisions work across connections. An in-memory database belongs
+    // to one connection, which a cursor must not keep open.
+    fileprivate final class MemoryDatabase: @unchecked Sendable {
+        private weak var database: Database?
+        private let changes: Int
+
+        init(_ db: Database) {
+            database = db
+            changes = db.totalChangesCount
+        }
+
+        func matches(_ db: Database) -> Bool {
+            database === db && changes == db.totalChangesCount
+        }
+    }
+
+    /// Compare the first ASCII digit run without converting it to a fixed-width integer.
+    /// A bare prefix precedes its numbered keys, including zero. Suffixes are literal.
+    fileprivate struct EntryRow: Sendable {
+        let key: String
+        let lemma: String
+        let bytes: [UInt8]
+        let start: Int
+        let significant: Int
+        let end: Int
+
+        init(_ row: Row, utf8: Bool, headword: Bool) {
+            key = row["key"]
+            lemma = row["lemma"]
+            let raw = utf8 ? Array(row["key_bytes"] as Data) : Array(key.utf8)
+            bytes = raw
+            // Headword dictionaries keep their binary key order.
+            var i = 0
+            while i < raw.count && (headword || !(48...57).contains(raw[i])) { i += 1 }
+            start = i
+            while i < raw.count && raw[i] == 48 { i += 1 }
+            significant = i
+            while i < raw.count && (48...57).contains(raw[i]) { i += 1 }
+            end = i
+        }
+
+        func precedes(_ other: Self) -> Bool {
+            let prefix = bytes[..<start], rhsPrefix = other.bytes[..<other.start]
+            if prefix != rhsPrefix { return prefix.lexicographicallyPrecedes(rhsPrefix) }
+            if (start == end) != (other.start == other.end) { return start == end }
+            let digits = bytes[significant..<end], rhsDigits = other.bytes[other.significant..<other.end]
+            if digits.count != rhsDigits.count { return digits.count < rhsDigits.count }
+            if digits != rhsDigits { return digits.lexicographicallyPrecedes(rhsDigits) }
+            let suffix = bytes[end...], rhsSuffix = other.bytes[other.end...]
+            if suffix != rhsSuffix { return suffix.lexicographicallyPrecedes(rhsSuffix) }
+            return bytes.lexicographicallyPrecedes(other.bytes)
+        }
+    }
+
+    public struct EntryCursor: Sendable {
+        fileprivate let moduleID: LampExactID
+        fileprivate let name: LampExactID
+        fileprivate let isHeadword: Bool
+        fileprivate let revision: LampDatabaseFileRevision?
+        fileprivate let memory: MemoryDatabase?
+        fileprivate let remaining: ArraySlice<EntryRow>
+
+        fileprivate func matches(_ module: Module, db: Database, revision: LampDatabaseFileRevision?) -> Bool {
+            moduleID == LampExactID(module.id) && name == LampExactID(module.name)
+                && isHeadword == module.isHeadword && self.revision == revision
+                && (memory?.matches(db) ?? true)
+        }
+    }
+
+    public struct EntrySection: Sendable {
+        public let letter: String
+        public fileprivate(set) var entries: [LampDictionaryIndex.Headword]
+    }
+
+    public struct EntryPage: Sendable {
+        public let sections: [EntrySection]
+        public let next: EntryCursor?
+
+        static let empty = EntryPage(sections: [], next: nil)
+    }
+
+    private static func sortedEntries(in db: Database, module: Module) throws -> ArraySlice<EntryRow> {
+        guard try LampModuleText.columnNames(in: db, table: "dictionary_entries")
+            .isSuperset(of: ["module_id", "key", "lemma"]) else { return [] }
+        let utf8 = try String.fetchOne(db, sql: "PRAGMA encoding") == "UTF-8"
+        let bytes = utf8 ? ", CAST(key AS BLOB) AS key_bytes" : ""
+        let cursor = try Row.fetchCursor(db, sql: """
+            SELECT key, lemma\(bytes) FROM dictionary_entries
+            WHERE \(address) AND \(text("lemma"))
+            """, arguments: [module.id])
+        var rows: [EntryRow] = []
+        let limits = LampDictionaryIndex.Limits()
+        var budget = limits.titleBytes
+        while let row = try cursor.next() {
+            try Task.checkCancellation()
+            let entry = EntryRow(row, utf8: utf8, headword: module.isHeadword)
+            budget -= entry.bytes.count + entry.key.utf8.count + entry.lemma.utf8.count
+            guard rows.count < limits.headwords, budget >= 0 else {
+                throw DatabaseError(resultCode: .SQLITE_TOOBIG, message: "Dictionary entry list exceeds browse limits")
+            }
+            rows.append(entry)
+        }
+        try rows.sort {
+            try Task.checkCancellation()
+            return $0.precedes($1)
+        }
+        return rows[...]
+    }
+
+    /// Up to 200 keys in natural lexicon order or binary headword order.
+    /// The first page snapshots at most 250,000 rows and 16 MiB of text and key bytes.
+    /// Follow next even when all keys on a page were rejected.
+    public static func entries(
+        in db: Database, module: Module, after: EntryCursor? = nil, limit: Int = 100
+    ) throws -> EntryPage {
+        try Task.checkCancellation()
+        guard limit > 0, validID(module.id) else { return .empty }
+        let path = try String.fetchOne(db, sql: "SELECT file FROM pragma_database_list WHERE name = 'main'") ?? ""
+        let revision = path.isEmpty ? nil : try LampDatabaseFileRevision(url: URL(fileURLWithPath: path))
+        guard after?.matches(module, db: db, revision: revision) ?? true else { return .empty }
+        let rows = try after?.remaining ?? sortedEntries(in: db, module: module)
+        let count = min(limit, 200)
+        var sections: [EntrySection] = []
+        for row in rows.prefix(count) {
+            try Task.checkCancellation()
+            let key = row.key
+            guard module.accepts(key) else { continue }
+            let lemma = row.lemma
+            let folded = LampDictionaryIndex.folded(lemma)
+            let title = folded.isEmpty ? key : lemma
+            let letter = LampDictionaryIndex.sectionLetter(folded.isEmpty ? LampDictionaryIndex.folded(key) : folded)
+            if sections.last?.letter != letter {
+                sections.append(EntrySection(letter: letter, entries: []))
+            }
+            sections[sections.count - 1].entries.append(.init(moduleID: module.id, key: key, title: title))
+        }
+        try Task.checkCancellation()
+        let next = rows.count > count ? EntryCursor(
+            moduleID: LampExactID(module.id), name: LampExactID(module.name), isHeadword: module.isHeadword,
+            revision: revision, memory: revision == nil ? MemoryDatabase(db) : nil,
+            remaining: rows.dropFirst(count)
+        ) : nil
+        return EntryPage(sections: sections, next: next)
+    }
+}

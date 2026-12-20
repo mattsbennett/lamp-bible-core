@@ -10,20 +10,24 @@ public struct LampDictionarySource: Identifiable, Equatable, Sendable {
     public let kind: Kind
     public let language: String?
     public let isBundled: Bool
+    /// Lexicons and dictionaries without articles browse by entry key.
+    public let listsEntries: Bool
 
     public init(
-        moduleID: String, name: String, isHeadword: Bool, language: String? = nil, isBundled: Bool = false
+        moduleID: String, name: String, isHeadword: Bool, language: String? = nil, isBundled: Bool = false,
+        hasArticles: Bool = true
     ) {
         self.moduleID = moduleID
         self.name = name
         kind = isHeadword ? .dictionary : .lexicon
         self.language = language
         self.isBundled = isBundled
+        listsEntries = !isHeadword || !hasArticles
     }
 
     public static func == (lhs: Self, rhs: Self) -> Bool {
         lhs.id == rhs.id && lhs.name == rhs.name && lhs.kind == rhs.kind
-            && lhs.language == rhs.language && lhs.isBundled == rhs.isBundled
+            && lhs.language == rhs.language && lhs.isBundled == rhs.isBundled && lhs.listsEntries == rhs.listsEntries
     }
 }
 
@@ -79,7 +83,7 @@ public struct LampDictionaryShelf: Equatable, Sendable {
             return SearchPlan(entries: [id], articles: [])
         }
         guard LampStrongsKey.typedKey(query) == nil else { return SearchPlan(entries: [], articles: []) }
-        let ids = Set(dictionaries.lazy.map(\.id).filter { scope == .allDictionaries || scope == .source($0) })
-        return SearchPlan(entries: ids, articles: ids)
+        let sources = dictionaries.filter { scope == .allDictionaries || scope == .source($0.id) }
+        return SearchPlan(entries: Set(sources.map(\.id)), articles: Set(sources.filter { !$0.listsEntries }.map(\.id)))
     }
 }

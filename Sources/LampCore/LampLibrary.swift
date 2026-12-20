@@ -2546,9 +2546,13 @@ public actor LampLibrary {
             guard LampDictionaryReader.validID(item.id),
                   let module = try dictionaryModule(in: db, moduleID: item.id, bundled: item.isBundled)
             else { return nil }
+            let hasArticles = try module.isHeadword && LampDictionaryReader.hasArticles(in: db)
+                && Int.fetchOne(db, sql: """
+                    SELECT 1 FROM dictionary_articles WHERE module_id COLLATE BINARY = ? LIMIT 1
+                    """, arguments: [module.id]) != nil
             return LampDictionarySource(
                 moduleID: module.id, name: module.name, isHeadword: module.isHeadword,
-                language: item.language, isBundled: item.isBundled
+                language: item.language, isBundled: item.isBundled, hasArticles: hasArticles
             )
         }
 
@@ -2579,6 +2583,19 @@ public actor LampLibrary {
         }
     }
 
+    public func dictionaryEntries(
+        moduleID: String, after: LampDictionaryReader.EntryCursor? = nil, limit: Int = 100
+    ) throws -> LampDictionaryReader.EntryPage {
+        try Task.checkCancellation()
+        guard limit > 0, LampDictionaryReader.validID(moduleID),
+              let file = try dictionaryFile(moduleID: moduleID) else { return .empty }
+        return try Self.inspectionQueue(at: file.url).read { db in
+            guard let module = try dictionaryModule(in: db, moduleID: moduleID, bundled: file.bundled)
+            else { return .empty }
+            return try LampDictionaryReader.entries(in: db, module: module, after: after, limit: limit)
+        }
+    }
+
     public func resolveDictionaryLink(
         _ link: LampApplicationLink
     ) throws -> LampDictionaryReader.LinkDestination? {
@@ -2603,6 +2620,9 @@ public actor LampLibrary {
         }
     }
 
+    // Consecutive pages only need to check whether the local file changed.
+    private var lastLocalDictionary: (id: LampExactID, revision: LampDatabaseFileRevision)?
+
     /// A local book with the same id does not hide a bundled dictionary.
     /// A search already knows the local dictionaries for every file.
     private func dictionaryFile(
@@ -2610,11 +2630,20 @@ public actor LampLibrary {
     ) throws -> (url: URL, bundled: Bool)? {
         let local = databasesURL.appendingPathComponent(storageKey(for: moduleID)).appendingPathExtension("sqlite")
         let id = LampExactID(moduleID)
-        if fileManager.fileExists(atPath: local.path),
-           try localIDs?.contains(id) ?? installedDatabases().contains(where: {
-               $0.module.kind == .dictionary && LampExactID($0.module.id) == id
-           }) {
-            return (local, false)
+        if fileManager.fileExists(atPath: local.path) {
+            if let localIDs {
+                if localIDs.contains(id) { return (local, false) }
+            } else if let revision = try? LampDatabaseFileRevision(url: local) {
+                if lastLocalDictionary?.id == id, lastLocalDictionary?.revision == revision {
+                    return (local, false)
+                }
+                if try installedDatabases().contains(where: {
+                    $0.module.kind == .dictionary && LampExactID($0.module.id) == id
+                }) {
+                    lastLocalDictionary = (id, revision)
+                    return (local, false)
+                }
+            }
         }
         return try preparedBundledDatabaseURL().map { ($0, true) }
     }
