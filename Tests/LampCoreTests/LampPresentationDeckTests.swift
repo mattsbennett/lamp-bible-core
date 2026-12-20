@@ -20,6 +20,14 @@ struct LampPresentationDeckTests {
         #expect(decoded.source?.id == "hope-1")
     }
 
+    // The glossary's word is Deck; a new deck is saved and synced under this title.
+    @Test("A new deck is titled Untitled Deck")
+    func starterTitle() {
+        let deck = LampPresentationDeck.starter()
+        #expect(deck.title == "Untitled Deck")
+        #expect(deck.slides.first?.blocks.first?.text == "Untitled Deck")
+    }
+
     @Test("Body list formatting is semantic and round-trips through JSON")
     func bodyListRoundTrip() throws {
         var deck = LampPresentationDeck.starter(title: "Practices")

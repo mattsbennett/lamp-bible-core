@@ -47,7 +47,7 @@ public struct LampPresentationDeck: Codable, Equatable, Identifiable, Sendable {
     public var followsManuscript: Bool { speakerNotesSource == .manuscript }
 
     public static func starter(
-        title: String = "Untitled Presentation",
+        title: String = "Untitled Deck",
         subtitle: String? = nil,
         source: LampPresentationSource? = nil
     ) -> LampPresentationDeck {
