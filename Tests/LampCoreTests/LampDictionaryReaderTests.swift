@@ -671,6 +671,35 @@ struct LampDictionaryReaderTests {
         }
     }
 
+    @Test func headwordNonlettersFollowLettersAcrossPages() throws {
+        try DatabaseQueue().write { db in
+            try db.execute(sql: entryTable)
+            try db.execute(sql: """
+                INSERT INTO dictionary_entries(module_id,key,lemma) VALUES
+                ('words','days','7 days'), ('words','zion','Zion'), ('words','ark','Ark')
+                """)
+            var list = LampDictionaryEntryList()
+            while list.hasMore {
+                list.append(try Reader.entries(in: db, module: words, after: list.next, limit: 1))
+            }
+            #expect(list.sections.map(\.letter) == ["A", "Z", "#"])
+        }
+    }
+
+    @Test func lexiconBlocksIgnoreUnnumberedKeysAtBoundaries() throws {
+        try DatabaseQueue().write { db in
+            try db.execute(sql: entryTable)
+            try db.execute(sql: """
+                INSERT INTO dictionary_entries(module_id,key,lemma) VALUES
+                ('words','!','α'), ('words','A1','α'), ('words','Intro','α'),
+                ('words','Z1','α'), ('words','end','α')
+                """)
+            let page = try Reader.entries(in: db, module: numbers)
+            #expect(page.sections.map { $0.block?.title } == ["A1–A1", "Z1–Z1"])
+            #expect(page.sections.map { $0.entries.map(\.key) } == [["!", "A1", "Intro"], ["Z1", "end"]])
+        }
+    }
+
     @Test func headwordEntriesSortByFoldedTitleThenKeyBytes() throws {
         try DatabaseQueue().write { db in
             try db.execute(sql: entryTable)

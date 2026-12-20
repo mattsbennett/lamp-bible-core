@@ -88,7 +88,7 @@ public enum LampDictionaryReader {
         return columns.isSuperset(of: articleColumns)
     }
 
-    static func hasUsableArticle(in db: Database, module: Module) throws -> Bool {
+    public static func hasUsableArticle(in db: Database, module: Module) throws -> Bool {
         guard try hasArticles(in: db) else { return false }
         let keys = try String.fetchCursor(db, sql: """
             SELECT key FROM dictionary_articles WHERE \(address) AND \(articleFilter)
@@ -310,6 +310,7 @@ extension LampDictionaryReader {
         let bytes: [UInt8]
         let foldedTitle: String?
         let filingKey: String?
+        let filesLast: Bool
         let start: Int
         let significant: Int
         let end: Int
@@ -318,6 +319,7 @@ extension LampDictionaryReader {
             bytes = raw
             self.foldedTitle = foldedTitle
             filingKey = foldedTitle.map(LampDictionaryIndex.filingKey)
+            filesLast = filingKey.map { LampDictionaryIndex.sectionLetter($0) == "#" } ?? false
             if foldedTitle != nil {
                 start = 0
                 significant = 0
@@ -335,6 +337,7 @@ extension LampDictionaryReader {
         }
 
         func precedes(_ other: Self) -> Bool {
+            if filesLast != other.filesLast { return other.filesLast }
             if let lhs = filingKey, let rhs = other.filingKey, lhs != rhs { return lhs < rhs }
             if let lhs = foldedTitle, let rhs = other.foldedTitle {
                 return lhs == rhs ? bytes.lexicographicallyPrecedes(other.bytes) : lhs < rhs
@@ -480,14 +483,27 @@ extension LampDictionaryReader {
 
     private static func assignLexiconSections(_ rows: inout [EntryRow], position: (Int) -> EntryPosition) throws {
         var start = 0
-        for i in rows.indices.dropFirst() {
+        var firstNumber: Int?
+        var lastNumber: Int?
+        for i in rows.indices {
             try Task.checkCancellation()
-            if startsBlock(position(i - 1), position(i), from: rows[i - 1].letter, to: rows[i].letter) {
-                try assignBackbone(&rows, in: start..<i)
+            let current = position(i)
+            guard current.start < current.end else { continue }
+            if let previous = lastNumber, let first = firstNumber,
+               startsBlock(position(previous), current, from: rows[previous].letter, to: rows[i].letter) {
+                let block = EntryBlock(first: LampExactID(rows[first].key), last: LampExactID(rows[previous].key))
+                try assignBackbone(&rows, in: start..<i, block: block)
                 start = i
+                firstNumber = i
             }
+            if firstNumber == nil { firstNumber = i }
+            lastNumber = i
         }
-        try assignBackbone(&rows, in: start..<rows.count)
+        var block: EntryBlock?
+        if start > 0, let first = firstNumber, let last = lastNumber {
+            block = EntryBlock(first: LampExactID(rows[first].key), last: LampExactID(rows[last].key))
+        }
+        try assignBackbone(&rows, in: start..<rows.count, block: block)
     }
 
     // Patience sorting from the end, O(n log n) time and O(n) space.
@@ -495,11 +511,7 @@ extension LampDictionaryReader {
     // subsequence of length k + 1. Equal letters extend it. Replacing each
     // start as we scan backwards picks the earliest possible row at every
     // step of a longest subsequence. Links preserve those choices.
-    private static func assignBackbone(_ rows: inout [EntryRow], in run: Range<Int>) throws {
-        guard let first = run.first, let last = run.last else { return }
-        let block = run.count == rows.count ? nil : EntryBlock(
-            first: LampExactID(rows[first].key), last: LampExactID(rows[last].key)
-        )
+    private static func assignBackbone(_ rows: inout [EntryRow], in run: Range<Int>, block: EntryBlock?) throws {
         // Each numbering pass has a principal alphabet. A foreign gloss
         // or a Latin key substituted for a missing lemma follows the current
         // heading without interrupting that alphabet's subsequence.

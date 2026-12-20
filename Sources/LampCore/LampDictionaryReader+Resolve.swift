@@ -4,6 +4,8 @@ import LampModuleKit
 extension LampDictionaryReader {
     public struct LinkDestination: Sendable {
         public let entry: LampDictionaryResult
+        /// The bounded payload preserves annotated senses for native entry renderers.
+        public let sensesJSON: String?
         public let article: LampDictionaryArticle?
         public let anchor: LampBlockAnchor?
     }
@@ -51,6 +53,6 @@ extension LampDictionaryReader {
         } else {
             place = nil
         }
-        return LinkDestination(entry: entry, article: body, anchor: place)
+        return LinkDestination(entry: entry, sensesJSON: row["senses_json"], article: body, anchor: place)
     }
 }
