@@ -1727,7 +1727,9 @@ public struct LampSyncLibrarySide: LampSyncSourceLibrary {
         try await deleteLocally(path, moduleExportAgreed: false)
     }
 
-    private func deleteLocally(_ path: String, moduleExportAgreed: Bool) async throws {
+    private func deleteLocally(
+        _ path: String, moduleExportAgreed: Bool, pictureRecords: LampSyncFileRecords.Source = .init()
+    ) async throws {
         // What a path means for deletion is core's rule, so the send side and
         // the receive side cannot drift: a removal this device records is one
         // every client will carry out, and vice versa.
@@ -1785,7 +1787,7 @@ public struct LampSyncLibrarySide: LampSyncSourceLibrary {
                     throw LampSyncBundlePass.ChangedDuringPass(unobservedModuleID: moduleID)
                 }
                 guard try await library.removeInstalledModuleDeletedElsewhere(
-                    id: moduleID, ifUnchangedSince: observed
+                    id: moduleID, ifUnchangedSince: observed, pictureRecords: pictureRecords
                 ) else { throw LampSyncBundlePass.ChangedDuringPass() }
             }
         }
@@ -1823,7 +1825,7 @@ public struct LampSyncLibrarySide: LampSyncSourceLibrary {
 
     package func deleteLocally(
         _ path: String, agreedDigest: String?, gatheredDigest: String?, attachment: LampSyncSourceAttachment?,
-        moduleExportAgreed: Bool
+        moduleExportAgreed: Bool, pictureRecords: LampSyncFileRecords.Source = .init()
     ) async throws {
         if case .contextFile(let folder, let relativePath) = LampSyncLocalDeletion.target(of: path) {
             guard syncsWorkspaceFiles else { throw PassError.unsupported(path) }
@@ -1843,7 +1845,7 @@ public struct LampSyncLibrarySide: LampSyncSourceLibrary {
             return
         }
         guard case .writingDocument = LampSyncLocalDeletion.target(of: path) else {
-            return try await deleteLocally(path, moduleExportAgreed: moduleExportAgreed)
+            return try await deleteLocally(path, moduleExportAgreed: moduleExportAgreed, pictureRecords: pictureRecords)
         }
         try await removeDocument(path, agreedDigest: agreedDigest)
     }

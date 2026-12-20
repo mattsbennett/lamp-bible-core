@@ -1015,7 +1015,7 @@ public struct LampSyncLibraryPass {
             }
             candidates += found.candidates
             result.gaps += found.unplaceable
-            for refusal in found.refused where !result.gathered.withheld.contains(refusal.path) {
+            for refusal in found.refused where !result.gathered.isWithheld(refusal.path) {
                 result.gathered.refused[refusal.path] = refusal.reason
             }
         }

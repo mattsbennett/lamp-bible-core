@@ -130,7 +130,7 @@ public struct LampSyncSourceAttachment: Equatable, Sendable {
 package protocol LampSyncSourceLibrary: LampSyncPassLibrary {
     func deleteLocally(
         _ path: String, agreedDigest: String?, gatheredDigest: String?, attachment: LampSyncSourceAttachment?,
-        moduleExportAgreed: Bool
+        moduleExportAgreed: Bool, pictureRecords: LampSyncFileRecords.Source
     ) async throws
 }
 
@@ -349,9 +349,12 @@ public struct LampSyncBundlePass {
         /// inference: it asserts nothing about *why* the file is absent.
         public var withheld: Set<String> = []
 
+        // An absent owner says nothing about a different spelling installed here.
+        private(set) var withheldModulePictures: Set<LampExactID> = []
+
         /// A live archive can still lose to a queued removal or fail to install.
         /// Wait for the actual install before asking for any of its pictures.
-        private(set) var pictureArchives: [String: LampExactID] = [:]
+        private(set) var pictureArchives: [LampExactID: LampExactID] = [:]
 
         /// Include modules read from a database alone. Match kind and ID
         /// exactly, but keep the archive's actual extension spelling so a
@@ -376,16 +379,20 @@ public struct LampSyncBundlePass {
                 let owner = LampExactID(id)
                 if installed[kind]?.contains(owner) == true { continue }
                 if let archive = archives[LampSyncContentKind(kind)]?[owner] {
-                    pictureArchives[member.path] = archive
+                    pictureArchives[LampExactID(member.path)] = archive
                 } else {
-                    withheld.insert(member.path)
+                    withheldModulePictures.insert(LampExactID(member.path))
                 }
             }
         }
 
+        package func isWithheld(_ path: String) -> Bool {
+            withheld.contains(path) || withheldModulePictures.contains(LampExactID(path))
+        }
+
         func canDownload(_ path: String, installedThisPass: Set<LampExactID>) -> Bool {
-            guard !withheld.contains(path) else { return false }
-            guard let archive = pictureArchives[path] else { return true }
+            guard !isWithheld(path) else { return false }
+            guard let archive = pictureArchives[LampExactID(path)] else { return true }
             return installedThisPass.contains(archive)
         }
 
@@ -594,11 +601,12 @@ public struct LampSyncBundlePass {
         // refuse a genuinely different file on a case-sensitive volume, and
         // that is the conservative way round: nothing is lost on the server,
         // and a pair of paths differing only in case is a thing to tell the
-        // person about rather than to act on (see `0010`).
+        // person about rather than to act on.
         let withheldSpellings = Set(gathered.withheld.map(folded))
         func isPlanned(_ path: String) -> Bool {
             guard !refusedSpellings.contains(folded(path)),
-                  !withheldSpellings.contains(folded(path))
+                  !withheldSpellings.contains(folded(path)),
+                  !gathered.withheldModulePictures.contains(LampExactID(path))
             else { return false }
             return LampSyncFolderLayout.kind(of: path).map(plannedKinds) ?? false
         }
@@ -701,7 +709,9 @@ public struct LampSyncBundlePass {
         // first pass can install both, even when only some archives succeed.
         var downloads = plan.downloads.sorted()
         if !gathered.pictureArchives.isEmpty {
-            downloads.sort { gathered.pictureArchives[$0] == nil && gathered.pictureArchives[$1] != nil }
+            downloads.sort {
+                gathered.pictureArchives[LampExactID($0)] == nil && gathered.pictureArchives[LampExactID($1)] != nil
+            }
         }
         var installedThisPass = Set<LampExactID>()
         for path in downloads {
@@ -1049,7 +1059,8 @@ public struct LampSyncBundlePass {
                     try await sourceLibrary.deleteLocally(
                         path, agreedDigest: agreed, gatheredDigest: filesByPath[path]?.digest,
                         attachment: gathered.sourceAttachments?[path],
-                        moduleExportAgreed: agreedModules.contains(LampExactID(path))
+                        moduleExportAgreed: agreedModules.contains(LampExactID(path)),
+                        pictureRecords: records.sources[source] ?? .init()
                     )
                 } else {
                     try await library.deleteLocally(

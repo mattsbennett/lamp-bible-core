@@ -1,4 +1,13 @@
 import Foundation
+#if canImport(Darwin)
+import Darwin
+#elseif canImport(Glibc)
+import Glibc
+#elseif canImport(Musl)
+import Musl
+#elseif canImport(Android)
+import Android
+#endif
 
 /// Books may name nested or escaped paths. Commentaries and lexicons use
 /// plain names in folders only their kind writes, on disk and on the server.
@@ -188,7 +197,8 @@ public enum LampBookMediaFiles {
     /// Only the dedicated install folder belongs to the module. Older book
     /// search locations can contain another kind's files or unrelated data.
     package static func removePictures(
-        in folders: Folders, remainingModuleIDs: [String], fileManager: FileManager
+        in folders: Folders, remainingModuleIDs: [String], fileManager: FileManager,
+        agreedAt source: LampSyncFileRecords.Source?, log: (String) -> Void
     ) throws {
         let folder = folders.install
         let key = fileSystemKey(folder.lastPathComponent)
@@ -200,9 +210,51 @@ public enum LampBookMediaFiles {
         do {
             guard try fileManager.attributesOfItem(atPath: folder.path)[.type] as? FileAttributeType == .typeDirectory
             else { return }
-            try fileManager.removeItem(at: folder)
         } catch CocoaError.fileReadNoSuchFile {
             return
+        }
+        guard let source else {
+            try fileManager.removeItem(at: folder)
+            return
+        }
+
+        // An upload may have failed or been held back even though the archive
+        // deletion reached us. Check the live bytes against this server alone.
+        var directories = [folder]
+        var next = 0
+        while next < directories.count {
+            let directory = directories[next]
+            next += 1
+            guard isReachedWithoutLinks(directory, from: folder, anchor: folders.anchor, fileManager: fileManager),
+                  let entries = try? fileManager.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)
+            else {
+                log("Could not inspect \(directory.path) during sync picture cleanup.")
+                continue
+            }
+            for url in entries {
+                if (try? fileManager.attributesOfItem(atPath: url.path)[.type] as? FileAttributeType) == .typeDirectory {
+                    directories.append(url)
+                    continue
+                }
+                guard let relative = LampPath.relativePath(of: url, under: folder),
+                      let path = try? folders.kind.remotePath(folder.lastPathComponent, relative),
+                      let index = source.files.index(forKey: path),
+                      LampExactID.same(source.files[index].key, path),
+                      let digest = source.files[index].value.uploadedDigest,
+                      let read = try? LampVerifiedFileRead.read(url), read.digest == digest,
+                      (try? LampFileIdentity(regularFileAt: url)) == read.identity,
+                      unlink(url.path) == 0 else {
+                    log("Kept \(url.path) during sync picture cleanup.")
+                    continue
+                }
+            }
+        }
+        // A picture can arrive after the listing. Only rmdir leaves it alone.
+        for directory in directories.reversed()
+        where isReachedWithoutLinks(directory, from: folder, anchor: folders.anchor, fileManager: fileManager) {
+            if rmdir(directory.path) != 0 && errno != ENOTEMPTY && errno != ENOENT {
+                log("Could not remove picture folder \(directory.path) (errno \(errno)).")
+            }
         }
     }
 

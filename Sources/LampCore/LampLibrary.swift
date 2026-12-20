@@ -1134,7 +1134,11 @@ public actor LampLibrary {
         try place()
     }
 
-    /// Removes an installed module at the reader's request. For an identifiable
+    @TaskLocal static var logPictureCleanup: @Sendable (String) -> Void = { NSLog("%@", $0) }
+
+    /// Removes an installed module at the reader's request. For a book,
+    /// commentary or dictionary, also deletes its own picture folder
+    /// when no other installed module shares it. For an identifiable
     /// plan with no bundled plan of the same ID, stops following it, unticks
     /// its readings and records both changes in the plan-progress ledger.
     /// Does not queue a sync removal or write to the personal deletion ledger.
@@ -1142,7 +1146,7 @@ public actor LampLibrary {
         // An install must not claim the folder between checking its owners and removing it.
         let lock = try lockModuleIDs()
         defer { lock.unlock() }
-        try removeInstalledFiles(moduleID: moduleID, recordingChoice: true)
+        try removeInstalledFiles(moduleID: moduleID, reason: .reader)
     }
 
     // The gather already hashed this archive. Do not stamp a pick that
@@ -1157,31 +1161,42 @@ public actor LampLibrary {
         return try LampFileIdentity(regularFileAt: archive)
     }
 
-    func removeInstalledModuleDeletedElsewhere(id: String, ifUnchangedSince observed: LampFileIdentity) throws -> Bool {
-        try removeInstalledFiles(moduleID: id, ifUnchangedSince: observed, recordingChoice: true)
+    func removeInstalledModuleDeletedElsewhere(
+        id: String, ifUnchangedSince observed: LampFileIdentity, pictureRecords: LampSyncFileRecords.Source
+    ) throws -> Bool {
+        try removeInstalledFiles(moduleID: id, ifUnchangedSince: observed, reason: .sync(pictureRecords))
     }
 
     /// Discards a staged or duplicate copy the reader didn't choose to remove.
     /// Leaves plan selection, completed readings, sync ledgers and the removal
     /// queue untouched. Returns false if the archive changed or disappeared.
     public func discardInstalledCopy(moduleID: String, ifUnchangedSince observed: LampFileIdentity) throws -> Bool {
-        try removeInstalledFiles(moduleID: moduleID, ifUnchangedSince: observed, recordingChoice: false)
+        try removeInstalledFiles(moduleID: moduleID, ifUnchangedSince: observed, reason: .discard)
+    }
+
+    private enum Removal {
+        case reader, sync(LampSyncFileRecords.Source), discard
+
+        var recordingChoice: Bool {
+            if case .discard = self { return false }
+            return true
+        }
     }
 
     // A fresh choice can have the same bytes and a later date. Recheck
     // the gathered archive under the installer's lock.
     private func removeInstalledFiles(
-        moduleID: String, ifUnchangedSince observed: LampFileIdentity, recordingChoice: Bool
+        moduleID: String, ifUnchangedSince observed: LampFileIdentity, reason: Removal
     ) throws -> Bool {
         let lock = try lockModuleIDs()
         defer { lock.unlock() }
         let archive = installedFileURLs(for: moduleID).archive
         guard (try? LampFileIdentity(regularFileAt: archive)) == observed else { return false }
-        try removeInstalledFiles(moduleID: moduleID, recordingChoice: recordingChoice)
+        try removeInstalledFiles(moduleID: moduleID, reason: reason)
         return true
     }
 
-    private func removeInstalledFiles(moduleID: String, recordingChoice: Bool) throws {
+    private func removeInstalledFiles(moduleID: String, reason: Removal) throws {
         defer { forgetOpenDatabases() }
         let (databaseURL, moduleURL) = installedFileURLs(for: moduleID)
 
@@ -1194,7 +1209,7 @@ public actor LampLibrary {
         // no reason to untick the plan's readings on every device. An
         // unreadable module leaves the progress alone: stray rows are
         // harmless, a recorded deselection travels.
-        let removed = recordingChoice && fileManager.fileExists(atPath: databaseURL.path)
+        let removed = reason.recordingChoice && fileManager.fileExists(atPath: databaseURL.path)
             ? (try? Self.inspectDatabase(
                 at: databaseURL, fallbackID: nil, compressedByteCount: 0, verifyIntegrity: false
             ))
@@ -1206,16 +1221,32 @@ public actor LampLibrary {
             try fileManager.removeItem(at: moduleURL)
         }
         try? fileManager.removeItem(at: derivedWordListsURL(for: databaseURL))
-        guard recordingChoice else { return }
+        guard reason.recordingChoice else { return }
 
-        // Ask after removal so a bundled copy shadowed by this install counts too.
+        // Count owners after removal so the removed install cannot count itself.
         if let removed, LampExactID.same(removed.id, moduleID),
            let kind = LampBookMediaFiles.Kind.allCases.first(where: { $0.moduleKind == removed.kind }) {
             let folders = LampBookMediaFiles.libraryFolders(
                 libraryRootURL: rootURL, moduleID: moduleID, kind: kind, otherModulesOfKind: []
             )
-            if let owners = try remainingPictureOwners() {
-                try LampBookMediaFiles.removePictures(in: folders, remainingModuleIDs: owners, fileManager: fileManager)
+            do {
+                guard let owners = try remainingPictureOwners() else {
+                    Self.logPictureCleanup("Kept pictures for \(moduleID) because their owners could not be determined.")
+                    return
+                }
+                let source: LampSyncFileRecords.Source?
+                switch reason {
+                case .sync(let records): source = records
+                case .reader: source = nil
+                case .discard: return
+                }
+                try LampBookMediaFiles.removePictures(
+                    in: folders, remainingModuleIDs: owners, fileManager: fileManager,
+                    agreedAt: source, log: Self.logPictureCleanup
+                )
+            } catch {
+                // The archive and database are gone, so the caller must still refresh its catalog.
+                Self.logPictureCleanup("Could not finish picture cleanup for \(moduleID). \(error.localizedDescription)")
             }
             return
         }
@@ -5768,7 +5799,7 @@ public actor LampLibrary {
                     do {
                         try cancelRemoval(id: module.id, kind: module.kind)
                         try Self.beforeRemovingAdoptedInstall?(module.id)
-                        try removeInstalledFiles(moduleID: module.id, recordingChoice: true)
+                        try removeInstalledFiles(moduleID: module.id, reason: .reader)
                     } catch {
                         try Task.checkCancellation()
                         verdict = .adoptedInstallPending
@@ -6637,7 +6668,7 @@ public actor LampLibrary {
         }
         // The storage key still identifies both files if the database is
         // damaged or the previous removal stopped after deleting it.
-        try removeInstalledFiles(moduleID: id, recordingChoice: true)
+        try removeInstalledFiles(moduleID: id, reason: .reader)
     }
 
     /// Records each item's deletion in the personal ledger and returns the
