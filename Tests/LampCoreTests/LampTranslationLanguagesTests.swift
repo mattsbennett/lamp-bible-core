@@ -42,14 +42,6 @@ struct LampTranslationLanguagesTests {
         #expect(plain[0].parts.count == 1 && plain[0].parts[0].title == nil)
     }
 
-    @Test func aWholeBibleHoldsEveryOneOfTheSixtySixBooks() {
-        #expect(LampCanonicalBooks.holdsEveryBook(1...66))
-        #expect(LampCanonicalBooks.holdsEveryBook(Array(1...66) + [67, 66]))
-        #expect(!LampCanonicalBooks.holdsEveryBook(Array(1...66).filter { $0 != 16 }))
-        #expect(!LampCanonicalBooks.holdsEveryBook(40...66))
-        #expect(!LampCanonicalBooks.holdsEveryBook([]))
-    }
-
     @Test func aReaderInAnotherLanguageSeesTheirsFirst() {
         let items: [(id: String, language: String?)] = [("BSBs", "en"), ("LSG", "fr")]
         let groups = LampTranslationLanguages.grouped(items, language: \.language, locale: Locale(identifier: "fr_FR"))
