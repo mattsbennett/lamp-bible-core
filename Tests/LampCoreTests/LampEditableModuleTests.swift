@@ -1580,12 +1580,19 @@ struct LampEditableModuleTests {
         func violations(in source: String, name: String) -> [String] {
             var failures: [String] = []
             // The schema migration passes the table name separately to ALTER TABLE.
-            let source = source.replacingOccurrences(
+            var source = source.replacingOccurrences(
                 of: #"Self.addColumn("media_json", type: "TEXT", to: "personal_notes","#, with: ""
             )
             .replacingOccurrences(
                 of: #"to: "personal_devotionals", existing: devotionalColumns, in: db)"#, with: ""
             )
+            // The combined list reads across modules, keeping My Notes and
+            // rows whose IDs belong to an editable notes module.
+            if name == "LampNotesAndHighlights" {
+                source = source
+                    .replacingOccurrences(of: #"tables.contains("personal_notes")"#, with: "")
+                    .replacingOccurrences(of: #"let table = personal ? "personal_notes" : "note_entries""#, with: "")
+            }
             // Only local erasure spans all modules. Keep the same deletes
             // forbidden in every other function, including trigger bodies.
             let text = source as NSString
@@ -1611,6 +1618,12 @@ struct LampEditableModuleTests {
                     if sql == "pragma table_info(personal_notes)" || sql == "pragma table_info(personal_devotionals)" { continue }
                     guard personal || sql.range(of: #"\b(select|insert|update|delete|replace)\b"#,
                                               options: .regularExpression) != nil else { continue }
+                    if name == "LampNotesAndHighlights",
+                       sql == #"select n.verse_id as reference, n.id as row_key, \(name) as name, \(owner) as owner, \(changed) as changed, \(refs) as refs, \(excerpt) as excerpt from \(table) n \(join) where \(filter) and n.id is not null"#,
+                       source.contains(#"join = "LEFT JOIN editable_modules m ON m.id = n.module_id AND m.kind = 'notes'""#),
+                       source.contains(#"filter = "(n.module_id = ? OR (m.id IS NOT NULL AND n.id = n.module_id || ':' || n.verse_id))""#) {
+                        continue
+                    }
                     for table in tables.matches(in: sql, range: NSRange(sql.startIndex..., in: sql)) {
                         let expression = (sql as NSString).substring(with: table.range(at: 1))
                         let allowed = name == "LampLibrary" ? otherTables.contains(sql)

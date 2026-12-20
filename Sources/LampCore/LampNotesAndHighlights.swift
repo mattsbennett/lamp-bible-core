@@ -21,7 +21,7 @@ public struct LampNotesAndHighlights: Equatable, Sendable {
         self.order = order
     }
 
-    private var needle: String { text.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() }
+    private var needle: String { text.trimmingCharacters(in: .whitespacesAndNewlines) }
     var readsNotes: Bool { kind != .highlight && color == nil }
     var readsHighlights: Bool { kind != .note && needle.isEmpty }
 
@@ -162,16 +162,41 @@ public struct LampNotesAndHighlights: Equatable, Sendable {
         let owner = module == nil ? "n.module_id" : "?"
         if let module { arguments += [module.id] }
         let prose = "COALESCE(NULLIF(\(title), '') || char(10), '') || n.content"
-        let match = needle.isEmpty ? "1" : "instr(swiftLowercaseString(\(prose)), ?)"
-        if !needle.isEmpty { arguments += [needle] }
+        let excerpt: String
+        if needle.isEmpty {
+            excerpt = "substr(\(prose), 1, 320)"
+        } else {
+            let footnotes = columns.contains("footnotes_json") ? "n.footnotes_json" : "NULL"
+            db.add(function: Self.noteExcerpt)
+            excerpt = "lampNoteExcerpt(\(prose), \(footnotes), ?)"
+            arguments += [needle]
+        }
         let sql = """
             SELECT n.verse_id AS reference, n.id AS row_key, \(name) AS name, \(owner) AS owner,
-                   \(changed) AS changed, \(refs) AS refs, \(prose) AS prose, \(match) AS position
+                   \(changed) AS changed, \(refs) AS refs, \(excerpt) AS excerpt
             FROM \(table) n \(join) WHERE \(filter) AND n.id IS NOT NULL
             """
         if personal { arguments += [LampPersonalModule.notes.id] }
         return try read(db, source: module == nil ? .notes : .installedNotes, sql: sql,
                         arguments: arguments, after: after, limit: limit)
+    }
+
+    // Search offsets and slicing both count Characters in the original prose.
+    private static let noteExcerpt = DatabaseFunction("lampNoteExcerpt", argumentCount: 3, pure: true) { values in
+        guard let prose = String.fromDatabaseValue(values[0]),
+              let text = String.fromDatabaseValue(values[2]) else { return nil }
+        let term = LampSearchTerm(text: text, isExact: false)
+        func excerpt(in source: String) -> String? {
+            guard let match = term.ranges(in: source, wordStartsOnly: false, maximumMatches: 1).first else {
+                return nil
+            }
+            return String(source.dropFirst(max(0, match.lowerBound - 60)).prefix(320))
+        }
+        if let match = excerpt(in: prose) { return match }
+        for note in LampLibrary.verseFootnotes(from: String.fromDatabaseValue(values[1])) {
+            if let match = excerpt(in: note.content) { return match }
+        }
+        return nil
     }
 
     private func highlights(
@@ -219,7 +244,7 @@ public struct LampNotesAndHighlights: Equatable, Sendable {
         try Task.checkCancellation()
         let note = source == .notes || source == .installedNotes
         let details = note ? """
-            substr(prose, max(1, position - 60), 320) AS excerpt,
+            excerpt,
             (SELECT max(value) FROM json_each(CASE WHEN json_valid(refs) THEN refs END) WHERE type = 'integer') AS last_ref
             """ : "publication, set_id, translation_id, sc, ec, color"
         // Bitwise complement reverses the entire signed timestamp order.
@@ -228,7 +253,7 @@ public struct LampNotesAndHighlights: Equatable, Sendable {
             "reference, origin, owner COLLATE BINARY, row_key COLLATE BINARY"
         // A NUL cuts a GRDB String short and would put the cursor before the row it just read.
         var predicate = "instr(owner, char(0)) = 0 AND instr(row_key, char(0)) = 0"
-        if note { predicate += " AND position > 0" }
+        if note, !needle.isEmpty { predicate += " AND excerpt IS NOT NULL" }
         var bindings = arguments
         if let after {
             let date = order == .canonical ? "" : "?, "

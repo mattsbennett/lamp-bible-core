@@ -8868,7 +8868,7 @@ public actor LampLibrary {
 
     // MARK: Taking in a synced collection
 
-    /// How many changes the reader's notes or writings have had, and in
+    /// How many changes the reader's notes, highlights or writings have had, and in
     /// which user database: one put in place of another, by a restore, can
     /// count the same and hold other rows.
     public struct PersonalRevision: Equatable, Sendable {
@@ -8878,7 +8878,7 @@ public actor LampLibrary {
         var moduleRowID: Int64? = nil
     }
 
-    /// The revision of the reader's notes or writings, counted by any
+    /// The revision of the reader's notes, highlights or writings, counted by any
     /// process, `lamp-mcp` included. Moves on every change, so two reads
     /// that agree mean nothing of that kind changed between them.
     public func personalRevision(of kind: LampPersonalItemKind) throws -> PersonalRevision {
@@ -11021,6 +11021,31 @@ public actor LampLibrary {
             UPDATE personal_revisions SET revision = revision + 1
             WHERE kind = CASE OLD.kind WHEN 'notes' THEN 'note' ELSE 'devotional' END;
         END;
+        INSERT OR IGNORE INTO personal_revisions (kind, revision) VALUES ('highlight', 0);
+        CREATE TRIGGER IF NOT EXISTS highlights_stamp_insert
+        AFTER INSERT ON highlights BEGIN
+            UPDATE personal_revisions SET revision = revision + 1 WHERE kind = 'highlight';
+        END;
+        CREATE TRIGGER IF NOT EXISTS highlights_stamp_update
+        AFTER UPDATE ON highlights BEGIN
+            UPDATE personal_revisions SET revision = revision + 1 WHERE kind = 'highlight';
+        END;
+        CREATE TRIGGER IF NOT EXISTS highlights_stamp_delete
+        AFTER DELETE ON highlights BEGIN
+            UPDATE personal_revisions SET revision = revision + 1 WHERE kind = 'highlight';
+        END;
+        CREATE TRIGGER IF NOT EXISTS highlight_sets_stamp_insert
+        AFTER INSERT ON highlight_sets BEGIN
+            UPDATE personal_revisions SET revision = revision + 1 WHERE kind = 'highlight';
+        END;
+        CREATE TRIGGER IF NOT EXISTS highlight_sets_stamp_update
+        AFTER UPDATE ON highlight_sets BEGIN
+            UPDATE personal_revisions SET revision = revision + 1 WHERE kind = 'highlight';
+        END;
+        CREATE TRIGGER IF NOT EXISTS highlight_sets_stamp_delete
+        AFTER DELETE ON highlight_sets BEGIN
+            UPDATE personal_revisions SET revision = revision + 1 WHERE kind = 'highlight';
+        END;
         CREATE TRIGGER IF NOT EXISTS personal_notes_inserted
         AFTER INSERT ON personal_notes BEGIN
             UPDATE personal_revisions SET revision = revision + 1 WHERE kind = 'note';
@@ -12527,7 +12552,7 @@ public actor LampLibrary {
         }
     }
 
-    private static func verseFootnotes(from json: String?) -> [LampVerseFootnote] {
+    static func verseFootnotes(from json: String?) -> [LampVerseFootnote] {
         guard let values = jsonArray(from: json) else { return [] }
         return values.compactMap { value in
             guard let object = value as? [String: Any],

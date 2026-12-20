@@ -97,6 +97,22 @@ struct LampNotesAndHighlightsTests {
         }
     }
 
+    @Test func searchIncludesFootnotesAndKeepsOriginalExcerptOffsets() throws {
+        try phone().write { db in
+            try populate(db)
+            let prefix = String(repeating: "İ", count: 100)
+            try db.execute(sql: """
+                UPDATE note_entries SET content = ?, footnotes_json = ?
+                WHERE id = 'first'
+                """, arguments: [prefix + "anchor pêche", #"[{"id":"marker","content":"orchard"}]"#])
+            #expect(try Query(text: "orchard").page(in: db).items.first?.excerpt.contains("orchard") == true)
+            #expect(try Query(text: "marker").page(in: db).items.isEmpty)
+            #expect(try Query(text: "peche").page(in: db).items.count == 1)
+            #expect(try Query(text: "anchor").page(in: db).items.first?.excerpt ==
+                String(prefix.suffix(60)) + "anchor pêche")
+        }
+    }
+
     @Test func filtersMatchNoteTextAndNormalizedColors() throws {
         try phone().write { db in
             try populate(db)
