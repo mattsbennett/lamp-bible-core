@@ -309,6 +309,7 @@ extension LampDictionaryReader {
     fileprivate struct EntryPosition: Hashable, Sendable {
         let bytes: [UInt8]
         let foldedTitle: String?
+        let filingKey: String?
         let start: Int
         let significant: Int
         let end: Int
@@ -316,6 +317,7 @@ extension LampDictionaryReader {
         init(bytes raw: [UInt8], foldedTitle: String?) {
             bytes = raw
             self.foldedTitle = foldedTitle
+            filingKey = foldedTitle.map(LampDictionaryIndex.filingKey)
             if foldedTitle != nil {
                 start = 0
                 significant = 0
@@ -333,6 +335,7 @@ extension LampDictionaryReader {
         }
 
         func precedes(_ other: Self) -> Bool {
+            if let lhs = filingKey, let rhs = other.filingKey, lhs != rhs { return lhs < rhs }
             if let lhs = foldedTitle, let rhs = other.foldedTitle {
                 return lhs == rhs ? bytes.lexicographicallyPrecedes(other.bytes) : lhs < rhs
             }
@@ -425,7 +428,7 @@ extension LampDictionaryReader {
                 if module.isHeadword { continue }
                 skip += 1
             }
-            rows.append((position, title, LampDictionaryIndex.sectionLetter(folded)))
+            rows.append((position, title, LampDictionaryIndex.sectionLetter(position.filingKey ?? folded)))
         }
         try rows.sort {
             onComparison()
@@ -460,12 +463,13 @@ extension LampDictionaryReader {
         }
     }
 
-    // A new prefix starts its own numbering. Within a prefix require both
+    // Only numbered keys can start a new prefix. Within a prefix require both
     // at least 100 missing numbers and a wrap from the last third to the
     // first. Strong's G3202 → G3303 stays in Μ. A stray prefixed lemma
     // without a numbering gap cannot restart BDB either.
     private static func startsBlock(_ previous: EntryPosition, _ next: EntryPosition,
                                     from: String, to: String) -> Bool {
+        guard previous.start < previous.end, next.start < next.end else { return false }
         if previous.bytes[..<previous.start] != next.bytes[..<next.start] { return true }
         guard Alphabet(from).wraps(from: from, to: to),
               let a = Int(String(decoding: previous.bytes[previous.start..<previous.end], as: UTF8.self)),
@@ -541,8 +545,9 @@ extension LampDictionaryReader {
         }
     }
 
-    /// Up to 200 rows in natural lexicon order or by folded title then key bytes
-    /// for headwords. Follow next even if every key on a page was rejected.
+    /// Up to 200 rows in natural lexicon order or by filing key, folded title
+    /// then key bytes for headwords. Follow next even if every key on a page
+    /// was rejected.
     /// A cursor from another module is refused. Switching between lexicon and
     /// headword order restarts at the top because the positions are incomparable.
     /// Otherwise a changed revision rebuilds the snapshot and resumes after the
@@ -559,8 +564,9 @@ extension LampDictionaryReader {
     /// unlike the merged index, which truncates. In addition to that payload
     /// a cursor can retain 250,000 row records (about 18 MB on 64-bit platforms)
     /// plus allocation overhead. Building a snapshot takes linear sort and
-    /// backbone space and up to 250,000 temporary folded titles. During replacement
-    /// both snapshots can coexist. Holding older cursors retains their storage.
+    /// backbone space and up to 250,000 temporary folded titles and filing keys.
+    /// Both snapshots can coexist during replacement. Holding older cursors
+    /// retains their storage.
     public static func entries(
         in db: Database, module: Module, after: EntryCursor? = nil, limit: Int = 100
     ) throws -> EntryPage {

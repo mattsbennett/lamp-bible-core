@@ -130,6 +130,20 @@ struct LampSearchTests {
         #expect(LampReferenceParser.chapterCount(ofBook: 67) == nil)
     }
 
+    @Test func dictionaryShelfHistoryPreservesEarlierSearchIDs() throws {
+        let data = Data(#"[{"query":"Ark","searchedAt":1000}]"#.utf8)
+        let old = try #require(LampSearchHistory.decoded(from: data).entries.first)
+        #expect(old.fromDictionaryShelf == nil)
+        #expect(old.id == "ark|*|*|||||")
+        #expect(LampSearchHistory.Entry(query: "Ark", searchedAt: old.searchedAt).id == old.id)
+
+        let shelf = LampSearchHistory.Entry(query: "Ark", fromDictionaryShelf: true, searchedAt: old.searchedAt)
+        let history = LampSearchHistory(entries: [shelf])
+        let restored = try #require(LampSearchHistory.decoded(from: history.encoded()).entries.first)
+        #expect(restored.fromDictionaryShelf == true)
+        #expect(restored.id != old.id)
+    }
+
     @Test func aSearchIsKeptWhenItFoundSomethingAndSaidSomething() {
         var history = LampSearchHistory()
         let nothingFound = history.record(.init(query: "grace"), resultCount: 0)

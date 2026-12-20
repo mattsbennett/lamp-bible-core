@@ -658,6 +658,19 @@ struct LampDictionaryReaderTests {
         }
     }
 
+    @Test func headwordEntriesFileQuotedAndTransliteratedTitlesWithTheirLetters() throws {
+        try DatabaseQueue().write { db in
+            try db.execute(sql: entryTable)
+            try db.execute(sql: """
+                INSERT INTO dictionary_entries(module_id,key,lemma) VALUES
+                ('words','ark','Ark'), ('words','adon','ʾĀDÔN'), ('words','iam','“I AM”'), ('words','zion','Zion')
+                """)
+            let page = try Reader.entries(in: db, module: words)
+            #expect(page.sections.map(\.letter) == ["A", "I", "Z"])
+            #expect(page.sections.flatMap(\.entries).map(\.title) == ["ʾĀDÔN", "Ark", "“I AM”", "Zion"])
+        }
+    }
+
     @Test func headwordEntriesSortByFoldedTitleThenKeyBytes() throws {
         try DatabaseQueue().write { db in
             try db.execute(sql: entryTable)
@@ -826,10 +839,11 @@ struct LampDictionaryReaderTests {
                 ('words','H11','12'), ('words','H3','éden'), ('words','word','')
                 """)
             let page = try Reader.entries(in: db, module: numbers)
-            #expect(page.sections.map(\.letter) == ["א", "W"])
-            #expect(page.sections.map { $0.entries.map(\.key) } == [["H1","H2","H3","H10","H11"],["word"]])
+            #expect(page.sections.allSatisfy { $0.block == nil })
+            #expect(page.sections.map(\.letter) == ["א"])
+            #expect(page.sections.map { $0.entries.map(\.key) } == [["H1","H2","H3","H10","H11","word"]])
             #expect(page.sections.first?.entries.prefix(2).map(\.title) == ["אֲבֵדָה", "אָב"])
-            #expect(page.sections.last?.entries.first?.title == "word")
+            #expect(page.sections.last?.entries.last?.title == "word")
         }
     }
 
