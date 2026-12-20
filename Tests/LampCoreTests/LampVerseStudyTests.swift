@@ -20,6 +20,18 @@ struct LampVerseStudyTests {
         )
     }
 
+    @Test func changingVerseShowsWordsImmediately() {
+        for id in [19_003_000, 19_003_001] {
+            let word = LampVerseAnnotation(kind: "word", startOffset: 0, endOffset: 1, gloss: String(id))
+            let study = LampVerseStudy(
+                bookName: "Psalms", chapterNumber: 3, verse: Self.verse(id, annotations: [word], notes: true),
+                canonicalCrossReferenceOrder: false
+            )
+            #expect(study.annotationGroups.first?.id == id)
+            #expect(study.annotationGroups.first?.lexical == [word])
+        }
+    }
+
     @Test func onlyTheSelectedVerseGetsItsFootnotes() async throws {
         let word = LampVerseAnnotation(kind: "word", startOffset: 2, endOffset: 7, strongs: "H4210")
         let selected = await study([

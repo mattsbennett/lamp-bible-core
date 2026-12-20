@@ -13,13 +13,32 @@ public struct LampVerseStudy: Sendable {
     private let selected: [Group]
     private let footnoteReference: Int?
 
-    /// Pass the chapter's verses or just the row the reader has open.
-    /// Keep the work of selecting, filtering and sorting off the UI actor.
+    /// The reader can display a single verse's annotations in the same update as selection.
+    public init(
+        bookName: String, chapterNumber: Int, verse: LampVerse,
+        canonicalCrossReferenceOrder: Bool
+    ) {
+        self.init(
+            bookName: bookName, chapterNumber: chapterNumber, matches: [verse],
+            canonicalCrossReferenceOrder: canonicalCrossReferenceOrder
+        )
+    }
+
+    /// The phone can pass a whole chapter and keep selection and sorting off the UI actor.
     public init(
         bookName: String, chapterNumber: Int, verses: [LampVerse],
         reference: Int?, canonicalCrossReferenceOrder: Bool
     ) async {
-        let matches = verses.filter { $0.id == reference }
+        self.init(
+            bookName: bookName, chapterNumber: chapterNumber, matches: verses.filter { $0.id == reference },
+            canonicalCrossReferenceOrder: canonicalCrossReferenceOrder
+        )
+    }
+
+    private init(
+        bookName: String, chapterNumber: Int, matches: [LampVerse],
+        canonicalCrossReferenceOrder: Bool
+    ) {
         footnoteReference = matches.first(where: \.hasFootnotes)?.id
         selected = matches.map { verse in
             // A word can also point to a passage. Neither section takes it
@@ -53,7 +72,12 @@ public struct LampVerseStudy: Sendable {
         guard let translationID, let footnoteReference else { return annotationGroups }
         let notes = try await footnotes(translationID, footnoteReference)
         try Task.checkCancellation()
-        guard !notes.isEmpty else { return annotationGroups }
+        return groups(footnotes: notes)
+    }
+
+    /// Combine the current annotations with notes already read for this verse.
+    public func groups(footnotes notes: [LampVerseFootnote]) -> [Group] {
+        guard footnoteReference != nil, !notes.isEmpty else { return annotationGroups }
         return selected.map { group in
             var result = group
             result.footnotes = notes

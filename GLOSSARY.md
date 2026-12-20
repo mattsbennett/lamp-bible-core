@@ -107,6 +107,7 @@ _In code_: `LampStudyPane`, shown on the Mac by `StudyInspectorView`
 **Verse tool**:
 The **Study pane** tool that brings together the **Translation**’s **Footnotes**,
 original-language words and **Cross-references** for the verse being read.
+_Avoid_: verse details, inspector
 _In code_: `LampVerseStudy`
 
 **Pinned item**:
