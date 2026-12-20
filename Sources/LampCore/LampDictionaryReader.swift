@@ -300,6 +300,7 @@ extension LampDictionaryReader {
         let bytes: [UInt8]
         let title: String
         var letter: String
+        var block: EntryBlock?
 
         var key: String { String(decoding: bytes, as: UTF8.self) }
     }
@@ -368,7 +369,15 @@ extension LampDictionaryReader {
         }
     }
 
+    public struct EntryBlock: Hashable, Sendable {
+        public let first: LampExactID
+        public let last: LampExactID
+        public var title: String { "\(first)–\(last)" }
+    }
+
     public struct EntrySection: Sendable {
+        /// Present on every section of a multi-pass lexicon, even across pages.
+        public let block: EntryBlock?
         public let letter: String
         public internal(set) var entries: [LampDictionaryIndex.Headword]
     }
@@ -427,33 +436,54 @@ extension LampDictionaryReader {
             try Task.checkCancellation()
             return EntryRow(bytes: row.position.bytes, title: row.title, letter: row.letter)
         }
-        if !module.isHeadword { try assignLexiconSections(&snapshot) }
+        if !module.isHeadword { try assignLexiconSections(&snapshot) { rows[$0].position } }
         return snapshot.dropFirst(skip)
     }
 
-    // Each run of Hebrew, Greek or other letters gets its own backbone.
-    // Nonletters don't compete or split a run. They follow its last heading,
-    // except for the leading # section before any letters.
-    private static func assignLexiconSections(_ rows: inout [EntryRow]) throws {
-        enum Alphabet { case hebrew, greek, other }
-        var alphabet: Alphabet?
-        var start = 0
-        for i in rows.indices {
-            try Task.checkCancellation()
-            guard rows[i].letter != "#" else { continue }
-            let next: Alphabet
-            switch rows[i].letter.unicodeScalars.first!.value {
-            case 0x0590...0x05FF: next = .hebrew
-            case 0x0370...0x03FF, 0x1F00...0x1FFF: next = .greek
-            default: next = .other
-            }
-            if next != alphabet {
-                if alphabet != nil { try assignBackbone(&rows, in: start..<i) }
-                start = i
-                alphabet = next
+    private enum Alphabet {
+        case hebrew, greek, other
+
+        init(_ letter: String) {
+            switch letter.unicodeScalars.first!.value {
+            case 0x0590...0x05FF: self = .hebrew
+            case 0x0370...0x03FF, 0x1F00...0x1FFF: self = .greek
+            default: self = .other
             }
         }
-        if alphabet != nil { try assignBackbone(&rows, in: start..<rows.count) }
+
+        func wraps(from previous: String, to next: String) -> Bool {
+            switch self {
+            case .hebrew: ("פ"..."ת").contains(previous) && ("א"..."ח").contains(next)
+            case .greek: ("Ρ"..."Ω").contains(previous) && ("Α"..."Θ").contains(next)
+            case .other: ("R"..."Z").contains(previous) && ("A"..."I").contains(next)
+            }
+        }
+    }
+
+    // A new prefix starts its own numbering. Within a prefix require both
+    // at least 100 missing numbers and a wrap from the last third to the
+    // first. Strong's G3202 → G3303 stays in Μ. A stray prefixed lemma
+    // without a numbering gap cannot restart BDB either.
+    private static func startsBlock(_ previous: EntryPosition, _ next: EntryPosition,
+                                    from: String, to: String) -> Bool {
+        if previous.bytes[..<previous.start] != next.bytes[..<next.start] { return true }
+        guard Alphabet(from).wraps(from: from, to: to),
+              let a = Int(String(decoding: previous.bytes[previous.start..<previous.end], as: UTF8.self)),
+              let b = Int(String(decoding: next.bytes[next.start..<next.end], as: UTF8.self))
+        else { return false }
+        return b - a > 100
+    }
+
+    private static func assignLexiconSections(_ rows: inout [EntryRow], position: (Int) -> EntryPosition) throws {
+        var start = 0
+        for i in rows.indices.dropFirst() {
+            try Task.checkCancellation()
+            if startsBlock(position(i - 1), position(i), from: rows[i - 1].letter, to: rows[i].letter) {
+                try assignBackbone(&rows, in: start..<i)
+                start = i
+            }
+        }
+        try assignBackbone(&rows, in: start..<rows.count)
     }
 
     // Patience sorting from the end, O(n log n) time and O(n) space.
@@ -462,11 +492,29 @@ extension LampDictionaryReader {
     // start as we scan backwards picks the earliest possible row at every
     // step of a longest subsequence. Links preserve those choices.
     private static func assignBackbone(_ rows: inout [EntryRow], in run: Range<Int>) throws {
+        guard let first = run.first, let last = run.last else { return }
+        let block = run.count == rows.count ? nil : EntryBlock(
+            first: LampExactID(rows[first].key), last: LampExactID(rows[last].key)
+        )
+        // Each numbering pass has a principal alphabet. A foreign gloss
+        // or a Latin key substituted for a missing lemma follows the current
+        // heading without interrupting that alphabet's subsequence.
+        var counts: [Alphabet: Int] = [:]
+        var alphabet = Alphabet.other
+        var leading = true
+        for i in run {
+            try Task.checkCancellation()
+            rows[i].block = block
+            guard rows[i].letter != "#" else { continue }
+            let script = Alphabet(rows[i].letter)
+            counts[script, default: 0] += 1
+            if counts[script]! > counts[alphabet, default: 0] { alphabet = script }
+        }
         var starts: [(letter: Unicode.Scalar, index: Int)] = []
         var successor = Array(repeating: run.upperBound, count: run.count)
         for i in run.reversed() {
             try Task.checkCancellation()
-            guard rows[i].letter != "#" else { continue }
+            guard rows[i].letter != "#", Alphabet(rows[i].letter) == alphabet else { continue }
             let letter = rows[i].letter.unicodeScalars.first!
             var low = 0, high = starts.count
             while low < high {
@@ -482,6 +530,8 @@ extension LampDictionaryReader {
         var heading = rows[next].letter
         for i in run {
             try Task.checkCancellation()
+            if leading && rows[i].letter == "#" { continue }
+            leading = false
             if i == next {
                 heading = rows[i].letter
                 next = successor[i - run.lowerBound]
@@ -499,15 +549,15 @@ extension LampDictionaryReader {
     /// last returned sort position, even if that row disappeared. Across editions
     /// a headword whose title changed can therefore be skipped or repeated.
     /// An all-rejected page advances past its last scanned row.
-    /// Lexicon headings only advance within each alphabet in a snapshot.
+    /// Lexicon headings only advance within each numbering block in a snapshot.
     /// After replacement the next page uses the new edition's full backbone.
     /// Already displayed rows keep their headings, so the join can step back
-    /// or repeat a heading. Adjacent equal headings still merge in the list.
+    /// or repeat a heading. Adjacent equal headings within one block still merge.
     ///
     /// Each snapshot allows 250,000 rows and 16 MiB of UTF-8 keys and lemmas
     /// combined. Either excess throws SQLITE_TOOBIG without a partial page,
     /// unlike the merged index, which truncates. In addition to that payload
-    /// a cursor can retain 250,000 row records (about 10 MB on 64-bit platforms)
+    /// a cursor can retain 250,000 row records (about 18 MB on 64-bit platforms)
     /// plus allocation overhead. Building a snapshot takes linear sort and
     /// backbone space and up to 250,000 temporary folded titles. During replacement
     /// both snapshots can coexist. Holding older cursors retains their storage.
@@ -542,8 +592,8 @@ extension LampDictionaryReader {
             let key = row.key
             guard module.accepts(key) else { continue }
             lastReturned = row
-            if sections.last?.letter != row.letter {
-                sections.append(EntrySection(letter: row.letter, entries: []))
+            if sections.last?.letter != row.letter || sections.last?.block != row.block {
+                sections.append(EntrySection(block: row.block, letter: row.letter, entries: []))
             }
             sections[sections.count - 1].entries.append(.init(moduleID: module.id, key: key, title: row.title))
         }

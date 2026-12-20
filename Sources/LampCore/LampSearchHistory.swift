@@ -20,6 +20,9 @@ public struct LampSearchHistory: Equatable, Sendable {
         /// A translation the search was confined to, as a search of one
         /// Bible is.
         public var translationID: String?
+        /// The dictionary shelf excludes lexicons from All Dictionaries.
+        /// Absent on searches saved before the shelf existed.
+        public var fromDictionaryShelf: Bool?
         public var bookRange: ClosedRange<Int>?
         public var strongsKey: String?
         public var highlightColors: Set<String>?
@@ -33,6 +36,7 @@ public struct LampSearchHistory: Equatable, Sendable {
             kinds: Set<LampModuleKind>? = nil,
             moduleIDs: Set<String>? = nil,
             translationID: String? = nil,
+            fromDictionaryShelf: Bool = false,
             bookRange: ClosedRange<Int>? = nil,
             strongsKey: String? = nil,
             highlightColors: Set<String>? = nil,
@@ -45,6 +49,7 @@ public struct LampSearchHistory: Equatable, Sendable {
             self.kinds = kinds
             self.moduleIDs = moduleIDs
             self.translationID = translationID
+            self.fromDictionaryShelf = fromDictionaryShelf ? true : nil
             self.bookRange = bookRange
             self.strongsKey = strongsKey
             self.highlightColors = highlightColors
@@ -77,7 +82,8 @@ public struct LampSearchHistory: Equatable, Sendable {
                 highlightStyles.map { "styles:" + $0.map { String($0.rawValue) }.sorted().joined(separator: ",") },
                 highlightThemes.map { "themes:" + $0.map { "\($0.color)/\($0.style.rawValue)" }.sorted().joined(separator: ",") },
             ].compactMap { $0 }
-            return ([words] + filters + marks).joined(separator: "|")
+            let shelf = fromDictionaryShelf == true ? ["dictionaryShelf"] : []
+            return ([words] + filters + marks + shelf).joined(separator: "|")
         }
 
         /// Whether this search says enough to be worth keeping.

@@ -79,17 +79,36 @@ public struct LampDictionaryIndex: Sendable {
         entries = groups.map { id, group in
             Entry(id: id, title: group.title, headwords: group.words)
         }.sorted { $0.id < $1.id }
-        // Nonletters can occur on either side of letters in the search order.
+        // Keep the binary-search array in folded-id order. Only the printed
+        // index ignores opening marks, and distinct spellings keep their ids.
+        var printed = entries.map { (entry: $0, key: Self.filingKey($0.id)) }
+        printed.sort { lhs, rhs in
+            if lhs.key != rhs.key { return lhs.key < rhs.key }
+            return lhs.entry.id < rhs.entry.id
+        }
         var order: [String] = []
         var byLetter: [String: [Entry]] = [:]
-        for entry in entries {
-            let letter = Self.sectionLetter(entry.id)
+        for (entry, key) in printed {
+            let letter = Self.sectionLetter(key)
             if byLetter[letter] == nil { order.append(letter) }
             byLetter[letter, default: []].append(entry)
+        }
+        if byLetter["#"] != nil {
+            order.removeAll { $0 == "#" }
+            order.append("#")
         }
         sections = order.map { Section(id: $0, entries: byLetter[$0]!) }
         isTruncated = truncated
         self.unreadable = unreadable
+    }
+
+    static func filingKey(_ folded: String) -> String {
+        String(folded.unicodeScalars.drop { scalar in
+            switch scalar.properties.generalCategory {
+            case .modifierLetter, .openPunctuation, .initialPunctuation, .finalPunctuation: true
+            default: scalar == "'" || scalar == "\"" || scalar.properties.isWhitespace
+            }
+        })
     }
 
     static func sectionLetter(_ folded: String) -> String {

@@ -710,6 +710,50 @@ struct LampDictionaryReaderTests {
         }
     }
 
+    @Test func lexiconBlocksRestartAfterAGapAndWrap() throws {
+        try DatabaseQueue().write { db in
+            try db.execute(sql: entryTable)
+            try db.execute(sql: """
+                INSERT INTO dictionary_entries(module_id,key,lemma) VALUES
+                ('words','G1','α'), ('words','G5207','υἱός'), ('words','G5547','Χριστός'), ('words','G5624','ω'),
+                ('words','G6000','α'), ('words','G6001','β'), ('words','G6002','γ'), ('words','G6003','δ'),
+                ('words','G6004','δ'), ('words','H1','δ')
+                """)
+            var list = LampDictionaryEntryList()
+            while list.hasMore {
+                list.append(try Reader.entries(in: db, module: numbers, after: list.next, limit: 1))
+            }
+            #expect(list.sections.map(\.letter) == ["Α", "Υ", "Χ", "Ω", "Α", "Β", "Γ", "Δ", "Δ"])
+            #expect(list.sections.map { $0.block?.title } == [
+                "G1–G5624", "G1–G5624", "G1–G5624", "G1–G5624",
+                "G6000–G6004", "G6000–G6004", "G6000–G6004", "G6000–G6004", "H1–H1"
+            ])
+            #expect(list.sections.first { $0.letter == "Υ" }?.entries.first?.key == "G5207")
+            let page = try Reader.entries(in: db, module: numbers)
+            #expect(page.sections.count == list.sections.count)
+        }
+    }
+
+    @Test func lexiconGapOrWrapAloneKeepsOnePass() throws {
+        try DatabaseQueue().write { db in
+            try db.execute(sql: entryTable)
+            for (prefix, lemmas, letters) in [
+                ("G", ["α", "μεμψίμοιρος", "μέν", "ω", "ω"], ["Α", "Μ", "Ω"]),
+                ("BDB-", ["א", "תורה", "א", "ב", "ת"], ["א", "ב", "ת"])
+            ] {
+                try db.execute(sql: "DELETE FROM dictionary_entries")
+                let keys = prefix == "G" ? [1, 3202, 3303, 5623, 5624] : [1, 2, 3, 4, 5]
+                for (number, lemma) in zip(keys, lemmas) {
+                    try db.execute(sql: "INSERT INTO dictionary_entries(module_id,key,lemma) VALUES ('words',?,?)",
+                                   arguments: [prefix + String(number), lemma])
+                }
+                let page = try Reader.entries(in: db, module: numbers)
+                #expect(page.sections.allSatisfy { $0.block == nil })
+                #expect(page.sections.map(\.letter) == letters)
+            }
+        }
+    }
+
     @Test func lexiconSectionsAdvanceWithinEachAlphabet() throws {
         try DatabaseQueue().write { db in
             try db.execute(sql: entryTable)
@@ -782,9 +826,9 @@ struct LampDictionaryReaderTests {
                 ('words','H11','12'), ('words','H3','éden'), ('words','word','')
                 """)
             let page = try Reader.entries(in: db, module: numbers)
-            #expect(page.sections.map(\.letter) == ["א", "E", "א", "W"])
-            #expect(page.sections.map { $0.entries.map(\.key) } == [["H1","H2"],["H3"],["H10","H11"],["word"]])
-            #expect(page.sections.first?.entries.map(\.title) == ["אֲבֵדָה", "אָב"])
+            #expect(page.sections.map(\.letter) == ["א", "W"])
+            #expect(page.sections.map { $0.entries.map(\.key) } == [["H1","H2","H3","H10","H11"],["word"]])
+            #expect(page.sections.first?.entries.prefix(2).map(\.title) == ["אֲבֵדָה", "אָב"])
             #expect(page.sections.last?.entries.first?.title == "word")
         }
     }
@@ -1235,6 +1279,10 @@ struct LampDictionaryReaderTests {
                                   bundledModulesArchiveURL: try await bundle(in: root, typed: true))
         try compile(in: root, data: mixed).close()
         _ = try await library.install(from: root.appendingPathComponent("words.lamp"))
+        let installed = try #require(library.installedDatabaseURL(moduleID: "words"))
+        let files = try await library.dictionarySourceFiles()
+        let urls = files.filter { $0.source.moduleID == "words" }.map { $0.url.resolvingSymlinksInPath() }
+        #expect(urls == [installed.resolvingSymlinksInPath()])
         let sources = try await library.dictionarySources()
         let shelf = LampDictionaryShelf(sources)
         #expect(!sources.contains { $0.moduleID == "words" && $0.isBundled })

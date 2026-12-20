@@ -30,12 +30,25 @@ struct LampDictionaryIndexTests {
         let index = Index([["Beth Zur", "2 Kings", "Beth El", " "].map {
             Index.Headword(moduleID: "a", key: "Zion", title: $0)
         }])
-        #expect(index.sections.map(\.id) == ["#", "B", "Z"])
-        #expect(index.sections.first?.entries.first?.title == "2 Kings")
+        #expect(index.sections.map(\.id) == ["B", "Z", "#"])
+        #expect(index.sections.last?.entries.first?.title == "2 Kings")
         #expect(index.entry(named: "zion")?.title == "Zion")
         #expect(index.entry(named: "zion")?.headwords.first?.key == "Zion")
         #expect(index.sections(matching: "  ÉTH\n  Z ").flatMap(\.entries).map(\.title) == ["Beth Zur"])
         #expect(index.sections(matching: "beth").flatMap(\.entries).map(\.title) == ["Beth El", "Beth Zur"])
+    }
+
+    @Test func openingMarksAffectIdentityButNotFiling() {
+        let titles = ["Zion", "Aaron", "ʾĀDÔN", "Adam", "Adon", "ʿAhab", "ʼAbel", "“GREAT COMMISSION”",
+                      "“I AM”", "(Isaiah)", "Grace", "Greece", "☀"]
+        let index = Index([titles.map { Index.Headword(moduleID: "a", key: $0, title: $0) }])
+        #expect(index.sections.map(\.id) == ["A", "G", "I", "Z", "#"])
+        #expect(index.sections.flatMap(\.entries).map(\.title) == [
+            "Aaron", "ʼAbel", "Adam", "Adon", "ʾĀDÔN", "ʿAhab", "Grace", "“GREAT COMMISSION”",
+            "Greece", "“I AM”", "(Isaiah)", "Zion", "☀"
+        ])
+        #expect(index.entry(named: "ʾadon")?.title == "ʾĀDÔN")
+        #expect(index.entry(named: "adon")?.title == "Adon")
     }
 
     @Test func hebrewPointsDoNotSplitSections() {

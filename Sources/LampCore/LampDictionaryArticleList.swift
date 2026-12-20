@@ -49,7 +49,8 @@ public struct LampDictionaryEntryList: Sendable {
 
     public mutating func append(_ page: LampDictionaryReader.EntryPage?) {
         for section in page?.sections ?? [] {
-            if let last = sections.indices.last, sections[last].letter == section.letter {
+            if let last = sections.indices.last, sections[last].letter == section.letter,
+               sections[last].block == section.block {
                 sections[last].entries.append(contentsOf: section.entries)
             } else {
                 sections.append(section)
