@@ -710,6 +710,69 @@ struct LampDictionaryReaderTests {
         }
     }
 
+    @Test func lexiconSectionsAdvanceWithinEachAlphabet() throws {
+        try DatabaseQueue().write { db in
+            try db.execute(sql: entryTable)
+            try db.execute(sql: """
+                INSERT INTO dictionary_entries(module_id,key,lemma) VALUES
+                ('words','G1','1'), ('words','G2','ω'), ('words','G3','ἄλφα'), ('words','G4','β'),
+                ('words','G5','-'), ('words','H1','אָב'), ('words','H2','ד'), ('words','H3','ג'),
+                ('words','H4','ה'), ('words','H5','ש'), ('words','H6','ו'), ('words','H7','ו')
+                """)
+            let page = try Reader.entries(in: db, module: numbers)
+            // Leading ω borrows Α. Of א ד ה and א ג ה, the former starts its second letter earlier.
+            #expect(page.sections.map(\.letter) == ["#", "Α", "Β", "א", "ד", "ה", "ו"])
+            #expect(page.sections.map { $0.entries.map(\.key) } == [
+                ["G1"], ["G2", "G3"], ["G4", "G5"], ["H1"], ["H2", "H3"], ["H4", "H5"], ["H6", "H7"]
+            ])
+        }
+    }
+
+    @Test func lexiconSectionsKeepOrderedGreekAndIgnoreAnEarlyHebrewPrefix() throws {
+        try DatabaseQueue().write { db in
+            try db.execute(sql: entryTable)
+            let greek = "ΑΒΓΔΕΖΗΘΙΚΛΜΝΞΟΠΡΣΤΥΦΧΨΩ".map(String.init)
+            let hebrew = "אבגדהוזחטיכלמנסעפצקרשת".map(String.init)
+            for (prefix, lemmas) in [("G", greek), ("H", ["אָב", "תּוֹרָה"] + hebrew)] {
+                for (index, lemma) in lemmas.enumerated().reversed() {
+                    try db.execute(sql: "INSERT INTO dictionary_entries(module_id,key,lemma) VALUES ('words',?,?)",
+                                   arguments: ["\(prefix)\(index + 1)", lemma])
+                }
+            }
+            let page = try Reader.entries(in: db, module: numbers)
+            #expect(page.sections.map(\.letter) == greek + hebrew)
+            #expect(page.sections.prefix(greek.count).flatMap(\.entries).map(\.title) == greek)
+            #expect(page.sections.dropFirst(greek.count).first?.entries.map(\.key) == ["H1", "H2", "H3"])
+        }
+    }
+
+    @Test(arguments: [false, true])
+    func lexiconSectionsJoinAcrossPages(replaced: Bool) throws {
+        try DatabaseQueue().write { db in
+            try db.execute(sql: entryTable)
+            try db.execute(sql: """
+                INSERT INTO dictionary_entries(module_id,key,lemma) VALUES
+                ('words','H1','א'), ('words','H2','ב'), ('words','H3','ת'),
+                ('words','H4','ג'), ('words','H5','ג'), ('words','H6','ד')
+                """)
+            var list = LampDictionaryEntryList()
+            list.append(try Reader.entries(in: db, module: numbers, limit: 2))
+            let cursor = try #require(list.next)
+            if replaced { try db.execute(sql: "DELETE FROM dictionary_entries WHERE key = 'H2'") }
+            // H3 needs the prefix of this edition. The suffix alone would put it under ג.
+            let resumed = try Reader.entries(in: db, module: numbers, after: cursor, limit: 2)
+            #expect(resumed.sections.map(\.letter) == [replaced ? "א" : "ב", "ג"])
+            list.append(resumed)
+            let next = try #require(list.next)
+            list.append(try Reader.entries(in: db, module: numbers, after: next))
+            #expect(!list.hasMore)
+            let letters = replaced ? ["א", "ב", "א", "ג", "ד"] : ["א", "ב", "ג", "ד"]
+            #expect(list.sections.map(\.letter) == letters)
+            let groups = replaced ? [["H1"], ["H2"], ["H3"]] : [["H1"], ["H2", "H3"]]
+            #expect(list.sections.map { $0.entries.map(\.key) } == groups + [["H4", "H5"], ["H6"]])
+        }
+    }
+
     @Test func entrySectionsKeepPointedLemmasTogetherAndKeysInOrder() throws {
         try DatabaseQueue().write { db in
             try db.execute(sql: entryTable)
@@ -719,8 +782,8 @@ struct LampDictionaryReaderTests {
                 ('words','H11','12'), ('words','H3','éden'), ('words','word','')
                 """)
             let page = try Reader.entries(in: db, module: numbers)
-            #expect(page.sections.map(\.letter) == ["א", "E", "א", "#", "W"])
-            #expect(page.sections.map { $0.entries.map(\.key) } == [["H1","H2"],["H3"],["H10"],["H11"],["word"]])
+            #expect(page.sections.map(\.letter) == ["א", "E", "א", "W"])
+            #expect(page.sections.map { $0.entries.map(\.key) } == [["H1","H2"],["H3"],["H10","H11"],["word"]])
             #expect(page.sections.first?.entries.map(\.title) == ["אֲבֵדָה", "אָב"])
             #expect(page.sections.last?.entries.first?.title == "word")
         }

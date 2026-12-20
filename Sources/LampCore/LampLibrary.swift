@@ -340,7 +340,7 @@ public actor LampLibrary {
                 guard name == storageKey(for: module.id) else { return nil }
                 if let visitDictionary, module.kind == .dictionary {
                     do {
-                        try visitDictionary(module, inspection ?? openReadOnlyDatabase(at: databaseURL))
+                        try visitDictionary(module, inspection ?? Self.inspectionQueue(at: databaseURL))
                     } catch is CancellationError {
                         throw CancellationError()
                     } catch {
@@ -2540,7 +2540,13 @@ public actor LampLibrary {
     /// A local dictionary hides its bundled copy even when unreadable,
     /// because dictionaryFile selects the local file for that id.
     public func dictionarySources() throws -> [LampDictionarySource] {
-        var sources: [LampDictionarySource] = []
+        try dictionarySourceFiles().map(\.source)
+    }
+
+    /// Resolve each listing file during shelf inspection. A paged browse can
+    /// then use one short-lived read-only connection per file.
+    public func dictionarySourceFiles() throws -> [(source: LampDictionarySource, url: URL)] {
+        var sources: [(source: LampDictionarySource, url: URL)] = []
         func source(_ item: LampInstalledModule, in db: Database) throws -> LampDictionarySource? {
             try Task.checkCancellation()
             guard LampDictionaryReader.validID(item.id),
@@ -2558,15 +2564,15 @@ public actor LampLibrary {
         _ = try installedDatabases { item, queue in
             localIDs.insert(LampExactID(item.id))
             if let local = try queue.read({ try source(item, in: $0) }) {
-                sources.append(local)
+                sources.append((local, URL(fileURLWithPath: queue.path)))
             }
         }
         let bundled = try bundledModules().filter {
             $0.kind == .dictionary && !localIDs.contains(LampExactID($0.id))
         }
         if !bundled.isEmpty, let url = try preparedBundledDatabaseURL() {
-            sources += try openReadOnlyDatabase(at: url).read { db in
-                try bundled.compactMap { try source($0, in: db) }
+            sources += try Self.inspectionQueue(at: url).read { db in
+                try bundled.compactMap { try source($0, in: db).map { ($0, url) } }
             }
         }
         return sources

@@ -298,16 +298,10 @@ extension LampDictionaryReader {
 
     fileprivate struct EntryRow: Sendable {
         let bytes: [UInt8]
-        let lemma: String
+        let title: String
+        var letter: String
 
         var key: String { String(decoding: bytes, as: UTF8.self) }
-
-        var display: (title: String, folded: String) {
-            let folded = LampDictionaryIndex.folded(lemma)
-            if !folded.isEmpty { return (lemma, folded) }
-            let key = self.key
-            return (key, LampDictionaryIndex.folded(key))
-        }
     }
 
     // Only the sort and the cursor boundary need folded titles or digit offsets.
@@ -318,17 +312,15 @@ extension LampDictionaryReader {
         let significant: Int
         let end: Int
 
-        init(_ row: EntryRow, headword: Bool) {
-            let raw = row.bytes
+        init(bytes raw: [UInt8], foldedTitle: String?) {
             bytes = raw
-            if headword {
-                foldedTitle = row.display.folded
+            self.foldedTitle = foldedTitle
+            if foldedTitle != nil {
                 start = 0
                 significant = 0
                 end = 0
                 return
             }
-            foldedTitle = nil
             // Compare the first ASCII digit run without a fixed-width integer.
             var i = 0
             while i < raw.count && !(48...57).contains(raw[i]) { i += 1 }
@@ -400,28 +392,103 @@ extension LampDictionaryReader {
             SELECT \(keyColumn) AS entry_key, lemma FROM dictionary_entries
             WHERE \(address) AND (\(text("lemma")) OR lemma IS NULL)
             """, arguments: [module.id])
-        var rows: [(position: EntryPosition, lemma: String)] = []
+        var rows: [(position: EntryPosition, title: String, letter: String)] = []
+        var skip = 0
         var budget = limits
         while let row = try cursor.next() {
             try Task.checkCancellation()
             let bytes = utf8 ? Array(row["entry_key"] as Data) : Array((row["entry_key"] as String).utf8)
-            let entry = EntryRow(bytes: bytes, lemma: row["lemma"] ?? "")
-            let size = bytes.count + entry.lemma.utf8.count
+            var title: String = row["lemma"] ?? ""
+            let size = bytes.count + title.utf8.count
             guard budget.headwords > 0, size <= budget.titleBytes else {
                 throw DatabaseError(resultCode: .SQLITE_TOOBIG, message: "Dictionary entry list exceeds browse limits")
             }
             budget.headwords -= 1
             budget.titleBytes -= size
-            let position = EntryPosition(entry, headword: module.isHeadword)
-            if let after, !after.precedes(position) { continue }
-            rows.append((position, entry.lemma))
+            var folded = LampDictionaryIndex.folded(title)
+            if folded.isEmpty {
+                title = String(decoding: bytes, as: UTF8.self)
+                folded = LampDictionaryIndex.folded(title)
+            }
+            let position = EntryPosition(bytes: bytes, foldedTitle: module.isHeadword ? folded : nil)
+            if let after, !after.precedes(position) {
+                // A lexicon needs the whole edition to place even the first resumed row.
+                if module.isHeadword { continue }
+                skip += 1
+            }
+            rows.append((position, title, LampDictionaryIndex.sectionLetter(folded)))
         }
         try rows.sort {
             onComparison()
             try Task.checkCancellation()
             return $0.position.precedes($1.position)
         }
-        return rows.map { EntryRow(bytes: $0.position.bytes, lemma: $0.lemma) }[...]
+        var snapshot = try rows.map { row in
+            try Task.checkCancellation()
+            return EntryRow(bytes: row.position.bytes, title: row.title, letter: row.letter)
+        }
+        if !module.isHeadword { try assignLexiconSections(&snapshot) }
+        return snapshot.dropFirst(skip)
+    }
+
+    // Each run of Hebrew, Greek or other letters gets its own backbone.
+    // Nonletters don't compete or split a run. They follow its last heading,
+    // except for the leading # section before any letters.
+    private static func assignLexiconSections(_ rows: inout [EntryRow]) throws {
+        enum Alphabet { case hebrew, greek, other }
+        var alphabet: Alphabet?
+        var start = 0
+        for i in rows.indices {
+            try Task.checkCancellation()
+            guard rows[i].letter != "#" else { continue }
+            let next: Alphabet
+            switch rows[i].letter.unicodeScalars.first!.value {
+            case 0x0590...0x05FF: next = .hebrew
+            case 0x0370...0x03FF, 0x1F00...0x1FFF: next = .greek
+            default: next = .other
+            }
+            if next != alphabet {
+                if alphabet != nil { try assignBackbone(&rows, in: start..<i) }
+                start = i
+                alphabet = next
+            }
+        }
+        if alphabet != nil { try assignBackbone(&rows, in: start..<rows.count) }
+    }
+
+    // Patience sorting from the end, O(n log n) time and O(n) space.
+    // starts[k] is the greatest possible first scalar of a non-decreasing
+    // subsequence of length k + 1. Equal letters extend it. Replacing each
+    // start as we scan backwards picks the earliest possible row at every
+    // step of a longest subsequence. Links preserve those choices.
+    private static func assignBackbone(_ rows: inout [EntryRow], in run: Range<Int>) throws {
+        var starts: [(letter: Unicode.Scalar, index: Int)] = []
+        var successor = Array(repeating: run.upperBound, count: run.count)
+        for i in run.reversed() {
+            try Task.checkCancellation()
+            guard rows[i].letter != "#" else { continue }
+            let letter = rows[i].letter.unicodeScalars.first!
+            var low = 0, high = starts.count
+            while low < high {
+                let mid = (low + high) / 2
+                if starts[mid].letter >= letter { low = mid + 1 } else { high = mid }
+            }
+            if low > 0 { successor[i - run.lowerBound] = starts[low - 1].index }
+            if low == starts.count { starts.append((letter, i)) }
+            else { starts[low] = (letter, i) }
+        }
+
+        guard var next = starts.last?.index else { return }
+        var heading = rows[next].letter
+        for i in run {
+            try Task.checkCancellation()
+            if i == next {
+                heading = rows[i].letter
+                next = successor[i - run.lowerBound]
+            } else {
+                rows[i].letter = heading
+            }
+        }
     }
 
     /// Up to 200 rows in natural lexicon order or by folded title then key bytes
@@ -432,13 +499,17 @@ extension LampDictionaryReader {
     /// last returned sort position, even if that row disappeared. Across editions
     /// a headword whose title changed can therefore be skipped or repeated.
     /// An all-rejected page advances past its last scanned row.
+    /// Lexicon headings only advance within each alphabet in a snapshot.
+    /// After replacement the next page uses the new edition's full backbone.
+    /// Already displayed rows keep their headings, so the join can step back
+    /// or repeat a heading. Adjacent equal headings still merge in the list.
     ///
     /// Each snapshot allows 250,000 rows and 16 MiB of UTF-8 keys and lemmas
     /// combined. Either excess throws SQLITE_TOOBIG without a partial page,
     /// unlike the merged index, which truncates. In addition to that payload
-    /// a cursor can retain 250,000 row records (about 6 MB on 64-bit platforms)
-    /// plus allocation overhead. Building a snapshot also takes linear sort
-    /// space and up to 250,000 temporary folded titles. During replacement
+    /// a cursor can retain 250,000 row records (about 10 MB on 64-bit platforms)
+    /// plus allocation overhead. Building a snapshot takes linear sort and
+    /// backbone space and up to 250,000 temporary folded titles. During replacement
     /// both snapshots can coexist. Holding older cursors retains their storage.
     public static func entries(
         in db: Database, module: Module, after: EntryCursor? = nil, limit: Int = 100
@@ -471,20 +542,19 @@ extension LampDictionaryReader {
             let key = row.key
             guard module.accepts(key) else { continue }
             lastReturned = row
-            let (title, folded) = row.display
-            let letter = LampDictionaryIndex.sectionLetter(folded)
-            if sections.last?.letter != letter {
-                sections.append(EntrySection(letter: letter, entries: []))
+            if sections.last?.letter != row.letter {
+                sections.append(EntrySection(letter: row.letter, entries: []))
             }
-            sections[sections.count - 1].entries.append(.init(moduleID: module.id, key: key, title: title))
+            sections[sections.count - 1].entries.append(.init(moduleID: module.id, key: key, title: row.title))
         }
         var next: EntryCursor?
         if page.count < rows.count, let last = lastReturned ?? page.last {
             var remaining = rows.dropFirst(page.count)
             // Release consumed rows at each halving, for linear total copying.
             if remaining.count <= rows.endIndex / 2 { remaining = Array(remaining)[...] }
+            let folded = module.isHeadword ? LampDictionaryIndex.folded(last.title) : nil
             next = EntryCursor(
-                moduleID: LampExactID(module.id), position: EntryPosition(last, headword: module.isHeadword),
+                moduleID: LampExactID(module.id), position: EntryPosition(bytes: last.bytes, foldedTitle: folded),
                 revision: revision, memory: revision == nil ? MemoryDatabase(db) : nil,
                 remaining: remaining
             )
