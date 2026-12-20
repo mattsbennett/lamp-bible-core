@@ -24,6 +24,7 @@ public struct LampSyncWritingFiles: Sendable {
     /// device name, so leave the journal entry until every file is placed.
     func move(
         from old: String, to new: String, device: String?, at date: Date,
+        queuedRemovals: @autoclosure () -> Set<String>,
         queue: ([String: Int64]) throws -> Void
     ) throws -> Bool {
         let fm = FileManager.default
@@ -42,8 +43,6 @@ public struct LampSyncWritingFiles: Sendable {
         }
         let stamp = LampSyncSavedAt.milliseconds(date)
         var paths: [String: Int64] = [:]
-        let prose = marks.removeValue(forKey: nil)
-        if let prose { paths[prose] = stamp }
         var pairs: [(URL, String?)] = []
         for file in files {
             let name = file.lastPathComponent.precomposedStringWithCanonicalMapping
@@ -53,17 +52,32 @@ public struct LampSyncWritingFiles: Sendable {
             if let review { paths[review] = stamp }
             pairs.append((file, review))
         }
-        if !paths.isEmpty { try queue(paths) }
-        // A record can arrive before its document. Leave it off the removal
-        // queue until we know which file will take it.
-        var complete = marks.isEmpty
-        for (file, review) in pairs {
-            if try !moveDocument(file, review: review, from: old, to: new, device: device, at: date) {
-                complete = false
+        // A queued document may already have been placed under a kept
+        // copy's name. Only independent records can use their own names.
+        var waitingForMarks = false
+        if marks.keys.contains(where: { $0 != nil }) {
+            let directory = LampWritingWorkspaceLayout.directoryName(for: old)
+            for path in queuedRemovals() {
+                guard let document = LampWritingWorkspaceLayout.document(ofPath: path),
+                      document.folder == directory else { continue }
+                let key = LampSyncFolderLayout.reviewDocumentKey(writingID: old, document: document.name)
+                if marks.removeValue(forKey: key) != nil { waitingForMarks = true }
             }
         }
-        if let prose { try moveMarks(prose, from: old, to: new, document: nil) }
-        return complete
+        for path in marks.values { paths[path] = stamp }
+        if !paths.isEmpty { try queue(paths) }
+        var waitingForDocument = false
+        for (file, review) in pairs {
+            if try !moveDocument(file, review: review, from: old, to: new, device: device, at: date) {
+                waitingForDocument = true
+                if review != nil { waitingForMarks = true }
+            }
+        }
+        for path in marks.values { try moveMarks(path, from: old, to: new, document: nil) }
+        if waitingForMarks {
+            LampLibrary.logWritingCleanupFailure("Could not place rescued writing marks. Sync will retry.")
+        }
+        return !waitingForDocument && !waitingForMarks
     }
 
     private func moveMarks(_ path: String, from old: String, to new: String, document: String?) throws {
@@ -75,6 +89,7 @@ public struct LampSyncWritingFiles: Sendable {
                   try reviews.url(writingID: old, document: incoming.document) == source
             else { throw LampWritingReviewStore.StoreError.notThisDocument }
             incoming.writingID = new
+            let document = document ?? incoming.document
             incoming.document = document
             let target = try reviews.url(writingID: new, document: document)
             try LampWritingReviewStore.locks.holding(target) {

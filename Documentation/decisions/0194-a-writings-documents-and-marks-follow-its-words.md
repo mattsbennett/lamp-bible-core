@@ -16,7 +16,14 @@ The rescue link can outlive the move, and a draft can recover without a
 link. The journal entry commits with the words so a quit cannot lose the
 move. Only the device holding that entry queues the old paths before
 moving files. A conflicting document gets a kept copy. Its marks merge
-under the name of that copy. Deleting the destination cancels the move.
+under the name of that copy. Without a document or a queued removal for
+it, marks move under the name in their record. A queued removal can mean
+an interrupted placement, so the move waits and logs each retry.
+
+Deleting the rescue leaves its move pending. Once the editor releases
+the files, they move to the deleted ID. The ledger sweep then removes
+them and queues their new paths for tombstones. Cancelling the move
+would strand the files under the old ID.
 
 The journal starts with existing rescue links. Earlier draft recoveries
 left no link, so their documents and marks stay under the old ID.

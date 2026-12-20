@@ -6890,16 +6890,17 @@ public actor LampLibrary {
     }
 
     /// A client keeping files outside the library supplies both stores and
-    /// its queue. Disabling automatic moves leaves the journal for that client.
+    /// its queued paths so a retry can recognize an interrupted document move.
     public func moveRescuedWritingFiles(
         in files: LampSyncWritingFiles? = nil, device: String?, open: Set<String> = [],
+        queuedRemovals: Set<String>? = nil,
         queueRemovals: (@Sendable ([String: Int64]) throws -> Void)? = nil
     ) throws {
         guard movesWritingFiles || files != nil else { return }
         let lock = try lockModuleIDs()
         defer { lock.unlock() }
         try moveWritingFiles(try openUserDatabase(), in: files, device: device, open: open,
-                             queueRemovals: queueRemovals)
+                             queuedRemovals: queuedRemovals, queueRemovals: queueRemovals)
     }
 
     // A file failure after commit cannot undo a save. Retry at gather, when
@@ -6913,6 +6914,7 @@ public actor LampLibrary {
     private func moveWritingFiles(
         _ queue: DatabaseQueue, only ids: Set<LampExactID>? = nil,
         in stores: LampSyncWritingFiles?, device: String?, open: Set<String>,
+        queuedRemovals: Set<String>? = nil,
         queueRemovals: (@Sendable ([String: Int64]) throws -> Void)?
     ) throws {
         let moves = try queue.read { db in
@@ -6926,12 +6928,15 @@ public actor LampLibrary {
         }
         let files = stores ?? LampSyncWritingFiles(libraryRoot: rootURL)
         let now = Date(timeIntervalSince1970: Double(Self.nowMilliseconds()) / 1_000)
+        lazy var removals = queuedRemovals ?? Set(LampSyncRemovedModules.load(fromLibraryAt: rootURL).removedAt.keys)
         var failure: Error?
         for (old, new) in moves where ids?.contains(LampExactID(old)) != false {
             do {
                 if !held.contains(LampBookMediaFiles.fileSystemKey(old)) {
                     guard !open.contains(old) else { continue }
-                    let finished = try files.move(from: old, to: new, device: device, at: now) { paths in
+                    let finished = try files.move(
+                        from: old, to: new, device: device, at: now, queuedRemovals: removals
+                    ) { paths in
                         if let queueRemovals { return try queueRemovals(paths) }
                         try LampSyncRemovedModules.update(inLibraryAt: rootURL) { removals in
                             for (path, stamp) in paths { removals.record(path, at: stamp) }
@@ -10823,10 +10828,7 @@ public actor LampLibrary {
             }
             try db.execute(sql: """
                 CREATE INDEX IF NOT EXISTS idx_writing_file_moves_destination ON writing_file_moves(new_id);
-                CREATE TRIGGER IF NOT EXISTS writing_file_move_deleted AFTER DELETE ON personal_devotionals
-                WHEN OLD.module_id = 'personal-devotionals' BEGIN
-                    DELETE FROM writing_file_moves WHERE new_id = OLD.id;
-                END;
+                DROP TRIGGER IF EXISTS writing_file_move_deleted;
                 """)
             return .commit
         }
