@@ -983,6 +983,8 @@ struct LampDictionaryReaderTests {
         }
     }
 
+    // Linux's Foundation won't let a test subclass FileManager to count listings.
+    #if canImport(Darwin)
     @Test func entryPagesListTheInstalledFolderOnceAndResumeAfterReinstall() async throws {
         final class Listings: FileManager, @unchecked Sendable {
             private let lock = NSLock()
@@ -1030,6 +1032,7 @@ struct LampDictionaryReaderTests {
         #expect(fresh.sections.first?.entries.first?.title == "Ark")
         #expect(try await library.dictionarySources().first?.listsEntries == true)
     }
+    #endif
 
     @Test func libraryMatchesDirectReadsAndSeesReplacement() async throws {
         let root = try folder()
