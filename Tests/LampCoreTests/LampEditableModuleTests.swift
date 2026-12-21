@@ -570,7 +570,7 @@ struct LampEditableModuleTests {
         #expect(ledger.entry(.note, "personal-notes:1001001")?.deletedAt == nil)
         #expect(try await library.verseNotes(reference: verse, moduleID: "study").isEmpty)
         #expect(try await library.verseNotes(reference: verse).map(\.content) == ["Mine"])
-        #expect(!FileManager.default.fileExists(atPath: folder.path))
+        #expect(FileManager.default.fileExists(atPath: folder.path), "the module's pictures go with the module")
 
         // A legacy My Notes ID can look like an editable note's key.
         let legacy = LampVerseNote(id: "study:1001002", reference: verse + 1, content: "Legacy")

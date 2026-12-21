@@ -172,10 +172,12 @@ public enum LampSyncDevotionalMedia {
         let contents: [URL]
         do {
             contents = try fileManager.contentsOfDirectory(at: root, includingPropertiesForKeys: nil)
-        } catch CocoaError.fileNoSuchFile, CocoaError.fileReadNoSuchFile {
-            return [:]
         } catch {
             try Task.checkCancellation()
+            // Linux can report a file standing here as a missing folder, so
+            // the error alone cannot say that nothing is here.
+            if let code = (error as? CocoaError)?.code, code == .fileNoSuchFile || code == .fileReadNoSuchFile,
+               !fileManager.fileExists(atPath: root.path) { return [:] }
             LampLibrary.logWritingCleanupFailure("Picture folders could not be read, so the sweep kept them. \(error)")
             return nil
         }
