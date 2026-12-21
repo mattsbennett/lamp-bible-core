@@ -4555,24 +4555,26 @@ theorem anUnreadableSourceIsNotAbsent (expected : Option Nat) (gathered current 
     sourceRemoval expected gathered current inventoried .unreadable = .changed ∧
     sourceRemoval expected gathered current inventoried .absent = .absent := ⟨rfl, rfl⟩
 
-/-! ### A deleted writing's documents
+/-! ### A deleted writing's files
 
-`LampWritingDocumentStore.deletions`: when a writing is deleted, the
-documents beside it go with it everywhere, as its review marks do. Swept only
-where no writing held here has the id, compared folded, which is outside the
-model; and each tombstone is dated never before the write the manifest holds
-for the path (`deletionTime`), so a device whose clock runs behind does not
-date its deletion before the save it removes and lose to it. -/
+A stored row or an open editor keeps a writing's files. Swift matches
+the IDs and finds the paths. Each document tombstone is dated after the
+manifest write so a slow clock cannot bring the file back. -/
 
-def documentSwept (deleted held : Bool) : Bool := deleted && !held
+def writingFilesSwept (deleted held isOpen : Bool) : Bool := deleted && !held && !isOpen
 
 def documentDeletionStamp (memberWrite : Option Nat) (now : Nat) : Nat :=
   match memberWrite with
   | none => now
   | some m => max now (m + 1)
 
-theorem aHeldWritingKeepsItsDocuments (deleted : Bool) : documentSwept deleted true = false := by
-  simp [documentSwept]
+theorem aHeldWritingKeepsItsDocuments (deleted isOpen : Bool) :
+    writingFilesSwept deleted true isOpen = false := by
+  simp [writingFilesSwept]
+
+theorem anOpenWritingKeepsItsFiles (deleted held : Bool) :
+    writingFilesSwept deleted held true = false := by
+  simp [writingFilesSwept]
 
 -- The sweep's tombstone removes the write it was dated after, whatever the
 -- clock here said.
@@ -8262,7 +8264,9 @@ def documentDecisionName : DocumentDecision → String
 #eval show IO Unit from do
   for deleted in [false, true] do
     for held in [false, true] do
-      IO.println <| conformanceLine "documentSwept" [toString deleted, toString held, toString (documentSwept deleted held)]
+      for isOpen in [false, true] do
+        IO.println <| conformanceLine "writingFilesSwept"
+          [toString deleted, toString held, toString isOpen, toString (writingFilesSwept deleted held isOpen)]
   for memberWrite in [none, some 4000, some 5000] do
     for now in [4000, 9000] do
       IO.println <| conformanceLine "documentDeletionStamp"

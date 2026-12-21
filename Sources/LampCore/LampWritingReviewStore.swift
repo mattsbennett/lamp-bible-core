@@ -256,7 +256,12 @@ public struct LampWritingReviewStore: Sendable {
     public func deletions(
         deleted: Set<String>, held: Set<String>, members: [String: Int64], now: Int64
     ) throws -> [String: Int64] {
-        let gone = Set(deleted.map { $0.lowercased() }).subtracting(held.map { $0.lowercased() })
+        let sweep = LampSyncWritingFiles.Sweep(held: held, open: [])
+        return try removeFiles(of: deleted.filter(sweep.sweeps), members: members, now: now)
+    }
+
+    func removeFiles(of ids: Set<String>, members: [String: Int64], now: Int64) throws -> [String: Int64] {
+        let gone = Set(ids.map { $0.lowercased() })
         guard !gone.isEmpty else { return [:] }
         func stamp(_ path: String) -> Int64 {
             members[path].map { max(now, $0 + 1) } ?? now

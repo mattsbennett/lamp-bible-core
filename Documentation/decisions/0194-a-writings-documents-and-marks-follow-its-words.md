@@ -8,9 +8,17 @@ synced draft. Sync cannot retire every member of a renamed workspace and
 would fetch the old tree again.
 
 An open editor still needs the original files and may save its draft
-beside the rescue. The move waits for that save to choose the destination,
-or for the editor to close. Setting every deletion aside instead would keep
-hidden copies on every device, even when nobody had a draft.
+beside the rescue. Once the row goes, the editor owns its marks,
+documents, pictures and decks. Sync leaves their paths out of the plan,
+including any removals already queued. A module removal also leaves the
+editor's picture folder alone. Setting every deletion aside instead would
+keep hidden copies on every device, even when nobody had a draft.
+
+Putting the row back under its ID needs no move. Recovering into My
+Writing moves the files to the new ID. Decks keep their original source.
+Closing without saving releases the ID for the next pass, which finishes
+any pending move and sweeps deleted writings as usual. The client supplies
+the open IDs each time. They do not outlive the draft.
 
 The rescue link can outlive the move, and a draft can recover without a
 link. The journal entry commits with the words so a quit cannot lose the

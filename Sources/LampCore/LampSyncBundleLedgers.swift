@@ -171,6 +171,7 @@ extension LampSyncBundleLedgers {
         fileManager: FileManager = .default,
         syncsDecks: Bool = true,
         syncsPlanProgress: Bool = true,
+        openWritings: Set<String> = [],
         afterRemovingDecks: () throws -> Void
     ) async throws -> Applied {
         var applied = Applied()
@@ -195,11 +196,12 @@ extension LampSyncBundleLedgers {
         }
 
         guard syncsDecks else { return applied }
+        let held = Set(try await library.heldWritingIDs())
         if let data = bundle.deckDeletions {
             applied.decksRemoved = try LampPresentationDeckSync.applyDeletions(
                 LampPresentationDeckDeletionLedger.decoded(from: data),
                 in: library.rootURL,
-                fileManager: fileManager
+                fileManager: fileManager, keeping: .init(held: held, open: openWritings)
             )
         }
 
@@ -208,7 +210,7 @@ extension LampSyncBundleLedgers {
         // library and is recorded as gone in the same pass. The phone never publishes
         // decks, so this is the only place that can act on its deletion.
         applied.decksRemoved += try LampPresentationDeckSync.removeDecksOfDeletedWritings(
-            heldWritingIDs: Set(try await library.heldWritingIDs()),
+            heldWritingIDs: held, openWritingIDs: openWritings,
             deletedWritings: try await library.personalDeletionLedger(),
             in: library.rootURL,
             fileManager: fileManager,

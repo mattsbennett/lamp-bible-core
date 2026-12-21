@@ -7126,12 +7126,13 @@ public actor LampLibrary {
             try removeInterruptedInstall(id: id, kind: kind)
             var ids = try Self.deleteEditableRows(db, id: id, kind: kind, deletedHereAt: nil)
             let notice = try saveRescue(db, rescue)
-            // The ledger runs before the gather. Its rows are gone, but their
-            // folders still belong to this removal unless claimed again.
-            if kind == .devotional, !writingsRemovedByLedger.isEmpty {
+            // The ledger can remove the row before this module goes. A
+            // replacement row or an open editor still owns its folder.
+            if kind == .devotional {
                 let held = try String.fetchAll(db, sql: "SELECT id FROM personal_devotionals")
-                let keys = Set(held.map(LampBookMediaFiles.fileSystemKey))
-                ids?.append(contentsOf: writingsRemovedByLedger.filter { !keys.contains(LampBookMediaFiles.fileSystemKey($0)) })
+                let sweep = LampSyncWritingFiles.Sweep(held: Set(held), open: open)
+                ids?.append(contentsOf: writingsRemovedByLedger)
+                ids = ids?.filter(sweep.sweeps)
             }
             return (ids, notice)
         }
@@ -7139,7 +7140,7 @@ public actor LampLibrary {
         files.commit()
         finishWritingMoves(queue, ids: rescued, open: open)
         finishModuleRemoval(id: id, writings: result.writings?.filter { !rescued.contains(LampExactID($0)) })
-        removeDeletedWritingMedia(rescue.writingOrigins.map(\.id))
+        removeDeletedWritingMedia(result.writings?.filter { rescued.contains(LampExactID($0)) } ?? [])
         if let notice = result.notice { onRescue(notice) }
         return true
     }
@@ -7234,14 +7235,14 @@ public actor LampLibrary {
         }
         if !keepingSharedFiles, local(reviews.directoryURL) {
             sweep("review marks") {
-                _ = try reviews.deletions(deleted: Set(ids), held: [], members: [:], now: now)
+                _ = try reviews.removeFiles(of: Set(ids), members: [:], now: now)
             }
         }
         let documents = LampWritingDocumentStore(rootURL: LampWritingWorkspace.root(libraryRootURL: rootURL))
         // Workspace folders use the ID's bytes. A Set would collapse equivalent spellings.
         for id in ids where local(documents.folderURL(writingID: id)) {
             sweep("documents") {
-                _ = try documents.deletions(deleted: [id], held: [], members: [:], now: now)
+                _ = try documents.removeFiles(of: [id], members: [:], now: now)
             }
         }
         if !keepingSharedFiles { removeDeletedWritingMedia(ids) }

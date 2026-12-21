@@ -349,6 +349,10 @@ public struct LampSyncBundlePass {
         /// inference: it asserts nothing about *why* the file is absent.
         public var withheld: Set<String> = []
 
+        // A listed review may have arrived before its manifest write, so
+        // neither the manifest nor the local gather can name it yet.
+        package var withholdListedReview: ((String) -> Bool)?
+
         // An absent owner says nothing about a different spelling installed here.
         private(set) var withheldModulePictures: Set<LampExactID> = []
 
@@ -497,7 +501,8 @@ public struct LampSyncBundlePass {
         let listed = try await LampSyncFilePlan.listingAndFolders(
             in: store, manifest: manifest,
             skippingRevisionFor: { path, kind in
-                !plannedKinds(kind) || refusedSpellings.contains(folded(path))
+                !plannedKinds(kind) || refusedSpellings.contains(folded(path)) || gathered.isWithheld(path)
+                    || (kind == .writingReview && gathered.withholdListedReview?(path) == true)
             }
         )
         var listing = listed.listing
@@ -514,7 +519,7 @@ public struct LampSyncBundlePass {
         let started = now()
         var asked = Set<String>()
         var unanswered = Set<String>()
-        for path in known.sorted() {
+        for path in known.sorted() where !gathered.isWithheld(path) {
             // A kind this client does not sync is never asked after: it
             // would be neither planned nor reaped here, and asking a folder
             // provider opens the file, and iCloud downloads it.
@@ -602,7 +607,10 @@ public struct LampSyncBundlePass {
         // that is the conservative way round: nothing is lost on the server,
         // and a pair of paths differing only in case is a thing to tell the
         // person about rather than to act on.
-        let withheldSpellings = Set(gathered.withheld.map(folded))
+        var withheldSpellings = Set(gathered.withheld.map(folded))
+        if let withhold = gathered.withholdListedReview {
+            withheldSpellings.formUnion(listed.found.lazy.filter(withhold).map(folded))
+        }
         func isPlanned(_ path: String) -> Bool {
             guard !refusedSpellings.contains(folded(path)),
                   !withheldSpellings.contains(folded(path)),

@@ -13,10 +13,75 @@ public struct LampSyncWritingFiles: Sendable {
         documentRoot = documents.rootURL
     }
 
-    init(libraryRoot: URL) {
+    init(libraryRoot: URL, fileManager: FileManager = .default) {
         reviews = .init(rootURL: libraryRoot)
-        documents = .init(rootURL: LampWritingWorkspace.root(libraryRootURL: libraryRoot))
+        documents = .init(rootURL: LampWritingWorkspace.root(libraryRootURL: libraryRoot, fileManager: fileManager))
         documentRoot = libraryRoot
+    }
+
+    /// The ledger, the module commit and the gather can each see different
+    /// rows. Ask who owns the files at the point that could remove them.
+    public struct Sweep: Sendable {
+        private let held: Set<String>
+        private let open: Set<String>
+        private let drafts: Set<String>
+        private let folders: Set<String>
+        public fileprivate(set) var deletions: [String: Int64] = [:]
+
+        init(held: Set<String>, open: Set<String>) {
+            self.held = Set(held.map(LampBookMediaFiles.fileSystemKey))
+            self.open = Set(open.map(LampBookMediaFiles.fileSystemKey))
+            let missing = open.subtracting(held)
+            drafts = Set(missing.map(LampBookMediaFiles.fileSystemKey))
+            folders = Set(missing.map(LampWritingWorkspaceLayout.directoryName))
+        }
+
+        /// An editor can still put the writing back or recover under a new ID
+        /// after its row has gone (`writingFilesSwept`).
+        static func swept(deleted: Bool, held: Bool, open: Bool) -> Bool {
+            deleted && !held && !open
+        }
+
+        func sweeps(_ id: String) -> Bool {
+            let key = LampBookMediaFiles.fileSystemKey(id)
+            return Self.swept(deleted: true, held: held.contains(key), open: open.contains(key))
+        }
+
+        var hasDrafts: Bool { !drafts.isEmpty }
+
+        func isDraft(_ id: String) -> Bool {
+            drafts.contains(LampBookMediaFiles.fileSystemKey(id))
+        }
+
+        /// With a row, sync normally. Without one, wait for the editor to
+        /// choose the destination before syncing the draft's files.
+        public func withholds(_ path: String) -> Bool {
+            guard hasDrafts else { return false }
+            switch LampSyncFolderLayout.kind(of: path) {
+            case .writingReview:
+                return LampSyncFolderLayout.writingID(ofReviewPath: path).map(isDraft) == true
+            case .writingDocument:
+                return LampWritingWorkspaceLayout.document(ofPath: path).map { folders.contains($0.folder) } == true
+            case .devotionalMedia:
+                return isDraft(LampPath.components(path)[2])
+            default:
+                return false
+            }
+        }
+    }
+
+    /// Sweep both stores before enumerating uploads. Keep the same owners
+    /// for queued removals and for paths only the server knows about.
+    public func sweep(
+        deleted: Set<String>, held: Set<String>, open: Set<String>, members: [String: Int64], now: Int64
+    ) throws -> Sweep {
+        var sweep = Sweep(held: held, open: open)
+        let gone = deleted.filter(sweep.sweeps)
+        guard !gone.isEmpty else { return sweep }
+        sweep.deletions = try reviews.removeFiles(of: gone, members: members, now: now)
+        let removed = try documents.removeFiles(of: gone, members: members, now: now)
+        sweep.deletions.merge(removed, uniquingKeysWith: max)
+        return sweep
     }
 
     /// Staging can change a document's date, so read it from the original.

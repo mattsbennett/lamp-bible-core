@@ -571,7 +571,8 @@ public struct LampSyncLibraryPass {
                 plannedSettings = try macSettings?.receive(bundle)
                 let applied = try await LampSyncBundleLedgers.apply(
                     bundle, to: library, fileManager: self.fileManager, syncsDecks: syncsDecks,
-                    syncsPlanProgress: libraryOwnsPlans, afterRemovingDecks: afterRemovingDecks
+                    syncsPlanProgress: libraryOwnsPlans, openWritings: openWritings?() ?? [],
+                    afterRemovingDecks: afterRemovingDecks
                 )
                 passLibrary.gathered.appliedLedger(removing: applied.removedModuleWritings)
                 // Read after applying, so what goes back up includes what was
@@ -743,8 +744,9 @@ public struct LampSyncLibraryPass {
     ) async throws -> GatheredLibrary {
         // A quit can leave the old files beside a committed rescue. Give
         // them their new owner before any sweep sees a deleted writing.
+        let openAtMove = openWritings?() ?? []
         do {
-            try await library.moveRescuedWritingFiles(device: deviceName, open: openWritings?() ?? [])
+            try await library.moveRescuedWritingFiles(device: deviceName, open: openAtMove)
         } catch {
             try Task.checkCancellation()
             log(.warning, "Could not finish moving rescued writing files. Sync will retry.", String(describing: error))
@@ -1026,29 +1028,36 @@ public struct LampSyncLibraryPass {
         candidates += decks.candidates
         result.gaps += decks.unplaceable
 
-        // Each writing's review marks. A deleted writing's go with it
-        // everywhere, and are swept first, so a file removed here is not
-        // also offered for upload.
+        // Sweep before gathering either store so nothing removed here is
+        // also offered for upload. Only a draft without a row sits out sync.
         let personalLedger = try await library.personalDeletionLedger()
         let held = Set(try await library.heldWritingIDs())
-        let reviewDeletions = try LampWritingReviewStore(rootURL: library.rootURL).deletions(
+        let writingFiles = LampSyncWritingFiles(libraryRoot: library.rootURL, fileManager: fileManager)
+        let reviewStore = writingFiles.reviews
+        let documentStore = writingFiles.documents
+        let manifestTimes = Dictionary(
+            manifest.members.map { ($0.path, $0.presentSince ?? 0) }, uniquingKeysWith: max
+        )
+        // A move deferred for an editor that closed during gather must
+        // still get its turn before the next sweep.
+        let sweep = try writingFiles.sweep(
             deleted: LampWritingReviewStore.deletedWritings(in: personalLedger),
-            held: held,
-            members: Dictionary(manifest.members.map { ($0.path, $0.presentSince ?? 0) }, uniquingKeysWith: max),
-            now: Int64(Date().timeIntervalSince1970 * 1_000)
+            held: held, open: openAtMove.union(openWritings?() ?? []),
+            members: manifestTimes, now: LampLibrary.nowMilliseconds()
         )
         candidates += LampSyncLocalFiles.writingReviews(inLibraryAt: library.rootURL, fileManager: fileManager)
-        // And its documents, the outline and notes beside it, swept before
-        // the workspaces are gathered below for the same reason.
-        let documentStore = LampWritingDocumentStore(rootURL: LampWritingWorkspace.root(
-            libraryRootURL: library.rootURL, fileManager: fileManager
-        ))
-        let documentDeletions = try documentStore.deletions(
-            deleted: LampWritingReviewStore.deletedWritings(in: personalLedger),
-            held: held,
-            members: Dictionary(manifest.members.map { ($0.path, $0.presentSince ?? 0) }, uniquingKeysWith: max),
-            now: Int64(Date().timeIntervalSince1970 * 1_000)
-        )
+        if sweep.hasDrafts {
+            result.gathered.withheld.formUnion(manifest.paths.filter(sweep.withholds))
+            result.gathered.withholdListedReview = sweep.withholds
+            // A deck tombstone can accompany the writing deletion that
+            // produced it, even if this device never swept the deck.
+            for file in decks.candidates where file.kind == .deck {
+                guard let data = try? Data(contentsOf: file.url),
+                      let id = try? LampPresentationDeckStore.decode(data).writingID,
+                      sweep.isDraft(id) else { continue }
+                result.gathered.withheld.insert(file.path)
+            }
+        }
 
         // Off the main thread, which this controller otherwise holds. Hashing
         // every file is most of a pass's own work, a second and a half on a
@@ -1108,6 +1117,9 @@ public struct LampSyncLibraryPass {
         try Task.checkCancellation()
         result.migratedInstalledDates = migrated
         result.gathered.local = described.files
+        if sweep.hasDrafts {
+            result.gathered.withheld.formUnion(described.files.lazy.map(\.path).filter(sweep.withholds))
+        }
         // A revision this device compacted away leaves no file at its path, and
         // a member with no local copy is downloaded — then written back by
         // the merge and deleted again by the compaction that follows it, on
@@ -1164,7 +1176,9 @@ public struct LampSyncLibraryPass {
         // adding them to `gaps` as well put each unreadable file in the
         // status line twice, and two of them crowded out whatever else had
         // gone wrong in the pass.
-        for gap in described.unreadable { result.gathered.refused[gap.path] = gap.reason }
+        for gap in described.unreadable where !sweep.withholds(gap.path) && !result.gathered.isWithheld(gap.path) {
+            result.gathered.refused[gap.path] = gap.reason
+        }
         // The export stops at the first missing file. The media gather
         // checked the rest, so report them together in the same refusal.
         let writingPath = try LampSyncFolderLayout.modulePath(
@@ -1183,6 +1197,8 @@ public struct LampSyncLibraryPass {
             )
         }
 
+        if sweep.hasDrafts { result.gaps.removeAll { sweep.withholds($0.path) } }
+
         // What this device has deleted, so the manifest can carry it. Without
         // this nothing deleted here is ever tombstoned: the file stays a
         // member, this device stops producing it, and the next pass downloads it
@@ -1194,7 +1210,9 @@ public struct LampSyncLibraryPass {
             )
             for (deckID, deletedAt) in deckLedger.deletedAt {
                 guard let path = try? LampSyncFolderLayout.deckPath(deckID: deckID) else { continue }
-                result.gathered.deletedLocally[path] = Int64(deletedAt.timeIntervalSince1970 * 1_000)
+                if !result.gathered.isWithheld(path) {
+                    result.gathered.deletedLocally[path] = Int64(deletedAt.timeIntervalSince1970 * 1_000)
+                }
             }
         }
         // The documents left after the sweep tell us which names were
@@ -1218,6 +1236,10 @@ public struct LampSyncLibraryPass {
         // Removed modules and individual documents share a queue because
         // neither deletion leaves a trace in the personal ledger.
         var removals = LampSyncRemovedModules.load(fromLibraryAt: library.rootURL, fileManager: fileManager).removedAt
+        // Leave the queue on disk until the editor chooses the destination.
+        if sweep.hasDrafts {
+            removals = removals.filter { !sweep.withholds($0.key) }
+        }
         // A move queues its sources before copying. If moving the marks
         // failed, the original document is still waiting there for a retry.
         let movingIDs = inspected.isEmpty ? [] : try await library.pendingWritingMoveSourceIDs()
@@ -1302,11 +1324,7 @@ public struct LampSyncLibraryPass {
         // Its marks go with it: a record left behind is fetched from the
         // server for ever, and a later document of the same name would
         // wear another file's marks.
-        let reviewStore = LampWritingReviewStore(rootURL: library.rootURL)
         var reviewRemovals: [String: Int64?] = [:]
-        let manifestTimes = Dictionary(
-            manifest.members.map { ($0.path, $0.presentSince ?? 0) }, uniquingKeysWith: max
-        )
         // This pass read the queue before forgetting the restored files.
         let restoredNow = Set(restored)
         // The engine advances a document's deletion past the server write
@@ -1343,7 +1361,7 @@ public struct LampSyncLibraryPass {
             else { continue }
             toWeigh.append((target.writingID, target.documentKey, false))
         }
-        for kept in toWeigh {
+        for kept in toWeigh where !sweep.isDraft(kept.writingID) {
             guard let key = kept.documentKey,
                   let reviewPath = try? LampSyncFolderLayout.writingReviewPath(
                       writingID: kept.writingID, documentKey: key
@@ -1419,8 +1437,7 @@ public struct LampSyncLibraryPass {
         // carried it is the module this source published it under.
         let personal = personalLedger
         let uniqueNames = LampSyncHighlightModules.unambiguousModuleIDs(moduleIDs)
-        result.gathered.deletedLocally.merge(reviewDeletions) { max($0, $1) }
-        result.gathered.deletedLocally.merge(documentDeletions) { max($0, $1) }
+        result.gathered.deletedLocally.merge(sweep.deletions, uniquingKeysWith: max)
         let setDeletions = LampSyncHighlightModules.queuedDeletions(
             in: personal, moduleIDs: uniqueNames,
             // A phone can save again after retirement cleared its fold row.
@@ -1489,7 +1506,6 @@ public struct LampSyncLibraryPass {
             }
         }
 
-        let writingFiles = LampSyncWritingFiles(reviews: reviewStore, documents: documentStore)
         let dates = writingFiles.savedAt(
             for: result.gathered, heldDocuments: heldDocuments, agreed: recordsReadable ? agreed : nil, source: source
         )

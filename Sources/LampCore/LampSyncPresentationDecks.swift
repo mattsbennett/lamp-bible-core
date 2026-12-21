@@ -61,6 +61,13 @@ public enum LampPresentationDeckSync {
         in libraryRoot: URL,
         fileManager: FileManager = .default
     ) throws -> [String] {
+        try applyDeletions(incoming, in: libraryRoot, fileManager: fileManager, keeping: nil)
+    }
+
+    static func applyDeletions(
+        _ incoming: LampPresentationDeckDeletionLedger,
+        in libraryRoot: URL, fileManager: FileManager, keeping sweep: LampSyncWritingFiles.Sweep?
+    ) throws -> [String] {
         let directory = decksDirectory(in: libraryRoot)
         let before = try loadDeletions(in: directory, fileManager: fileManager)
         var deletions = before
@@ -72,6 +79,8 @@ public enum LampPresentationDeckSync {
             guard let data = try? Data(contentsOf: file.url),
                   let deck = try? LampPresentationDeckStore.decode(data)
             else { continue }
+            // Another device may have swept the deck along with its writing.
+            if let id = deck.writingID, sweep?.isDraft(id) == true { continue }
             localFiles[deck.id] = file.url
             local.append(.init(deck: deck, data: data, modifiedAt: file.modified))
         }
@@ -125,7 +134,7 @@ public enum LampPresentationDeckSync {
     /// since it was deleted elsewhere.
     @discardableResult
     public static func removeDecksOfDeletedWritings(
-        heldWritingIDs: Set<String>,
+        heldWritingIDs: Set<String>, openWritingIDs: Set<String> = [],
         deletedWritings: LampPersonalDeletionLedger,
         in libraryRoot: URL,
         fileManager: FileManager = .default,
@@ -142,7 +151,7 @@ public enum LampPresentationDeckSync {
             deletedAt[folded] = max(deletedAt[folded] ?? Int64.min, when)
         }
         guard !deletedAt.isEmpty else { return [] }
-        let held = Set(heldWritingIDs.map { $0.lowercased() })
+        let sweep = LampSyncWritingFiles.Sweep(held: heldWritingIDs, open: openWritingIDs)
 
         var incoming = LampPresentationDeckDeletionLedger()
         for file in try deckFiles(in: decksDirectory(in: libraryRoot), fileManager: fileManager) {
@@ -151,7 +160,7 @@ public enum LampPresentationDeckSync {
                   // Either of the format's names for a writing: a deck that
                   // came in with an imported writing is named `writing`.
                   let writing = deck.writingID?.lowercased(),
-                  !held.contains(writing),
+                  sweep.sweeps(writing),
                   let when = deletedAt[writing]
             else { continue }
             // The writing's own time, not now: a deck edited since is newer
@@ -167,7 +176,7 @@ public enum LampPresentationDeckSync {
         }
         guard !incoming.isEmpty else { return [] }
 
-        let removed = try applyDeletions(incoming, in: libraryRoot, fileManager: fileManager)
+        let removed = try applyDeletions(incoming, in: libraryRoot, fileManager: fileManager, keeping: sweep)
         if !removed.isEmpty {
             try afterRemovingDecks()
         }

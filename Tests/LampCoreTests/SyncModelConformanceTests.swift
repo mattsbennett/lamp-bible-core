@@ -121,7 +121,7 @@ struct SyncModelConformanceTests {
         "reviewMerge", "reviewFollow", "documentMerge", "documentDeletion", "openedDocumentSave",
         "mergedRecord", "asksRevision",
         "probeWorkHolds", "probeStartsAPass",
-        "documentSwept", "documentDeletionStamp", "queuedDeletionStamp", "defersDeletion",
+        "writingFilesSwept", "documentDeletionStamp", "queuedDeletionStamp", "defersDeletion",
         "setForModule", "foldSurvivor", "foldsIntoDefault", "pathDeletion",
     ]
 
@@ -1428,11 +1428,12 @@ struct SyncModelConformanceTests {
         }
     }
 
-    /// Whether a deleted writing's documents are swept, and when the
-    /// deletion is dated.
-    @Test func documentSweep() throws {
-        try conform("documentSwept") { f in
-            String(LampWritingDocumentStore.swept(deleted: f[0] == "true", held: f[1] == "true")) == f[2]
+    /// Which writings lose their files and when a document deletion is dated.
+    @Test func writingFilesSwept() throws {
+        try conform("writingFilesSwept") { f in
+            String(LampSyncWritingFiles.Sweep.swept(
+                deleted: f[0] == "true", held: f[1] == "true", open: f[2] == "true"
+            )) == f[3]
         }
         try conform("documentDeletionStamp") { f in
             let path = "Workspaces/Writing/w/Documents/a.md"

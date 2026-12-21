@@ -399,9 +399,13 @@ public struct LampWritingDocumentStore: Sendable {
     public func deletions(
         deleted: Set<String>, held: Set<String>, members: [String: Int64], now: Int64
     ) throws -> [String: Int64] {
-        let heldFolded = Set(held.map { $0.lowercased() })
+        let sweep = LampSyncWritingFiles.Sweep(held: held, open: [])
+        return try removeFiles(of: deleted.filter(sweep.sweeps), members: members, now: now)
+    }
+
+    func removeFiles(of ids: Set<String>, members: [String: Int64], now: Int64) throws -> [String: Int64] {
         var result: [String: Int64] = [:]
-        for id in deleted where Self.swept(deleted: true, held: heldFolded.contains(id.lowercased())) {
+        for id in ids {
             let folder = LampWritingWorkspaceLayout.directoryName(for: id)
             for name in try documentNames(inFolder: folderURL(writingID: id)) {
                 let path = try LampWritingWorkspaceLayout.documentPath(folder: folder, name: name)
@@ -413,12 +417,6 @@ public struct LampWritingDocumentStore: Sendable {
             }
         }
         return result
-    }
-
-    /// Whether a writing's documents are swept: deleted, and held by no
-    /// writing here. (`Verification/SyncMerge.lean`: `documentSwept`.)
-    static func swept(deleted: Bool, held: Bool) -> Bool {
-        deleted && !held
     }
 
     /// When to record a document's deletion, in milliseconds: now, but never
