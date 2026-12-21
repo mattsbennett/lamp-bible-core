@@ -7,6 +7,7 @@ public struct LampDictionarySource: Identifiable, Equatable, Sendable {
     public let moduleID: String
     public var id: LampExactID { LampExactID(moduleID) }
     public let name: String
+    public let abbreviation: String?
     public let kind: Kind
     public let language: String?
     public let isBundled: Bool
@@ -15,10 +16,12 @@ public struct LampDictionarySource: Identifiable, Equatable, Sendable {
 
     public init(
         moduleID: String, name: String, isHeadword: Bool, language: String? = nil, isBundled: Bool = false,
-        hasArticles: Bool = true
+        hasArticles: Bool = true, abbreviation: String? = nil
     ) {
         self.moduleID = moduleID
         self.name = name
+        let short = abbreviation?.trimmingCharacters(in: .whitespacesAndNewlines)
+        self.abbreviation = short?.isEmpty == false ? short : nil
         kind = isHeadword ? .dictionary : .lexicon
         self.language = language
         self.isBundled = isBundled
@@ -26,7 +29,8 @@ public struct LampDictionarySource: Identifiable, Equatable, Sendable {
     }
 
     public static func == (lhs: Self, rhs: Self) -> Bool {
-        lhs.id == rhs.id && lhs.name == rhs.name && lhs.kind == rhs.kind
+        lhs.id == rhs.id && lhs.name == rhs.name && lhs.abbreviation == rhs.abbreviation
+            && lhs.kind == rhs.kind
             && lhs.language == rhs.language && lhs.isBundled == rhs.isBundled && lhs.listsEntries == rhs.listsEntries
     }
 }

@@ -2639,7 +2639,8 @@ public actor LampLibrary {
             let hasArticles = try module.isHeadword && LampDictionaryReader.hasUsableArticle(in: db, module: module)
             return LampDictionarySource(
                 moduleID: module.id, name: module.name, isHeadword: module.isHeadword,
-                language: item.language, isBundled: item.isBundled, hasArticles: hasArticles
+                language: item.language, isBundled: item.isBundled, hasArticles: hasArticles,
+                abbreviation: item.abbreviation
             )
         }
 

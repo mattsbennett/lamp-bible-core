@@ -7,6 +7,21 @@ struct LampDictionaryIndexTests {
     private let words = LampDictionarySource(moduleID: "words", name: "Words", isHeadword: true)
     private let other = LampDictionarySource(moduleID: "other", name: "Other", isHeadword: true)
 
+    @Test func entryLabelsNumberOnlyRepeatedModulesInRowOrder() {
+        let smith = LampDictionarySource(moduleID: "é", name: "Smith", isHeadword: true, abbreviation: " SM ")
+        let easton = LampDictionarySource(moduleID: "e\u{301}", name: "Easton", isHeadword: true, abbreviation: " ")
+        let row = [
+            Index.Headword(moduleID: smith.moduleID, key: "z", title: "Ark"),
+            Index.Headword(moduleID: easton.moduleID, key: "z", title: "ARK"),
+            Index.Headword(moduleID: smith.moduleID, key: "a", title: "ark"),
+            Index.Headword(moduleID: "missing", key: "a", title: "Ark")
+        ]
+        let entryLabels = Index.entryLabels(for: row, sources: [easton, smith])
+        #expect(entryLabels.map(\.word) == row)
+        #expect(entryLabels.map(\.label) == ["Smith 1", "Easton", "Smith 2", "missing"])
+        #expect(entryLabels.map(\.compactLabel) == ["SM 1", "Easton", "SM 2", "missing"])
+    }
+
     private static func unexpectedEntries(
         _ source: LampDictionarySource, _ cursor: LampDictionaryReader.EntryCursor?
     ) -> LampDictionaryReader.EntryPage? {

@@ -23,6 +23,28 @@ public struct LampDictionaryIndex: Sendable {
         }
     }
 
+    public struct EntryLabel: Equatable, Sendable {
+        public let word: Headword
+        public let label: String
+        public let compactLabel: String
+    }
+
+    /// Number each module's entries in the index's order, independent of which entry is open.
+    public static func entryLabels(for words: [Headword], sources: [LampDictionarySource]) -> [EntryLabel] {
+        let byID = Dictionary(sources.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        var counts: [LampExactID: Int] = [:]
+        for word in words { counts[LampExactID(word.moduleID), default: 0] += 1 }
+        var positions: [LampExactID: Int] = [:]
+        return words.map { word in
+            let id = LampExactID(word.moduleID)
+            let source = byID[id]
+            let name = source?.name ?? word.moduleID
+            positions[id, default: 0] += 1
+            let suffix = counts[id] == 1 ? "" : " \(positions[id, default: 0])"
+            return EntryLabel(word: word, label: name + suffix, compactLabel: (source?.abbreviation ?? name) + suffix)
+        }
+    }
+
     public struct Entry: Identifiable, Equatable, Sendable {
         public let id: String
         public let title: String
