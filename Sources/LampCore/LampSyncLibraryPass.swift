@@ -1462,6 +1462,16 @@ public struct LampSyncLibraryPass {
             else { continue }
             let entry = manifest.entry(at: documentPath)
             let record = agreed.record(documentPath, in: source)
+            // A survivor may still restore the document. Dating its marks by
+            // this clock could put their deletion beyond the survivor's bound.
+            let orphanDate: Int64
+            if let entry, !entry.isMember, let deleted = entry.deletedAt,
+               let deletion = keeps.deletion(of: kept.writingID),
+               deleted <= LampWritingDocumentStore.deletionStamp(written: entry.presentSince, deletion: deletion) {
+                orphanDate = deleted
+            } else {
+                orphanDate = Int64(Date().timeIntervalSince1970 * 1_000)
+            }
             switch LampWritingDocumentReview.fate(
                 held: heldDocuments[documentPath] != nil,
                 madeAgain: result.gathered.madeAgain.contains(documentPath), marksHeld: kept.marksHeld,
@@ -1479,13 +1489,15 @@ public struct LampSyncLibraryPass {
                 // that overtakes a deletion of the document.
                 documentWritten: entry?.presentSince,
                 asked: result.gathered.deletedLocally[reviewPath],
-                now: Int64(Date().timeIntervalSince1970 * 1_000)
+                now: orphanDate
             ) {
             case .deleted(let at):
                 if kept.marksHeld {
                     try? reviewStore.remove(writingID: kept.writingID, documentKey: key)
                 }
-                let dated = manifestTimes[reviewPath].map { max(at, $0 + 1) } ?? at
+                let dated = LampWritingDocumentStore.deletionStamp(
+                    written: manifest.entry(at: reviewPath)?.presentSince, deletion: at
+                )
                 result.gathered.deletedLocally[reviewPath] = dated
                 // Written down beside the documents' own removals, so a
                 // pass that fails does not lose the only thing that

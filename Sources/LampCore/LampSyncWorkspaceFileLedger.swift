@@ -21,6 +21,7 @@ public struct LampWorkspaceFileLedger: Codable, Equatable {
 
     // Synchronous module cleanup can unlink untracked documents. Exclude
     // it from the first sight of a document through saving its baseline.
+    // To avoid deadlock, never call out to an actor, callback or another lock-taking path while holding this lock.
     static let documentInventories = FileLocks()
 
     var formatVersion = 1

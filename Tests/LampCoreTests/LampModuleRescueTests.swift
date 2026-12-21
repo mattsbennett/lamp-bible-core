@@ -1392,6 +1392,40 @@ struct LampModuleRescueTests {
         }
     }
 
+    @Test func marksSeenBeforeAnotherDeviceRestoresTheDocumentSurvive() async throws {
+        try await withClients { b, c in
+            // The marks cleanup reads the wall clock, even with the library clock fixed.
+            let swept = Int64(Date().timeIntervalSince1970 * 1_000) - 60_000
+            let doc = try LampWritingWorkspaceLayout.documentPath(writingID: "original", name: "Outline.md")
+            let path = try LampSyncFolderLayout.writingReviewPath(writingID: "original", document: "Outline.md")
+            let review = marked("original", document: "Outline.md")
+            let survivor = LampSyncWritingFiles(libraryRoot: c.library.rootURL)
+            try survivor.documents.write(Data([3]), writingID: "original", name: "Outline.md", replacing: nil)
+            for client in [b, c] {
+                try await client.library.savePersonalDevotional(myDraft())
+                let reviews = LampWritingReviewStore(rootURL: client.library.rootURL)
+                try reviews.save(review)
+                let url = try reviews.url(writingID: "original", document: "Outline.md")
+                try FileManager.default.setAttributes(
+                    [.modificationDate: Date(timeIntervalSince1970: Double(swept) / 1_000 - 10)],
+                    ofItemAtPath: url.path)
+            }
+            var ledger = LampPersonalDeletionLedger()
+            ledger.recordDeletion(.devotional, "original", at: swept)
+            let manifest = try LampSyncLibraryManifest()
+                .removing(doc, at: swept, revision: nil)
+                .removing(path, at: swept, revision: nil)
+            try await b.store.seed(.init(personalDeletions: ledger.encoded(), manifest: manifest))
+
+            _ = try await b.pass()
+            #expect(b.lastOutcome?.written?.bundle.manifest.entry(at: path)?.deletedAt == swept)
+            _ = try await c.pass()
+            try #require(c.store.body(at: doc) == Data([3]))
+            #expect(c.store.body(at: path) != nil)
+            #expect(try survivor.reviews.review(writingID: "original", document: "Outline.md") == review)
+        }
+    }
+
     @Test func marksGoWhenTheDocumentTombstoneStandsWithoutACopy() async throws {
         try await withClients { a, _ in
             let files = LampSyncWritingFiles(libraryRoot: a.library.rootURL)

@@ -1,4 +1,4 @@
-# 0199. A swept file is deleted when its writing was
+# 0200. A swept file is deleted when its writing was
 
 A writing can survive a deletion on another device while its unchanged
 documents, review marks and decks disappear. Date a sweep by the writing's
@@ -33,6 +33,9 @@ because it runs first.
 
 ## Consequences
 
+- Deleting a module writing while sync is off leaves tracked documents
+  on disk until the next pass sweeps them. A writing created with the
+  same ID before that sweep inherits the documents.
 - Until every device updates, an older document or marks sweep can use
   its own clock and take unchanged files. A removal already queued by
   an unfinished older sweep can still publish once after upgrade.

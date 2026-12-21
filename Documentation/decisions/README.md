@@ -451,5 +451,5 @@ a richer file and why queued deletions move one source at a time.
 0199 (a device can leave a module on the server) covers client choices
 and the revisions core withholds after a refused install.
 
-0199 (a swept file is deleted when its writing was) covers how a held
+0200 (a swept file is deleted when its writing was) covers how a held
 writing keeps its documents, marks and decks across sync retries.
