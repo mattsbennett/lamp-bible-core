@@ -97,7 +97,7 @@ struct SyncModelConformanceTests {
     /// Every rule the model prints, with the Swift decision it describes.
     static let checkedRules: Set<String> = [
         "installedChoice", "arrivalAgreed", "adoptedItem",
-        "documentSavedAt", "documentAgreement", "documentMarksSavedAt",
+        "documentSavedAt", "documentAgreement", "documentMarksSavedAt", "keptSavedAt",
         "moduleRecord", "moduleRecordStamp", "moduleFileReadOnly", "adoptsInstalled", "arrivalRoute", "moduleExportAgreed", "moduleRemoval", "removalFate",
         "fileAnswers", "exportAnswersTheFile", "offersSomethingNew", "decide", "importOutcome", "staleSetAside",
         "landing", "tombstone", "tombstoneSecondsCopy", "tombstoneMerge", "baselessReading",
@@ -1180,6 +1180,14 @@ struct SyncModelConformanceTests {
             LampSyncSavedAt.documentMarksSavedAt(
                 document: Int64(f[0]), digest: f[1], agreedDigest: f[2] == "-" ? nil : f[2],
                 modified: Double(f[3]).map { Date(timeIntervalSince1970: $0 / 1_000) }
+            ) == Int64(f[4])
+        }
+    }
+
+    @Test func keptSavedAt() throws {
+        try conform("keptSavedAt") { f in
+            LampSyncSavedAt.keptSavedAt(
+                deletion: Int64(f[0]), written: Int64(f[1]), deletedAt: Int64(f[2]), saved: Int64(f[3])
             ) == Int64(f[4])
         }
     }

@@ -42,6 +42,15 @@ public enum LampSyncSavedAt {
         return max(document ?? .min, milliseconds(modified))
     }
 
+    /// The two sides see the same deletion and write, or later ones. A
+    /// sweep can therefore never exceed this bound, even on a retry.
+    static func keptSavedAt(deletion: Int64?, written: Int64?, deletedAt: Int64?, saved: Int64?) -> Int64? {
+        guard let deletion, let deletedAt,
+              deletedAt <= LampWritingDocumentStore.deletionStamp(written: written, deletion: deletion)
+        else { return saved }
+        return max(saved ?? .min, deletedAt == .max ? deletedAt : deletedAt + 1)
+    }
+
     /// A download can arrive after its deletion elsewhere. Even picking the
     /// agreed bytes again looks like a touch. Only a new path or a known
     /// change of bytes dates a choice, on this device's clock. Pass the

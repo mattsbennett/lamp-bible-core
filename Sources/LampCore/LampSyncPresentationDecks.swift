@@ -9,7 +9,11 @@ import LampModuleKit
 /// after it was deleted elsewhere is kept, as the newer change. The merge
 /// decision is `LampPresentationDeckPortablePull`'s; this reads and writes
 /// the library's ledger and its deck files. The portable workspace backup calls the deck
-/// exporter and importer here too.
+/// exporter and importer here too. The phone's separate pull compares
+/// the server date with the deletion, so a kept deck never uploaded
+/// again can remain hidden there. A direct sweep or interrupted pass
+/// leaves only a deck ID and a capped date. Without an owner to date
+/// the path, a later manifest upload can bring that deck back.
 public enum LampPresentationDeckSync {
     /// The portable workspaces folder decks travel in, and the file their
     /// deletion record is kept in beside them.
@@ -66,7 +70,8 @@ public enum LampPresentationDeckSync {
 
     static func applyDeletions(
         _ incoming: LampPresentationDeckDeletionLedger,
-        in libraryRoot: URL, fileManager: FileManager, keeping sweep: LampSyncWritingFiles.Sweep?
+        in libraryRoot: URL, fileManager: FileManager, keeping sweep: LampSyncWritingFiles.Sweep?,
+        keeps: LampSyncWritingFiles.Keeps? = nil, manifest: LampSyncLibraryManifest = .init(), log: LampSyncLog = { _, _, _ in }
     ) throws -> [String] {
         let directory = decksDirectory(in: libraryRoot)
         let before = try loadDeletions(in: directory, fileManager: fileManager)
@@ -81,8 +86,18 @@ public enum LampPresentationDeckSync {
             else { continue }
             // Another device may have swept the deck along with its writing.
             if let id = deck.writingID, sweep?.isDraft(id) == true { continue }
+            var modified = file.modified
+            if let keeps, deletions.deletes(deck.id, modifiedAt: modified) {
+                if let id = deck.writingID, keeps.withholds(id) { continue }
+                let path = try? LampSyncFolderLayout.deckPath(deckID: deck.id)
+                modified = keptModificationDate(
+                    of: file, writingID: deck.writingID, keeps: keeps,
+                    written: path.flatMap { manifest.entry(at: $0)?.presentSince },
+                    deletedAt: deletions.deletedAt[deck.id], fileManager: fileManager, log: log
+                )
+            }
             localFiles[deck.id] = file.url
-            local.append(.init(deck: deck, data: data, modifiedAt: file.modified))
+            local.append(.init(deck: deck, data: data, modifiedAt: modified))
         }
 
         let plan = LampPresentationDeckPortablePull.plan(
@@ -102,6 +117,27 @@ public enum LampPresentationDeckSync {
             try saveDeletions(deletions, in: directory, fileManager: fileManager)
         }
         return removed.sorted()
+    }
+
+    // A deck's deletion ledger persists even after the upload. Record
+    // the date locally too, and use it in memory if the disk refuses it.
+    static func keptModificationDate(
+        of file: DeckFile, writingID: String?, keeps: LampSyncWritingFiles.Keeps,
+        written: Int64?, deletedAt: Date?, fileManager: FileManager, log: LampSyncLog
+    ) -> Date {
+        guard let deletedAt, let writingID,
+              let saved = LampSyncSavedAt.keptSavedAt(
+                  deletion: keeps.deletion(of: writingID), written: written,
+                  deletedAt: LampSyncSavedAt.milliseconds(deletedAt), saved: nil
+              ) else { return file.modified }
+        let raised = Date(timeIntervalSince1970: Double(saved) / 1_000)
+        guard raised > file.modified else { return file.modified }
+        do {
+            try fileManager.setAttributes([.modificationDate: raised], ofItemAtPath: file.url.path)
+        } catch {
+            log(.warning, "Could not save the deck date. Sync will retry.", String(describing: error))
+        }
+        return raised
     }
 
     /// Removes the decks of writings that have been deleted.
@@ -141,17 +177,31 @@ public enum LampPresentationDeckSync {
         now: Date = Date(),
         afterRemovingDecks: () throws -> Void
     ) throws -> [String] {
+        try removeDecksOfDeletedWritings(
+            sweep: .init(held: heldWritingIDs, open: openWritingIDs), deletedWritings: deletedWritings,
+            in: libraryRoot, fileManager: fileManager, now: now,
+            keeps: .init(held: Array(heldWritingIDs), ledger: deletedWritings), log: { _, _, _ in },
+            afterRemovingDecks: afterRemovingDecks
+        ).removed
+    }
+
+    static func removeDecksOfDeletedWritings(
+        sweep: LampSyncWritingFiles.Sweep, deletedWritings: LampPersonalDeletionLedger,
+        in libraryRoot: URL, fileManager: FileManager, now: Date = Date(),
+        keeps: LampSyncWritingFiles.Keeps, manifest: LampSyncLibraryManifest = .init(),
+        log: LampSyncLog, afterRemovingDecks: () throws -> Void
+    ) throws -> (removed: [String], times: [String: Int64]) {
         // Folded, because a writing's identifier is not spelled the same on
         // every platform and both the ledger and a deck's source are matched
         // exactly everywhere else.
         var deletedAt: [String: Int64] = [:]
         for (key, entry) in deletedWritings.entries(of: .devotional) {
             guard let when = entry.deletedAt else { continue }
-            let folded = key.lowercased()
+            let folded = LampBookMediaFiles.fileSystemKey(key)
             deletedAt[folded] = max(deletedAt[folded] ?? Int64.min, when)
         }
-        guard !deletedAt.isEmpty else { return [] }
-        let sweep = LampSyncWritingFiles.Sweep(held: heldWritingIDs, open: openWritingIDs)
+        guard !deletedAt.isEmpty else { return ([], [:]) }
+        var times: [String: Int64] = [:]
 
         var incoming = LampPresentationDeckDeletionLedger()
         for file in try deckFiles(in: decksDirectory(in: libraryRoot), fileManager: fileManager) {
@@ -159,7 +209,7 @@ public enum LampPresentationDeckSync {
                   let deck = try? LampPresentationDeckStore.decode(data),
                   // Either of the format's names for a writing: a deck that
                   // came in with an imported writing is named `writing`.
-                  let writing = deck.writingID?.lowercased(),
+                  let writing = deck.writingID.map(LampBookMediaFiles.fileSystemKey),
                   sweep.sweeps(writing),
                   let when = deletedAt[writing]
             else { continue }
@@ -173,14 +223,21 @@ public enum LampPresentationDeckSync {
             // even one restored with its writing.
             let deleted = Date(timeIntervalSince1970: Double(when) / 1000)
             incoming.record(deck.id, at: min(deleted, now))
+            times[deck.id] = when
         }
-        guard !incoming.isEmpty else { return [] }
+        guard !incoming.isEmpty else { return ([], [:]) }
 
-        let removed = try applyDeletions(incoming, in: libraryRoot, fileManager: fileManager, keeping: sweep)
+        // This plans the entire ledger again. A kept deck's raised date
+        // may only have survived in memory during the first plan.
+        let removed = try applyDeletions(
+            incoming, in: libraryRoot, fileManager: fileManager, keeping: sweep,
+            keeps: keeps, manifest: manifest, log: log
+        )
         if !removed.isEmpty {
             try afterRemovingDecks()
         }
-        return removed
+        let gone = Set(removed)
+        return (removed, times.filter { gone.contains($0.key) })
     }
 
     // MARK: - Files

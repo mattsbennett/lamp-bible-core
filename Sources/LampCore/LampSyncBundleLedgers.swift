@@ -150,6 +150,7 @@ extension LampSyncBundleLedgers {
         var removedModuleWritings: [LampExactID: [String]] = [:]
         /// The decks that went, by ID.
         public var decksRemoved: [String] = []
+        var sweptDecks: [String: Int64] = [:]
         /// Whether a plan's selection or a reading's tick moved.
         public var planProgressApplied = false
     }
@@ -172,6 +173,7 @@ extension LampSyncBundleLedgers {
         syncsDecks: Bool = true,
         syncsPlanProgress: Bool = true,
         openWritings: Set<String> = [],
+        log: LampSyncLog = { _, _, _ in },
         afterRemovingDecks: () throws -> Void
     ) async throws -> Applied {
         var applied = Applied()
@@ -196,27 +198,29 @@ extension LampSyncBundleLedgers {
         }
 
         guard syncsDecks else { return applied }
-        let held = Set(try await library.heldWritingIDs())
-        if let data = bundle.deckDeletions {
+        let held = try await library.heldWritingIDs()
+        let ledger = try await library.personalDeletionLedger()
+        let sweep = LampSyncWritingFiles.Sweep(held: Set(held), open: openWritings)
+        let keeps = LampSyncWritingFiles.Keeps(
+            held: held, ledger: ledger, unreadable: bundle.personalDeletions != nil && !applied.personalDeletionsApplied
+        )
+        // An earlier pass may already have joined the deletion while an
+        // editor held the draft. The local ledger still counts.
+        if bundle.deckDeletions != nil || !keeps.isEmpty {
             applied.decksRemoved = try LampPresentationDeckSync.applyDeletions(
-                LampPresentationDeckDeletionLedger.decoded(from: data),
-                in: library.rootURL,
-                fileManager: fileManager, keeping: .init(held: held, open: openWritings)
+                deckDeletions(in: bundle) ?? .init(), in: library.rootURL, fileManager: fileManager,
+                keeping: sweep, keeps: keeps, manifest: bundle.manifest, log: log
             )
         }
 
-        // After the writings have gone, and still before the pass publishes,
-        // so a deck orphaned by a deletion made on the phone leaves this
-        // library and is recorded as gone in the same pass. The phone never publishes
-        // decks, so this is the only place that can act on its deletion.
-        applied.decksRemoved += try LampPresentationDeckSync.removeDecksOfDeletedWritings(
-            heldWritingIDs: held, openWritingIDs: openWritings,
-            deletedWritings: try await library.personalDeletionLedger(),
-            in: library.rootURL,
-            fileManager: fileManager,
-            afterRemovingDecks: afterRemovingDecks
+        // A writing deleted on the phone leaves its decks for a Mac to sweep.
+        let swept = try LampPresentationDeckSync.removeDecksOfDeletedWritings(
+            sweep: sweep, deletedWritings: ledger, in: library.rootURL, fileManager: fileManager,
+            keeps: keeps, manifest: bundle.manifest, log: log, afterRemovingDecks: afterRemovingDecks
         )
 
+        applied.decksRemoved += swept.removed
+        applied.sweptDecks = swept.times
         return applied
     }
 

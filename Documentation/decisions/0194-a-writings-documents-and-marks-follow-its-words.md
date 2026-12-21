@@ -16,8 +16,9 @@ keep hidden copies on every device, even when nobody had a draft.
 
 Putting the row back under its ID needs no move. Recovering into My
 Writing moves the files to the new ID. The open draft keeps its decks
-until the editor saves or closes it. After a save, a deck deletion from
-another Mac can still remove a deck on the next pass.
+until the editor saves or closes it. Putting the writing back under its
+ID protects its decks from a sweep, even if another Mac publishes the
+deletion after the save.
 
 Closing without saving releases the ID for the next pass, which finishes
 any pending move and sweeps deleted writings as usual. The client supplies

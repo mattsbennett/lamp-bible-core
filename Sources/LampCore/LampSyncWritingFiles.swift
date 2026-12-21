@@ -1,6 +1,16 @@
 import Foundation
 import LampModuleKit
 
+/// A sweep dates each deletion by the writing, advanced past the last
+/// upload. Older document and marks sweepers still use their own clocks,
+/// and removals they left queued can arrive once after an upgrade. Those
+/// later deletions can take unchanged copies. Only files a survivor holds
+/// can return. A separate deletion before the writing went can come back
+/// once, however late a survivor appears. One exactly a millisecond past
+/// the last upload can too, repeatedly while a deleting clock lags.
+/// Reaping retries and pruning age from the stamped deletion. A late sweep
+/// can miss the retry window and leave an unreaped file on the server.
+///
 /// The two stores can live outside the library on a client with its own pass.
 public struct LampSyncWritingFiles: Sendable {
     let reviews: LampWritingReviewStore
@@ -75,15 +85,50 @@ public struct LampSyncWritingFiles: Sendable {
     /// Sweep both stores before enumerating uploads. Keep the same owners
     /// for queued removals and for paths only the server knows about.
     public func sweep(
-        deleted: Set<String>, held: Set<String>, open: Set<String>, members: [String: Int64], now: Int64
+        deletedAt: [String: Int64], held: Set<String>, open: Set<String>, members: [String: Int64]
     ) throws -> Sweep {
         var sweep = Sweep(held: held, open: open)
-        let gone = deleted.filter(sweep.sweeps)
+        let gone = deletedAt.filter { sweep.sweeps($0.key) }
         guard !gone.isEmpty else { return sweep }
-        sweep.deletions = try reviews.removeFiles(of: gone, members: members, now: now)
-        let removed = try documents.removeFiles(of: gone, members: members, now: now)
+        sweep.deletions = try reviews.removeFiles(of: gone, members: members)
+        let removed = try documents.removeFiles(of: gone, members: members)
         sweep.deletions.merge(removed, uniquingKeysWith: max)
         return sweep
+    }
+
+    @available(*, deprecated, message: "Pass each writing’s deletion time in deletedAt.")
+    public func sweep(
+        deleted: Set<String>, held: Set<String>, open: Set<String>, members: [String: Int64], now: Int64
+    ) throws -> Sweep {
+        try sweep(deletedAt: Dictionary(uniqueKeysWithValues: deleted.map { ($0, now) }),
+                  held: held, open: open, members: members)
+    }
+
+    /// Settle the baseline before unlinking anything. Even a partial sweep
+    /// must not look like a fresh local deletion at the next export. Module
+    /// cleanup may already have removed the documents before gather.
+    @LampWritingWorkspaceFiles
+    func sweepWorkspaces(
+        deletedAt: [String: Int64], held: Set<String>, open: Set<String>, members: [String: Int64]
+    ) throws -> Sweep {
+        let owners = Sweep(held: held, open: open)
+        var deferred = open
+        for id in deletedAt.keys where owners.sweeps(id) {
+            let workspace = documents.folderURL(writingID: id)
+            guard LampWorkspaceSources.isSafeDirectory(workspace) else { continue }
+            guard var ledger = LampWorkspaceFileLedger.loadIfReadable(in: workspace) else {
+                // Its baseline might still name these documents. Withhold
+                // this writing like an open draft until we can read it.
+                deferred.insert(id)
+                continue
+            }
+            guard let before = ledger.synced else { continue }
+            for key in before.keys where LampWorkspaceFileLedger.isDocumentKey(key) {
+                ledger.noteSynced(key, modified: nil)
+            }
+            if ledger.synced != before { try ledger.save(in: workspace) }
+        }
+        return try sweep(deletedAt: deletedAt, held: held, open: deferred, members: members)
     }
 
     /// Staging can change a document's date, so read it from the original.
@@ -125,6 +170,106 @@ public struct LampSyncWritingFiles: Sendable {
             )
         }
         return dates
+    }
+
+    // A sweep plans from the opening ledger. A competing save can reach
+    // the bundle before these paths do, even after the local files went.
+    static func cancelledSweep(_ paths: Set<String>, in ledger: LampPersonalDeletionLedger) -> Set<String> {
+        guard !paths.isEmpty else { return [] }
+        let deleted = LampWritingReviewStore.deletedWritings(in: ledger)
+        let folders = Set(deleted.map(LampWritingWorkspaceLayout.directoryName))
+        let owners = Set(deleted.map(LampBookMediaFiles.fileSystemKey))
+        return paths.filter { path in
+            if let document = LampWritingWorkspaceLayout.document(ofPath: path) {
+                return !folders.contains(document.folder)
+            }
+            guard let id = LampSyncFolderLayout.writingID(ofReviewPath: path) else { return false }
+            return !owners.contains(LampBookMediaFiles.fileSystemKey(id))
+        }
+    }
+
+    /// Only a row still here after applying the ledger can protect a file.
+    /// Keep the original spelling for hashed folders and fold shared owners.
+    struct Keeps {
+        private var owners: [String: Int64] = [:]
+        private var folders: [String: (id: String, deletion: Int64?)] = [:]
+        private var uncertain: Set<String> = []
+        let unreadable: Bool
+
+        init(held: [String], ledger: LampPersonalDeletionLedger, unreadable: Bool = false) {
+            self.unreadable = unreadable
+            for id in held {
+                let key = LampBookMediaFiles.fileSystemKey(id)
+                let deletion = ledger.entry(.devotional, id)?.deletedAt
+                if unreadable { uncertain.insert(key) }
+                if let deletion { owners[key] = max(owners[key] ?? .min, deletion) }
+                if unreadable || deletion != nil {
+                    folders[LampWritingWorkspaceLayout.directoryName(for: id)] = (id, deletion)
+                }
+            }
+        }
+
+        var isEmpty: Bool { folders.isEmpty }
+
+        func deletion(of id: String) -> Int64? {
+            owners[LampBookMediaFiles.fileSystemKey(id)]
+        }
+
+        func withholds(_ id: String) -> Bool {
+            uncertain.contains(LampBookMediaFiles.fileSystemKey(id))
+        }
+
+        func covers(_ entry: LampSyncLibraryManifest.Entry?, of id: String) -> Bool {
+            guard let entry, !entry.isMember else { return false }
+            return LampSyncSavedAt.keptSavedAt(
+                deletion: deletion(of: id), written: entry.presentSince, deletedAt: entry.deletedAt, saved: nil
+            ) != nil
+        }
+
+        /// A refused transfer leaves the same evidence for the next gather.
+        /// A document's marks also inherit its date even if their own
+        /// tombstone was made later than the document's.
+        func raise(in files: inout LampSyncBundlePass.Gathered, manifest: LampSyncLibraryManifest) {
+            guard !isEmpty else { return }
+            var marks: [String: Int64] = [:]
+            for file in files.local {
+                let path = file.path
+                guard let entry = manifest.entry(at: path), !entry.isMember else { continue }
+                let deletion: Int64?
+                var review: String?
+                switch file.kind {
+                case .writingDocument:
+                    guard let document = LampWritingWorkspaceLayout.document(ofPath: path),
+                          let owner = folders[document.folder] else { continue }
+                    deletion = owner.deletion
+                    review = try? LampSyncFolderLayout.writingReviewPath(writingID: owner.id, document: document.name)
+                case .writingReview:
+                    guard let id = LampSyncFolderLayout.writingID(ofReviewPath: path),
+                          withholds(id) || self.deletion(of: id) != nil else { continue }
+                    deletion = self.deletion(of: id)
+                case .deck:
+                    guard let data = try? Data(contentsOf: file.url),
+                          let id = try? LampPresentationDeckStore.decode(data).writingID,
+                          withholds(id) || self.deletion(of: id) != nil else { continue }
+                    deletion = self.deletion(of: id)
+                default: continue
+                }
+                if unreadable {
+                    files.withheld.insert(path)
+                    continue
+                }
+                guard files.deletedLocally[path] == nil,
+                      let raised = LampSyncSavedAt.keptSavedAt(
+                          deletion: deletion, written: entry.presentSince, deletedAt: entry.deletedAt,
+                          saved: files.savedAt[path]
+                      ), raised != files.savedAt[path] else { continue }
+                files.savedAt[path] = raised
+                if let review { marks[review] = raised }
+            }
+            for (path, date) in marks where files.deletedLocally[path] == nil {
+                files.savedAt[path] = max(files.savedAt[path] ?? .min, date)
+            }
+        }
     }
 
     /// Queue the whole list first. After a quit a missing source can no longer

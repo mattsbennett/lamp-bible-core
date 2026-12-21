@@ -7265,14 +7265,14 @@ public actor LampLibrary {
         }
         if !keepingSharedFiles, local(reviews.directoryURL) {
             sweep("review marks") {
-                _ = try reviews.removeFiles(of: Set(ids), members: [:], now: now)
+                _ = try reviews.removeFiles(of: Dictionary(ids.map { ($0, now) }, uniquingKeysWith: max), members: [:])
             }
         }
         let documents = LampWritingDocumentStore(rootURL: LampWritingWorkspace.root(libraryRootURL: rootURL))
         // Workspace folders use the ID's bytes. A Set would collapse equivalent spellings.
         for id in ids where local(documents.folderURL(writingID: id)) {
             sweep("documents") {
-                _ = try documents.removeFiles(of: [id], members: [:], now: now)
+                _ = try documents.removeFiles(of: [id: now], members: [:])
             }
         }
         if !keepingSharedFiles { removeDeletedWritingMedia(ids) }

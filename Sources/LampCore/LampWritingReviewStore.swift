@@ -232,67 +232,55 @@ public struct LampWritingReviewStore: Sendable {
     /// path, at the time each writing went; the files here are removed as
     /// they are found.
     ///
-    /// A writing's marks go with it everywhere. A file only removed here
-    /// would be fetched again from the server's copy, so each is recorded
-    /// as a deletion, as a deck of a deleted writing is — but only where
-    /// there is a file to delete, here or on the server, so a writing that
-    /// was never reviewed leaves no tombstone behind.
-    ///
-    /// `deleted` is the writings deleted, from the personal ledger; `held`
-    /// the writings this device still has, which win over a deletion of the
-    /// same id; `members` the paths the library's manifest names, each with
-    /// the latest time a device wrote it; `now` the time to record, in
-    /// milliseconds. Ids are compared folded, since a writing's is not
-    /// spelled alike on every platform.
-    ///
-    /// Recorded now, not at the writing's own time. Marks cleared on another
-    /// device after the writing went are still the marks of a writing that
-    /// is gone, and a deletion dated before that upload would lose to it:
-    /// the file would come back down, be swept again, and do so on every
-    /// pass. For the same reason never before the write the manifest holds,
-    /// which a device whose clock runs ahead can date after this one's now.
-    /// Once recorded the path is no member and there is no file, so nothing
-    /// is recorded again.
+    /// The writing's deletion must beat even a later upload. Using this
+    /// device's clock would let a second sweep overtake a writing put back.
+    public func deletions(
+        deletedAt: [String: Int64], held: Set<String>, members: [String: Int64]
+    ) throws -> [String: Int64] {
+        let sweep = LampSyncWritingFiles.Sweep(held: held, open: [])
+        return try removeFiles(of: deletedAt.filter { sweep.sweeps($0.key) }, members: members)
+    }
+
+    @available(*, deprecated, message: "Pass each writing’s deletion time in deletedAt.")
     public func deletions(
         deleted: Set<String>, held: Set<String>, members: [String: Int64], now: Int64
     ) throws -> [String: Int64] {
-        let sweep = LampSyncWritingFiles.Sweep(held: held, open: [])
-        return try removeFiles(of: deleted.filter(sweep.sweeps), members: members, now: now)
+        try deletions(deletedAt: Dictionary(uniqueKeysWithValues: deleted.map { ($0, now) }),
+                      held: held, members: members)
     }
 
-    func removeFiles(of ids: Set<String>, members: [String: Int64], now: Int64) throws -> [String: Int64] {
-        let gone = Set(ids.map { $0.lowercased() })
-        guard !gone.isEmpty else { return [:] }
-        func stamp(_ path: String) -> Int64 {
-            members[path].map { max(now, $0 + 1) } ?? now
-        }
+    func removeFiles(of times: [String: Int64], members: [String: Int64]) throws -> [String: Int64] {
+        guard !times.isEmpty else { return [:] }
+        let gone = Dictionary(times.map { (LampBookMediaFiles.fileSystemKey($0.key), $0.value) },
+                              uniquingKeysWith: max)
         var result: [String: Int64] = [:]
         // Every record of a deleted writing, its documents' as well as its
         // prose's: a document's file left here is fetched from the server
         // for ever, by a device that will never have the document.
-        for kept in try reviewed() where gone.contains(kept.writingID.lowercased()) {
+        for kept in try reviewed() {
+            guard let deletion = gone[LampBookMediaFiles.fileSystemKey(kept.writingID)] else { continue }
             let path = try LampSyncFolderLayout.writingReviewPath(
                 writingID: kept.writingID, documentKey: kept.documentKey
             )
             try removeFile(at: rootURL.appendingPathComponent(path))
-            result[path] = stamp(path)
+            result[path] = LampWritingDocumentStore.deletionTime(of: path, members: members, now: deletion)
         }
         for path in members.keys {
             guard let id = LampSyncFolderLayout.writingID(ofReviewPath: path),
-                  gone.contains(id.lowercased()) else { continue }
-            result[path] = stamp(path)
+                  let deletion = gone[LampBookMediaFiles.fileSystemKey(id)] else { continue }
+            result[path] = LampWritingDocumentStore.deletionTime(of: path, members: members, now: deletion)
         }
         return result
     }
 
-    /// The writings whose deletion stands in `ledger`, to pass to
-    /// `deletions` as `deleted`: those deleted after their last recorded
-    /// save. A writing deleted and later saved again under its id keeps its
-    /// deletion in the ledger beside the newer save, and taking any recorded
-    /// deletion as standing swept a live writing's marks everywhere, on a
-    /// device that had not yet fetched the writing back.
+    /// A writing put back retains its deletion beside its newer presence.
+    /// A device still waiting for the row must leave those files alone.
+    public static func deletedWritingTimes(in ledger: LampPersonalDeletionLedger) -> [String: Int64] {
+        ledger.entries(of: .devotional).compactMapValues { $0.isDeleted(itemModified: nil) ? $0.deletedAt : nil }
+    }
+
     public static func deletedWritings(in ledger: LampPersonalDeletionLedger) -> Set<String> {
-        Set(ledger.entries(of: .devotional).filter { $0.value.isDeleted(itemModified: nil) }.keys)
+        Set(deletedWritingTimes(in: ledger).keys)
     }
 
     /// The writing ids that have a file here.

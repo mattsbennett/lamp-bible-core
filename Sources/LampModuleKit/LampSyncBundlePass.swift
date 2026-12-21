@@ -303,7 +303,7 @@ public struct LampSyncBundlePass {
         /// Modules removed here whose IDs were never agreed with this source.
         /// Forget the old copy without asking this source to delete anything.
         package var localOnlyModuleRemovals: Set<String> = []
-        /// A creation during this pass can cancel a queued module removal.
+        /// A new presence can cancel a module removal or writing sweep before publication.
         package var cancelledRemovals: (() -> Set<String>)?
         /// Revisions for paths no folder listing reaches — writing
         /// attachments, book pictures and workspace files, which the manifest

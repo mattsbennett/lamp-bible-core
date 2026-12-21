@@ -4557,9 +4557,9 @@ theorem anUnreadableSourceIsNotAbsent (expected : Option Nat) (gathered current 
 
 /-! ### A deleted writing's files
 
-A stored row or an open editor keeps a writing's files. Swift matches
-the IDs and finds the paths. Each document tombstone is dated after the
-manifest write so a slow clock cannot bring the file back. -/
+The stores sweep only when neither a row nor an editor holds the writing.
+A sweep takes the writing's deletion time, advanced past the last upload.
+A held row uses the same bound on every gather, even after a failed pass. -/
 
 def writingFilesSwept (deleted held isOpen : Bool) : Bool := deleted && !held && !isOpen
 
@@ -4567,6 +4567,51 @@ def documentDeletionStamp (memberWrite : Option Nat) (now : Nat) : Nat :=
   match memberWrite with
   | none => now
   | some m => max now (m + 1)
+
+def keptSavedAt (deletion written deletedAt saved : Option Nat) : Option Nat :=
+  match deletion, deletedAt with
+  | some t, some d =>
+    if d ≤ documentDeletionStamp written t then later saved (some (d + 1)) else saved
+  | _, _ => saved
+
+theorem aLaterDeletionGetsNoKeep (t d : Nat) (written saved : Option Nat)
+    (after : documentDeletionStamp written t < d) :
+    keptSavedAt (some t) written (some d) saved = saved := by
+  simp [keptSavedAt, Nat.not_le.mpr after]
+
+theorem aSweepIsWithinItsWritingsBound (a b : Nat) (x y : Option Nat)
+    (deletion : a ≤ b) (written : later x y = y) :
+    documentDeletionStamp x a ≤ documentDeletionStamp y b := by
+  cases x <;> cases y <;> simp [later, documentDeletionStamp] at * <;> omega
+
+-- A surviving upload or a reaped file, on either kind of path.
+theorem aKeptWritingsFileOutlivesItsTombstone (cls : FileClass) (ordinary : cls ≠ .media)
+    (changed : Bool) (last saved written : Option Nat) (r d t : Nat)
+    (tombstone : entryIsMember ⟨written, some r, some d, some r⟩ = false)
+    (covered : d ≤ documentDeletionStamp written t) :
+    let entry : ManifestEntry := ⟨written, some r, some d, some r⟩
+    let file : HeldFile := ⟨changed, last, keptSavedAt (some t) written (some d) saved⟩
+    filePlanAction cls (some entry) (some file) none (some r) =
+        { uploadAction (.ifRevision r) with supersede := some d } ∧
+    filePlanAction cls (some entry) (some file) none none =
+        { uploadAction .ifAbsent with supersede := some d } := by
+  obtain ⟨s, date, after⟩ : ∃ s, keptSavedAt (some t) written (some d) saved = some s ∧ d < s := by
+    cases saved <;> simp [keptSavedAt, covered, later] <;> omega
+  simp [filePlanAction, tombstone, date, deletesRevision, savedAfter, after, ordinary]
+
+theorem aSweptFileOfAHeldWritingSurvives (cls : FileClass) (ordinary : cls ≠ .media)
+    (changed : Bool) (last saved x y : Option Nat) (r a b : Nat)
+    (deletion : a ≤ b) (written : later x y = y)
+    (tombstone : entryIsMember ⟨y, some r, some (documentDeletionStamp x a), some r⟩ = false) :
+    let d := documentDeletionStamp x a
+    let entry : ManifestEntry := ⟨y, some r, some d, some r⟩
+    let file : HeldFile := ⟨changed, last, keptSavedAt (some b) y (some d) saved⟩
+    filePlanAction cls (some entry) (some file) none (some r) =
+        { uploadAction (.ifRevision r) with supersede := some d } ∧
+    filePlanAction cls (some entry) (some file) none none =
+        { uploadAction .ifAbsent with supersede := some d } :=
+  aKeptWritingsFileOutlivesItsTombstone cls ordinary changed last saved y r _ b tombstone
+    (aSweepIsWithinItsWritingsBound a b x y deletion written)
 
 theorem aHeldWritingKeepsItsDocuments (deleted isOpen : Bool) :
     writingFilesSwept deleted true isOpen = false := by
@@ -8041,6 +8086,15 @@ def manifestEntries : List ManifestEntry :=
         IO.println <| conformanceLine "documentMarksSavedAt"
           [optNat document, "1", optNat agreed, optNat modified,
            optNat (documentMarksSavedAt document 1 agreed modified)]
+
+#eval show IO Unit from do
+  for deletion in [none, some 0, some 5] do
+    for written in [none, some 0, some 6] do
+      for deletedAt in [none, some 0, some 1, some 5, some 7, some 8] do
+        for saved in [none, some 0, some 9] do
+          IO.println <| conformanceLine "keptSavedAt"
+            [optNat deletion, optNat written, optNat deletedAt, optNat saved,
+             optNat (keptSavedAt deletion written deletedAt saved)]
 
 #eval show IO Unit from do
   for record in [none, some none, some (some 1), some (some 2)] do

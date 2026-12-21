@@ -1141,6 +1141,253 @@ struct LampModuleRescueTests {
         return deck
     }
 
+    private func putBack(_ a: Client) async throws {
+        try #require(try await a.library.deletePersonalDevotional(id: "original") != nil)
+        try await a.library.savePersonalDevotional(myDraft())
+    }
+
+    @Test func aPutBackRestoresAgreedDocumentsAndBothKindsOfMarks() async throws {
+        try await withClients { a, b in
+            let files = try draftFiles(a)
+            let paths = try files.reviews.paths() + files.documents.held().keys
+            try #require(paths.count == 3)
+            try await a.library.savePersonalDevotional(myDraft())
+            _ = try await a.pass()
+            _ = try await b.pass()
+            try await LampLibrary.$fixedMilliseconds.withValue(deletion) {
+                try await b.library.deletePersonalDevotional(id: "original")
+                _ = try await b.pass()
+                _ = try await a.pass(openWritings: { ["original"] })
+            }
+            try #require(try await a.library.heldWriting(id: "original") == nil)
+            try #require(paths.allSatisfy { a.store.body(at: $0) == nil })
+            try await LampLibrary.$fixedMilliseconds.withValue(deletion + 2_000) {
+                try await a.library.savePersonalDevotional(myDraft())
+                _ = try await a.pass()
+            }
+            for path in paths {
+                #expect(a.lastOutcome?.uploaded.contains(path) == true)
+                #expect(a.store.body(at: path) != nil)
+            }
+            try expectDraftFiles(files, under: "original")
+        }
+    }
+
+    @Test func aWritingEditedAfterItsDeletionKeepsItsDocuments() async throws {
+        try await withClients { a, b in
+            let files = try draftFiles(a)
+            let paths = try files.reviews.paths() + files.documents.held().keys
+            try #require(paths.count == 3)
+            try await a.library.savePersonalDevotional(myDraft())
+            _ = try await a.pass()
+            _ = try await b.pass()
+            try await LampLibrary.$fixedMilliseconds.withValue(deletion) {
+                try #require(try await b.library.deletePersonalDevotional(id: "original") != nil)
+                _ = try await b.pass()
+            }
+            for path in paths {
+                try #require(b.lastOutcome?.written?.bundle.manifest.entry(at: path)?.isMember == false)
+                try #require(a.store.body(at: path) == nil)
+            }
+            // Only the words changed offline. The document and both marks
+            // files still have the bytes this device last sent.
+            try await LampLibrary.$fixedMilliseconds.withValue(deletion + 2_000) {
+                let mine = LampPersonalModule.writing
+                try await a.library.savePersonalDevotional(LampDevotional(
+                    id: "original", moduleID: mine.id, moduleName: mine.name, title: "Dawn", content: "Edited"))
+                _ = try await a.pass()
+            }
+            #expect(try await a.library.heldWriting(id: "original")?.content == "Edited")
+            for path in paths {
+                #expect(a.lastOutcome?.written?.bundle.manifest.entry(at: path)?.isMember == true)
+                #expect(a.store.body(at: path) != nil)
+            }
+            try expectDraftFiles(files, under: "original")
+        }
+    }
+
+    @Test func aDeckAlreadyNewerThanItsDeletionKeepsItsDate() async throws {
+        try await withClients { a, _ in
+            let deck = try draftDeck(a)
+            let url = LampPresentationDeckStore(rootURL: a.library.rootURL).deckFileURL(for: deck.id)
+            try await a.library.savePersonalDevotional(myDraft())
+            try await putBack(a)
+            var decks = LampPresentationDeckDeletionLedger()
+            decks.record(deck.id, at: Date(timeIntervalSince1970: 1_500_000_000))
+            try await a.store.seed(.init(deckDeletions: decks.encoded()))
+            _ = try await a.pass()
+            #expect(LampFileModification.date(of: url) == Date(timeIntervalSince1970: 1_600_000_000))
+        }
+    }
+
+    @Test func aDeckWithAnUnwritableDateStillUploads() async throws {
+        final class RefuseDates: FileManager, @unchecked Sendable {
+            override func setAttributes(_ attributes: [FileAttributeKey: Any], ofItemAtPath path: String) throws {
+                if path.hasSuffix("." + LampPresentationDeckSync.deckExtension), attributes[.modificationDate] != nil {
+                    throw CocoaError(.fileWriteNoPermission)
+                }
+                try super.setAttributes(attributes, ofItemAtPath: path)
+            }
+        }
+        try await withClients { a, _ in
+            let deck = try draftDeck(a)
+            let path = try LampSyncFolderLayout.deckPath(deckID: deck.id)
+            let url = LampPresentationDeckStore(rootURL: a.library.rootURL).deckFileURL(for: deck.id)
+            try await a.library.savePersonalDevotional(myDraft())
+            try await putBack(a)
+            var decks = LampPresentationDeckDeletionLedger()
+            decks.record(deck.id, at: Date(timeIntervalSince1970: 1_700_000_000))
+            let manifest = try LampSyncLibraryManifest().removing(path, at: 1_700_000_000_000, revision: nil)
+            // Sweeping another writing replans the whole deck ledger before gather.
+            var orphan = deck
+            orphan.id = UUID().uuidString
+            orphan.source = .init(kind: .writing, id: "gone")
+            let other = try LampPresentationDeckStore(rootURL: a.library.rootURL).save(orphan)
+            try FileManager.default.setAttributes([.modificationDate: Date(timeIntervalSince1970: 1_600_000_000)],
+                                                  ofItemAtPath: other.path)
+            var personal = LampPersonalDeletionLedger()
+            personal.recordDeletion(.devotional, "gone", at: 1_700_000_000_000)
+            try await a.store.seed(.init(personalDeletions: personal.encoded(), deckDeletions: decks.encoded(),
+                                         manifest: manifest))
+            let pass = LampSyncLibraryPass(
+                library: a.library, store: a.store, source: a.source, preferenceSource: a.source,
+                workspace: a.root.appendingPathComponent("pass"), defaults: a.defaults, defaultsDomain: a.suiteName,
+                fileManager: RefuseDates(), deviceName: "Test device", syncsWorkspaceFiles: false
+            )
+            let result = try await pass.run()
+            #expect(!FileManager.default.fileExists(atPath: other.path))
+            #expect(result.outcome.uploaded.contains(path))
+            #expect(a.store.body(at: path) != nil)
+            #expect(LampFileModification.date(of: url) == Date(timeIntervalSince1970: 1_600_000_000))
+            let downloads = a.store.downloads(of: path)
+            _ = try await pass.run()
+            #expect(a.store.downloads(of: path) == downloads)
+            _ = try await a.pass()
+            #expect(a.store.downloads(of: path) == downloads)
+            #expect(try #require(LampFileModification.date(of: url)) > Date(timeIntervalSince1970: 1_700_000_000))
+        }
+    }
+
+    @Test func aWritingPutBackKeepsItsDecksAfterTheSave() async throws {
+        try await withClients { a, _ in
+            let deck = try draftDeck(a)
+            let path = try LampSyncFolderLayout.deckPath(deckID: deck.id)
+            let store = LampPresentationDeckStore(rootURL: a.library.rootURL)
+            try await a.library.savePersonalDevotional(myDraft())
+            var decks = LampPresentationDeckDeletionLedger()
+            decks.record(deck.id, at: Date(timeIntervalSince1970: Double(deletion) / 1_000))
+            // A deck uploaded after the deletion is swept just past that write.
+            let manifest = try LampSyncLibraryManifest()
+                .recordingWrite(path, revision: "old", replacing: nil, at: deletion + 4_999)
+                .removing(path, at: deletion + 5_000, revision: "old")
+            try await a.store.seed(.init(personalDeletions: deletionLedger(), deckDeletions: decks.encoded(),
+                                         manifest: manifest))
+            _ = try await a.pass(openWritings: { ["original"] })
+            try #require(try await a.library.heldWriting(id: "original") == nil)
+            try #require(try store.decks().map(\.id) == [deck.id])
+            try #require(try LampPresentationDeckSync.deletions(in: a.library.rootURL) == decks)
+            try await LampLibrary.$fixedMilliseconds.withValue(deletion + 6_000) {
+                try await a.library.savePersonalDevotional(myDraft())
+            }
+            // The second pass must see a live deck despite the persistent deletion.
+            for first in [true, false] {
+                _ = try await a.pass()
+                #expect(a.lastOutcome?.uploaded.contains(path) == first)
+                #expect(try store.decks().map(\.id) == [deck.id])
+                #expect(a.lastOutcome?.written?.bundle.manifest.entry(at: path)?.isMember == true)
+                let data = try #require(a.store.body(at: path))
+                #expect(try LampPresentationDeckStore.decode(data).id == deck.id)
+            }
+        }
+    }
+
+    @Test func anUnreadLedgerFollowsNoTombstoneOfAHeldWriting() async throws {
+        try await withClients { a, _ in
+            let files = try draftFiles(a)
+            let deck = try draftDeck(a)
+            let path = try LampSyncFolderLayout.deckPath(deckID: deck.id)
+            try await a.library.savePersonalDevotional(myDraft())
+            _ = try await a.pass()
+            let paths = try files.reviews.paths() + files.documents.held().keys + [path]
+            var decks = LampPresentationDeckDeletionLedger()
+            decks.record(deck.id, at: Date(timeIntervalSince1970: Double(deletion) / 1_000))
+            _ = try await LampSyncSettingsStore.update(in: a.store) { bundle in
+                bundle.personalDeletions = Data([0xff])
+                bundle.deckDeletions = try decks.encoded()
+                for file in paths {
+                    let revision = bundle.manifest.entry(at: file)?.revision
+                    bundle.manifest = try bundle.manifest.removing(file, at: deletion, revision: revision)
+                }
+            }
+            _ = try await a.pass()
+            try expectDraftFiles(files, under: "original")
+            #expect(try LampPresentationDeckStore(rootURL: a.library.rootURL).decks().map(\.id) == [deck.id])
+            #expect(paths.allSatisfy { a.store.body(at: $0) != nil })
+        }
+    }
+
+    @Test func aWritingDeletedAgainLosesItsFiles() async throws {
+        try await withClients { a, _ in
+            let files = try draftFiles(a)
+            let deck = try draftDeck(a)
+            let path = try LampSyncFolderLayout.deckPath(deckID: deck.id)
+            try await a.library.savePersonalDevotional(myDraft())
+            try await putBack(a)
+            var decks = LampPresentationDeckDeletionLedger()
+            decks.record(deck.id, at: Date(timeIntervalSince1970: 1_700_000_000))
+            try await a.store.seed(.init(deckDeletions: decks.encoded()))
+            _ = try await a.pass()
+            try #require(a.store.body(at: path) != nil)
+            try await LampLibrary.$fixedMilliseconds.withValue(deletion) {
+                try await a.library.deletePersonalDevotional(id: "original")
+                _ = try await a.pass()
+            }
+            #expect(try files.documents.held().isEmpty)
+            #expect(try files.reviews.paths().isEmpty)
+            #expect(try LampPresentationDeckStore(rootURL: a.library.rootURL).decks().isEmpty)
+            #expect(a.store.body(at: path) == nil)
+        }
+    }
+
+    @Test func aSweptDeckPathBeatsAnUploadAfterTheWritingWent() async throws {
+        try await withClients { a, _ in
+            let deck = try draftDeck(a)
+            let path = try LampSyncFolderLayout.deckPath(deckID: deck.id)
+            try await a.library.savePersonalDevotional(myDraft())
+            _ = try await LampLibrary.$fixedMilliseconds.withValue(deletion + 5_000) { try await a.pass() }
+            try #require(a.lastOutcome?.written?.bundle.manifest.entry(at: path)?.presentSince == deletion + 5_000)
+            try await LampLibrary.$fixedMilliseconds.withValue(deletion) {
+                try await a.library.deletePersonalDevotional(id: "original")
+                _ = try await a.pass()
+            }
+            #expect(a.lastOutcome?.written?.bundle.manifest.entry(at: path)?.deletedAt == deletion + 5_001)
+            #expect(a.store.body(at: path) == nil)
+        }
+    }
+
+    @Test func marksSurviveASweepEvenWithoutTheirDocument() async throws {
+        try await withClients { a, _ in
+            try await a.library.savePersonalDevotional(myDraft())
+            let files = LampSyncWritingFiles(libraryRoot: a.library.rootURL)
+            let review = marked("original", document: "Outline.md")
+            try files.reviews.save(review)
+            let path = try LampSyncFolderLayout.writingReviewPath(writingID: "original", document: "Outline.md")
+            let doc = try LampWritingWorkspaceLayout.documentPath(writingID: "original", name: "Outline.md")
+            let manifest = try LampSyncLibraryManifest()
+                .removing(path, at: deletion, revision: nil)
+                .removing(doc, at: deletion, revision: nil)
+            try await a.store.seed(.init(personalDeletions: deletionLedger(), manifest: manifest))
+            try await LampLibrary.$fixedMilliseconds.withValue(deletion + 2_000) {
+                try await a.library.savePersonalDevotional(myDraft())
+                _ = try await a.pass()
+            }
+            #expect(a.store.body(at: path) != nil)
+            _ = try await a.pass()
+            #expect(a.store.body(at: path) != nil)
+            #expect(try files.reviews.paths() == [path])
+        }
+    }
+
     @Test func anOpenDraftKeepsItsDeckAndPuttingItBackResumesFileSync() async throws {
         try await withClients { a, _ in
             let files = try draftFiles(a)

@@ -383,37 +383,36 @@ public struct LampWritingDocumentStore: Sendable {
         }
     }
 
-    /// The deletions a pass records for the documents of writings deleted,
-    /// by path; the files here are removed as they are found. A writing's
-    /// documents go with it everywhere, as its review marks do
-    /// (`LampWritingReviewStore.deletions`), and only where there is a file
-    /// to delete, here or on the server.
-    ///
-    /// `deleted` is the writings whose deletion stands
-    /// (`LampWritingReviewStore.deletedWritings(in:)`), `held` the writings
-    /// this device still has, which win over a deletion of the same id,
-    /// compared folded; `members` the paths the manifest names, each with
-    /// the latest time a device wrote it; `now` the time to record, in
-    /// milliseconds. Each folder is named from the deleted id as it is
-    /// spelled, as every app names it.
+    /// The writing's deletion must beat even a later upload. Using this
+    /// device's clock would let a second sweep overtake a writing put back.
+    public func deletions(
+        deletedAt: [String: Int64], held: Set<String>, members: [String: Int64]
+    ) throws -> [String: Int64] {
+        let sweep = LampSyncWritingFiles.Sweep(held: held, open: [])
+        return try removeFiles(of: deletedAt.filter { sweep.sweeps($0.key) }, members: members)
+    }
+
+    @available(*, deprecated, message: "Pass each writing’s deletion time in deletedAt.")
     public func deletions(
         deleted: Set<String>, held: Set<String>, members: [String: Int64], now: Int64
     ) throws -> [String: Int64] {
-        let sweep = LampSyncWritingFiles.Sweep(held: held, open: [])
-        return try removeFiles(of: deleted.filter(sweep.sweeps), members: members, now: now)
+        try deletions(deletedAt: Dictionary(uniqueKeysWithValues: deleted.map { ($0, now) }),
+                      held: held, members: members)
     }
 
-    func removeFiles(of ids: Set<String>, members: [String: Int64], now: Int64) throws -> [String: Int64] {
+    func removeFiles(
+        of times: [String: Int64], members: [String: Int64]
+    ) throws -> [String: Int64] {
         var result: [String: Int64] = [:]
-        for id in ids {
+        for (id, deletion) in times {
             let folder = LampWritingWorkspaceLayout.directoryName(for: id)
             for name in try documentNames(inFolder: folderURL(writingID: id)) {
                 let path = try LampWritingWorkspaceLayout.documentPath(folder: folder, name: name)
                 try remove(at: url(folder: folder, name: name), source: .remoteRemoval)
-                result[path] = Self.deletionTime(of: path, members: members, now: now)
+                result[path] = Self.deletionTime(of: path, members: members, now: deletion)
             }
             for path in members.keys where LampWritingWorkspaceLayout.document(ofPath: path)?.folder == folder {
-                result[path] = Self.deletionTime(of: path, members: members, now: now)
+                result[path] = Self.deletionTime(of: path, members: members, now: deletion)
             }
         }
         return result
@@ -426,7 +425,12 @@ public struct LampWritingDocumentStore: Sendable {
     /// the save would win and bring the document back.
     /// (`Verification/SyncMerge.lean`: `documentDeletionStamp`.)
     public static func deletionTime(of path: String, members: [String: Int64], now: Int64) -> Int64 {
-        members[path].map { max(now, $0 + 1) } ?? now
+        deletionStamp(written: members[path], deletion: now)
+    }
+
+    static func deletionStamp(written: Int64?, deletion: Int64) -> Int64 {
+        guard let written else { return deletion }
+        return max(deletion, written == .max ? written : written + 1)
     }
 
     /// The file's bytes, nil where there is no file. A file that is there
