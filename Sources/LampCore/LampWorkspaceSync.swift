@@ -773,11 +773,16 @@ public enum LampWorkspaceSync {
         staging: Bool = false,
         fileManager: FileManager
     ) throws {
-        guard let record, let root, let path = LampPath.relativePath(of: destination, under: root) else {
+        guard let record, let root else {
             try copyPreservingModificationDate(
                 from: source, to: destination, fileManager: fileManager
             )
             return
+        }
+        // Thrown, not copied unrecorded: a file left out of the record is one
+        // the pass does not know it holds, and it is downloaded on every pass.
+        guard let path = LampPath.relativePath(of: destination, under: root) else {
+            throw LampSyncError.unsafeArchivePath
         }
         if !staging {
             record.place(source, at: path, isFixedAtItsPath: true)

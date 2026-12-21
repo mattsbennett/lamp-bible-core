@@ -48,6 +48,21 @@ struct LampSyncFolderLibraryTests {
         }
     }
 
+    #if canImport(Darwin)
+    /// An iPhone's temporary folder is under `/private/var`, and a file not
+    /// yet written in it was taken for one outside it.
+    @Test func aFileNotYetWrittenIsUnderAnExistingPrivateFolder() throws {
+        let root = URL(fileURLWithPath: "/private/tmp", isDirectory: true)
+            .appendingPathComponent("relative-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        #expect(root.path.hasPrefix("/private/"))
+        let item = root.appendingPathComponent(".staged/abc/outline.md")
+        #expect(LampPath.relativePath(of: item, under: root) == ".staged/abc/outline.md")
+        #expect(LampPath.foldingPrivate("/private/variety/a") == "/private/variety/a")
+    }
+    #endif
+
     @Test func containmentRequiresTheSameDirectoryBytesAndASeparator() {
         let root = URL(fileURLWithPath: "/library/Café", isDirectory: true)
         for other in ["/library/Cafés/a", "/library/Café/../a", root.path] {

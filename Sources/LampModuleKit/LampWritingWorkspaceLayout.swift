@@ -34,11 +34,30 @@ public enum LampPath {
     /// A strict descendant. Canonically equal spellings may name different
     /// directories on disk. Match and remove the same bytes, including the slash.
     public static func relativePath(of item: URL, under directory: URL) -> String? {
-        let root = directory.standardizedFileURL.path
+        let root = foldingPrivate(directory.standardizedFileURL.path)
         let prefix = root == "/" ? root : root + "/"
-        guard let relative = removingPrefix(prefix, from: item.standardizedFileURL.path),
+        guard let relative = removingPrefix(prefix, from: foldingPrivate(item.standardizedFileURL.path)),
               !relative.isEmpty else { return nil }
         return relative
+    }
+
+    /// `standardizedFileURL` drops the `/private` of `/private/var`,
+    /// `/private/tmp` and `/private/etc` only where the shorter path exists,
+    /// so a folder that exists and a file not yet written in it come back
+    /// with different beginnings. An iPhone's temporary folder is under
+    /// `/private/var`, and every document a pass staged there went
+    /// unrecorded and was downloaded again on every pass. Both sides are
+    /// folded the same way here, on Apple platforms only, where those three
+    /// are links into `/private`.
+    static func foldingPrivate(_ path: String) -> String {
+        #if canImport(Darwin)
+        for linked in ["/private/var", "/private/tmp", "/private/etc"] {
+            if path.utf8.elementsEqual(linked.utf8) || path.utf8.starts(with: (linked + "/").utf8) {
+                return String(decoding: path.utf8.dropFirst("/private".utf8.count), as: UTF8.self)
+            }
+        }
+        #endif
+        return path
     }
 
     public static func removingPrefix(_ prefix: String, from path: String) -> String? {
