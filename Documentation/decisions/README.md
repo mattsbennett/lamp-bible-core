@@ -445,3 +445,6 @@ when a document and its marks survive a deletion elsewhere.
 
 0196 (a removed module leaves its pictures on the server) covers local
 folder ownership and how a reinstall recovers the pictures.
+
+0197 (one claim moves the phone’s sync history and files) covers why the
+phone switches passes and folders together and how it recovers ownership.
