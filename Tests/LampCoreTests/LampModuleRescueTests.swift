@@ -1060,6 +1060,48 @@ struct LampModuleRescueTests {
         return try ledger.encoded()
     }
 
+    private func rescueOpenWriting(_ a: Client) async throws -> (LampSyncWritingFiles, String) {
+        let files = try draftFiles(a)
+        try await saveWriting(a, dawn().content)
+        let manifest = try LampSyncLibraryManifest().removing("Writing/study.lamp", at: deletion, revision: nil)
+        try await a.store.seed(.init(manifest: manifest))
+        _ = try await a.pass(openWritings: { ["original"] })
+        let new = try #require(a.lastResult?.rescued.first?.writingIDs.first)
+        try #require(try await moves(a) == [new])
+        let picture = a.library.rootURL.appendingPathComponent("Media/Devotionals/\(new)/sun.png")
+        try #require(try Data(contentsOf: picture) == Data([1]))
+        return (files, new)
+    }
+
+    @Test func closingWithoutSavingRemovesTheRescuedWritingsOldPictureFolder() async throws {
+        try await withClients(.devotional) { a, _ in
+            let (files, new) = try await rescueOpenWriting(a)
+            let old = a.library.rootURL.appendingPathComponent("Media/Devotionals/original")
+            try #require(FileManager.default.fileExists(atPath: old.path))
+            _ = try await a.pass(openWritings: { [] })
+            #expect(try await moves(a).isEmpty)
+            try expectDraftFiles(files, under: new)
+            #expect(!FileManager.default.fileExists(atPath: old.path))
+        }
+    }
+
+    @Test func anOpenRescuedWritingKeepsItsOldPictureFolder() async throws {
+        try await withClients(.devotional) { a, _ in
+            let (files, new) = try await rescueOpenWriting(a)
+            _ = try await a.pass(openWritings: { ["original"] })
+            #expect(try await moves(a) == [new])
+            try expectDraftFiles(files, under: "original")
+        }
+    }
+
+    @Test func aHeldWritingSyncsWhenItsEditorUsesAnotherCase() throws {
+        let sweep = LampSyncWritingFiles.Sweep(held: ["abc"], open: ["Abc", "Draft"])
+        #expect(!sweep.isDraft("abc"))
+        #expect(!sweep.withholds(try LampSyncFolderLayout.writingReviewPath(writingID: "abc")))
+        #expect(!sweep.withholds(try LampWritingWorkspaceLayout.documentPath(writingID: "Abc", name: "A.md")))
+        #expect(sweep.withholds(try LampWritingWorkspaceLayout.documentPath(writingID: "Draft", name: "A.md")))
+    }
+
     @Test func aDraftRecoveredAfterTheLedgerDeletionKeepsItsFiles() async throws {
         try await withClients(.devotional) { a, _ in
             let files = try draftFiles(a)
@@ -1098,7 +1140,7 @@ struct LampModuleRescueTests {
         return deck
     }
 
-    @Test func aWritingPutBackKeepsItsFilesAndDecks() async throws {
+    @Test func anOpenDraftKeepsItsDeckAndPuttingItBackResumesFileSync() async throws {
         try await withClients { a, _ in
             let files = try draftFiles(a)
             let deck = try draftDeck(a)
@@ -1108,6 +1150,7 @@ struct LampModuleRescueTests {
             _ = try await a.pass(openWritings: { ["original"] })
             try #require(try await a.library.heldWriting(id: "original") == nil)
             #expect(try store.decks().map(\.id) == [deck.id])
+            #expect(try LampPresentationDeckSync.deletions(in: a.library.rootURL).isEmpty)
             try await LampLibrary.$fixedMilliseconds.withValue(deletion + 2_000) {
                 _ = try await a.library.savePersonalDevotional(myDraft())
                 _ = try await a.pass(openWritings: { ["original"] })
@@ -1118,8 +1161,6 @@ struct LampModuleRescueTests {
             #expect(try await a.library.heldWriting(id: "original") != nil)
             try expectDraftFiles(files, under: "original")
             #expect(try await moves(a).isEmpty)
-            #expect(try store.decks().map(\.id) == [deck.id])
-            #expect(try LampPresentationDeckSync.deletions(in: a.library.rootURL).isEmpty)
         }
     }
 

@@ -15,7 +15,10 @@ editor's picture folder alone. Setting every deletion aside instead would
 keep hidden copies on every device, even when nobody had a draft.
 
 Putting the row back under its ID needs no move. Recovering into My
-Writing moves the files to the new ID. Decks keep their original source.
+Writing moves the files to the new ID. The open draft keeps its decks
+until the editor saves or closes it. After a save, a deck deletion from
+another Mac can still remove a deck on the next pass.
+
 Closing without saving releases the ID for the next pass, which finishes
 any pending move and sweeps deleted writings as usual. The client supplies
 the open IDs each time. They do not outlive the draft.

@@ -7010,8 +7010,9 @@ public actor LampLibrary {
             }
         }
         guard !moves.isEmpty else { return }
-        let held = try queue.read { db in
-            Set(try String.fetchAll(db, sql: "SELECT id FROM personal_devotionals").map(LampBookMediaFiles.fileSystemKey))
+        let owners = try queue.read { db in
+            let held = try String.fetchAll(db, sql: "SELECT id FROM personal_devotionals")
+            return LampSyncWritingFiles.Sweep(held: Set(held), open: open)
         }
         let files = stores ?? LampSyncWritingFiles(libraryRoot: rootURL)
         let now = Date(timeIntervalSince1970: Double(Self.nowMilliseconds()) / 1_000)
@@ -7019,8 +7020,8 @@ public actor LampLibrary {
         var failure: Error?
         for (old, new) in moves where ids?.contains(LampExactID(old)) != false {
             do {
-                if !held.contains(LampBookMediaFiles.fileSystemKey(old)) {
-                    guard !open.contains(old) else { continue }
+                if owners.isDraft(old) { continue }
+                if owners.sweeps(old) {
                     let finished = try files.move(
                         from: old, to: new, device: device, at: now, queuedRemovals: removals
                     ) { paths in
@@ -7030,6 +7031,9 @@ public actor LampLibrary {
                         }
                     }
                     guard finished else { continue }
+                    // Immediate callers clean up at commit. On replay the editor
+                    // has released the originals already copied to the rescue.
+                    if ids == nil { removeDeletedWritingMedia([old]) }
                 }
                 try queue.write { db in
                     try db.execute(sql: "DELETE FROM writing_file_moves WHERE old_id = ? AND new_id = ?",

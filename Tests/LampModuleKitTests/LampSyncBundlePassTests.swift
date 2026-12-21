@@ -2540,6 +2540,35 @@ struct LampSyncBundlePassTests {
 
     // MARK: - A path the client withholds
 
+    @Test func onlyDraftsSkipRevisionChecksAmongWithheldPaths() async throws {
+        let document = try LampWritingWorkspaceLayout.documentPath(writingID: "held", name: "A.md")
+        let draftDocument = try LampWritingWorkspaceLayout.documentPath(writingID: "draft", name: "A.md")
+        let review = try LampSyncFolderLayout.writingReviewPath(writingID: "held")
+        let draftReview = try LampSyncFolderLayout.writingReviewPath(writingID: "draft")
+        let store = FakeStore()
+        store.bodies[bundlePath] = try LampSyncSettingsBundle().encoded()
+        store.revisions[bundlePath] = "\"bundle-1\""
+        // A folder listing gives no revisions, so the pass asks for each review separately.
+        store.bodies[review] = Data()
+        store.bodies[draftReview] = Data()
+        var records = LampSyncFileRecords()
+        _ = try await LampSyncBundlePass(
+            store: store, library: StubLibrary(), source: source, now: { 2_000 }
+        ).run(
+            gathering: {
+                var files = gathered([], withheld: [document, draftDocument, review])
+                files.heldWithoutAFile = [document, draftDocument]
+                files.isDraftPath = { $0 == draftDocument || $0 == draftReview }
+                return files
+            },
+            records: &records, patience: immediate
+        )
+        #expect(store.operations.contains("revision \(review)"))
+        #expect(store.operations.contains("revision \(document)"))
+        #expect(!store.operations.contains("revision \(draftReview)"))
+        #expect(!store.operations.contains("revision \(draftDocument)"))
+    }
+
     /// A withheld member is left out of the plan entirely: not fetched, not
     /// recorded, not reported, and not a failure.
     ///

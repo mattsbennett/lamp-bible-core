@@ -31,9 +31,11 @@ public struct LampSyncWritingFiles: Sendable {
         init(held: Set<String>, open: Set<String>) {
             self.held = Set(held.map(LampBookMediaFiles.fileSystemKey))
             self.open = Set(open.map(LampBookMediaFiles.fileSystemKey))
-            let missing = open.subtracting(held)
-            drafts = Set(missing.map(LampBookMediaFiles.fileSystemKey))
-            folders = Set(missing.map(LampWritingWorkspaceLayout.directoryName))
+            let drafts = self.open.subtracting(self.held)
+            self.drafts = drafts
+            // Workspace names hash the original ID, so keep its spelling after matching owners.
+            folders = Set(open.filter { drafts.contains(LampBookMediaFiles.fileSystemKey($0)) }
+                .map(LampWritingWorkspaceLayout.directoryName))
         }
 
         /// An editor can still put the writing back or recover under a new ID

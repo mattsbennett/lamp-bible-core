@@ -1048,14 +1048,18 @@ public struct LampSyncLibraryPass {
         candidates += LampSyncLocalFiles.writingReviews(inLibraryAt: library.rootURL, fileManager: fileManager)
         if sweep.hasDrafts {
             result.gathered.withheld.formUnion(manifest.paths.filter(sweep.withholds))
-            result.gathered.withholdListedReview = sweep.withholds
+            var draftDecks = Set<String>()
             // A deck tombstone can accompany the writing deletion that
             // produced it, even if this device never swept the deck.
             for file in decks.candidates where file.kind == .deck {
                 guard let data = try? Data(contentsOf: file.url),
                       let id = try? LampPresentationDeckStore.decode(data).writingID,
                       sweep.isDraft(id) else { continue }
-                result.gathered.withheld.insert(file.path)
+                draftDecks.insert(file.path)
+            }
+            result.gathered.withheld.formUnion(draftDecks)
+            result.gathered.isDraftPath = { [draftDecks] path in
+                draftDecks.contains(path) || sweep.withholds(path)
             }
         }
 

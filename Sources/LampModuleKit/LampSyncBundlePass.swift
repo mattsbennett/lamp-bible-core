@@ -349,9 +349,9 @@ public struct LampSyncBundlePass {
         /// inference: it asserts nothing about *why* the file is absent.
         public var withheld: Set<String> = []
 
-        // A listed review may have arrived before its manifest write, so
-        // neither the manifest nor the local gather can name it yet.
-        package var withholdListedReview: ((String) -> Bool)?
+        // A revision check can open the draft's file. A listed review can
+        // belong to the draft even before the manifest names it.
+        package var isDraftPath: ((String) -> Bool)?
 
         // An absent owner says nothing about a different spelling installed here.
         private(set) var withheldModulePictures: Set<LampExactID> = []
@@ -501,8 +501,7 @@ public struct LampSyncBundlePass {
         let listed = try await LampSyncFilePlan.listingAndFolders(
             in: store, manifest: manifest,
             skippingRevisionFor: { path, kind in
-                !plannedKinds(kind) || refusedSpellings.contains(folded(path)) || gathered.isWithheld(path)
-                    || (kind == .writingReview && gathered.withholdListedReview?(path) == true)
+                !plannedKinds(kind) || refusedSpellings.contains(folded(path)) || gathered.isDraftPath?(path) == true
             }
         )
         var listing = listed.listing
@@ -519,7 +518,7 @@ public struct LampSyncBundlePass {
         let started = now()
         var asked = Set<String>()
         var unanswered = Set<String>()
-        for path in known.sorted() where !gathered.isWithheld(path) {
+        for path in known.sorted() {
             // A kind this client does not sync is never asked after: it
             // would be neither planned nor reaped here, and asking a folder
             // provider opens the file, and iCloud downloads it.
@@ -536,7 +535,7 @@ public struct LampSyncBundlePass {
             guard Self.asksForRevision(
                 planned: plannedKinds(kind), listedKind: kind.isListed, media: kind.isMedia, inListing: listing[path] != nil, entry: entry,
                 held: held.contains(path), otherSpelling: otherSpelling, young: young
-            ) else { continue }
+            ), gathered.isDraftPath?(path) != true else { continue }
             asked.insert(path)
             do {
                 if let revision = try await store.revision(path: path) { listing[path] = revision }
@@ -608,7 +607,7 @@ public struct LampSyncBundlePass {
         // and a pair of paths differing only in case is a thing to tell the
         // person about rather than to act on.
         var withheldSpellings = Set(gathered.withheld.map(folded))
-        if let withhold = gathered.withholdListedReview {
+        if let withhold = gathered.isDraftPath {
             withheldSpellings.formUnion(listed.found.lazy.filter(withhold).map(folded))
         }
         func isPlanned(_ path: String) -> Bool {
