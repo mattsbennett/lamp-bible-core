@@ -12,9 +12,10 @@ struct LampModuleRescueTests {
     private let path = "Notes/study.lamp"
 
     private func withClients(
-        _ kind: LampModuleKind = .notes, _ body: (Client, Client) async throws -> Void
+        _ kind: LampModuleKind = .notes, listsRevisions: Bool = true,
+        _ body: (Client, Client) async throws -> Void
     ) async throws {
-        let local = try Client()
+        let local = try Client(sharing: .init(listsRevisions: listsRevisions))
         defer { local.remove() }
         let remote = try Client(sharing: local.store)
         defer { remote.remove() }
@@ -1185,11 +1186,13 @@ struct LampModuleRescueTests {
     }
 
     @Test func anOpenWritingsPathsAreWithheldFromThePlan() async throws {
-        try await withClients { a, _ in
+        try await withClients(listsRevisions: false) { a, _ in
             let files = try draftFiles(a)
             let deck = try draftDeck(a)
             try await a.library.savePersonalDevotional(myDraft())
             let deckPath = try LampSyncFolderLayout.deckPath(deckID: deck.id)
+            // A deck awaiting removal can still appear in a folder listing without a revision.
+            _ = try await a.store.write(Data([8]), to: deckPath, condition: .ifAbsent)
             let prose = try LampSyncFolderLayout.writingReviewPath(writingID: "original")
             let queued = try LampWritingWorkspaceLayout.documentPath(writingID: "original", name: "Removed.md")
             let picture = "WritingMedia/\(LampSyncLibrarySide.remoteWritingModuleID)/original/other.png"
@@ -1223,6 +1226,7 @@ struct LampModuleRescueTests {
             #expect(outcome.missing.isEmpty)
             #expect(a.lastResult?.gaps.isEmpty == true)
             #expect(a.lastResult?.manifest.entry(at: other) == nil)
+            #expect(!a.store.asked.contains(deckPath))
             #expect(a.lastResult?.manifest.entry(at: queued)?.isMember == true)
             #expect(LampSyncRemovedModules.load(fromLibraryAt: a.library.rootURL).removedAt[queued] == deletion)
             #expect(try LampPresentationDeckStore(rootURL: a.library.rootURL).decks().map(\.id) == [deck.id])
