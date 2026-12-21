@@ -49,8 +49,8 @@ struct LampSyncFolderLibraryTests {
     }
 
     #if canImport(Darwin)
-    /// An iPhone's temporary folder is under `/private/var`, and a file not
-    /// yet written in it was taken for one outside it.
+    /// An iPhone's temporary folder is under `/private/var`: a file not yet
+    /// written in an existing folder there is under that folder.
     @Test func aFileNotYetWrittenIsUnderAnExistingPrivateFolder() throws {
         let root = URL(fileURLWithPath: "/private/tmp", isDirectory: true)
             .appendingPathComponent("relative-\(UUID().uuidString)", isDirectory: true)

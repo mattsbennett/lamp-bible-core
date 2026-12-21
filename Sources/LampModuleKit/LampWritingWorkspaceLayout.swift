@@ -32,7 +32,8 @@ public enum LampPath {
     }
 
     /// A strict descendant. Canonically equal spellings may name different
-    /// directories on disk. Match and remove the same bytes, including the slash.
+    /// directories on disk. Match and remove the same bytes, including the
+    /// slash, after folding the `/private` links (`foldingPrivate`).
     public static func relativePath(of item: URL, under directory: URL) -> String? {
         let root = foldingPrivate(directory.standardizedFileURL.path)
         let prefix = root == "/" ? root : root + "/"
@@ -44,11 +45,11 @@ public enum LampPath {
     /// `standardizedFileURL` drops the `/private` of `/private/var`,
     /// `/private/tmp` and `/private/etc` only where the shorter path exists,
     /// so a folder that exists and a file not yet written in it come back
-    /// with different beginnings. An iPhone's temporary folder is under
-    /// `/private/var`, and every document a pass staged there went
-    /// unrecorded and was downloaded again on every pass. Both sides are
-    /// folded the same way here, on Apple platforms only, where those three
-    /// are links into `/private`.
+    /// with different beginnings. A pass stages in an iPhone's temporary
+    /// folder, under `/private/var`, and a staged file not yet written there
+    /// would otherwise read as outside its folder. Both sides are folded the
+    /// same way, on Apple platforms only, where those paths lead into
+    /// `/private`.
     static func foldingPrivate(_ path: String) -> String {
         #if canImport(Darwin)
         for linked in ["/private/var", "/private/tmp", "/private/etc"] {

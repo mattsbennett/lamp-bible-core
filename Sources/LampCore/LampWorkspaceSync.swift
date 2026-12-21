@@ -215,6 +215,8 @@ public enum LampWorkspaceSync {
                 // differing only in case are two published paths and one
                 // file on a case-insensitive scratch volume, so the second
                 // workspace's deletions would go up under both names.
+                // Thrown, not written unrecorded, as for a document.
+                if record != nil, published == nil { throw LampSyncError.unsafeArchivePath }
                 let ledgerFile = if record != nil, let published {
                     Self.stagedURL(for: published, under: backupRoot)
                 } else {
@@ -463,6 +465,7 @@ public enum LampWorkspaceSync {
             // names differing only in case are two published paths and one
             // file on a case-insensitive scratch volume, so the second would
             // go up under both names.
+            if record != nil, root != nil, published == nil { throw LampSyncError.unsafeArchivePath }
             let target = if record != nil, let root, let published {
                 Self.stagedURL(for: published, under: root)
             } else {
