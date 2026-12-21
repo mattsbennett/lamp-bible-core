@@ -23,6 +23,17 @@ pictures stay on the server. A device that receives both changes together
 keeps its files too. Sweeping inside a held verse by date could lose a
 live attachment when clocks disagree.
 
+Even after a sweep, a device that first sees the deletion together with
+a replacement on the same verse can put the old pictures back for good.
+The new presence keeps the old row alive until the replacement arrives.
+The same holds for a writing put back under its old ID. A restored note
+can keep its original modification time, so ignoring older rows could
+leave a live note without its picture on other devices.
+
+A stray My Notes row under a legacy ID can make two devices trade
+tombstones and upload the picture each round, but no shipped path
+writes such rows.
+
 An older build can keep an unnamed local copy and request the missing
 picture every pass until the tombstone expires. A named copy goes back
 up. Pictures have no revision probes, so a failed server removal can

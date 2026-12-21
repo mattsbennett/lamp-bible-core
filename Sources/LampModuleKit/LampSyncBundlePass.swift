@@ -1238,47 +1238,21 @@ public struct LampSyncBundlePass {
             records.forgetRemovedModule(path)
         }
 
-        // A retry can find the folder already gone. Wait for the final
-        // ledger and manifest before settling this source's record.
-        if let swept = gathered.sweptPictures {
-            let cleared = try swept().filter {
+        // The bundle is committed. If cancellation interrupts the check,
+        // the next sweep can confirm absence and settle this source's record.
+        if let absent = try? gathered.sweptPictures?() {
+            let cleared = absent.filter {
                 isPlanned($0) && !cancelled.contains($0) && snapshot.bundle.manifest.entry(at: $0)?.isMember != true
             }
             for path in cleared { records.forget(path, in: source) }
             outcome.deletionsNotCarriedOut.removeAll(where: cleared.contains)
         }
 
-        // Reported once, not on every pass for ever: the record behind a
-        // deletion this pass will not carry out is forgotten, now that the
-        // pass knows it did nothing else with the path.
-        //
-        // This file otherwise reports and never corrects, because a record
-        // with no claim cannot be told from a client holding the file
-        // silently. Under a *tombstone* that doubt costs nothing: no pass
-        // fetches a path the manifest says is deleted, whatever a record
-        // says, so the record's only remaining effect is to repeat the
-        // report. Forgetting it carries nothing out and deletes nothing —
-        // `whatIsReportedIsNeverDeleted` still holds of this pass — and
-        // `aforgottenRecordIsNotReportedAgain` is the model's word for what
-        // it changes.
-        //
-        // Never a path this pass touched. A deletion made here whose file the
-        // server no longer has is asked about while the deletion is young,
-        // and that record is what the retry needs:
-        // `anOldDeletionIsNotAskedAboutAndNothingIsForgotten` is right to
-        // insist on it, and forgetting blindly broke it.
-        //
-        // What this gives up is the fingerprint: a client silently holding a
-        // tombstoned file is reported on the pass the tombstone arrives and
-        // not again. Three stale translation records were repeating for ever
-        // on the owner's library, which drowns the next real one
-        // (`Documentation/ScalabilityPlan.md`).
-        // Never while the deletion is young. A deletion made here whose file
-        // the server no longer has is asked about for as long as
-        // `reapRetryWindow`, and *that* record is what the retry needs:
-        // `anOldDeletionIsNotAskedAboutAndNothingIsForgotten` is right to
-        // insist on it, and forgetting blindly broke it. Past the window the
-        // retry has given up and the record has no other use.
+        // Keep reporting unclaimed deletions while the reap can still
+        // need the record for a retry. At the end of that window forget
+        // untouched records even for pictures still on disk. Forgetting
+        // neither fetches nor deletes files, and a later folder sweep
+        // needs only the owner's ledger.
         let now = self.now()
         let actedOn = unresolved.union(outcome.reaped)
             .union(outcome.deferred)
@@ -1286,13 +1260,9 @@ public struct LampSyncBundlePass {
             .union(outcome.tombstoned)
             .union(outcome.installed)
             .union(outcome.deletedLocally)
-        // Two more a reviewer found, both about records the pass still needs.
-        // A path the *closing* manifest names is live again — restored on the
-        // server and being adopted — and its record is the baseline the next
-        // install compares against. And a refused path is protected by
-        // `isPlanned` under either spelling, while the report matches exactly,
-        // so the folded check belongs here too (`decisions/0013`).
-        for path in outcome.deletionsNotCarriedOut where !actedOn.contains(path) && !needsSweep(path) {
+        // A restored member still needs its baseline. A refusal protects
+        // every spelling even though the report matches paths exactly.
+        for path in outcome.deletionsNotCarriedOut where !actedOn.contains(path) && !cancelled.contains(path) {
             guard let deletedAt = manifest.entry(at: path)?.deletedAt,
                   now - deletedAt >= Self.reapRetryWindow,
                   !refusedSpellings.contains(folded(path)),

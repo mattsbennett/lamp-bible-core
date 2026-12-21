@@ -3816,15 +3816,15 @@ tombstone exists, so claiming nothing at that path is right and the record
 goes when the file is reaped. And a path no library deletes is never carried
 out anywhere by design (`refusedTombstoneAction`).
 
-Reported once: the pass forgets the record afterwards, which is
-`aforgottenRecordIsNotReportedAgain`. -/
+The report can repeat while a reap can still need the record. Once the
+pass forgets it, the report stops (`aforgottenRecordIsNotReportedAgain`). -/
 
 def deletionNotCarriedOut (e : ManifestEntry) (recorded : Option Nat)
     (claimed deletedHere deletable : Bool) : Bool :=
   !entryIsMember e && recorded.isSome && !claimed && !deletedHere && deletable
 
--- What it reports is exactly a deletion this pass does not carry out, and no
--- later pass will either: nothing the plan does to the path can change that.
+-- The file plan leaves a reported path alone. A later owner sweep can
+-- still remove a picture folder independently of the file plan.
 theorem whatIsReportedIsNeverDeleted (cls : FileClass) (e : ManifestEntry) (d r : Nat)
     (listed : Option Nat) (deleted : e.deletedAt = some d)
     (reported : deletionNotCarriedOut e (some r) false false true = true) :
@@ -3833,27 +3833,18 @@ theorem whatIsReportedIsNeverDeleted (cls : FileClass) (e : ManifestEntry) (d r 
     simpa [deletionNotCarriedOut] using reported
   exact anUnclaimedDeletionIsNeverCarriedOut cls e d listed gone deleted
 
-/-- Said once, not for ever.
-
-The pass forgets the record behind a reported deletion, once the deletion is
-older than the reap's retry window and the pass did nothing else with the
-path. Under a tombstone the record's only remaining effect *is* this report:
-no pass fetches a path the manifest says is deleted, whatever a record says,
-so dropping it carries nothing out and deletes nothing —
-`whatIsReportedIsNeverDeleted` still holds of the pass that reports it. What
-it buys is that stale records cannot repeat the report for ever and drown the
-next real one.
-
-The window is not decoration. A deletion made here whose file the server no
-longer has is asked about while it is young, and that record is what the
-retry reads; forgetting it early is the one way this can lose something. -/
+/-- The pass forgets an untouched record once the deletion reaches the
+reap retry window. This includes pictures whose folders remain on disk.
+Forgetting the record fetches and deletes nothing. A later folder sweep
+uses the owner ledger even after the record and tombstone are gone. -/
 theorem aforgottenRecordIsNotReportedAgain (e : ManifestEntry)
     (claimed deletedHere deletable : Bool) :
     deletionNotCarriedOut e none claimed deletedHere deletable = false := by
   simp [deletionNotCarriedOut]
 
--- A folder sweep is local evidence independent of the server reap. A
--- competing presence or a live closing member preserves the agreement.
+-- This step precedes expiry of old reported records. A confirmed sweep
+-- can retire even a young record unless a presence cancels the sweep or
+-- the closing manifest names a live member.
 def pictureRecordAfterSweep (recorded : Option Nat) (cleared cancelled member : Bool) : Option Nat :=
   if cleared && !cancelled && !member then none else recorded
 

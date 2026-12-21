@@ -186,21 +186,62 @@ struct LampSyncDocumentPassTests {
         }
     }
 
-    @Test func aKeptPictureStillReportsItsRecordAfterTheRetryWindow() async throws {
+    @Test func aKeptPicturesRecordExpiresWithoutTouchingItsFolder() async throws {
+        try await withClients { a, b, store in
+            try await publishPictures(a)
+            _ = try await b.pass(openWritings: { [] })
+            try await LampLibrary.$fixedMilliseconds.withValue(deletion) {
+                try await b.library.deletePersonalDevotional(id: "w")
+            }
+            _ = try await b.pass(openWritings: { [] })
+            let downloads = store.downloads(of: picture)
+            let expiry = deletion + LampSyncBundlePass.reapRetryWindow
+            try await LampLibrary.$fixedMilliseconds.withValue(expiry - 1) {
+                _ = try await a.pass()
+                #expect(a.lastOutcome?.deletionsNotCarriedOut.contains(picture) == true)
+                #expect(a.record(picture) != nil)
+            }
+            try await LampLibrary.$fixedMilliseconds.withValue(expiry) {
+                store.forgetAsked()
+                _ = try await a.pass(openWritings: { ["W"] })
+                #expect(a.record(picture) == nil)
+                #expect(!store.asked.contains(picture))
+                #expect(a.lastOutcome?.deletedLocally.isEmpty == true)
+                #expect(a.lastOutcome?.reaped.isEmpty == true)
+                _ = try await a.pass()
+                #expect(a.lastOutcome?.deletionsNotCarriedOut.isEmpty == true)
+                #expect(store.downloads(of: picture) == downloads)
+                #expect(try Data(contentsOf: pictureFolder(a).appendingPathComponent("sun.png")) == draft)
+            }
+            try await LampLibrary.$fixedMilliseconds.withValue(deletion + LampSyncLibraryManifest.tombstoneLifetime + 1) {
+                // Even after the manifest prunes the tombstone, the ledger still owns cleanup.
+                _ = try await a.pass()
+                #expect(a.lastOutcome?.written?.bundle.manifest.entry(at: picture) == nil)
+                _ = try await a.pass(openWritings: { [] })
+                #expect(!FileManager.default.fileExists(atPath: pictureFolder(a).path))
+            }
+        }
+    }
+
+    @Test(arguments: [true, false])
+    func anUnsafePictureRootKeepsTheRecord(linked: Bool) async throws {
         try await withClients { a, b, _ in
             try await publishPictures(a)
             _ = try await b.pass(openWritings: { [] })
             try await b.library.deletePersonalDevotional(id: "w")
             _ = try await b.pass(openWritings: { [] })
-            try await LampLibrary.$fixedMilliseconds.withValue(deletion + LampSyncBundlePass.reapRetryWindow) {
-                _ = try await a.pass()
-                #expect(a.lastOutcome?.deletionsNotCarriedOut.contains(picture) == true)
-                #expect(a.record(picture) != nil)
-                _ = try await a.pass(openWritings: { ["W"] })
-                #expect(a.lastOutcome?.deletionsNotCarriedOut.contains(picture) == true)
-                #expect(a.record(picture) != nil)
-                #expect(try Data(contentsOf: pictureFolder(a).appendingPathComponent("sun.png")) == draft)
+            let root = pictureFolder(a).deletingLastPathComponent()
+            let saved = root.deletingLastPathComponent().appendingPathComponent("saved")
+            try FileManager.default.moveItem(at: root, to: saved)
+            if linked {
+                try FileManager.default.createSymbolicLink(at: root, withDestinationURL: saved)
+            } else {
+                // A regular file at the root makes enumeration fail even with full permissions.
+                try draft.write(to: URL(fileURLWithPath: root.path))
             }
+            _ = try await a.pass(openWritings: { [] })
+            #expect(a.record(picture) != nil)
+            #expect(a.lastOutcome?.deletionsNotCarriedOut.contains(picture) == true)
         }
     }
 
@@ -682,6 +723,28 @@ struct LampSyncDocumentPassTests {
             _ = try await a.pass(openNotes: { .init(chapters: [1_001]) })
             for ref in verses {
                 #expect(FileManager.default.fileExists(atPath: noteFolder(a, ref).path) == (ref != 1_002_001))
+            }
+        }
+    }
+
+    @Test func anUnreadableLedgerSkipsBothPictureSweeps() async throws {
+        try await withClients { a, b, store in
+            try await publishNote(a)
+            try await publishPictures(a)
+            var stale = LampPersonalDeletionLedger()
+            stale.recordDeletion(.devotional, "w", at: deletion - 20_000)
+            stale.recordDeletion(.note, "personal-notes:1001001", at: deletion - 20_000)
+            try await b.library.mergePersonalDeletionLedger(stale)
+            try attach(pictureFolder(b), name: "local.png")
+            try attach(noteFolder(b), name: "local.png")
+            _ = try await LampSyncSettingsStore.update(in: store) { $0.personalDeletions = Data([0xff]) }
+            _ = try await b.pass(openWritings: { [] }, openNotes: { .init() })
+            for path in [picture, notePath] {
+                #expect(b.lastOutcome?.written?.bundle.manifest.entry(at: path)?.isMember == true)
+                #expect(store.body(at: path) == draft)
+            }
+            for folder in [pictureFolder(b), noteFolder(b)] {
+                #expect(FileManager.default.fileExists(atPath: folder.appendingPathComponent("local.png").path))
             }
         }
     }

@@ -3123,6 +3123,28 @@ struct LampSyncBundlePassTests {
         #expect(outcome.tombstoned == [path])
     }
 
+    @Test func aCancelledPictureCheckWaitsForTheNextPass() async throws {
+        let path = "NoteMedia/notes/1001001/a.jpg"
+        let store = try seeded(path: path, revision: "old", deletedAt: 1_500)
+        store.bodies[path] = nil
+        store.revisions[path] = nil
+        var records = LampSyncFileRecords()
+        records.recordInstall(path, in: source, revision: "old", digest: "picture")
+        let pass = LampSyncBundlePass(store: store, library: StubLibrary(), source: source, now: { 2_000 })
+        var files = gathered([])
+        files.sweptPictures = { throw CancellationError() }
+        let ledger = Data("ledger".utf8)
+        let committed = try await pass.run(
+            gathering: { files }, records: &records, contributing: { $0.personalDeletions = ledger }
+        )
+        #expect(committed.written?.bundle.personalDeletions == ledger)
+        #expect(records.record(path, in: source) != nil)
+        files.sweptPictures = { [path] }
+        let retry = try await pass.run(gathering: { files }, records: &records)
+        #expect(records.record(path, in: source) == nil)
+        #expect(retry.deletionsNotCarriedOut.isEmpty)
+    }
+
     /// Unlisted picture tombstones can expire in the update that
     /// publishes them. Writing and verse folders follow the ledger even
     /// when the manifest no longer records a deletion.

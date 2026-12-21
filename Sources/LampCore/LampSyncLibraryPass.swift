@@ -947,16 +947,17 @@ public struct LampSyncLibraryPass {
         let recordedPictures = tombstones.filter { agreed.record($0, in: source) != nil }
         // A move deferred for an editor that closed during gather must
         // still get its turn before the next sweep.
+        // An unreadable ledger can hide a new owner of either picture folder.
         var combined = try await writingFiles.sweepWorkspaces(
             deletedAt: deletedAt,
             held: held, open: openAtMove.union(openWritings?() ?? []),
-            members: manifestTimes, pictureLibrary: openWritings == nil ? nil : library,
+            members: manifestTimes, pictureLibrary: openWritings == nil || unreadableLedger ? nil : library,
             recordedPictures: recordedPictures, log: log
         )
 
         let deletedNotes = openNotes == nil ? [:] : LampSyncNotePictures.deletedVerses(in: personalLedger)
         var sweptNotes = 0
-        if let openNotes {
+        if let openNotes, !unreadableLedger {
             let pictures = try await library.sweepNotePictures(
                 deletedAt: deletedNotes, open: openNotes, members: manifestTimes, recordedPictures: recordedPictures
             )
