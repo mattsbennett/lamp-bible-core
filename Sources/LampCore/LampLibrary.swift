@@ -7281,7 +7281,14 @@ public actor LampLibrary {
     }
 
     func installedWritingFolders(matching keys: Set<String>) -> Set<String> {
-        return (try? matchingInstalledFolders(keys)) ?? keys
+        do {
+            return try matchingInstalledFolders(keys)
+        } catch {
+            // Every key then counts as installed, which keeps files and zeroes the
+            // unrecorded count, so the log is the only sign the read failed.
+            Self.logWritingCleanupFailure("Installed writings could not be read, so \(keys.count) picture folders were kept: \(error)")
+            return keys
+        }
     }
 
     @TaskLocal static var beforeScanningInstalledWritingIDs: (@Sendable () -> Void)?
