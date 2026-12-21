@@ -1194,8 +1194,8 @@ extension LampDevotional {
         return fields
     }
 
-    /// A title as the library stores it. Titles and tags compare this way,
-    /// since a device still on the old store keeps the spacing a person typed.
+    /// The title a save stores. A read also maps the legacy title
+    /// "Untitled Devotional" to "Untitled" for display.
     public static func storedTitle(_ title: String) -> String {
         title.trimmingCharacters(in: .whitespacesAndNewlines).nilIfEmpty ?? "Untitled"
     }

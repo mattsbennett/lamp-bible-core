@@ -20,10 +20,6 @@ import LampModuleKit
 /// What it writes is pinned by `LampPersonalExportShapeTests` against
 /// `LampPersonalExportSchema.exportedTables(for: .notes)`.
 public enum LampPersonalNotesFile {
-    /// SQL ordering within one verse for a preview of a sync import into empty My Notes.
-    /// The importer visits IDs in order and keeps the first at the newest second.
-    public static let verseMergeOrder = "COALESCE(last_modified, 0) DESC, id"
-
     /// The tables as this writes them. Column order is part of the file, so
     /// this text is the declaration rather than a description of one.
     public static let schema = """

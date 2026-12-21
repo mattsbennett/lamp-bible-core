@@ -1,7 +1,6 @@
 import Foundation
-import GRDB
 @testable import LampCore
-import LampModuleKit
+@testable import LampModuleKit
 import Testing
 
 /// The client joins its old store's ledger before staging the rows. The
@@ -17,12 +16,14 @@ struct LampSyncLibraryPassConversionTests {
         let client = try Client()
         defer { client.remove() }
         let tags = [" Grace ", "\n", "Faith\t", "Grace"]
-        for title in [" \n", "\tA title \n"] {
+        for (title, expected) in [(" \n", "Untitled"), ("\tA title \n", "A title")] {
             try await client.library.savePersonalDevotional(LampDevotional(
                 id: "writing", moduleID: LampPersonalModule.writing.id, moduleName: "My Writing",
                 title: title, tags: tags, content: "Text"
             ))
             let saved = try await client.library.personalDevotional(id: "writing")
+            #expect(saved?.title == expected)
+            #expect(saved?.tags == ["Grace", "Faith", "Grace"])
             #expect(saved?.title == LampDevotional.storedTitle(title))
             #expect(saved?.tags == LampDevotional.storedTags(tags))
         }
@@ -46,46 +47,36 @@ struct LampSyncLibraryPassConversionTests {
         }
     }
 
-    @Test func permanentInstallRefusalsMatchThePass() {
-        let errors: [Error] = [
-            LampLibraryError.unsafeModuleIdentifier("a/b"), LampLibrary.repeatedVerse,
-            LampLibraryError.decompressionFailed, LampPortableModuleInspector.InspectionError.invalidArchive,
-            LampLibraryError.integrityCheckFailed("bad")
+    @Test func installFailuresMatchRecordedRefusals() async throws {
+        let cases: [(Error, LampSyncLibraryPass.InstallFailure)] = [
+            (LampLibraryError.unsafeModuleIdentifier("a/b"), .refusal),
+            (LampLibrary.repeatedVerse, .refusal),
+            (LampLibraryError.decompressionFailed, .suspectedDamage),
+            (LampPortableModuleInspector.InspectionError.invalidArchive, .suspectedDamage),
+            (LampLibraryError.integrityCheckFailed("bad"), .suspectedDamage),
+            (CancellationError(), .retryable),
+            (CocoaError(.fileReadNoPermission), .retryable)
         ]
-        for error in errors + [CancellationError(), CocoaError(.fileReadNoPermission)] {
-            let permanent = LampSyncLibraryPass.isPermanentInstallRefusal(error)
-            #expect(permanent == LampSyncModuleRefusals.isRefusal(error))
-            #expect(permanent == (!(error is CancellationError) && !(error is CocoaError)))
+        let path = "Books/study.lamp"
+        let revision = "\"1\""
+        var bundle = LampSyncSettingsBundle()
+        bundle.manifest = try bundle.manifest.recordingWrite(path, revision: revision, replacing: nil, at: 1)
+        for (error, expected) in cases {
+            let classification = LampSyncLibraryPass.classifyInstallFailure(error)
+            #expect(classification == expected)
+            let client = try Client()
+            defer { client.remove() }
+            var outcome = LampSyncBundlePass.Outcome()
+            outcome.written = .init(bundle: bundle, revision: revision)
+            outcome.failedInstalls = [(path, revision, error)]
+            for pass in 1...2 {
+                let cache = LampSyncModuleRefusals(root: client.root, fileManager: .default, log: { _, _, _ in })
+                let notices = await cache.record(outcome, source: client.source, library: client.library)
+                let refused = classification == .refusal || (pass == 2 && classification == .suspectedDamage)
+                #expect(notices.map(\.path) == (refused ? [path] : []))
+                if refused { break }
+            }
         }
-    }
-
-    @Test func verseMergeOrderMatchesAnImport() async throws {
-        let client = try Client()
-        defer { client.remove() }
-        let file = client.root.appendingPathComponent("notes.lamp")
-        let rows: [LampPersonalNotesFile.Row] = [
-            .init(id: "c", moduleID: "notes", reference: verse, content: "C", lastModified: 5),
-            .init(id: "b", moduleID: "notes", reference: verse, content: "B", lastModified: 5),
-            .init(id: "a", moduleID: "notes", reference: verse, content: "A", lastModified: 3),
-            .init(id: "d", moduleID: "notes", reference: verse + 1, content: "D", lastModified: nil),
-            .init(id: "e", moduleID: "notes", reference: verse + 1, content: "E", lastModified: 0)
-        ]
-        try LampPersonalNotesFile.archive(rows: rows, moduleID: "notes").write(to: file)
-        let preview = try await DatabaseQueue().write { db in
-            try db.execute(sql: LampPersonalNotesFile.schema)
-            for row in rows { try LampPersonalNotesFile.write(row, into: db) }
-            return try String.fetchAll(db, sql: """
-                SELECT content FROM (
-                    SELECT *, ROW_NUMBER() OVER (
-                        PARTITION BY verse_id ORDER BY \(LampPersonalNotesFile.verseMergeOrder)
-                    ) AS priority FROM note_entries
-                ) WHERE priority = 1 ORDER BY verse_id
-                """)
-        }
-        _ = try await client.library.importNotesForSync(from: file, firstConversion: true)
-        let imported = try await client.library.verseNotes(bookNumber: 1, chapterNumber: 1).map(\.content)
-        #expect(imported == ["B", "D"])
-        #expect(preview == imported)
     }
 
     private func withClients(_ body: (Client, Client) async throws -> Void) async throws {

@@ -3476,7 +3476,6 @@ public actor LampLibrary {
         presenceAt: Int64? = nil,
         importingIn importDB: Database? = nil
     ) throws -> PersonalDevotionalWrite {
-        let title = devotional.title.trimmingCharacters(in: .whitespacesAndNewlines)
         guard Self.hasAuthoredContent(devotional) else {
             throw LampLibraryError.invalidPersonalContent("Add devotional content before saving.")
         }
@@ -3515,12 +3514,11 @@ public actor LampLibrary {
                 id: identifier,
                 moduleID: devotional.moduleID,
                 moduleName: moduleName,
-                title: title.isEmpty ? "Untitled" : title,
+                title: LampDevotional.storedTitle(devotional.title),
                 subtitle: devotional.subtitle?.nilIfBlank,
                 author: devotional.author?.nilIfBlank,
                 date: devotional.date?.nilIfBlank,
-                tags: devotional.tags.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
-                    .filter { !$0.isEmpty },
+                tags: LampDevotional.storedTags(devotional.tags),
                 category: devotional.category?.nilIfBlank,
                 seriesName: devotional.seriesName?.nilIfBlank,
                 seriesOrder: devotional.seriesOrder,

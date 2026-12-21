@@ -2,10 +2,16 @@ import Foundation
 import LampModuleKit
 
 extension LampSyncLibraryPass {
-    /// Whether the file itself can be refused. Sync waits for matching damage
-    /// twice because a short download can look like a broken archive.
-    public nonisolated static func isPermanentInstallRefusal(_ error: Error) -> Bool {
-        LampSyncModuleRefusals.isRefusal(error)
+    public enum InstallFailure: Sendable, Equatable {
+        case refusal, suspectedDamage, retryable
+    }
+
+    /// A short download can cause `decompressionFailed`, `invalidArchive` or
+    /// `integrityCheckFailed`, so sync waits for the same damage on the same
+    /// revision in two passes before refusing it.
+    public nonisolated static func classifyInstallFailure(_ error: Error) -> InstallFailure {
+        guard LampSyncModuleRefusals.isRefusal(error) else { return .retryable }
+        return LampSyncModuleRefusals.Damage(error) == nil ? .refusal : .suspectedDamage
     }
 
     /// A module this device leaves on one server. Other file kinds are ignored.
@@ -66,7 +72,7 @@ struct LampSyncModuleRefusals {
     // Bump when install rules change so an upgrade can accept old downloads.
     static let rules = 1
 
-    private enum Damage: String, Codable {
+    fileprivate enum Damage: String, Codable {
         case decompression, archive, integrity
 
         init?(_ error: Error) {
