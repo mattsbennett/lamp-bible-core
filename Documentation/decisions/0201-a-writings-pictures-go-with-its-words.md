@@ -30,6 +30,12 @@ The same holds for a writing put back under its old ID. A restored note
 can keep its original modification time, so ignoring older rows could
 leave a live note without its picture on other devices.
 
+No picture is swept in a pass that cannot read the server's deletions,
+but that pass writes its own ledger in their place. If the lost ledger
+held the only word of a note restored with its original time, the next
+pass can take that note's picture off the server until the restoring
+device syncs again.
+
 A stray My Notes row under a legacy ID can make two devices trade
 tombstones and upload the picture each round, but no shipped path
 writes such rows.

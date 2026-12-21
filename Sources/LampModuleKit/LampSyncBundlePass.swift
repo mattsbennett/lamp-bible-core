@@ -1250,9 +1250,10 @@ public struct LampSyncBundlePass {
 
         // Keep reporting unclaimed deletions while the reap can still
         // need the record for a retry. At the end of that window forget
-        // untouched records even for pictures still on disk. Forgetting
-        // neither fetches nor deletes files, and a later folder sweep
-        // needs only the owner's ledger.
+        // untouched records even for pictures still on disk, or a stale
+        // record repeats the report every pass and hides the next real one.
+        // Forgetting neither fetches nor deletes files, and a later folder
+        // sweep needs only the owner's ledger.
         let now = self.now()
         let actedOn = unresolved.union(outcome.reaped)
             .union(outcome.deferred)
