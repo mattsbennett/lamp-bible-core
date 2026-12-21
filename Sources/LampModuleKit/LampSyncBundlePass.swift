@@ -638,10 +638,12 @@ public struct LampSyncBundlePass {
             else { return false }
             return LampSyncFolderLayout.kind(of: path).map(plannedKinds) ?? false
         }
+        // Only a withheld module silences its refusal. A picture held back
+        // for a pass can share a folded spelling with a server picture the
+        // gather refused, and that refusal must still be reported.
         for (path, reason) in gathered.refused.sorted(by: { $0.key < $1.key }) {
-            if !withheldSpellings.contains(folded(path)) {
-                outcome.failures.append("\(path): \(reason)")
-            }
+            if case .module = LampSyncFolderLayout.kind(of: path), withheldSpellings.contains(folded(path)) { continue }
+            outcome.failures.append("\(path): \(reason)")
         }
 
         var plan = LampSyncFilePlan.plan(
