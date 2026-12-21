@@ -1512,6 +1512,27 @@ struct LampSyncBundlePassTests {
         #expect(records.record(upper, in: source) == nil)
     }
 
+    @Test(arguments: [true, false])
+    func aFailedInstallOverAnotherSpellingCannotBecomeARefusal(hasFile: Bool) async throws {
+        let path = "Books/study.lamp"
+        let other = "Books/Study.lamp"
+        let store = try seeded(path: path, revision: "remote")
+        let library = StubLibrary()
+        library.onInstall = { _, _ in throw CocoaError(.fileReadCorruptFile) }
+        let url = try makeFile("local")
+        defer { try? FileManager.default.removeItem(at: url) }
+        var records = LampSyncFileRecords()
+        let outcome = try await LampSyncBundlePass(store: store, library: library, source: source).run(
+            gathering: {
+                var files = gathered(hasFile ? [local(other, url, "local")] : [])
+                if !hasFile { files.heldWithoutAFile = [other] }
+                return files
+            }, records: &records
+        )
+        #expect(outcome.failures.first?.hasPrefix(path) == true)
+        #expect(outcome.failedInstalls.isEmpty)
+    }
+
     /// Refusing a file also refuses the other spellings of its name.
     ///
     /// A library on a case-insensitive volume has one file for
@@ -3314,10 +3335,10 @@ final class StubLibrary: LampSyncPassLibrary, @unchecked Sendable {
 
     /// Called with each file installed from, before it is read: a test
     /// stands in for the phone's launch sweep here.
-    var onInstall: ((String, URL) -> Void)?
+    var onInstall: ((String, URL) throws -> Void)?
 
     func install(_ path: String, from url: URL) async throws -> String? {
-        onInstall?(path, url)
+        try onInstall?(path, url)
         installed.append(path)
         return heldAfterInstall
     }

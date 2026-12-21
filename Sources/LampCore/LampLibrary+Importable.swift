@@ -17,6 +17,7 @@ extension LampLibrary {
 
     /// Creation excludes installed IDs too. An install may replace an installed copy.
     nonisolated static func checkModuleID(_ id: String, heldKeys: Set<String>, creating kind: LampModuleKind? = nil) throws {
+        // Bump LampSyncModuleRefusals.rules if ID checks change what sync refuses.
         guard LampModuleIdentifier.isValid(id) else { throw LampLibraryError.unsafeModuleIdentifier(id) }
         let key = LampBookMediaFiles.fileSystemKey(id)
         guard LampPersonalModule(rawValue: id) == nil, !heldKeys.contains(key) else {
@@ -68,6 +69,7 @@ extension LampLibrary {
     /// module is read and searched in place, and its filename changes when
     /// it is staged and again when it is stored.
     private nonisolated static func validateInstalledEntries(of module: LampInstalledModule, at url: URL) throws {
+        // Bump LampSyncModuleRefusals.rules if schema checks change what sync refuses.
         let table: String
         let required: [String]
         switch module.kind {

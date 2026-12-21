@@ -1132,15 +1132,42 @@ struct LampSyncLibraryPassInstallChecksTests {
         #expect(client.store.downloads(of: path) == 2)
     }
 
-    @Test func aNewEditableOwnerReleasesAnEarlierRefusal() async throws {
+    @Test func editableNotesRefuseABookWithTheSameIDOnlyOnce() async throws {
         let client = try Client()
         defer { client.remove() }
         let path = "Books/study.lamp"
-        let wrong = try SyncModuleFixture.study.file(in: client.root, content: "Notes")
+        try await client.library.createEditableModule(kind: .notes, name: "Study", id: "study", renamedAt: nil)
+        let book = try SyncModuleFixture.studyBook(in: client.root)
+        try await client.store.seed(.init())
+        _ = try await client.store.write(fileAt: book, to: path, condition: .ifAbsent)
+        _ = try await client.pass()
+        let error = LampLibraryError.reservedModuleIdentifier("study")
+        #expect(client.lastOutcome?.failures == ["\(path): \(error.localizedDescription)"])
+        #expect(client.lastResult?.refusals.map(\.path) == [path])
+        #expect(client.lastOutcome?.uploaded.contains("Notes/study.lamp") == true)
+
+        _ = try await client.pass()
+        #expect(client.lastOutcome?.failures == [])
+        #expect(client.lastResult?.refusals == [])
+        #expect(client.lastOutcome?.withheld.contains(path) == true)
+        #expect(client.store.downloads(of: path) == 1)
+    }
+
+    @Test func anEditableOwnerAtTheRefusedPathReleasesIt() async throws {
+        let client = try Client()
+        defer { client.remove() }
+        let path = SyncModuleFixture.study.path
+        let wrong = try SyncModuleFixture.studyBook(in: client.root)
         try await client.store.seed(.init())
         _ = try await client.store.write(fileAt: wrong, to: path, condition: .ifAbsent)
         _ = try await client.pass()
         #expect(client.lastResult?.refusals.map(\.path) == [path])
+        // Even before export, the editable owner holds every spelling of its path.
+        var cache = LampSyncModuleRefusals(root: client.library.rootURL, fileManager: .default, log: { _, _, _ in })
+        var files = LampSyncBundlePass.Gathered()
+        cache.gather([], source: client.source, editablePaths: ["Notes/Study.lamp"], into: &files)
+        #expect(files.withheldRevisions.isEmpty)
+
         try await client.library.createEditableModule(kind: .notes, name: "Study", id: "study", renamedAt: nil)
         for _ in 0..<2 {
             _ = try await client.pass()
@@ -1148,6 +1175,61 @@ struct LampSyncLibraryPassInstallChecksTests {
             #expect(client.lastResult?.refusals == [])
             #expect(client.lastOutcome?.withheld.contains(path) == false)
         }
+        #expect(client.store.downloads(of: path) == 3)
+    }
+
+    @Test func anEditableOwnerCreatedDuringDownloadHoldsTheFoldedPath() async throws {
+        let client = try Client()
+        defer { client.remove() }
+        let path = SyncModuleFixture.study.path
+        let wrong = try SyncModuleFixture.studyBook(in: client.root)
+        try await client.store.seed(.init())
+        _ = try await client.store.write(fileAt: wrong, to: path, condition: .ifAbsent)
+        let library = client.library
+        client.store.beforeDownload(path) {
+            try await library.createEditableModule(kind: .notes, name: "Study", id: "Study", renamedAt: nil)
+        }
+        _ = try await client.pass()
+        #expect(client.lastOutcome?.failures.count == 1)
+        #expect(client.lastResult?.refusals == [])
+    }
+
+    @Test func anUnreadableEditableOwnerLeavesTheInstallRetryable() async throws {
+        let client = try Client()
+        defer { client.remove() }
+        let path = "Books/study.lamp"
+        var outcome = LampSyncBundlePass.Outcome()
+        outcome.failedInstalls = [(path, "revision", LampLibraryError.reservedModuleIdentifier("study"))]
+        try Data().write(to: client.library.rootURL)
+        await confirmation { warning in
+            let cache = LampSyncModuleRefusals(root: client.root, fileManager: .default) { level, message, _ in
+                if level == .warning, message.contains("check editable modules") { warning() }
+            }
+            let notices = await cache.record(outcome, source: client.source, library: client.library)
+            #expect(notices.isEmpty)
+        }
+    }
+
+    @Test func aFailedRefusalWritePreservesTheCommittedResult() async throws {
+        let client = try Client()
+        defer { client.remove() }
+        let path = "Books/study.lamp"
+        let wrong = try SyncModuleFixture.study.file(in: client.root, content: "Notes")
+        try await client.store.seed(.init())
+        _ = try await client.store.write(fileAt: wrong, to: path, condition: .ifAbsent)
+        let url = client.library.rootURL.appendingPathComponent(".lamp-sync-module-refusals.json")
+        client.store.beforeDownload(path) {
+            try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
+        }
+        try await confirmation { warning in
+            _ = try await client.pass(log: { level, message, _ in
+                if level == .warning, message.contains("save module refusals") { warning() }
+            })
+        }
+        let result = try #require(client.lastResult)
+        #expect(result.outcome.written?.bundle.manifest.entry(at: path)?.isMember == true)
+        #expect(result.outcome.failures.count == 1)
+        #expect(result.refusals.map(\.path) == [path])
     }
 
     @Test func aRefusedDownloadOverAnAgreedBookKeepsFailing() async throws {
@@ -1187,7 +1269,7 @@ struct LampSyncLibraryPassInstallChecksTests {
         cache.gather([
             .init(source: client.source, path: path),
             .init(source: client.source, path: path, revision: "old")
-        ], source: client.source, editableIDs: [], into: &files)
+        ], source: client.source, editablePaths: [], into: &files)
         #expect(files.withheld.isEmpty)
         #expect(files.withheldRevisions.isEmpty)
     }
@@ -1259,8 +1341,11 @@ struct LampSyncLibraryPassInstallChecksTests {
             _ = try await store.write(fileAt: wrong, to: path, condition: .unconditional)
         }
         try await confirmation { mismatch in
-            _ = try await client.pass(log: { level, _, detail in
-                if level == .warning, detail?.contains(path) == true, detail?.contains("GET") == true { mismatch() }
+            _ = try await client.pass(log: { level, message, detail in
+                if level == .warning, detail?.contains(path) == true, detail?.contains("GET") == true {
+                    #expect(message.contains("changed since the listing"))
+                    mismatch()
+                }
             })
         }
         let first = try #require(client.lastResult)
@@ -1290,7 +1375,7 @@ struct LampSyncLibraryPassInstallChecksTests {
         #expect(client.lastOutcome?.failures == [])
         var saved = LampSyncModuleRefusals(root: client.library.rootURL, fileManager: .default, log: { _, _, _ in })
         var files = LampSyncBundlePass.Gathered()
-        saved.gather([], source: client.source, editableIDs: [], into: &files)
+        saved.gather([], source: client.source, editablePaths: [], into: &files)
         #expect(files.withheldRevisions.isEmpty)
     }
 

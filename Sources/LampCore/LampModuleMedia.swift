@@ -22,6 +22,7 @@ import LampModuleKit
 /// says so: an older app must still take in the text of a kind that later
 /// gains media.
 public enum LampModuleMedia {
+    // Bump LampSyncModuleRefusals.rules if media checks change what sync refuses.
     public static let tableName = "module_media"
     /// The plan's proposal (D4), unmeasured, the same on both apps.
     public static let largestFile: Int64 = 512 << 20

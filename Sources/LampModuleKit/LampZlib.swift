@@ -18,6 +18,7 @@ import Foundation
 /// anything bound for disk should come through here rather than through
 /// `NSData.decompressed(using:)`.
 public enum LampZlib {
+    // Bump LampSyncModuleRefusals.rules if this limit changes what sync refuses.
     /// The most a module may unpack to, 6 GiB: the plan's proposal (D4),
     /// unmeasured, kept the same on both apps.
     public static let largestModule: Int64 = 6 << 30

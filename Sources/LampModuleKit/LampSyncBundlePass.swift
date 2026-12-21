@@ -526,6 +526,9 @@ public struct LampSyncBundlePass {
         let held = Set(gathered.local.map(\.path)).union(gathered.heldWithoutAFile)
         let known = held.union(manifest.paths)
         let spellings = Dictionary(grouping: known, by: folded)
+        func heldUnderAnySpelling(_ path: String) -> Bool {
+            spellings[folded(path)]?.contains(where: held.contains) == true
+        }
         let started = now()
         var asked = Set<String>()
         var unanswered = Set<String>()
@@ -772,7 +775,7 @@ public struct LampSyncBundlePass {
                             path, from: downloaded.url, agreedDigest: records.record(path, in: source)?.uploadedDigest
                         )
                     } catch {
-                        if filesByPath[path] == nil, !gathered.heldWithoutAFile.contains(path), let incoming {
+                        if let incoming, !heldUnderAnySpelling(path) {
                             outcome.failedInstalls.append((path, incoming, error))
                         }
                         throw error

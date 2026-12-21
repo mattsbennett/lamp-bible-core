@@ -91,12 +91,14 @@ struct LampSyncModuleRefusals {
         try JSONEncoder().encode(Cache(rules: rules, entries: [])).write(to: file(in: root), options: .atomic)
     }
 
+    private let log: LampSyncLog
     private let url: URL
     private let previous: Set<Entry>
     private var rulesChanged = false
     private var invalidated: Set<LampExactID> = []
 
-    init(root: URL, fileManager: FileManager, log: LampSyncLog) {
+    init(root: URL, fileManager: FileManager, log: @escaping LampSyncLog) {
+        self.log = log
         url = Self.file(in: root)
         do {
             let attributes = try fileManager.attributesOfItem(atPath: url.path)
@@ -115,7 +117,7 @@ struct LampSyncModuleRefusals {
     }
 
     mutating func gather(
-        _ client: Set<Member>, source: String, editableIDs: Set<LampExactID>, into files: inout LampSyncBundlePass.Gathered
+        _ client: Set<Member>, source: String, editablePaths: [String], into files: inout LampSyncBundlePass.Gathered
     ) {
         var choices = client
         // A local import or edit since a refusal must be able to sync.
@@ -123,12 +125,12 @@ struct LampSyncModuleRefusals {
         let here = previous.filter { LampExactID.same($0.member.source, source) }
         if !here.isEmpty {
             let local = Set(files.local.map(\.path)).union(files.heldWithoutAFile)
-                .union(files.refused.keys).union(files.deletedLocally.keys)
+                .union(files.refused.keys).union(files.deletedLocally.keys).union(editablePaths)
             let held = Set(local.map(LampSyncBundlePass.folded))
             for entry in here {
                 let path = entry.member.path
-                guard let id = LampSyncFolderLayout.remoteModuleID(of: path) else { continue }
-                if editableIDs.contains(LampExactID(id)) || held.contains(LampSyncBundlePass.folded(path)) {
+                guard LampSyncFolderLayout.remoteModuleID(of: path) != nil else { continue }
+                if held.contains(LampSyncBundlePass.folded(path)) {
                     invalidated.insert(LampExactID(path))
                 } else if entry.pending == nil {
                     choices.insert(entry.member)
@@ -145,22 +147,38 @@ struct LampSyncModuleRefusals {
         }
     }
 
+    // The bundle and records are already committed, so a cache failure must preserve the pass result.
     @MainActor func record(
         _ outcome: LampSyncBundlePass.Outcome, source: String, library: LampLibrary
-    ) async throws -> [LampSyncLibraryPass.Refusal] {
+    ) async -> [LampSyncLibraryPass.Refusal] {
         guard rulesChanged || !previous.isEmpty || !outcome.failedInstalls.isEmpty else { return [] }
         let kept = Set(outcome.keptLocal.map(LampExactID.init))
         var replaced = Set((outcome.installed + outcome.reconciled).map(LampExactID.init)).subtracting(kept)
         replaced.formUnion(invalidated)
         var notices: [LampSyncLibraryPass.Refusal] = []
         var additions = Set<Entry>()
-        for (path, revision, error) in outcome.failedInstalls {
-            // An editable owner can appear after gathering, even during
-            // the download, and may have no exported file yet.
+        var candidates = outcome.failedInstalls.filter { path, _, error in
             guard case .module = LampSyncFolderLayout.kind(of: path),
-                  !LampSyncLibrarySide.mergedIntoTheLibrary(path), Self.isRefusal(error),
-                  let id = LampSyncFolderLayout.remoteModuleID(of: path),
-                  try await library.editableModule(id: id) == nil else { continue }
+                  LampSyncFolderLayout.remoteModuleID(of: path) != nil else { return false }
+            return !LampSyncLibrarySide.mergedIntoTheLibrary(path) && Self.isRefusal(error)
+        }
+        // An editable owner can appear during download under another spelling
+        // of this path, before it has an exported file.
+        if !candidates.isEmpty {
+            do {
+                let owners = try await library.editableModules()
+                let held = try Set(owners.map { module in
+                    LampSyncBundlePass.folded(try LampSyncFolderLayout.modulePath(
+                        kind: LampSyncContentKind(module.kind), moduleID: module.id
+                    ))
+                })
+                candidates.removeAll { held.contains(LampSyncBundlePass.folded($0.path)) }
+            } catch {
+                log(.warning, "Could not check editable modules. Sync will retry failed installs.", String(describing: error))
+                candidates.removeAll()
+            }
+        }
+        for (path, revision, error) in candidates {
             replaced.insert(LampExactID(path))
             let member = Member(source: source, path: path, revision: revision)
             // A short response can look like a damaged archive. Some stores
@@ -185,7 +203,11 @@ struct LampSyncModuleRefusals {
             return entry?.isMember == true && LampExactID.same(entry?.path, $0.member.path)
         }
         if rulesChanged || entries != previous {
-            try JSONEncoder().encode(Cache(rules: Self.rules, entries: entries)).write(to: url, options: .atomic)
+            do {
+                try JSONEncoder().encode(Cache(rules: Self.rules, entries: entries)).write(to: url, options: .atomic)
+            } catch {
+                log(.warning, "Could not save module refusals. Sync may retry those modules.", String(describing: error))
+            }
         }
         return notices
     }
