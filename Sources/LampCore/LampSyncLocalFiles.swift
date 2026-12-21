@@ -217,7 +217,6 @@ extension LampSyncLocalFiles {
         var missing: [Unreadable] = []
         for devotional in devotionals {
             do {
-                let before = missing.count
                 let files = try LampSyncDevotionalMedia.outgoingFileURLs(
                     scope: .devotional,
                     owners: [.init(id: devotional.id, mediaJSON: devotional.mediaJSON, content: devotional.content)],
@@ -227,7 +226,8 @@ extension LampSyncLocalFiles {
                         path: path, reason: "“\(name(of: devotional))” refers to a file the library does not hold"
                     ))
                 }
-                guard missing.count == before else { continue }
+                // Every named picture can answer its own tombstone even
+                // when another attachment is missing from this writing.
                 candidates.append(contentsOf: files.map {
                     Candidate(path: $0.remotePath, kind: .devotionalMedia, url: $0.localURL)
                 })

@@ -1,4 +1,5 @@
 import Foundation
+import GRDB
 @testable import LampCore
 import LampModuleKit
 import Testing
@@ -67,6 +68,214 @@ struct LampSyncDocumentPassTests {
         defer { b.remove() }
         try await LampLibrary.$fixedMilliseconds.withValue(deletion - 10_000) {
             try await test(a, b, store)
+        }
+    }
+
+    private let picture = "WritingMedia/writing/w/sun.png"
+    private let secondPicture = "WritingMedia/writing/w/moon.png"
+
+    private func pictureFolder(_ client: Client) -> URL {
+        client.library.rootURL.appendingPathComponent("Media/Devotionals/w", isDirectory: true)
+    }
+
+    private func illustrated(module: String = LampPersonalModule.writing.id, text: String = "Dawn") -> LampDevotional {
+        LampDevotional(
+            id: "w", moduleID: module, moduleName: "Writing", title: "Dawn", content: text,
+            mediaJSON: #"[{"id":"s","type":"image","filename":"sun.png"},{"id":"m","type":"image","filename":"moon.png"}]"#
+        )
+    }
+
+    private func publishPictures(_ client: Client, module: String = LampPersonalModule.writing.id) async throws {
+        let folder = pictureFolder(client)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        try draft.write(to: folder.appendingPathComponent("sun.png"))
+        try edit.write(to: folder.appendingPathComponent("moon.png"))
+        try await client.library.savePersonalDevotional(illustrated(module: module))
+        _ = try await client.pass(openWritings: { [] })
+    }
+
+    @Test func deletingAWritingRemovesItsPicturesEverywhere() async throws {
+        try await withClients { a, b, store in
+            let c = try Client(sharing: store)
+            defer { c.remove() }
+            try await publishPictures(a)
+            for client in [b, c] {
+                _ = try await client.pass(openWritings: { [] })
+                try #require(try Data(contentsOf: pictureFolder(client).appendingPathComponent("sun.png")) == draft)
+            }
+            try await LampLibrary.$fixedMilliseconds.withValue(deletion) {
+                try #require(try await b.library.deletePersonalDevotional(id: "w") != nil)
+            }
+            try await confirmation { logged in
+                _ = try await b.pass(log: { _, message, _ in
+                    if message.contains("Writing picture folders swept 1") { logged() }
+                }, openWritings: { [] })
+            }
+            let outcome = try #require(b.lastOutcome)
+            for path in [picture, secondPicture] {
+                #expect(outcome.written?.bundle.manifest.entry(at: path)?.deletedAt == deletion)
+                #expect(outcome.reaped.contains(path))
+                #expect(store.body(at: path) == nil)
+            }
+            for client in [a, c] { _ = try await client.pass(openWritings: { [] }) }
+            for client in [a, b, c] {
+                #expect(!FileManager.default.fileExists(atPath: pictureFolder(client).path))
+                #expect(try await client.pass(openWritings: { [] }).isEmpty)
+                let quiet = try #require(client.lastOutcome)
+                #expect(quiet.uploaded.isEmpty && quiet.installed.isEmpty && quiet.reconciled.isEmpty)
+                #expect(quiet.tombstoned.isEmpty && quiet.reaped.isEmpty && quiet.failures.isEmpty)
+            }
+        }
+    }
+
+    @Test func anEditableWritingSweepsOnlyItsModulesMembers() async throws {
+        try await withClients { a, _, store in
+            try await a.library.createEditableModule(kind: .devotional, name: "Study", id: "study", renamedAt: 1)
+            let here = "WritingMedia/study/w/sun.png"
+            let away = "WritingMedia/away/w/sun.png"
+            let manifest = try LampSyncLibraryManifest().recordingWrite(away, revision: "other", replacing: nil, at: 1)
+            try await store.seed(.init(manifest: manifest))
+            try await publishPictures(a, module: "study")
+            try #require(store.body(at: here) == draft)
+            try await a.library.deleteEditableModuleWriting(moduleID: "study", id: "w")
+            _ = try await a.pass(openWritings: { [] })
+            #expect(store.body(at: here) == nil)
+            #expect(a.lastOutcome?.reaped.contains(here) == true)
+            #expect(a.lastOutcome?.written?.bundle.manifest.entry(at: away)?.isMember == true)
+        }
+    }
+
+    @Test func aPictureAHeldWritingNamesOutlivesTheTombstone() async throws {
+        try await withClients { a, _, store in
+            let stray = "WritingMedia/writing/w/stray.png"
+            let manifest = try LampSyncLibraryManifest().removing(picture, at: deletion, revision: nil)
+                .removing(stray, at: deletion, revision: nil)
+            try await store.seed(.init(manifest: manifest))
+            try FileManager.default.createDirectory(at: pictureFolder(a), withIntermediateDirectories: true)
+            try edit.write(to: pictureFolder(a).appendingPathComponent("stray.png"))
+            try await publishPictures(a)
+            #expect(store.body(at: picture) == draft)
+            #expect(a.lastOutcome?.written?.bundle.manifest.entry(at: picture)?.isMember == true)
+            #expect(a.lastOutcome?.uploaded.contains(picture) == true)
+            #expect(store.body(at: stray) == nil && store.downloads(of: stray) == 0)
+        }
+    }
+
+    @Test func removingAWholeEditableModuleLeavesItsPicturesOnTheServer() async throws {
+        try await withClients { a, b, store in
+            for client in [a, b] {
+                try await client.library.createEditableModule(kind: .devotional, name: "Study", id: "study", renamedAt: 1)
+            }
+            try await publishPictures(a, module: "study")
+            _ = try await b.pass(openWritings: { [] })
+            try #require(try await b.library.heldWriting(id: "w") != nil)
+            let path = "WritingMedia/study/w/sun.png"
+            let before = store.downloads(of: path)
+            try await LampLibrary.$fixedMilliseconds.withValue(deletion) {
+                try await a.library.deleteEditableModule(id: "study")
+                _ = try await a.pass(openWritings: { [] })
+                _ = try await b.pass(openWritings: { [] })
+            }
+            #expect(try await b.library.editableModule(id: "study") == nil)
+            #expect(store.body(at: path) == draft)
+            #expect(b.lastResult?.manifest.entry(at: path)?.isMember == true)
+            #expect(store.downloads(of: path) == before)
+        }
+    }
+
+    @Test func anInstalledWritingHoldsTheSharedPictureFolder() async throws {
+        try await withClients { a, b, store in
+            try await a.library.createEditableModule(kind: .devotional, name: "Study", id: "study", renamedAt: 1)
+            try await publishPictures(a, module: "study")
+            _ = try await b.pass(openWritings: { [] })
+            let sun = pictureFolder(b).appendingPathComponent("sun.png")
+            try #require(try Data(contentsOf: sun) == draft)
+            try #require(try await b.library.heldWritingIDs().isEmpty)
+            var ledger = LampPersonalDeletionLedger()
+            ledger.recordDeletion(.devotional, "W", at: deletion)
+            let before = store.downloads(of: "WritingMedia/study/w/sun.png")
+            try await b.library.mergePersonalDeletionLedger(ledger)
+            _ = try await b.pass(openWritings: { [] })
+            #expect(FileManager.default.fileExists(atPath: sun.path))
+            #expect(store.downloads(of: "WritingMedia/study/w/sun.png") == before)
+            #expect(store.body(at: "WritingMedia/study/w/sun.png") == draft)
+        }
+    }
+
+    @Test func aPendingChoiceKeepsTheOtherWritingsPicture() async throws {
+        try await withClients { a, _, store in
+            try await a.library.savePersonalDevotional(writing)
+            let db = try DatabaseQueue(path: a.library.rootURL.appendingPathComponent("UserData.sqlite").path)
+            let payload = try LampSyncConflictPayload.encode(illustrated(text: "Other"))
+            try await db.write { db in
+                try db.execute(sql: """
+                    INSERT INTO sync_conflicts (kind, id, detected, payload_json)
+                    VALUES ('devotional', 'w', 1700000000, ?)
+                    """, arguments: [payload])
+            }
+            try FileManager.default.createDirectory(at: pictureFolder(a), withIntermediateDirectories: true)
+            try draft.write(to: pictureFolder(a).appendingPathComponent("sun.png"))
+            let manifest = try LampSyncLibraryManifest().removing(picture, at: deletion, revision: nil)
+            try await store.seed(.init(manifest: manifest))
+            _ = try await a.pass(openWritings: { [] })
+            #expect(store.body(at: picture) == draft)
+            #expect(a.lastOutcome?.written?.bundle.manifest.entry(at: picture)?.isMember == true)
+        }
+    }
+
+    @Test func noPicturesAreSweptWithoutAnOpenSet() async throws {
+        try await withClients { a, _, store in
+            try await publishPictures(a)
+            try await a.library.deletePersonalDevotional(id: "w")
+            // Omit the argument entirely to exercise the public default.
+            let result = try await LampSyncLibraryPass(
+                library: a.library, store: store, source: a.source, preferenceSource: a.source,
+                workspace: a.root.appendingPathComponent("pass"), defaults: a.defaults, defaultsDomain: a.suiteName,
+                deviceName: "Test device", syncsWorkspaceFiles: false
+            ).run()
+            #expect(FileManager.default.fileExists(atPath: pictureFolder(a).path))
+            #expect(store.body(at: picture) == draft)
+            #expect(result.manifest.entry(at: picture)?.isMember == true)
+        }
+    }
+
+    @Test func anOpenWritingKeepsItsPicturesUntilDiscarded() async throws {
+        try await withClients { a, b, store in
+            try await publishPictures(a)
+            _ = try await b.pass(openWritings: { [] })
+            try await b.library.deletePersonalDevotional(id: "w")
+            _ = try await b.pass(openWritings: { [] })
+            try #require(store.body(at: picture) == nil)
+            _ = try await a.pass(openWritings: { ["W"] })
+            try #require(try await a.library.heldWriting(id: "w") == nil)
+            #expect(FileManager.default.fileExists(atPath: pictureFolder(a).appendingPathComponent("sun.png").path))
+            #expect(store.body(at: picture) == nil)
+            _ = try await a.pass(openWritings: { [] })
+            #expect(!FileManager.default.fileExists(atPath: pictureFolder(a).path))
+        }
+    }
+
+    @Test func aCancelledSweepKeepsAPicturesOwnQueuedDeletion() async throws {
+        try await withClients { a, b, store in
+            try await publishPictures(a)
+            _ = try await b.pass(openWritings: { [] })
+            try await LampLibrary.$fixedMilliseconds.withValue(deletion) {
+                try await b.library.deletePersonalDevotional(id: "w")
+                _ = try await b.pass(openWritings: { ["w"] })
+            }
+            try await LampLibrary.$fixedMilliseconds.withValue(deletion + 2_000) {
+                try await a.library.savePersonalDevotional(illustrated(text: "Edited"))
+            }
+            try LampSyncRemovedModules.update(inLibraryAt: b.library.rootURL) {
+                $0.record(secondPicture, at: deletion + 5_000)
+            }
+            store.beforeBundle = { _ = try await a.pass(openWritings: { [] }) }
+            _ = try await b.pass(openWritings: { [] })
+            try #require(store.beforeBundle == nil)
+            #expect(store.body(at: picture) == draft)
+            #expect(store.body(at: secondPicture) == nil)
+            #expect(b.lastOutcome?.written?.bundle.manifest.entry(at: secondPicture)?.deletedAt == deletion + 5_000)
+            #expect(LampSyncRemovedModules.load(fromLibraryAt: b.library.rootURL).removedAt[secondPicture] == nil)
         }
     }
 

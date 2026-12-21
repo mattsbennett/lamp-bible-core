@@ -24,6 +24,9 @@ public enum LampSyncLocalDeletion: Equatable, Sendable {
     case deck(String)
     /// The deck asset with this name.
     case deckAsset(String)
+    /// The ledger sweep owns the whole folder, even on a device that
+    /// never saw the picture as a live member.
+    case writingMedia(writingID: String)
     /// The review marks of a writing, or of one of the documents beside
     /// it. Deleted with what they are the marks of, and on a device that
     /// deletes it, everywhere: a file only removed here would be fetched
@@ -57,7 +60,7 @@ public enum LampSyncLocalDeletion: Equatable, Sendable {
     case skillFile(name: String, relativePath: String)
     /// The notes or writing collection, refused.
     case collection
-    /// Nothing a pass deletes locally: media goes with the module that shows
+    /// Nothing a pass deletes locally: other media goes with the module that shows
     /// it, any *other* workspace file's removal travels inside its tree — a
     /// conversation, the ledger itself — and a path outside the layout is
     /// never acted on.
@@ -94,7 +97,9 @@ public enum LampSyncLocalDeletion: Equatable, Sendable {
             }
             return LampWritingWorkspaceLayout.skillFile(ofPath: path)
                 .map(Self.skillFile) ?? .unsupported
-        case .devotionalMedia, .noteMedia, .bookMedia, .commentaryMedia, .dictionaryMedia:
+        case .devotionalMedia:
+            return .writingMedia(writingID: LampPath.components(path)[2])
+        case .noteMedia, .bookMedia, .commentaryMedia, .dictionaryMedia:
             return .unsupported
         }
     }
@@ -105,7 +110,7 @@ public enum LampSyncLocalDeletion: Equatable, Sendable {
     /// copy going back up (`thePlanNeverAsksForARefusedDeletion`).
     public var isAllowed: Bool {
         switch self {
-        case .module, .deck, .deckAsset, .writingReview, .writingDocument, .contextFile, .skillFile: true
+        case .module, .deck, .deckAsset, .writingMedia, .writingReview, .writingDocument, .contextFile, .skillFile: true
         case .collection, .unsupported: false
         }
     }

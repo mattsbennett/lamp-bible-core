@@ -160,6 +160,24 @@ public enum LampSyncDevotionalMedia {
             .appendingPathComponent(filename)
     }
 
+    // Enumerate the actual spellings once. The ledger can name the same
+    // folder in another case, even on a case-sensitive volume.
+    static func removeFolders(matching keys: Set<String>, in library: URL, fileManager: FileManager) throws -> Int {
+        let root = library.appendingPathComponent("Media", isDirectory: true)
+            .appendingPathComponent(LampMediaScope.devotional.folder, isDirectory: true)
+        guard LampSyncLocalWork.isReachedWithoutALink(root, from: library.standardizedFileURL, fileManager: fileManager),
+              fileManager.fileExists(atPath: root.path) else { return 0 }
+        var removed = 0
+        for folder in try fileManager.contentsOfDirectory(at: root, includingPropertiesForKeys: nil) {
+            try Task.checkCancellation()
+            guard keys.contains(LampBookMediaFiles.fileSystemKey(folder.lastPathComponent)),
+                  LampWorkspaceSources.isSafeDirectory(folder) else { continue }
+            try fileManager.removeItem(at: folder)
+            removed += 1
+        }
+        return removed
+    }
+
     /// Every media file one scope actually has on disk, whatever owns it.
     ///
     /// `outgoingFileURLs` asks the *owners* what files they refer to, which
@@ -179,8 +197,7 @@ public enum LampSyncDevotionalMedia {
     /// and saying so is true.
     ///
     /// Only regular files directly inside `Media/<folder>/<owner>/`. A link
-    /// is skipped, as `outgoingFileURLs` skips one, and for the reason
-    /// `decisions/0010` gives: a pass publishes only an ordinary file.
+    /// is skipped because a pass publishes only an ordinary file.
     /// - Parameter satisfying: the member paths this answer may cover.
     ///   **Required, and the whole safety of this.** Disk discovery exists to
     ///   say "that member is here", never to volunteer something new: a

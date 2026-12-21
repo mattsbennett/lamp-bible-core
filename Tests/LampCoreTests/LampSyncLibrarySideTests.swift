@@ -45,6 +45,11 @@ struct LampSyncLibrarySideTests {
             installed: installed, collections: collections
         )
         #expect(answers.map(\.path) == [path])
+        let shadowed = try await side.otherNamedPictures(
+            under: ["WritingMedia/study/a/sun.png", "WritingMedia/writing/a/sun.png"],
+            installed: installed, collections: collections
+        )
+        #expect(shadowed.isEmpty)
     }
 
     @Test func onlyPathsErasedSinceTheSnapshotAreHeldBack() async throws {

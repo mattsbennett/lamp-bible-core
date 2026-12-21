@@ -7214,6 +7214,36 @@ public actor LampLibrary {
         }
     }
 
+    // A new row or an installed archive can claim a folder between the
+    // ledger read and the sweep. Hold the same lock as those insertions.
+    func sweepWritingPictures(
+        deletedAt: [String: Int64], owners: LampSyncWritingFiles.Sweep, members: [String: Int64]
+    ) throws -> (folders: Int, deletions: [String: Int64]) {
+        let lock = try lockModuleIDs()
+        defer { lock.unlock() }
+        var gone = Dictionary(deletedAt.filter { owners.sweeps($0.key) }.map {
+            (LampBookMediaFiles.fileSystemKey($0.key), $0.value)
+        }, uniquingKeysWith: max)
+        for id in try heldWritingIDs() { gone[LampBookMediaFiles.fileSystemKey(id)] = nil }
+        for key in try matchingInstalledFolders(Set(gone.keys)) { gone[key] = nil }
+        guard !gone.isEmpty else { return (0, [:]) }
+
+        // A removed module leaves its server pictures for a reinstall.
+        var modules = Set(try editableModules(kind: .devotional).map { LampExactID($0.id) })
+        modules.insert(LampExactID(LampSyncLocalDeletion.writingCollectionID))
+        var deletions: [String: Int64] = [:]
+        for (path, written) in members where LampSyncFolderLayout.kind(of: path) == .devotionalMedia {
+            let parts = LampPath.components(path)
+            guard modules.contains(LampExactID(parts[1])),
+                  let deletion = gone[LampBookMediaFiles.fileSystemKey(parts[2])] else { continue }
+            deletions[path] = LampWritingDocumentStore.deletionStamp(written: written, deletion: deletion)
+        }
+        let folders = try LampSyncDevotionalMedia.removeFolders(
+            matching: Set(gone.keys), in: rootURL, fileManager: fileManager
+        )
+        return (folders, deletions)
+    }
+
     // An installed writing uses the same folder as a stored writing.
     // Only pictures already published on this source can be fetched again.
     // Check just IDs, once per sweep, and keep the folders on a read error.

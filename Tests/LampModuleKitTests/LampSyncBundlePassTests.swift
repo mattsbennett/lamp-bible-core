@@ -3123,23 +3123,9 @@ struct LampSyncBundlePassTests {
         #expect(outcome.tombstoned == [path])
     }
 
-    /// Every path a library deletes is one a listing reaches, and that is
-    /// what keeps a late deletion from being lost.
-    ///
-    /// `prunes` drops a tombstone once it is older than the lifetime, and for
-    /// a listed kind only once its file is gone from the listing too. An
-    /// unlisted kind goes by age alone — so a deletion of one, carried by a
-    /// device that had been away longer than the lifetime, would be
-    /// tombstoned and pruned inside a single update: the file reaped, and no
-    /// record left for any other device to read. Any device still holding a
-    /// copy with nothing recorded against it would publish it again.
-    ///
-    /// Unreachable today, and this is why: nothing unlisted is deletable.
-    /// Media and workspace files are `unsupported`, so the plan never
-    /// tombstones them. A deck asset is the one unlisted path a library does
-    /// delete, and no ledger on either device records one, so it never
-    /// reaches `deletedLocally` either — but it is the gap to watch, and
-    /// making any unlisted kind deletable opens it.
+    /// Unlisted picture tombstones can expire in the update that
+    /// publishes them. Writing folders are swept by the ledger even
+    /// when the manifest no longer records a deletion.
     @Test func everyDeletablePathIsOneAlistingReaches() throws {
         let paths = [
             "Translations/kjv.lamp", "Plans/mcheyne.lamp", "Notes/notes.lamp",
@@ -3158,12 +3144,31 @@ struct LampSyncBundlePassTests {
             }
         }
         #expect(
-            sawUnlistedAndDeletable == ["Workspaces/Presentations/Assets/a1b2c3.jpg"],
+            sawUnlistedAndDeletable == [
+                "WritingMedia/devotionals/w1/a.jpg", "Workspaces/Presentations/Assets/a1b2c3.jpg",
+            ],
             "an unlisted kind a library deletes can lose a late deletion to the prune"
         )
-        // And the one that is: no ledger records a deck image going, so the
-        // plan is never asked to tombstone one.
-        #expect(LampSyncFolderLayout.kind(of: "Workspaces/Presentations/Assets/a1b2c3.jpg")?.isMedia == true)
+        #expect(sawUnlistedAndDeletable.allSatisfy { LampSyncFolderLayout.kind(of: $0)?.isMedia == true })
+    }
+
+    @Test func anOlderBuildsTombstoneActionIsUnchanged() throws {
+        // Books still use the deletion policy older clients applied to
+        // every writing picture. Exercise that decision on the writing path.
+        let allowed = LampSyncLocalDeletion.target(of: "BookMedia/book/plate.png").isAllowed
+        let path = "WritingMedia/writing/w/a.png"
+        let manifest = try LampSyncLibraryManifest().removing(path, at: 100, revision: nil)
+        let entry = try #require(manifest.entry(at: path))
+        let absent = LampSyncFilePlan.action(
+            kind: .devotionalMedia, entry: entry, local: nil, deletedHere: nil, listed: nil, deletable: allowed
+        )
+        #expect(absent == .download)
+        let held = LampSyncFilePlan.action(
+            kind: .devotionalMedia, entry: entry,
+            local: .init(path: path, changedSinceUpload: false, lastRevision: "old", savedAt: nil),
+            deletedHere: nil, listed: nil, deletable: allowed
+        )
+        #expect(held == .init(upload: .ifAbsent, supersede: 100))
     }
 
     // MARK: - The deletion nobody here will carry out

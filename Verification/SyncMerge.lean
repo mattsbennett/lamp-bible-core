@@ -4945,12 +4945,12 @@ ledger instead. Any other notes or writing module is a module, and so is a
 highlight set: one file per set, so deleting a set deletes it everywhere. -/
 
 inductive LocalKind where
-  | module | collection | deck | deckAsset | media | workspaceFile | writingReview | writingDocument
+  | module | collection | deck | deckAsset | writingMedia | media | workspaceFile | writingReview | writingDocument
   | contextFile | skillFile | outside
   deriving DecidableEq, Repr
 
 inductive LocalDeletion where
-  | module (id : Nat) | deck | deckAsset | writingReview | writingDocument | contextFile
+  | module (id : Nat) | deck | deckAsset | writingMedia | writingReview | writingDocument | contextFile
   | skillFile | collection | unsupported
   deriving DecidableEq, Repr
 
@@ -4960,6 +4960,7 @@ def deleteTarget : LocalKind → Option Nat → LocalDeletion
   | .module, none => .unsupported
   | .deck, _ => .deck
   | .deckAsset, _ => .deckAsset
+  | .writingMedia, _ => .writingMedia
   | .writingReview, _ => .writingReview
   | .writingDocument, _ => .writingDocument
   | .contextFile, _ => .contextFile
@@ -4967,9 +4968,38 @@ def deleteTarget : LocalKind → Option Nat → LocalDeletion
   | .media, _ | .workspaceFile, _ | .outside, _ => .unsupported
 
 def deleteAllowed : LocalDeletion → Bool
-  | .module _ | .deck | .deckAsset | .writingReview | .writingDocument
+  | .module _ | .deck | .deckAsset | .writingMedia | .writingReview | .writingDocument
   | .contextFile | .skillFile => true
   | .collection | .unsupported => false
+
+-- An unlisted member supplies the revision to reap even on a device
+-- that has no local copy or file record.
+theorem aWritingsPicturesAreDeletedEverywhere (id : Option Nat) (w r t : Nat) :
+    let allowed := deleteAllowed (deleteTarget .writingMedia id)
+    let d := documentDeletionStamp (some w) t
+    let plan := filePlanAction .media (some ⟨some w, some r, none, none⟩) none (some d) none allowed
+    allowed = true ∧ plan.tombstone = some d ∧ plan.reap = some r := by
+  have bound : ¬ max t (w + 1) < w := by omega
+  simp [deleteAllowed, deleteTarget, documentDeletionStamp, filePlanAction, entryIsMember,
+    removeFile, ManifestEntry.withStamps, ManifestEntry.written, ManifestEntry.deleted,
+    laterStamp, stampLE, optKey, bound]
+
+-- Pictures have no independent deletions. A name is enough to date the
+-- held bytes past the tombstone, even without a writing deletion here.
+theorem aNamedPictureOutlivesItsTombstone (changed : Bool) (last written rev removed : Option Nat)
+    (d saved : Nat) (tombstone : entryIsMember ⟨written, rev, some d, removed⟩ = false) :
+    let file : HeldFile := ⟨changed, last, some (documentDeletionStamp (some d) saved)⟩
+    filePlanAction .media (some ⟨written, rev, some d, removed⟩) (some file) none none
+        (deleteAllowed (deleteTarget .writingMedia none)) =
+      { uploadAction .ifAbsent with supersede := some d } := by
+  have after : d < max saved (d + 1) := by omega
+  simp [filePlanAction, deleteAllowed, deleteTarget, tombstone, savedAfter, documentDeletionStamp, after]
+
+theorem anUnnamedPictureIsNotFetchedUnderATombstone (written rev removed : Option Nat) (d : Nat)
+    (tombstone : entryIsMember ⟨written, rev, some d, removed⟩ = false) :
+    filePlanAction .media (some ⟨written, rev, some d, removed⟩) none none none
+        (deleteAllowed (deleteTarget .writingMedia none)) = {} := by
+  simp [filePlanAction, deleteAllowed, deleteTarget, tombstone]
 
 -- A writing's review marks go with the writing, everywhere: a file removed
 -- here and not recorded would come back from the server's copy.
@@ -8154,6 +8184,7 @@ def manifestEntries : List ManifestEntry :=
 
 def localKindName : LocalKind → String
   | .module => "module" | .collection => "collection" | .deck => "deck"
+  | .writingMedia => "writingMedia"
   | .deckAsset => "deckAsset" | .media => "media" | .workspaceFile => "workspaceFile"
   | .writingReview => "writingReview" | .writingDocument => "writingDocument"
   | .contextFile => "contextFile" | .skillFile => "skillFile" | .outside => "outside"
@@ -8161,12 +8192,13 @@ def localKindName : LocalKind → String
 -- A module removal is checked to name the path's own ID, 7 here.
 def localDeletionName : LocalDeletion → String
   | .module id => if id == 7 then "module:own" else "module:other"
+  | .writingMedia => "writingMedia"
   | .deck => "deck" | .deckAsset => "deckAsset" | .writingReview => "writingReview"
   | .writingDocument => "writingDocument" | .contextFile => "contextFile" | .skillFile => "skillFile"
   | .collection => "collection" | .unsupported => "unsupported"
 
 #eval show IO Unit from do
-  for kind in [LocalKind.module, .collection, .deck, .deckAsset, .media, .workspaceFile,
+  for kind in [LocalKind.module, .collection, .deck, .deckAsset, .writingMedia, .media, .workspaceFile,
                .writingReview, .writingDocument, .contextFile, .skillFile, .outside] do
     IO.println <| conformanceLine "deleteTarget"
       [localKindName kind, localDeletionName (deleteTarget kind (some 7)),

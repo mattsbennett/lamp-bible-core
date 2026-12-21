@@ -1305,19 +1305,56 @@ public struct LampSyncLibrarySide: LampSyncSourceLibrary {
         let editableByKey: [String: LampEditableModule]
     }
 
+    private func canClaimWritingPictures(_ module: LampInstalledModule, in collections: EditableCollections) -> Bool {
+        module.kind == .devotional && !LampExactID.same(module.id, Self.remoteWritingModuleID)
+            && collections.editableByKey[LampBookMediaFiles.fileSystemKey(module.id)] == nil
+    }
+
+    /// The ordinary export names the live rows' pictures. A pending
+    /// choice can still restore the other copy, and an installed writing
+    /// can name a picture even though only editable rows are exported.
+    func otherNamedPictures(
+        under tombstones: Set<String>, installed: [LampInstalledModule], collections: EditableCollections
+    ) async throws -> [LampSyncLocalFiles.Candidate] {
+        var result: [LampSyncLocalFiles.Candidate] = []
+        func include(_ writing: LampDevotional, module: String) {
+            let files = LampSyncLocalFiles.devotionalMedia(
+                for: [writing], remoteModuleID: module, inLibraryAt: library.rootURL, fileManager: fileManager
+            )
+            result += files.candidates.filter { tombstones.contains($0.path) }
+        }
+        for pair in try await library.pendingSyncConflictPairs(kind: .devotional) {
+            guard case .devotional(let local, let incoming) = pair.copies else { continue }
+            include(incoming, module: local.moduleID == LampPersonalModule.writing.id
+                ? Self.remoteWritingModuleID : local.moduleID)
+        }
+        let modules = Dictionary(
+            grouping: installed.filter { canClaimWritingPictures($0, in: collections) }, by: { LampExactID($0.id) }
+        )
+        var checked = Set<LampExactID>()
+        for path in tombstones {
+            try Task.checkCancellation()
+            let parts = LampPath.components(path)
+            guard let module = modules[LampExactID(parts[1])]?.first,
+                  checked.insert(LampExactID(LampPath.splitLast(path).folder)).inserted,
+                  let writing = try await library.installedWriting(module: module, id: parts[2]) else { continue }
+            include(writing, module: module.id)
+        }
+        return result
+    }
+
     /// An installed archive can answer only existing paths. An editable
     /// module sharing its folder has first claim on all of its pictures.
     public func installedWritingPictures(
         claimedBy members: Set<String>, installed: [LampInstalledModule], collections: EditableCollections,
         fileManager: FileManager = .default
     ) async throws -> [LampSyncLocalFiles.Candidate] {
-        let installedWritings = Set(installed.filter { $0.kind == .devotional }.map { LampExactID($0.id) })
+        let installedWritings = Set(installed.filter { canClaimWritingPictures($0, in: collections) }
+            .map { LampExactID($0.id) })
         let claimWritings = Set(members.compactMap { path -> LampExactID? in
             guard LampSyncFolderLayout.kind(of: path) == .devotionalMedia,
                   let id = LampSyncFolderLayout.remoteModuleID(of: path),
-                  !LampExactID.same(id, Self.remoteWritingModuleID),
-                  installedWritings.contains(LampExactID(id)),
-                  collections.editableByKey[LampBookMediaFiles.fileSystemKey(id)] == nil else { return nil }
+                  installedWritings.contains(LampExactID(id)) else { return nil }
             return LampExactID(id)
         })
 
@@ -1742,6 +1779,10 @@ public struct LampSyncLibrarySide: LampSyncSourceLibrary {
             try removeFile(named: filename, from: deckStore.decksDirectoryURL)
         case .deckAsset(let filename):
             try removeFile(named: filename, from: deckStore.assetsDirectoryURL)
+        case .writingMedia:
+            // The gather sweeps the folder under the ledger and editor
+            // checks. A path alone cannot authorise unlinking a shared file.
+            return
         case .writingReview(let writingID, let documentKey):
             // By the key, which is what the file here is named: a
             // document's record whose name was too long to keep has a

@@ -908,6 +908,40 @@ public struct LampSyncLibraryPass {
         result.gathered.withheld = ambiguousPaths
         result.gathered.heldWithoutAFile = collections.heldWithoutAFile
 
+        // Sweep before gathering any writing files so nothing removed here is
+        // also offered for upload. Only a draft without a row sits out sync.
+        let personalLedger = try await library.personalDeletionLedger()
+        let ids = try await library.heldWritingIDs()
+        let held = Set(ids)
+        let keeps = LampSyncWritingFiles.Keeps(held: ids, ledger: personalLedger, unreadable: unreadableLedger)
+        let writingFiles = LampSyncWritingFiles(libraryRoot: library.rootURL, fileManager: fileManager)
+        let reviewStore = writingFiles.reviews
+        let documentStore = writingFiles.documents
+        // A whole-module deletion removes its rows before the gather but
+        // the archive afterwards. Leave those members for a reinstall.
+        let removedModules = Set(manifest.tombstones.compactMap { entry -> LampExactID? in
+            guard entry.kind == .module(.devotionals),
+                  let id = LampSyncFolderLayout.remoteModuleID(of: entry.path),
+                  !LampExactID.same(id, LampSyncLibrarySide.remoteWritingModuleID) else { return nil }
+            return LampExactID(id)
+        })
+        var manifestTimes: [String: Int64] = [:]
+        for member in manifest.members {
+            if openWritings != nil, !removedModules.isEmpty, member.kind == .devotionalMedia,
+               let id = LampSyncFolderLayout.remoteModuleID(of: member.path), removedModules.contains(LampExactID(id)) {
+                result.gathered.withheld.insert(member.path)
+            } else {
+                manifestTimes[member.path] = member.presentSince ?? 0
+            }
+        }
+        // A move deferred for an editor that closed during gather must
+        // still get its turn before the next sweep.
+        let sweep = try await writingFiles.sweepWorkspaces(
+            deletedAt: LampWritingReviewStore.deletedWritingTimes(in: personalLedger),
+            held: held, open: openAtMove.union(openWritings?() ?? []),
+            members: manifestTimes, pictureLibrary: openWritings == nil ? nil : library, log: log
+        )
+
         let writings = try await library.personalDevotionals()
         // The media the manifest already names. Disk discovery may only
         // answer for one of these: a file at a path nobody names would be
@@ -992,6 +1026,23 @@ public struct LampSyncLibraryPass {
             claimedBy: mediaMembers, installed: modulesHere, collections: collections, fileManager: fileManager
         )
 
+        let tombstones = Set(manifest.tombstones.lazy.filter { $0.kind == .devotionalMedia }.map(\.path))
+        if !tombstones.isEmpty {
+            let named = try await passLibrary.otherNamedPictures(
+                under: tombstones, installed: modulesHere, collections: collections
+            )
+            var seen = Set(candidates.map(\.path))
+            candidates += named.filter { seen.insert($0.path).inserted }
+        }
+        if openWritings != nil {
+            let recorded = Set(personalLedger.entries(of: .devotional).keys.map(LampBookMediaFiles.fileSystemKey))
+            let claimed = Set(candidates.lazy.filter {
+                $0.kind == .devotionalMedia && mediaMembers.contains($0.path)
+            }.map { LampBookMediaFiles.fileSystemKey(LampPath.components($0.path)[2]) })
+            log(.info, "Writing picture folders swept \(sweep.sweptPictureFolders), "
+                + "unrecorded but still claimed \(claimed.subtracting(recorded).count)", nil)
+        }
+
         // Keep the manifest's names in the gather even for an arriving book.
         // A picture already here must count as held before the download plan.
         let books = Set(modules.filter { $0.module.kind == .book }.map(\.module.id))
@@ -1070,25 +1121,6 @@ public struct LampSyncLibraryPass {
         candidates += decks.candidates
         result.gaps += decks.unplaceable
 
-        // Sweep before gathering either store so nothing removed here is
-        // also offered for upload. Only a draft without a row sits out sync.
-        let personalLedger = try await library.personalDeletionLedger()
-        let ids = try await library.heldWritingIDs()
-        let held = Set(ids)
-        let keeps = LampSyncWritingFiles.Keeps(held: ids, ledger: personalLedger, unreadable: unreadableLedger)
-        let writingFiles = LampSyncWritingFiles(libraryRoot: library.rootURL, fileManager: fileManager)
-        let reviewStore = writingFiles.reviews
-        let documentStore = writingFiles.documents
-        let manifestTimes = Dictionary(
-            manifest.members.map { ($0.path, $0.presentSince ?? 0) }, uniquingKeysWith: max
-        )
-        // A move deferred for an editor that closed during gather must
-        // still get its turn before the next sweep.
-        let sweep = try await writingFiles.sweepWorkspaces(
-            deletedAt: LampWritingReviewStore.deletedWritingTimes(in: personalLedger),
-            held: held, open: openAtMove.union(openWritings?() ?? []),
-            members: manifestTimes, log: log
-        )
         candidates += LampSyncLocalFiles.writingReviews(inLibraryAt: library.rootURL, fileManager: fileManager)
         if sweep.hasDrafts {
             result.gathered.withheld.formUnion(manifest.paths.filter(sweep.withholds))

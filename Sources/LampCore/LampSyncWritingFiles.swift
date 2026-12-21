@@ -36,6 +36,7 @@ public struct LampSyncWritingFiles: Sendable {
         private let open: Set<String>
         private let drafts: Set<String>
         private let folders: Set<String>
+        private(set) var sweptPictureFolders = 0
         public fileprivate(set) var deletions: [String: Int64] = [:]
 
         init(held: Set<String>, open: Set<String>) {
@@ -46,6 +47,11 @@ public struct LampSyncWritingFiles: Sendable {
             // Workspace names hash the original ID, so keep its spelling after matching owners.
             folders = Set(open.filter { drafts.contains(LampBookMediaFiles.fileSystemKey($0)) }
                 .map(LampWritingWorkspaceLayout.directoryName))
+        }
+
+        mutating func includePictures(_ pictures: (folders: Int, deletions: [String: Int64])) {
+            sweptPictureFolders = pictures.folders
+            deletions.merge(pictures.deletions, uniquingKeysWith: max)
         }
 
         /// An editor can still put the writing back or recover under a new ID
@@ -109,8 +115,8 @@ public struct LampSyncWritingFiles: Sendable {
     @LampWritingWorkspaceFiles
     func sweepWorkspaces(
         deletedAt: [String: Int64], held: Set<String>, open: Set<String>, members: [String: Int64],
-        log: LampSyncLog
-    ) throws -> Sweep {
+        pictureLibrary: LampLibrary? = nil, log: LampSyncLog
+    ) async throws -> Sweep {
         let owners = Sweep(held: held, open: open)
         var deferred = open
         for id in deletedAt.keys where owners.sweeps(id) {
@@ -129,7 +135,14 @@ public struct LampSyncWritingFiles: Sendable {
             }
             if ledger.synced != before { try ledger.save(in: workspace) }
         }
-        return try sweep(deletedAt: deletedAt, held: held, open: deferred, members: members)
+        var sweep = try sweep(deletedAt: deletedAt, held: held, open: deferred, members: members)
+        if let pictureLibrary, !deletedAt.isEmpty {
+            let pictures = try await pictureLibrary.sweepWritingPictures(
+                deletedAt: deletedAt, owners: sweep, members: members
+            )
+            sweep.includePictures(pictures)
+        }
+        return sweep
     }
 
     /// Staging can change a document's date, so read it from the original.
@@ -184,8 +197,11 @@ public struct LampSyncWritingFiles: Sendable {
             if let document = LampWritingWorkspaceLayout.document(ofPath: path) {
                 return !folders.contains(document.folder)
             }
-            guard let id = LampSyncFolderLayout.writingID(ofReviewPath: path) else { return false }
-            return !owners.contains(LampBookMediaFiles.fileSystemKey(id))
+            switch LampSyncLocalDeletion.target(of: path) {
+            case .writingReview(let id, _), .writingMedia(let id):
+                return !owners.contains(LampBookMediaFiles.fileSystemKey(id))
+            default: return false
+            }
         }
     }
 
@@ -231,7 +247,6 @@ public struct LampSyncWritingFiles: Sendable {
         /// A document's marks also inherit its date even if their own
         /// tombstone was made later than the document's.
         func raise(in files: inout LampSyncBundlePass.Gathered, manifest: LampSyncLibraryManifest) {
-            guard !isEmpty else { return }
             var marks: [String: Int64] = [:]
             for file in files.local {
                 let path = file.path
@@ -239,6 +254,15 @@ public struct LampSyncWritingFiles: Sendable {
                 let deletion: Int64?
                 var review: String?
                 switch file.kind {
+                case .devotionalMedia:
+                    // Disk claims only cover live members. Under a tombstone
+                    // only a named picture reaches us, and pictures are never
+                    // removed individually, so there is no upper bound.
+                    guard files.deletedLocally[path] == nil, let date = entry.deletedAt else { continue }
+                    files.savedAt[path] = LampWritingDocumentStore.deletionStamp(
+                        written: date, deletion: files.savedAt[path] ?? .min
+                    )
+                    continue
                 case .writingDocument:
                     guard let document = LampWritingWorkspaceLayout.document(ofPath: path),
                           let owner = folders[document.folder] else { continue }
@@ -249,7 +273,7 @@ public struct LampSyncWritingFiles: Sendable {
                           withholds(id) || self.deletion(of: id) != nil else { continue }
                     deletion = self.deletion(of: id)
                 case .deck:
-                    guard let data = try? Data(contentsOf: file.url),
+                    guard !isEmpty, let data = try? Data(contentsOf: file.url),
                           let id = try? LampPresentationDeckStore.decode(data).writingID,
                           withholds(id) || self.deletion(of: id) != nil else { continue }
                     deletion = self.deletion(of: id)

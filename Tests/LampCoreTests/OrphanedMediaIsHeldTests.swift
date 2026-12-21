@@ -60,6 +60,33 @@ struct OrphanedMediaIsHeldTests {
         #expect(gathered.missing.isEmpty)
     }
 
+    @MainActor @Test func picturesTheLedgerDoesNotRecordAreStillClaimed() async throws {
+        let client = try LampSyncLibraryPassInstallChecksTests.Client()
+        defer { client.remove() }
+        let owner = "DAE17410-9918-4F80-8143-94211250BEE9"
+        let path = "WritingMedia/writing/\(owner)/one.jpg"
+        let url = try writeMedia(in: client.library.rootURL, scope: .devotional, owner: owner, named: "one.jpg")
+        let revision = try await client.store.write(fileAt: url, to: path, condition: .ifAbsent)
+        let manifest = try LampSyncLibraryManifest().recordingWrite(path, revision: revision, replacing: nil, at: 1)
+        try await client.store.seed(.init(manifest: manifest))
+        var records = LampSyncFileRecords()
+        records.recordInstall(path, in: client.source, revision: revision, digest: try LampSyncContentRevision.digest(forFileAt: url))
+        try records.save(toLibraryAt: client.library.rootURL)
+        // Run the sweep for a real deletion alongside the unrecorded folder.
+        try await client.library.savePersonalDevotional(.init(
+            id: "gone", moduleID: LampPersonalModule.writing.id, moduleName: "Writing", title: "Gone", content: "Text"
+        ))
+        try await client.library.deletePersonalDevotional(id: "gone")
+        try await confirmation { logged in
+            _ = try await client.pass(log: { _, message, _ in
+                if message.contains("unrecorded but still claimed 1") { logged() }
+            }, openWritings: { [] })
+        }
+        #expect(FileManager.default.fileExists(atPath: url.path))
+        #expect(client.store.downloads(of: path) == 0)
+        #expect(client.lastOutcome?.written?.bundle.manifest.entry(at: path)?.isMember == true)
+    }
+
     /// A note's picture whose note is gone, the same way: one hole, both
     /// scopes.
     @Test func claimsAnotePictureWhoseNoteTheLibraryNoLongerHas() throws {

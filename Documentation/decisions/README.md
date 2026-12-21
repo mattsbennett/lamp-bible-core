@@ -453,3 +453,6 @@ and the revisions core withholds after a refused install.
 
 0200 (a swept file is deleted when its writing was) covers how a held
 writing keeps its documents, marks and decks across sync retries.
+
+0201 (a writing's pictures go with its words) covers folder ownership,
+server deletion and why a named picture survives any tombstone.

@@ -1283,9 +1283,12 @@ struct SyncModelConformanceTests {
         // kind a class stands for, so a kind added to one is held to the
         // class's rules by its own path, not only by an older kind's.
         let paths: [String: [String]] = [
-            "media:true": [try LampSyncFolderLayout.deckAssetPath(filename: "a.png")],
-            "media:false": [
+            "media:true": [
+                try LampSyncFolderLayout.deckAssetPath(filename: "a.png"),
                 "WritingMedia/m/w/a.png",
+            ],
+            "media:false": [
+                "NoteMedia/notes/1001001/a.png",
                 "BookMedia/b/plates/a.png",
                 try LampSyncFolderLayout.commentaryMediaPath(moduleID: "c", filename: "a.png"),
                 "DictionaryMedia/d/a.png",
@@ -1362,8 +1365,12 @@ struct SyncModelConformanceTests {
             ],
             "deck": [try LampSyncFolderLayout.deckPath(deckID: "easter")],
             "deckAsset": [try LampSyncFolderLayout.deckAssetPath(filename: "a.png")],
-            "media": [
+            "writingMedia": [
                 try LampSyncFolderLayout.devotionalMediaPath(moduleID: "m", devotionalID: "w", filename: "a.png"),
+                "WritingMedia/writing/w/a.png",
+            ],
+            "media": [
+                "NoteMedia/notes/1001001/a.png",
                 try LampSyncFolderLayout.bookMediaPath(moduleID: "b", path: "plates/a.png"),
                 try LampSyncFolderLayout.commentaryMediaPath(moduleID: "c", filename: "a.png"),
                 "DictionaryMedia/d/a.png",
@@ -1409,6 +1416,7 @@ struct SyncModelConformanceTests {
                 return id == LampSyncFolderLayout.remoteModuleID(of: path) ? "module:own" : "module:other"
             case .deck: return "deck"
             case .deckAsset: return "deckAsset"
+            case .writingMedia(let id): return id == "w" ? "writingMedia" : "writingMedia:other"
             case .writingReview(let id, let documentKey):
                 let target = LampSyncFolderLayout.reviewTarget(ofPath: path)
                 return id == target?.writingID && documentKey == target?.documentKey
