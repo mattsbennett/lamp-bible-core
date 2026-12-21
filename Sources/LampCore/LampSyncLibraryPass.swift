@@ -307,6 +307,15 @@ public struct LampSyncLibraryPass {
         }
     }
 
+    /// Forget core's refusals and pending damage checks at every source.
+    /// A running pass owns the same file and could restore the old entries.
+    /// Client set-asides remain under the client's control.
+    public static func clearModuleRefusals(inLibraryAt root: URL) throws {
+        let key = Data(root.resolvingSymlinksInPath().standardizedFileURL.path.utf8)
+        guard !running.contains(key) else { throw PassError.alreadyRunning }
+        try LampSyncModuleRefusals.clear(root: root)
+    }
+
     public func run() async throws -> Result {
         // Nothing done for a caller who has already let go, not even the
         // settings journal's replay.
@@ -350,7 +359,7 @@ public struct LampSyncLibraryPass {
             LampSyncFileRecords.readIfAvailable(fromLibraryAt: recordsRoot, fileManager: recordsFiles)
         }.value
         var records = loaded ?? LampSyncFileRecords()
-        var refusals = try LampSyncModuleRefusals(root: recordsRoot, fileManager: recordsFiles)
+        var refusals = LampSyncModuleRefusals(root: recordsRoot, fileManager: recordsFiles, log: log)
         let erased = try await library.pendingErasure()
         erased.apply(to: &records)
         var migratedInstalledDates = false
@@ -525,7 +534,10 @@ public struct LampSyncLibraryPass {
                 // the queue read. Never publish its path deletion ahead
                 // of the item deletions committed before it was queued.
                 var files = gathered.gathered
-                refusals.gather(setAside, source: source, into: &files)
+                refusals.gather(setAside, source: source, editableIDs: gathered.editableIDs, into: &files)
+                files.revisionMismatch = { [log] path, listed, received in
+                    log(.warning, "The listed and downloaded module revisions differ", "\(path) listed \(listed), GET \(received)")
+                }
                 let queued = carriedDeletions.filter { path, _ in
                     let kind = LampSyncFolderLayout.kind(of: path)
                     return kind == .module(.notes) || kind == .module(.devotionals)
@@ -713,7 +725,7 @@ public struct LampSyncLibraryPass {
         }
         try clientCommit.get()
         return Result(
-            outcome: outcome, refusals: try refusals.record(outcome, source: source),
+            outcome: outcome, refusals: try await refusals.record(outcome, source: source, library: library),
             gaps: gaps.filter { !outcome.withheld.contains($0.path) }, skippedHighlightSets: skippedHighlightSets,
             foldedHighlightSets: learned.foldedHighlightSets,
             adoption: adoption.map { ($0.module.id, $0.module.kind, $0.verdict, $0.skipped) },
@@ -724,6 +736,7 @@ public struct LampSyncLibraryPass {
 
     private struct GatheredLibrary {
         var gathered = LampSyncBundlePass.Gathered()
+        var editableIDs: Set<LampExactID> = []
         var repicked: [String: Int64] = [:]
         var migratedInstalledDates = false
         var gaps: [LampSyncLocalFiles.Unreadable] = []
@@ -763,6 +776,7 @@ public struct LampSyncLibraryPass {
         let modules = try await library.installedModuleFiles()
         let placed = LampSyncLocalFiles.installedModules(modules, here: here)
         let states = try await library.editableModuleSaveTimes()
+        result.editableIDs = Set(states.map { LampExactID($0.module.id) })
         result.gaps += placed.unplaceable
 
         // A set can have different names on different servers. Discover this

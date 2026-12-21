@@ -6435,6 +6435,10 @@ public actor LampLibrary {
         let backupCreated: Int64?
     }
 
+    // Only this personal-content error follows from duplicate rows in
+    // the archive. Other failures can depend on local edits.
+    static let repeatedVerse = LampLibraryError.invalidPersonalContent("A module with two notes on one verse is read-only.")
+
     private func readEditableArchive(
         from url: URL, honoursReadOnly: Bool, expectedID: String?, expectedKind: LampModuleKind?,
         convertingInstall: Bool = false, restoring: Bool = false
@@ -6508,7 +6512,7 @@ public actor LampLibrary {
             if kind == .notes {
                 let (notes, media) = try archivedNotes(db, databaseURL: databaseURL, moduleID: id, accepting: accept)
                 guard Set(notes.map(\.reference)).count == notes.count else {
-                    throw LampLibraryError.invalidPersonalContent("A module with two notes on one verse is read-only.")
+                    throw Self.repeatedVerse
                 }
                 if convertingInstall, notes.contains(where: { Self.importableReference($0.reference) == nil }) {
                     throw LampLibraryError.unsupportedModuleSchema

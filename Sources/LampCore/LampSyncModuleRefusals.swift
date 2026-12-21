@@ -2,8 +2,9 @@ import Foundation
 import LampModuleKit
 
 extension LampSyncLibraryPass {
-    /// A member this device leaves on one server. With no revision the
-    /// choice lasts for as long as the client supplies it.
+    /// A module this device leaves on one server. Other file kinds are ignored.
+    /// Supply the revision as listed by the server (the manifest revision
+    /// for a folder), or omit it to withhold while the client supplies it.
     public struct SetAside: Hashable, Codable, Sendable {
         public let source: String
         public let path: String
@@ -27,41 +28,115 @@ extension LampSyncLibraryPass {
         }
     }
 
-    /// The first failed install of this revision. The same failure is in
-    /// the pass's failures, so a client can explain it in place.
-    public struct Refusal: Sendable {
+    /// On the first pass that refuses a module, its path appears in both
+    /// `Result.refusals` and `outcome.failures`. Read refusals first to avoid
+    /// showing the same failure twice. Suspected download damage appears
+    /// only in failures until another pass confirms it.
+    public struct Refusal: Equatable, Sendable {
         public let source: String
         public let path: String
         public let revision: String
         public let reason: String
+
+        public init(source: String, path: String, revision: String, reason: String) {
+            self.source = source
+            self.path = path
+            self.revision = revision
+            self.reason = reason
+        }
+
+        public static func == (lhs: Self, rhs: Self) -> Bool {
+            LampExactID.same(lhs.source, rhs.source) && LampExactID.same(lhs.path, rhs.path)
+                && LampExactID.same(lhs.revision, rhs.revision) && lhs.reason == rhs.reason
+        }
     }
 }
 
-/// Only the library pass writes this file, under the same exclusion as
-/// the records. A refusal is never evidence of having installed a file.
+/// The library pass and an explicit reset share the records' exclusion.
+/// A refusal is never evidence of having installed a file.
 struct LampSyncModuleRefusals {
     typealias Member = LampSyncLibraryPass.SetAside
-    private let url: URL
-    private var refused: Set<Member>
 
-    init(root: URL, fileManager: FileManager) throws {
-        url = root.appendingPathComponent(".lamp-sync-module-refusals.json")
+    // Bump when install rules change so an upgrade can accept old downloads.
+    static let rules = 1
+
+    private enum Damage: String, Codable {
+        case decompression, archive, integrity
+
+        init?(_ error: Error) {
+            switch error {
+            case LampLibraryError.decompressionFailed: self = .decompression
+            case LampPortableModuleInspector.InspectionError.invalidArchive: self = .archive
+            case LampLibraryError.integrityCheckFailed: self = .integrity
+            default: return nil
+            }
+        }
+    }
+
+    private struct Entry: Codable, Hashable {
+        let member: Member
+        let pending: Damage?
+    }
+
+    private struct Cache: Codable {
+        let rules: Int
+        let entries: Set<Entry>
+    }
+
+    private static func file(in root: URL) -> URL {
+        root.appendingPathComponent(".lamp-sync-module-refusals.json")
+    }
+
+    static func clear(root: URL) throws {
+        try JSONEncoder().encode(Cache(rules: rules, entries: [])).write(to: file(in: root), options: .atomic)
+    }
+
+    private let url: URL
+    private let previous: Set<Entry>
+    private var rulesChanged = false
+    private var invalidated: Set<LampExactID> = []
+
+    init(root: URL, fileManager: FileManager, log: LampSyncLog) {
+        url = Self.file(in: root)
         do {
             let attributes = try fileManager.attributesOfItem(atPath: url.path)
             guard attributes[.type] as? FileAttributeType == .typeRegular else {
                 throw CocoaError(.fileReadUnknown)
             }
-            // A damaged cache costs another install attempt. Only a
-            // client can withhold an unversioned path indefinitely.
-            refused = try JSONDecoder().decode(Set<Member>.self, from: Data(contentsOf: url))
-                .filter { $0.revision != nil }
-        } catch CocoaError.fileNoSuchFile, CocoaError.fileReadNoSuchFile, is DecodingError {
-            refused = []
+            let cache = try JSONDecoder().decode(Cache.self, from: Data(contentsOf: url))
+            rulesChanged = cache.rules != Self.rules
+            previous = rulesChanged ? [] : cache.entries.filter { $0.member.revision != nil }
+        } catch CocoaError.fileNoSuchFile, CocoaError.fileReadNoSuchFile {
+            previous = []
+        } catch {
+            log(.warning, "Could not read module refusals. Sync will retry those modules.", String(describing: error))
+            previous = []
         }
     }
 
-    func gather(_ client: Set<Member>, source: String, into files: inout LampSyncBundlePass.Gathered) {
-        for member in refused.union(client) where LampExactID.same(member.source, source) {
+    mutating func gather(
+        _ client: Set<Member>, source: String, editableIDs: Set<LampExactID>, into files: inout LampSyncBundlePass.Gathered
+    ) {
+        var choices = client
+        // A local import or edit since a refusal must be able to sync.
+        // Explicit client choices have their own lifetime.
+        let here = previous.filter { LampExactID.same($0.member.source, source) }
+        if !here.isEmpty {
+            let local = Set(files.local.map(\.path)).union(files.heldWithoutAFile)
+                .union(files.refused.keys).union(files.deletedLocally.keys)
+            let held = Set(local.map(LampSyncBundlePass.folded))
+            for entry in here {
+                let path = entry.member.path
+                guard let id = LampSyncFolderLayout.remoteModuleID(of: path) else { continue }
+                if editableIDs.contains(LampExactID(id)) || held.contains(LampSyncBundlePass.folded(path)) {
+                    invalidated.insert(LampExactID(path))
+                } else if entry.pending == nil {
+                    choices.insert(entry.member)
+                }
+            }
+        }
+        for member in choices where LampExactID.same(member.source, source) {
+            guard case .module = LampSyncFolderLayout.kind(of: member.path) else { continue }
             if let revision = member.revision {
                 files.withheldRevisions[LampExactID(member.path), default: []].insert(revision)
             } else {
@@ -70,26 +145,47 @@ struct LampSyncModuleRefusals {
         }
     }
 
-    mutating func record(
-        _ outcome: LampSyncBundlePass.Outcome, source: String
-    ) throws -> [LampSyncLibraryPass.Refusal] {
-        guard !refused.isEmpty || !outcome.failedInstalls.isEmpty else { return [] }
+    @MainActor func record(
+        _ outcome: LampSyncBundlePass.Outcome, source: String, library: LampLibrary
+    ) async throws -> [LampSyncLibraryPass.Refusal] {
+        guard rulesChanged || !previous.isEmpty || !outcome.failedInstalls.isEmpty else { return [] }
         let kept = Set(outcome.keptLocal.map(LampExactID.init))
         var replaced = Set((outcome.installed + outcome.reconciled).map(LampExactID.init)).subtracting(kept)
+        replaced.formUnion(invalidated)
         var notices: [LampSyncLibraryPass.Refusal] = []
+        var additions = Set<Entry>()
         for (path, revision, error) in outcome.failedInstalls {
+            // An editable owner can appear after gathering, even during
+            // the download, and may have no exported file yet.
             guard case .module = LampSyncFolderLayout.kind(of: path),
-                  !LampSyncLibrarySide.mergedIntoTheLibrary(path), Self.isRefusal(error) else { continue }
+                  !LampSyncLibrarySide.mergedIntoTheLibrary(path), Self.isRefusal(error),
+                  let id = LampSyncFolderLayout.remoteModuleID(of: path),
+                  try await library.editableModule(id: id) == nil else { continue }
             replaced.insert(LampExactID(path))
+            let member = Member(source: source, path: path, revision: revision)
+            // A short response can look like a damaged archive. Some stores
+            // report no size, so require the same damage on two passes.
+            if let damage = Damage(error), !previous.contains(where: {
+                $0.pending == damage && LampExactID.same($0.member.source, source)
+                    && LampExactID.same($0.member.path, path)
+                    && LampSyncConditionalWrite.namesSameRevision($0.member.revision, revision)
+            }) {
+                additions.insert(Entry(member: member, pending: damage))
+                continue
+            }
+            additions.insert(Entry(member: member, pending: nil))
             notices.append(.init(source: source, path: path, revision: revision, reason: Self.reason(error)))
         }
-        let previous = refused
-        refused = refused.filter { !LampExactID.same($0.source, source) || !replaced.contains(LampExactID($0.path)) }
-        for notice in notices {
-            refused.insert(Member(source: source, path: notice.path, revision: notice.revision))
+        let manifest = outcome.written?.bundle.manifest
+        let entries = previous.filter {
+            !LampExactID.same($0.member.source, source) || !replaced.contains(LampExactID($0.member.path))
+        }.union(additions).filter {
+            guard LampExactID.same($0.member.source, source) else { return true }
+            let entry = manifest?.entry(at: $0.member.path)
+            return entry?.isMember == true && LampExactID.same(entry?.path, $0.member.path)
         }
-        if refused != previous {
-            try JSONEncoder().encode(refused).write(to: url, options: .atomic)
+        if rulesChanged || entries != previous {
+            try JSONEncoder().encode(Cache(rules: Self.rules, entries: entries)).write(to: url, options: .atomic)
         }
         return notices
     }
@@ -110,6 +206,8 @@ struct LampSyncModuleRefusals {
     /// no reason to expect the same failure on a later attempt.
     static func isRefusal(_ error: Error) -> Bool {
         switch error {
+        case let error as LampLibraryError where error == LampLibrary.repeatedVerse:
+            true
         case LampLibraryError.unsafeModuleIdentifier, LampLibraryError.reservedModuleIdentifier,
              LampLibraryError.moduleKindConflict, LampLibraryError.moduleIdentifierMismatch,
              LampLibraryError.decompressionFailed, LampLibraryError.moduleTooLarge,

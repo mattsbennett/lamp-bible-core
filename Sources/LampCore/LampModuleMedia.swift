@@ -244,7 +244,7 @@ public enum LampModuleMedia {
                 var blob: OpaquePointer?
                 let opened = sqlite3_blob_open(db.sqliteConnection, "main", tableName, "bytes", file.rowid, 0, &blob)
                 guard opened == SQLITE_OK, let blob else {
-                    throw DatabaseError(resultCode: ResultCode(rawValue: opened))
+                    throw blobError(opened)
                 }
                 defer { sqlite3_blob_close(blob) }
                 guard Int64(sqlite3_blob_bytes(blob)) == file.size else {
@@ -260,7 +260,7 @@ public enum LampModuleMedia {
                     let count = Int(min(Int64(chunkSize), file.size - offset))
                     let read = sqlite3_blob_read(blob, chunk, Int32(count), Int32(offset))
                     guard read == SQLITE_OK else {
-                        throw DatabaseError(resultCode: ResultCode(rawValue: read))
+                        throw blobError(read)
                     }
                     hasher.update(bufferPointer: UnsafeRawBufferPointer(start: chunk, count: count))
                     var written = 0
@@ -280,6 +280,14 @@ public enum LampModuleMedia {
                 return url
             }
         }
+    }
+
+    /// Only corruption reported by the incoming blob read identifies
+    /// damaged content. Local database and temporary I/O failures can retry.
+    static func blobError(_ code: Int32) -> Error {
+        let error = DatabaseError(resultCode: ResultCode(rawValue: code))
+        if error.resultCode == .SQLITE_CORRUPT { return LampPortableModuleInspector.InspectionError.invalidArchive }
+        return error
     }
 
     /// Writes the module at `databaseURL` without its table to `strippedURL`,

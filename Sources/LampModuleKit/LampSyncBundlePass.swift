@@ -196,8 +196,8 @@ public struct LampSyncBundlePass {
         /// A file the server would not take, or one whose work failed. The
         /// pass carries on and reports, rather than abandoning the rest.
         public var failures: [String] = []
-        // The library needs the revision of the body it refused. A listing
-        // can already be stale when the download starts.
+        // Only failed arrivals at absent paths can become refusals.
+        // Prefer the body's revision because the listing can be stale.
         package var failedInstalls: [(path: String, revision: String, error: Error)] = []
         package var withheld: Set<String> = []
         /// Files fetched although this client's own records say it installed
@@ -331,28 +331,27 @@ public struct LampSyncBundlePass {
         /// says nothing true, and is dropped rather than believed.
         public var heldWithoutAFile: Set<String> = []
 
-        /// Paths this client has **chosen** not to hold.
-        ///
-        /// Not a claim and not a failure. `heldWithoutAFile` asserts a fact
-        /// about content — *I have this, in another form* — and the engine
-        /// then plans for it; `refused` says the gather could not read
-        /// something and wants it reported. This says only that the client
-        /// is not taking part in this path: it is left out of the plan
-        /// before any action, so nothing is fetched, nothing is deleted,
-        /// nothing is recorded, and pruning still sees the whole listing
-        /// (`0013`'s treatment, which the phone has applied to every
-        /// workspace file since the beginning through `plannedKinds`).
-        ///
-        /// This exists so a client can decline a path rather than a *kind*.
-        /// A writing's sources are the case: hundreds of megabytes of PDFs
-        /// that a second device should be able to see without pulling, and
-        /// that the Mac holding them may offload once it has them on the
-        /// server. A member with no local copy is otherwise fetched on
-        /// every pass for ever, which is `0016`'s defect — and the lesson
-        /// those records carry is why this is a policy rather than an
-        /// inference: it asserts nothing about *why* the file is absent.
+        /// Paths this device leaves out of the plan, including offloaded
+        /// sources, open drafts and modules set aside or refused here.
+        /// Withholding makes no claim about local content. The pass skips
+        /// transfers, deletions, records and failure or missing reports for
+        /// these paths, but pruning still needs the whole listing.
         public var withheld: Set<String> = []
+        /// A module stays out until the listing shows a different revision.
+        /// Folder listings use the member's manifest revision so comparison
+        /// never downloads an evicted member. Check the body again because
+        /// a listing can go stale before the download.
         package var withheldRevisions: [LampExactID: Set<String>] = [:]
+
+        package var revisionMismatch: ((String, String, String) -> Void)?
+
+        func incomingRevision(_ path: String, received: String?, listed: String?) -> String? {
+            if let received, let listed, case .module = LampSyncFolderLayout.kind(of: path),
+               !LampSyncConditionalWrite.namesSameRevision(received, listed) {
+                revisionMismatch?(path, listed, received)
+            }
+            return received ?? listed
+        }
 
         func withholds(_ path: String, revision: String?) -> Bool {
             guard !withheldRevisions.isEmpty, let revisions = withheldRevisions[LampExactID(path)] else { return false }
@@ -510,7 +509,7 @@ public struct LampSyncBundlePass {
         // before the refusal it would have reported.
         let refusedSpellings = Set(gathered.refused.keys.map(folded))
         let listed = try await LampSyncFilePlan.listingAndFolders(
-            in: store, manifest: manifest, checkingRevisionFor: Set(gathered.withheldRevisions.keys),
+            in: store, manifest: manifest,
             skippingRevisionFor: { path, kind in
                 if case .module = kind, gathered.withheld.contains(path) { return true }
                 return !plannedKinds(kind) || refusedSpellings.contains(folded(path)) || gathered.isDraftPath?(path) == true
@@ -758,7 +757,8 @@ public struct LampSyncBundlePass {
                         return
                     }
                     // A stale listing can offer a revision the device set aside.
-                    if gathered.withholds(path, revision: downloaded.revision) {
+                    let incoming = gathered.incomingRevision(path, received: downloaded.revision, listed: listing[path])
+                    if gathered.withholds(path, revision: incoming) {
                         outcome.withheld.insert(path)
                         return
                     }
@@ -772,8 +772,8 @@ public struct LampSyncBundlePass {
                             path, from: downloaded.url, agreedDigest: records.record(path, in: source)?.uploadedDigest
                         )
                     } catch {
-                        if let revision = downloaded.revision {
-                            outcome.failedInstalls.append((path, revision, error))
+                        if filesByPath[path] == nil, !gathered.heldWithoutAFile.contains(path), let incoming {
+                            outcome.failedInstalls.append((path, incoming, error))
                         }
                         throw error
                     }
@@ -823,7 +823,7 @@ public struct LampSyncBundlePass {
         func reconcileGroup(_ paths: [String], label: String) async {
             do {
                 let result = try await reconcile(
-                    paths, local: filesByPath, gathered: gathered,
+                    paths, local: filesByPath, gathered: gathered, listing: listing,
                     records: &records, staged: &staged, outcome: &outcome
                 )
                 republish.merge(result.republish) { _, merged in merged }
@@ -1438,7 +1438,7 @@ public struct LampSyncBundlePass {
 
     /// A path as the pass compares spellings: composed, and lowercased, as a
     /// case- and normalization-insensitive server or volume sees it.
-    static func folded(_ path: String) -> String { path.precomposedStringWithCanonicalMapping.lowercased() }
+    package static func folded(_ path: String) -> String { path.precomposedStringWithCanonicalMapping.lowercased() }
 
     // A local copy is acted on — installed over or deleted — only while
     // it is still the one the plan saw, as a write to the server is
@@ -1459,7 +1459,7 @@ public struct LampSyncBundlePass {
     private func reconcile(
         _ paths: [String],
         local: [String: LampSyncLocalFile],
-        gathered: Gathered,
+        gathered: Gathered, listing: [String: String],
         records: inout LampSyncFileRecords,
         staged: inout [(path: String, revision: String?, digest: String?)],
         outcome: inout Outcome
@@ -1481,7 +1481,8 @@ public struct LampSyncBundlePass {
         for (index, path) in paths.enumerated() {
             let url = scratch.appendingPathComponent("\(index)")
             guard let file = try await store.read(path: path, into: url) else { continue }
-            if gathered.withholds(path, revision: file.revision) {
+            let incoming = gathered.incomingRevision(path, received: file.revision, listed: listing[path])
+            if gathered.withholds(path, revision: incoming) {
                 outcome.withheld.insert(path)
                 continue
             }
@@ -1528,17 +1529,9 @@ public struct LampSyncBundlePass {
         }
         outcome.alreadyInStep.append(contentsOf: unchanged)
         guard !downloaded.isEmpty else { return (ahead, fetchedRevisions) }
-        let republish: [String: URL]
-        do {
-            republish = try await library.reconcile(downloaded)
-        } catch {
-            // An independent replacement also goes through the installer.
-            if let path = paths.first, paths.count == 1, library.reconcilesIndependently(path),
-               let revision = fetchedRevisions[path] {
-                outcome.failedInstalls.append((path, revision, error))
-            }
-            throw error
-        }
+        // A merge always has a local copy. Withholding a failed merge
+        // would also hide its pending edits from every following pass.
+        let republish = try await library.reconcile(downloaded)
         // Recorded only once the merge is in. Recorded before it, a merge
         // that failed left the records naming the server's copy as taken
         // over a copy here that never took it, and the next pass sent this

@@ -869,6 +869,13 @@ struct LampSyncEditableModulePassTests {
         #expect(outcome.reconciled == ["Notes/notes.lamp"])
         #expect(outcome.failures == ["\(notes): A module with two notes on one verse is read-only."])
         #expect(try await b.library.verseNotes(reference: first + 1).first?.content == "Theirs")
+        #expect(LampSyncModuleRefusals.isRefusal(LampLibrary.repeatedVerse))
+        #expect(b.lastResult?.refusals == [])
+        _ = try await b.pass()
+        #expect(b.lastOutcome?.failures == outcome.failures)
+        #expect(b.lastOutcome?.withheld.contains(notes) == false)
+        #expect(b.lastResult?.refusals == [])
+        #expect(try await items(.notes, in: b.library) == ["a"])
     }
 
     @Test(arguments: [LampModuleKind.notes, .devotional])

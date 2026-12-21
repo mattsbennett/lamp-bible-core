@@ -1,6 +1,6 @@
 import Foundation
 import GRDB
-import LampModuleKit
+@testable import LampModuleKit
 import LampTestSupport
 import Testing
 @testable import LampCore
@@ -1056,6 +1056,196 @@ struct LampSyncLibraryPassInstallChecksTests {
         #expect(try client.store.body(at: path) == Data(contentsOf: incoming))
     }
 
+    @Test func aWithheldFolderMemberStaysEvicted() async throws {
+        let client = try Client()
+        defer { client.remove() }
+        let root = client.root.appendingPathComponent("Server")
+        let path = "Books/study.lamp"
+        let file = root.appendingPathComponent(path)
+        let placeholder = LampSyncDirectoryStore.placeholder(for: file)
+        try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try Data().write(to: placeholder)
+        let manifest = try LampSyncLibraryManifest().adopting(path, revision: "old", at: 100)
+        try LampSyncSettingsBundle(manifest: manifest).encoded().write(
+            to: root.appendingPathComponent(LampSyncFolderLayout.bundlePath)
+        )
+        let store = LampSyncDirectoryStore(
+            root: root, downloadTimeout: .zero, conflictVersions: .empty, coordination: .uncoordinated,
+            startDownloading: { _ in throw LampSyncDirectoryStore.StoreError.unreadable(path) }
+        )
+        let result = try await LampSyncLibraryPass(
+            library: client.library, store: store, source: client.source, preferenceSource: client.source,
+            workspace: client.root.appendingPathComponent("Pass"), defaults: client.defaults,
+            defaultsDomain: client.suiteName, deviceName: "Test device", syncsWorkspaceFiles: false,
+            setAside: [.init(source: client.source, path: path, revision: "old")]
+        ).run()
+        #expect(result.outcome.failures.isEmpty)
+        #expect(result.outcome.withheld.contains(path))
+        #expect(FileManager.default.fileExists(atPath: placeholder.path))
+    }
+
+    @Test func aMissingDownloadTagUsesTheListingForRefusals() async throws {
+        final class Untagged: MemoryStore, @unchecked Sendable {
+            override func read(path: String, into url: URL) async throws -> LampSyncDownloadedFile? {
+                guard let file = try await super.read(path: path, into: url) else { return nil }
+                guard case .module = LampSyncFolderLayout.kind(of: path) else { return file }
+                return LampSyncDownloadedFile(url: file.url, revision: nil)
+            }
+        }
+        let client = try Client(sharing: Untagged())
+        defer { client.remove() }
+        let path = "Books/study.lamp"
+        let wrong = try SyncModuleFixture.study.file(in: client.root, content: "Notes")
+        try await client.store.seed(.init())
+        let revision = try #require(try await client.store.write(fileAt: wrong, to: path, condition: .ifAbsent))
+        let choice = LampSyncLibraryPass.SetAside(source: client.source, path: path, revision: "earlier")
+        _ = try await client.pass(setAside: [choice])
+        #expect(client.lastResult?.refusals.map(\.revision) == [revision])
+        _ = try await client.pass()
+        #expect(client.lastOutcome?.failures == [])
+        #expect(client.store.downloads(of: path) == 1)
+        let book = try SyncModuleFixture.studyBook(in: client.root)
+        _ = try await client.store.write(fileAt: book, to: path, condition: .unconditional)
+        #expect(try await client.pass() == [path])
+    }
+
+    @Test func oneShortDownloadCannotWithholdAValidBook() async throws {
+        final class Short: MemoryStore, @unchecked Sendable {
+            override func read(path: String, into url: URL) async throws -> LampSyncDownloadedFile? {
+                let file = try await super.read(path: path, into: url)
+                if path == "Books/study.lamp", downloads(of: path) == 1 {
+                    try Data(contentsOf: url).prefix(8).write(to: url)
+                }
+                return file
+            }
+        }
+        let client = try Client(sharing: Short())
+        defer { client.remove() }
+        let path = "Books/study.lamp"
+        let book = try SyncModuleFixture.studyBook(in: client.root)
+        try await client.store.seed(.init())
+        _ = try await client.store.write(fileAt: book, to: path, condition: .ifAbsent)
+        _ = try await client.pass()
+        #expect(client.lastOutcome?.failures == ["\(path): \(LampLibraryError.decompressionFailed.localizedDescription)"])
+        #expect(client.lastResult?.refusals == [])
+        #expect(try await client.pass() == [path])
+        #expect(client.store.downloads(of: path) == 2)
+    }
+
+    @Test func aNewEditableOwnerReleasesAnEarlierRefusal() async throws {
+        let client = try Client()
+        defer { client.remove() }
+        let path = "Books/study.lamp"
+        let wrong = try SyncModuleFixture.study.file(in: client.root, content: "Notes")
+        try await client.store.seed(.init())
+        _ = try await client.store.write(fileAt: wrong, to: path, condition: .ifAbsent)
+        _ = try await client.pass()
+        #expect(client.lastResult?.refusals.map(\.path) == [path])
+        try await client.library.createEditableModule(kind: .notes, name: "Study", id: "study", renamedAt: nil)
+        for _ in 0..<2 {
+            _ = try await client.pass()
+            #expect(client.lastOutcome?.failures.count == 1)
+            #expect(client.lastResult?.refusals == [])
+            #expect(client.lastOutcome?.withheld.contains(path) == false)
+        }
+    }
+
+    @Test func aRefusedDownloadOverAnAgreedBookKeepsFailing() async throws {
+        let client = try Client()
+        defer { client.remove() }
+        let path = "Books/study.lamp"
+        let book = try SyncModuleFixture.studyBook(in: client.root)
+        try await client.library.install(from: book)
+        _ = try await client.pass()
+        let previous = try #require(client.record(path))
+        let wrong = try SyncModuleFixture.study.file(in: client.root, content: "Notes")
+        _ = try await client.store.write(fileAt: wrong, to: path, condition: .unconditional)
+        for _ in 0..<2 {
+            _ = try await client.pass()
+            #expect(client.lastOutcome?.failures.count == 1)
+            #expect(client.lastResult?.refusals == [])
+            #expect(client.record(path) == previous)
+        }
+    }
+
+    @Test func onlyIncomingBlobCorruptionIdentifiesADamagedArchive() {
+        let corrupt = LampModuleMedia.blobError(ResultCode.SQLITE_CORRUPT.rawValue)
+        #expect(corrupt as? LampPortableModuleInspector.InspectionError == .invalidArchive)
+        #expect(LampSyncModuleRefusals.isRefusal(corrupt))
+        #expect(!LampSyncModuleRefusals.isRefusal(DatabaseError(resultCode: .SQLITE_CORRUPT)))
+        #expect(!LampSyncModuleRefusals.isRefusal(LampModuleMedia.blobError(ResultCode.SQLITE_IOERR.rawValue)))
+        #expect(!LampSyncModuleRefusals.isRefusal(LampLibraryError.invalidPersonalContent("Local edit")))
+    }
+
+    @Test func onlyModulesCanBeSetAside() throws {
+        let client = try Client()
+        defer { client.remove() }
+        var cache = LampSyncModuleRefusals(root: client.library.rootURL, fileManager: .default, log: { _, _, _ in })
+        var files = LampSyncBundlePass.Gathered()
+        let path = try LampSyncFolderLayout.deckPath(deckID: "example")
+        #expect(LampSyncFolderLayout.kind(of: path) == .deck)
+        cache.gather([
+            .init(source: client.source, path: path),
+            .init(source: client.source, path: path, revision: "old")
+        ], source: client.source, editableIDs: [], into: &files)
+        #expect(files.withheld.isEmpty)
+        #expect(files.withheldRevisions.isEmpty)
+    }
+
+    @Test func refusalsExpireWithInstallRulesOrAnExplicitReset() async throws {
+        let client = try Client()
+        defer { client.remove() }
+        let path = "Books/study.lamp"
+        let wrong = try SyncModuleFixture.study.file(in: client.root, content: "Notes")
+        try await client.store.seed(.init())
+        _ = try await client.store.write(fileAt: wrong, to: path, condition: .ifAbsent)
+        _ = try await client.pass()
+        let root = client.library.rootURL
+        let url = root.appendingPathComponent(".lamp-sync-module-refusals.json")
+        var cache = try #require(try JSONSerialization.jsonObject(with: Data(contentsOf: url)) as? [String: Any])
+        cache["rules"] = LampSyncModuleRefusals.rules - 1
+        try JSONSerialization.data(withJSONObject: cache).write(to: url)
+        _ = try await client.pass()
+        #expect(client.lastResult?.refusals.map(\.path) == [path])
+        try LampSyncLibraryPass.clearModuleRefusals(inLibraryAt: root)
+        _ = try await client.pass()
+        #expect(client.lastResult?.refusals.map(\.path) == [path])
+        #expect(client.store.downloads(of: path) == 3)
+    }
+
+    @Test func anUnreadableRefusalCacheIsLoggedAndIgnored() async throws {
+        let client = try Client()
+        defer { client.remove() }
+        let url = client.library.rootURL.appendingPathComponent(".lamp-sync-module-refusals.json")
+        try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
+        try await confirmation { warning in
+            _ = try await client.pass(log: { level, message, _ in
+                if level == .warning, message.contains("module refusals") { warning() }
+            })
+        }
+        #expect(client.lastOutcome?.failures == [])
+    }
+
+    @Test func aClosingTombstoneDropsTheRefusal() async throws {
+        let client = try Client()
+        defer { client.remove() }
+        let path = "Books/study.lamp"
+        let wrong = try SyncModuleFixture.study.file(in: client.root, content: "Notes")
+        try await client.store.seed(.init())
+        let revision = try #require(try await client.store.write(fileAt: wrong, to: path, condition: .ifAbsent))
+        _ = try await client.pass()
+        #expect(client.lastResult?.refusals.map(\.path) == [path])
+        let live = try #require(client.lastOutcome?.written?.bundle.manifest)
+        let removed = try live.removing(path, at: 4_000_000_000_000, revision: revision)
+        let bundle = LampSyncFolderLayout.bundlePath
+        _ = try await client.store.write(LampSyncSettingsBundle(manifest: removed).encoded(), to: bundle, condition: .unconditional)
+        _ = try await client.pass()
+        #expect(client.lastOutcome?.written?.bundle.manifest.entry(at: path)?.isMember == false)
+        _ = try await client.store.write(LampSyncSettingsBundle(manifest: live).encoded(), to: bundle, condition: .unconditional)
+        _ = try await client.pass()
+        #expect(client.lastResult?.refusals.map(\.path) == [path])
+    }
+
     @Test func aRefusalBelongsToTheDownloadedRevisionOnOneServer() async throws {
         let client = try Client()
         defer { client.remove() }
@@ -1068,15 +1258,18 @@ struct LampSyncLibraryPassInstallChecksTests {
         store.beforeDownload(path) {
             _ = try await store.write(fileAt: wrong, to: path, condition: .unconditional)
         }
-        _ = try await client.pass()
+        try await confirmation { mismatch in
+            _ = try await client.pass(log: { level, _, detail in
+                if level == .warning, detail?.contains(path) == true, detail?.contains("GET") == true { mismatch() }
+            })
+        }
         let first = try #require(client.lastResult)
         let revision = try #require(try await store.revision(path: path))
         let reason = LampPortableModuleInspector.InspectionError.wrongKind(expected: .book, actual: .notes)
         #expect(first.outcome.failures == ["\(path): \(reason.localizedDescription)"])
-        #expect(first.refusals.map(\.path) == [path])
-        #expect(first.refusals.first?.source == client.source)
-        #expect(first.refusals.first?.revision == revision)
-        #expect(first.refusals.first?.reason == reason.localizedDescription)
+        #expect(first.refusals == [
+            .init(source: client.source, path: path, revision: revision, reason: reason.localizedDescription)
+        ])
         #expect(client.record(path) == nil)
 
         _ = try await client.pass(through: client.library.rootURL)
@@ -1095,9 +1288,9 @@ struct LampSyncLibraryPassInstallChecksTests {
         _ = try await store.write(fileAt: book, to: path, condition: .unconditional)
         #expect(try await client.pass() == [path])
         #expect(client.lastOutcome?.failures == [])
-        let saved = try LampSyncModuleRefusals(root: client.library.rootURL, fileManager: .default)
+        var saved = LampSyncModuleRefusals(root: client.library.rootURL, fileManager: .default, log: { _, _, _ in })
         var files = LampSyncBundlePass.Gathered()
-        saved.gather([], source: client.source, into: &files)
+        saved.gather([], source: client.source, editableIDs: [], into: &files)
         #expect(files.withheldRevisions.isEmpty)
     }
 
@@ -1126,7 +1319,17 @@ struct LampSyncLibraryPassInstallChecksTests {
         #expect(try await store.revision(path: path) == revision)
 
         let revised = try SyncModuleFixture.studyBook(in: client.root, title: "Revised")
-        _ = try await store.write(fileAt: revised, to: path, condition: .unconditional)
+        let next = try #require(try await store.write(fileAt: revised, to: path, condition: .unconditional))
+        if !listsRevisions {
+            store.forgetAsked()
+            _ = try await client.pass(setAside: [choice])
+            #expect(!store.asked.contains(path))
+            let changed = try manifest.recordingWrite(path, revision: next, replacing: revision, at: 200)
+            _ = try await store.write(
+                LampSyncSettingsBundle(manifest: changed).encoded(),
+                to: LampSyncFolderLayout.bundlePath, condition: .unconditional
+            )
+        }
         _ = try await client.pass(setAside: [.init(source: client.source, path: path)])
         #expect(store.downloads(of: path) == 0)
         #expect(try await client.pass(setAside: [choice, .init(source: "other", path: path)]) == [path])
@@ -1195,22 +1398,38 @@ struct LampSyncLibraryPassInstallChecksTests {
         #expect(try await client.library.installedModules().isEmpty)
     }
 
-    @Test(arguments: [true, false])
-    func aDamagedDatabaseIsRefusedForInstalledAndEditableModules(editable: Bool) async throws {
-        let client = try Client()
+    @Test func aDamagedDatabaseNeedsTwoMatchingFailures() async throws {
+        final class DifferentDamage: MemoryStore, @unchecked Sendable {
+            override func read(path: String, into url: URL) async throws -> LampSyncDownloadedFile? {
+                let file = try await super.read(path: path, into: url)
+                if path == "Notes/study.lamp", downloads(of: path) == 3 {
+                    try Data([0]).write(to: url)
+                }
+                return file
+            }
+        }
+        let client = try Client(sharing: DifferentDamage())
         defer { client.remove() }
         let path = SyncModuleFixture.study.path
-        if editable {
-            try await client.library.createEditableModule(kind: .notes, name: "Study", id: "study", renamedAt: nil)
-        }
         try await client.store.seed(.init())
         let bad = try LampZlib.compress(Data(repeating: 0x61, count: 512))
-        _ = try await client.store.write(bad, to: path, condition: .ifAbsent)
+        // A new revision resets the count, as does a short third
+        // response followed by a complete but corrupt database.
+        for attempt in 1...4 {
+            if attempt <= 2 {
+                _ = try await client.store.write(bad, to: path, condition: .unconditional)
+            }
+            _ = try await client.pass()
+            #expect(client.lastOutcome?.failures.count == 1)
+            #expect(client.lastResult?.refusals == [])
+        }
         _ = try await client.pass()
+        #expect(client.lastOutcome?.failures.count == 1)
         #expect(client.lastResult?.refusals.map(\.path) == [path])
         _ = try await client.pass()
         #expect(client.lastOutcome?.failures == [])
-        #expect(client.store.downloads(of: path) == 1)
+        #expect(client.lastResult?.refusals == [])
+        #expect(client.store.downloads(of: path) == 5)
     }
 
     @Test(arguments: [
@@ -1233,23 +1452,28 @@ struct LampSyncLibraryPassInstallChecksTests {
         #expect(client.store.downloads(of: path) == 1)
     }
 
-    @Test func aTransientReadFailureRetriesTheSameRevision() async throws {
+    @Test func aTransientInstallFailureRetriesTheSameRevision() async throws {
         let client = try Client()
         defer { client.remove() }
         let path = "Books/study.lamp"
         try await client.store.seed(.init())
         let book = try SyncModuleFixture.studyBook(in: client.root)
         _ = try await client.store.write(fileAt: book, to: path, condition: .ifAbsent)
-        client.store.beforeDownload(path) { throw URLError(.timedOut) }
-        _ = try await client.pass()
+        _ = try await LampLibrary.$beforeModuleReplacements.withValue({
+            throw CocoaError(.fileWriteOutOfSpace)
+        }) {
+            try await client.pass()
+        }
         #expect(client.lastOutcome?.failures.count == 1)
         #expect(client.lastResult?.refusals.isEmpty == true)
         #expect(client.record(path) == nil)
         #expect(try await client.pass() == [path])
         #expect(client.store.downloads(of: path) == 2)
         #expect(client.lastOutcome?.failures == [])
-        for error: Error in [CancellationError(), CocoaError(.fileWriteOutOfSpace), LampLibraryError.insufficientSpace,
-                             DatabaseError(resultCode: .SQLITE_IOERR), DatabaseError(resultCode: .SQLITE_BUSY)] {
+        for error: Error in [
+            URLError(.timedOut), CancellationError(), CocoaError(.fileWriteOutOfSpace),
+            LampLibraryError.insufficientSpace, DatabaseError(resultCode: .SQLITE_IOERR), DatabaseError(resultCode: .SQLITE_BUSY)
+        ] {
             #expect(!LampSyncModuleRefusals.isRefusal(error))
         }
     }
@@ -1594,6 +1818,7 @@ struct LampSyncLibraryPassInstallChecksTests {
         let outcome = try #require(client.lastOutcome)
         let error = LampPortableModuleInspector.InspectionError.missingImportSchema("note_entries.search_text")
         #expect(outcome.failures == ["\(study.path): \(error.localizedDescription)"])
+        #expect(client.lastResult?.refusals == [])
         #expect(outcome.reconciled == [notes])
         #expect(outcome.uploaded.contains(notes))
         #expect(client.record(study.path) == previous)
@@ -1608,7 +1833,7 @@ struct LampSyncLibraryPassInstallChecksTests {
         _ = try await client.pass()
 
         let next = try #require(client.lastOutcome)
-        #expect(next.failures.isEmpty)
+        #expect(next.failures == ["\(study.path): \(error.localizedDescription)"])
         #expect(client.lastResult?.refusals.isEmpty == true)
         #expect(!next.reconciled.contains(notes) && !next.uploaded.contains(notes))
         #expect(client.store.downloads(of: notes) == downloads)

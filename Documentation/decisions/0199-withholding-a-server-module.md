@@ -1,8 +1,24 @@
 # 0199. A device can leave a module on the server
 
-Fetching a module the phone set aside would undo conversion, and retrying a
-module the library refuses would keep every pass from finishing successfully.
-The client supplies its choices, while core reports a refused install on the
-failing pass and remembers only that source, path and revision beside the
-library’s records. Both withhold the path without claiming or deleting it,
-so even a local ID conflict that later clears waits for a revised server copy.
+Fetching a module the phone set aside would undo the set-aside.
+The client supplies those choices, and core remembers an install refusal
+by source, path and revision only for a module the device does not hold.
+Either choice leaves the server copy alone without claiming it.
+
+## Considered options
+
+Failing every pass would prevent the phone from completing sync. Retrying
+every pass without failing would still download the same rejected bytes.
+Keying refusals on the app build would retry them after unrelated updates,
+so core stamps the cache with the version of its install rules.
+
+## Consequences
+
+A held copy must still report failed replacements and merges so that local
+edits and removals keep syncing. Suspected damage takes two matching failures
+because a short response can look like a broken archive. The first refusal
+appears alongside the failure, then the device waits for a different revision.
+A folder member takes its revision from the manifest. A local import releases
+the hold, but clearing an unrelated ID conflict alone can still leave it in
+place. An upgrade that changes the rules stamp or an explicit reset clears
+core’s cache across sources. The client keeps its own choices.

@@ -292,11 +292,10 @@ public enum LampSyncFilePlan {
     ///   listing; what is skipped is the extra request below, which on a
     ///   folder store is a read of the body — and a read that fails would
     ///   take the pass with it, before it could report why the path was
-    ///   refused (`Documentation/decisions/0013`).
+    ///   refused.
     static func listingAndFolders(
         in store: any LampSyncRemoteStore,
         manifest: LampSyncLibraryManifest,
-        checkingRevisionFor: Set<LampExactID> = [],
         skippingRevisionFor isSkipped: (String, LampSyncFileKind) -> Bool = { _, _ in false }
     ) async throws -> (listing: [String: String], folders: Set<String>, found: Set<String>) {
         var listing: [String: String] = [:]
@@ -311,9 +310,7 @@ public enum LampSyncFilePlan {
                 found.insert(path)
                 let entry = manifest.entry(at: path)
                 let recorded = entry?.isMember == true ? entry?.revision : nil
-                // A replacement by hand can release a withheld revision
-                // even before another client updates the manifest.
-                if let revision = item.revision ?? (checkingRevisionFor.contains(LampExactID(path)) ? nil : recorded) {
+                if let revision = item.revision ?? recorded {
                     listing[path] = revision
                 } else if !isSkipped(path, kind), let revision = try await store.revision(path: path) {
                     listing[path] = revision
