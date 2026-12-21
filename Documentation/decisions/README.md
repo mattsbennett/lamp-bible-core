@@ -383,10 +383,6 @@ save a writing's documents.
 phone conversion and how sync keeps the name on a second server (stage 3,
 question 12).
 
-0175 (the phone fetches a module for the library, rebuilds only what the server
-never had, and otherwise waits) covers how the phone's stage 4 converts its
-read-only modules into core's library.
-
 0178 (a client settings part owns plan progress) keeps a removal in the
 phone’s library from unfollowing a plan on every device.
 
@@ -448,3 +444,6 @@ folder ownership and how a reinstall recovers the pictures.
 
 0197 (one claim moves the phone’s sync history and files) covers why the
 phone switches passes and folders together and how it recovers ownership.
+
+0198 (the phone converts before sync) covers when a rebuild could replace
+a richer file and why queued deletions move one source at a time.
