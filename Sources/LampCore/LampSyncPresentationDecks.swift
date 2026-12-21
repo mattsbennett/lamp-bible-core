@@ -14,6 +14,9 @@ import LampModuleKit
 /// again can remain hidden there. A direct sweep or interrupted pass
 /// leaves only a deck ID and a capped date. Without an owner to date
 /// the path, a later manifest upload can bring that deck back.
+/// Backup restore and the phone's deck plans use file dates without
+/// checking for a surviving writing. If saving a raised date failed,
+/// those plans can still remove the deck.
 public enum LampPresentationDeckSync {
     /// The portable workspaces folder decks travel in, and the file their
     /// deletion record is kept in beside them.

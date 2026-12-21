@@ -105,11 +105,11 @@ public struct LampSyncWritingFiles: Sendable {
     }
 
     /// Settle the baseline before unlinking anything. Even a partial sweep
-    /// must not look like a fresh local deletion at the next export. Module
-    /// cleanup may already have removed the documents before gather.
+    /// must not look like a fresh local deletion at the next export.
     @LampWritingWorkspaceFiles
     func sweepWorkspaces(
-        deletedAt: [String: Int64], held: Set<String>, open: Set<String>, members: [String: Int64]
+        deletedAt: [String: Int64], held: Set<String>, open: Set<String>, members: [String: Int64],
+        log: LampSyncLog
     ) throws -> Sweep {
         let owners = Sweep(held: held, open: open)
         var deferred = open
@@ -117,8 +117,9 @@ public struct LampSyncWritingFiles: Sendable {
             let workspace = documents.folderURL(writingID: id)
             guard LampWorkspaceSources.isSafeDirectory(workspace) else { continue }
             guard var ledger = LampWorkspaceFileLedger.loadIfReadable(in: workspace) else {
-                // Its baseline might still name these documents. Withhold
-                // this writing like an open draft until we can read it.
+                // This ledger can also be the only record of an offloaded
+                // source. Moving it aside would release the server lock.
+                log(.warning, "Deferred writing cleanup because its sync record could not be read.", id)
                 deferred.insert(id)
                 continue
             }
@@ -198,11 +199,18 @@ public struct LampSyncWritingFiles: Sendable {
 
         init(held: [String], ledger: LampPersonalDeletionLedger, unreadable: Bool = false) {
             self.unreadable = unreadable
-            for id in held {
+            let keys = Set(held.map(LampBookMediaFiles.fileSystemKey))
+            if unreadable { uncertain = keys }
+            // A sweep can use a different spelling even when this row has
+            // a presence newer than its own deletion.
+            for (id, entry) in ledger.entries(of: .devotional) {
+                guard let deletion = entry.deletedAt else { continue }
                 let key = LampBookMediaFiles.fileSystemKey(id)
-                let deletion = ledger.entry(.devotional, id)?.deletedAt
-                if unreadable { uncertain.insert(key) }
-                if let deletion { owners[key] = max(owners[key] ?? .min, deletion) }
+                guard keys.contains(key) else { continue }
+                owners[key] = max(owners[key] ?? .min, deletion)
+            }
+            for id in held {
+                let deletion = owners[LampBookMediaFiles.fileSystemKey(id)]
                 if unreadable || deletion != nil {
                     folders[LampWritingWorkspaceLayout.directoryName(for: id)] = (id, deletion)
                 }
@@ -217,13 +225,6 @@ public struct LampSyncWritingFiles: Sendable {
 
         func withholds(_ id: String) -> Bool {
             uncertain.contains(LampBookMediaFiles.fileSystemKey(id))
-        }
-
-        func covers(_ entry: LampSyncLibraryManifest.Entry?, of id: String) -> Bool {
-            guard let entry, !entry.isMember else { return false }
-            return LampSyncSavedAt.keptSavedAt(
-                deletion: deletion(of: id), written: entry.presentSince, deletedAt: entry.deletedAt, saved: nil
-            ) != nil
         }
 
         /// A refused transfer leaves the same evidence for the next gather.

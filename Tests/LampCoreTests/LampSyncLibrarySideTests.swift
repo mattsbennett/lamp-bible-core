@@ -1238,6 +1238,41 @@ extension LampSyncLibrarySideTests {
         }
     }
 
+    @Test func moduleCleanupWaitsForTheFirstDocumentBaseline() async throws {
+        let (library, root, workspace) = try makeLibrary()
+        defer { try? FileManager.default.removeItem(at: root) }
+        try await library.createEditableModule(kind: .devotional, name: "Study", id: "study")
+        try await library.savePersonalDevotional(.init(
+            id: "w", moduleID: "study", moduleName: "Study", title: "Dawn", content: "Words"
+        ))
+        let path = try LampWritingWorkspaceLayout.documentPath(writingID: "w", name: "outline.md")
+        let folder = LampWritingWorkspace.url(libraryRootURL: root, writingID: "w")
+        let incoming = workspace.appendingPathComponent("incoming")
+        let body = Data("First download".utf8)
+        try body.write(to: incoming)
+        let pass = passLibrary(library, workspace: workspace)
+        let (requests, queue) = AsyncStream<Task<Void, Error>>.makeStream()
+        _ = try await LampSyncLibrarySide.$afterDocumentIntake.withValue({ _ in
+            // The document lock has been released. Wait for cleanup to
+            // meet the inventory lock or finish if the lock is missing.
+            let attempted = DispatchSemaphore(value: 0)
+            queue.yield(Task.detached {
+                defer { attempted.signal() }
+                try await FileLocks.$onContention.withValue({ _ in attempted.signal() }) {
+                    _ = try await library.deleteEditableModuleWriting(moduleID: "study", id: "w")
+                }
+            })
+            #expect(attempted.wait(timeout: .now() + 5) == .success)
+        }) {
+            try await pass.install(path, from: incoming, agreedDigest: nil)
+        }
+        queue.finish()
+        for await request in requests { try await request.value }
+        try #require(try await library.heldWriting(id: "w") == nil)
+        #expect(await LampWorkspaceFileLedger.lastSyncHeld(document: "outline.md", in: folder))
+        #expect(try Data(contentsOf: folder.appendingPathComponent("outline.md")) == body)
+    }
+
     @Test func aTrashQueuedDuringIntakeSeesTheLandedBody() async throws {
         let (library, root, workspace) = try makeLibrary()
         defer { try? FileManager.default.removeItem(at: root) }

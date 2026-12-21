@@ -19,6 +19,10 @@ public struct LampWorkspaceFileLedger: Codable, Equatable {
     public static let portableFilename = "DeletedFiles.json"
     private static let localFilename = "sync-files.json"
 
+    // Synchronous module cleanup can unlink untracked documents. Exclude
+    // it from the first sight of a document through saving its baseline.
+    static let documentInventories = FileLocks()
+
     var formatVersion = 1
     /// Files known to be present after the last sync, with their modification times.
     public var synced: [String: Int64]?

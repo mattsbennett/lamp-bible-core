@@ -1874,7 +1874,11 @@ public struct LampSyncLibrarySide: LampSyncSourceLibrary {
         _ = try store.removeDocument(
             path: path, agreedDigest: agreedDigest, localDevice: deviceName, notify: receiver?.didPublish
         )
-        noteSynced(path, in: store, at: nil)
+        guard let document = LampWritingWorkspaceLayout.document(ofPath: path) else { return }
+        let workspace = store.rootURL.appendingPathComponent(document.folder, isDirectory: true)
+        LampWorkspaceFileLedger.documentInventories.holding(workspace) {
+            LampWorkspaceFileLedger.didSync(document: document.name, in: workspace, modified: nil, fileManager: fileManager)
+        }
     }
 
     /// A file taken from the server, told what this device last agreed with
@@ -1904,24 +1908,29 @@ public struct LampSyncLibrarySide: LampSyncSourceLibrary {
         // and the deletion would then be dated after a write it never saw.
         // Stay on the same owner as moveToTrash, without suspending from
         // this check through the write and the read of its landed date.
-        let named = LampWritingWorkspaceLayout.document(ofPath: path)
-        if let document = named {
-            let workspace = documentStore.rootURL.appendingPathComponent(document.folder, isDirectory: true)
-            let file = workspace.appendingPathComponent(document.name).path
-            // Check again after reading the ledger in case the file was put back.
-            if !fileManager.fileExists(atPath: file),
-               LampWorkspaceFileLedger.lastSyncHeld(document: document.name, in: workspace),
-               !fileManager.fileExists(atPath: file) {
-                throw PassError.deletedHereDuringThePass(path, here: here)
-            }
+        guard let document = LampWritingWorkspaceLayout.document(ofPath: path) else {
+            throw LampSyncFolderLayout.PathError.unsafe(path)
+        }
+        let workspace = documentStore.rootURL.appendingPathComponent(document.folder, isDirectory: true)
+        let file = workspace.appendingPathComponent(document.name).path
+        // Check again after reading the ledger in case the file was put back.
+        if !fileManager.fileExists(atPath: file),
+           LampWorkspaceFileLedger.lastSyncHeld(document: document.name, in: workspace),
+           !fileManager.fileExists(atPath: file) {
+            throw PassError.deletedHereDuringThePass(path, here: here)
         }
         let body = try Data(contentsOf: url)
-        let intake = try documentStore.takeInDocument(
-            downloaded: body, path: path, agreedDigest: agreedDigest, localDevice: deviceName,
-            notify: receiver?.didPublish
-        )
-        try Self.afterDocumentIntake?(intake)
-        noteSynced(path, in: documentStore, at: intake.modified)
+        let intake = try LampWorkspaceFileLedger.documentInventories.holding(workspace) {
+            let intake = try documentStore.takeInDocument(
+                downloaded: body, path: path, agreedDigest: agreedDigest, localDevice: deviceName,
+                notify: receiver?.didPublish
+            )
+            try Self.afterDocumentIntake?(intake)
+            LampWorkspaceFileLedger.didSync(
+                document: document.name, in: workspace, modified: intake.modified, fileManager: fileManager
+            )
+            return intake
+        }
         // This device's body went to a copy and the other device's now
         // stands at the name. The record stays here, but it was made of
         // the words that left: carried onto the body that arrived, a
@@ -1935,7 +1944,7 @@ public struct LampSyncLibrarySide: LampSyncSourceLibrary {
         // writer there — and no record of two merged copies can say
         // which came from which. This takes away what is certainly
         // wrong, not everything that might be.
-        if case .takeKeepingHeldAs = intake.decision, let document = named,
+        if case .takeKeepingHeldAs = intake.decision,
            let held = intake.observed.data, let was = LampWritingDocumentText.read(held)?.text,
            let arrived = LampWritingDocumentText(opening: body)?.text,
            let writingID = await writingID(ofWorkspaceFolder: document.folder) {
@@ -1961,17 +1970,6 @@ public struct LampSyncLibrarySide: LampSyncSourceLibrary {
         // now stands there. The copy carries none, which loses the marks
         // on a body the writer is about to merge by hand — a smaller
         // wrong than marks that say the wrong person wrote the words.
-    }
-
-    /// Records in the ledger a document as the last sync had it: what a
-    /// pass put here or took away is not a change this device made.
-    @LampWritingWorkspaceFiles
-    private func noteSynced(_ path: String, in store: LampWritingDocumentStore, at modified: Date?) {
-        guard let document = LampWritingWorkspaceLayout.document(ofPath: path) else { return }
-        let workspace = store.rootURL.appendingPathComponent(document.folder, isDirectory: true)
-        LampWorkspaceFileLedger.didSync(
-            document: document.name, in: workspace, modified: modified, fileManager: fileManager
-        )
     }
 
     /// Resolve on each access so a legacy workspace is migrated before use.

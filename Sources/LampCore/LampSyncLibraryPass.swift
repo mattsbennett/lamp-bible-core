@@ -550,8 +550,11 @@ public struct LampSyncLibraryPass {
                 // its ledger. Publish that presence with the module, even
                 // when the installed copy still awaits removal.
                 let converted = adoption.contains { $0.verdict.madeEditable }
-                // A deletion made during gather must travel with the sweep.
-                if converted || !queued.isEmpty || !gathered.swept.isEmpty || !learned.foldedHighlightSets.isEmpty {
+                // Inventory can queue a document after the sweep saw its
+                // writing held. Carry any intervening writing deletion too.
+                let removesDocument = carriedDeletions.keys.contains { LampSyncFolderLayout.kind(of: $0) == .writingDocument }
+                if converted || !queued.isEmpty || removesDocument || !gathered.swept.isEmpty
+                    || !learned.foldedHighlightSets.isEmpty {
                     ledgers?.personal = try await library.personalDeletionLedger()
                 }
                 // A sweep must neither cancel nor acknowledge a different
@@ -1084,7 +1087,7 @@ public struct LampSyncLibraryPass {
         let sweep = try await writingFiles.sweepWorkspaces(
             deletedAt: LampWritingReviewStore.deletedWritingTimes(in: personalLedger),
             held: held, open: openAtMove.union(openWritings?() ?? []),
-            members: manifestTimes
+            members: manifestTimes, log: log
         )
         candidates += LampSyncLocalFiles.writingReviews(inLibraryAt: library.rootURL, fileManager: fileManager)
         if sweep.hasDrafts {
@@ -1458,10 +1461,6 @@ public struct LampSyncLibraryPass {
                   )
             else { continue }
             let entry = manifest.entry(at: documentPath)
-            // Marks can be the only surviving copy while a document fetch
-            // is pending. Do not turn a covered sweep into a new removal.
-            if kept.marksHeld, removals[documentPath] == nil, removals[reviewPath] == nil,
-               keeps.covers(entry, of: kept.writingID) { continue }
             let record = agreed.record(documentPath, in: source)
             switch LampWritingDocumentReview.fate(
                 held: heldDocuments[documentPath] != nil,

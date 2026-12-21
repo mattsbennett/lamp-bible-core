@@ -7245,8 +7245,8 @@ public actor LampLibrary {
 
     @TaskLocal static var logWritingCleanupFailure: @Sendable (String) -> Void = { NSLog("%@", $0) }
 
-    /// Run the same local sweeps as the next sync pass, after commit and
-    /// before another writer can claim these IDs. Leave sources and chats alone.
+    /// Clean up after commit while the module lock still protects these IDs.
+    /// Leave sources and chats alone.
     private func removeDeletedWritingFiles(
         _ ids: [String], keepingSharedFiles: Bool = false
     ) {
@@ -7270,9 +7270,20 @@ public actor LampLibrary {
         }
         let documents = LampWritingDocumentStore(rootURL: LampWritingWorkspace.root(libraryRootURL: rootURL))
         // Workspace folders use the ID's bytes. A Set would collapse equivalent spellings.
-        for id in ids where local(documents.folderURL(writingID: id)) {
+        for id in ids {
+            let workspace = documents.folderURL(writingID: id)
+            guard local(workspace) else { continue }
             sweep("documents") {
-                _ = try documents.removeFiles(of: [id: now], members: [:])
+                // Only the workspace actor can settle a document baseline.
+                // Leave tracked documents for its sweep, even if the first
+                // inventory was in progress when the row went away.
+                try LampWorkspaceFileLedger.documentInventories.holding(workspace) {
+                    guard let ledger = LampWorkspaceFileLedger.loadIfReadable(in: workspace) else {
+                        throw LampWorkspaceFileLedger.UnreadableLedger()
+                    }
+                    guard ledger.synced?.keys.contains(where: LampWorkspaceFileLedger.isDocumentKey) != true else { return }
+                    _ = try documents.removeFiles(of: [id: now], members: [:])
+                }
             }
         }
         if !keepingSharedFiles { removeDeletedWritingMedia(ids) }

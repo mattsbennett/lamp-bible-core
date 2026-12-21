@@ -1373,6 +1373,31 @@ struct LampModuleRescueTests {
             try files.reviews.save(review)
             let path = try LampSyncFolderLayout.writingReviewPath(writingID: "original", document: "Outline.md")
             let doc = try LampWritingWorkspaceLayout.documentPath(writingID: "original", name: "Outline.md")
+            // The document has returned on the server and is still due here.
+            let revision = try await a.store.write(Data([3]), to: doc, condition: .ifAbsent)
+            let manifest = try LampSyncLibraryManifest()
+                .removing(path, at: deletion, revision: nil)
+                .removing(doc, at: deletion, revision: nil)
+                .recordingWrite(doc, revision: revision, replacing: nil, at: deletion + 1)
+            try await a.store.seed(.init(personalDeletions: deletionLedger(), manifest: manifest))
+            try await LampLibrary.$fixedMilliseconds.withValue(deletion + 2_000) {
+                try await a.library.savePersonalDevotional(myDraft())
+                _ = try await a.pass()
+            }
+            #expect(try files.documents.documents(writingID: "original").map(\.data) == [Data([3])])
+            #expect(a.store.body(at: path) != nil)
+            _ = try await a.pass()
+            #expect(a.store.body(at: path) != nil)
+            #expect(try files.reviews.paths() == [path])
+        }
+    }
+
+    @Test func marksGoWhenTheDocumentTombstoneStandsWithoutACopy() async throws {
+        try await withClients { a, _ in
+            let files = LampSyncWritingFiles(libraryRoot: a.library.rootURL)
+            let path = try LampSyncFolderLayout.writingReviewPath(writingID: "original", document: "Outline.md")
+            let doc = try LampWritingWorkspaceLayout.documentPath(writingID: "original", name: "Outline.md")
+            try files.reviews.save(marked("original", document: "Outline.md"))
             let manifest = try LampSyncLibraryManifest()
                 .removing(path, at: deletion, revision: nil)
                 .removing(doc, at: deletion, revision: nil)
@@ -1381,10 +1406,12 @@ struct LampModuleRescueTests {
                 try await a.library.savePersonalDevotional(myDraft())
                 _ = try await a.pass()
             }
-            #expect(a.store.body(at: path) != nil)
+            #expect(a.store.body(at: path) == nil)
+            #expect(try files.reviews.paths().isEmpty)
+            try files.documents.write(Data([4]), writingID: "original", name: "Outline.md", replacing: nil)
             _ = try await a.pass()
-            #expect(a.store.body(at: path) != nil)
-            #expect(try files.reviews.paths() == [path])
+            #expect(a.store.body(at: path) == nil)
+            #expect(try files.reviews.paths().isEmpty)
         }
     }
 

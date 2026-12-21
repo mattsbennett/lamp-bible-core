@@ -537,6 +537,131 @@ struct LampSyncDocumentPassTests {
         }
     }
 
+    @Test func deletingAModuleWritingDuringGatherDoesNotRedateItsDocuments() async throws {
+        try await withClients { a, b, store in
+            // Inventory reads the wall clock even when the library clock is fixed.
+            let time = Int64(Date().timeIntervalSince1970 * 1_000) - 60_000
+            try await LampLibrary.$fixedMilliseconds.withValue(time - 10_000) {
+                for client in [a, b] {
+                    try await client.library.createEditableModule(kind: .devotional, name: "Study", id: "study", renamedAt: 1)
+                }
+                try await a.library.savePersonalDevotional(.init(
+                    id: "w", moduleID: "study", moduleName: "Study", title: "Dawn", content: "Words"
+                ))
+                try write(a, draft, at: time - 20_000)
+                _ = try await a.pass(syncsWorkspaceFiles: true)
+                _ = try await b.pass(syncsWorkspaceFiles: true)
+            }
+            try #require(try documents(b).documents(writingID: "w").map(\.data) == [draft])
+            try await LampLibrary.$fixedMilliseconds.withValue(time + 2_000) {
+                try await b.library.savePersonalDevotional(.init(
+                    id: "w", moduleID: "study", moduleName: "Study", title: "Dawn", content: "Edited"
+                ))
+            }
+            // Force a bundle write even if this pass defers the sweep.
+            try documents(a).write(edit, writingID: "other", name: "notes.md", replacing: nil)
+            // Inspect before the successful bundle write can clear the queue.
+            store.beforeBundle = {
+                let queue = LampSyncRemovedModules.load(fromLibraryAt: a.library.rootURL)
+                #expect((queue.removedAt[path] ?? .min) <= time)
+            }
+            try await LampLibrary.$fixedMilliseconds.withValue(time) {
+                _ = try await a.pass(syncsWorkspaceFiles: true, whileGathering: {
+                    do { try await a.library.deleteEditableModuleWriting(moduleID: "study", id: "w") }
+                    catch { Issue.record(error) }
+                })
+            }
+            try #require(store.beforeBundle == nil)
+            let ledger = try await a.library.personalDeletionLedger()
+            try #require(ledger.entry(.devotional, "w")?.deletedAt == time)
+            let first = try #require(a.lastOutcome?.written?.bundle)
+            if let stamp = first.manifest.entry(at: path)?.deletedAt {
+                #expect(stamp <= time)
+                #expect(LampSyncBundleLedgers.personalDeletions(in: first)?.entry(.devotional, "w")?.deletedAt == time)
+            }
+            _ = try await b.pass(syncsWorkspaceFiles: true)
+            #expect(try documents(b).documents(writingID: "w").map(\.data) == [draft])
+            _ = try await a.pass(syncsWorkspaceFiles: true)
+            _ = try await b.pass(syncsWorkspaceFiles: true)
+            try expectRestored(b, draft)
+        }
+    }
+
+    @Test func deletingAModuleLeavesTrackedDocumentsForTheNextSweep() async throws {
+        try await withClients { a, _, store in
+            try await a.library.createEditableModule(kind: .devotional, name: "Study", id: "study", renamedAt: 1)
+            try await a.library.savePersonalDevotional(.init(
+                id: "w", moduleID: "study", moduleName: "Study", title: "Dawn", content: "Words"
+            ))
+            try await publish(a)
+            try await LampLibrary.$fixedMilliseconds.withValue(deletion) {
+                try await a.library.deleteEditableModule(id: "study")
+            }
+            #expect(try documents(a).documents(writingID: "w").map(\.data) == [draft])
+            _ = try await a.pass(syncsWorkspaceFiles: true)
+            #expect(try documents(a).documents(writingID: "w").isEmpty)
+            #expect(a.lastOutcome?.written?.bundle.manifest.entry(at: path)?.deletedAt == deletion)
+            #expect(store.body(at: path) == nil)
+        }
+    }
+
+    @Test func carryingADocumentRemovalRefreshesTheWritingLedger() async throws {
+        try await withClients { a, _, _ in
+            try await a.library.savePersonalDevotional(writing)
+            try await publish(a)
+            try await LampLibrary.$fixedMilliseconds.withValue(deletion) {
+                _ = try await a.pass(whileGathering: {
+                    do {
+                        try await a.library.deletePersonalDevotional(id: "w")
+                        try remove(a, at: deletion)
+                    } catch { Issue.record(error) }
+                })
+            }
+            let bundle = try #require(a.lastOutcome?.written?.bundle)
+            try #require(bundle.manifest.entry(at: path)?.isMember == false)
+            #expect(LampSyncBundleLedgers.personalDeletions(in: bundle)?.entry(.devotional, "w")?.deletedAt == deletion)
+        }
+    }
+
+    @Test func aHeldWritingUsesTheLatestDeletionOfAnyMatchingSpelling() throws {
+        var ledger = LampPersonalDeletionLedger()
+        ledger.recordDeletion(.devotional, "W", at: deletion)
+        ledger.recordDeletion(.devotional, "w", at: deletion - 1)
+        ledger.recordDeletion(.devotional, "other", at: deletion + 1)
+        let keeps = LampSyncWritingFiles.Keeps(held: ["w"], ledger: ledger)
+        #expect(keeps.deletion(of: "w") == deletion)
+        #expect(keeps.deletion(of: "other") == nil)
+        let manifest = try LampSyncLibraryManifest().removing(path, at: deletion, revision: nil)
+        var files = LampSyncBundlePass.Gathered()
+        files.local = [.init(path: path, kind: .writingDocument, url: FileManager.default.temporaryDirectory,
+                             digest: LampSyncContentRevision.digest(for: draft))]
+        keeps.raise(in: &files, manifest: manifest)
+        #expect(files.savedAt[path] == deletion + 1)
+    }
+
+    @available(*, deprecated)
+    @Test func theCompatibilitySweepsUseTheSuppliedClock() async throws {
+        @available(*, deprecated)
+        func check(_ a: Client) throws {
+            let reviews = LampWritingReviewStore(rootURL: a.library.rootURL)
+            let now: Int64 = 100
+            var members: [String: Int64] = [:]
+            var docs: [String: Int64] = [:]
+            var marks: [String: Int64] = [:]
+            for (id, written) in [("w", now - 50), ("x", now + 50)] {
+                let doc = try LampWritingWorkspaceLayout.documentPath(writingID: id, name: "outline.md")
+                let review = try LampSyncFolderLayout.writingReviewPath(writingID: id)
+                members[doc] = written
+                members[review] = written
+                docs[doc] = max(now, written + 1)
+                marks[review] = max(now, written + 1)
+            }
+            #expect(try documents(a).deletions(deleted: ["w", "x"], held: [], members: members, now: now) == docs)
+            #expect(try reviews.deletions(deleted: ["w", "x"], held: [], members: members, now: now) == marks)
+        }
+        try await withClients { a, _, _ in try check(a) }
+    }
+
     @Test func aSweepLeavesNoRemovalQueuedForItsDocuments() async throws {
         try await withClients { b, c, store in
             let time: Int64 = 1_700_000_000_000
@@ -557,17 +682,22 @@ struct LampSyncDocumentPassTests {
         }
     }
 
-    @Test func aSweepCannotUnlinkBeforeSettlingTheWorkspace() async throws {
+    @Test func anUnreadableBaselineDefersTheSweep() async throws {
         try await withClients { a, _, _ in
             try await publish(a)
             let folder = documents(a).folderURL(writingID: "w")
             let ledger = LampAgentChatTranscriptStore.directory(in: folder).appendingPathComponent("sync-files.json")
             try Data([0xff]).write(to: ledger)
             let files = LampSyncWritingFiles(libraryRoot: a.library.rootURL)
-            let sweep = try await files.sweepWorkspaces(
-                deletedAt: ["w": deletion], held: [], open: [], members: [:]
-            )
-            #expect(sweep.withholds(path))
+            try await confirmation { warning in
+                let sweep = try await files.sweepWorkspaces(
+                    deletedAt: ["w": deletion], held: [], open: [], members: [:]
+                ) { level, _, id in
+                    if level == .warning, id == "w" { warning() }
+                }
+                #expect(sweep.withholds(path))
+            }
+            #expect(try Data(contentsOf: ledger) == Data([0xff]))
             #expect(try documents(a).documents(writingID: "w").map(\.data) == [draft])
         }
     }

@@ -199,9 +199,11 @@ public enum LampWorkspaceSync {
             // failed after writing it — is checked here, before the gather
             // answers its act.
             fileLedger.checkReturns(inContextOf: workspace, sayChanged: false)
-            let deleted = try fileLedger.noteChanges(in: workspace, fileManager: fileManager)
-            try recordDocumentDeletions(deleted, inWorkspace: workspace, libraryRoot: libraryRoot, fileManager: fileManager)
-            if readable != nil { try fileLedger.save(in: workspace) }
+            try LampWorkspaceFileLedger.documentInventories.holding(workspace) {
+                let deleted = try fileLedger.noteChanges(in: workspace, fileManager: fileManager)
+                try recordDocumentDeletions(deleted, inWorkspace: workspace, libraryRoot: libraryRoot, fileManager: fileManager)
+                if readable != nil { try fileLedger.save(in: workspace) }
+            }
             if includingWorkspaceFiles, !fileLedger.isEmpty {
                 // Possibly all that's left of the workspace to send. Written,
                 // not placed: these bytes exist nowhere else.
@@ -342,20 +344,22 @@ public enum LampWorkspaceSync {
                     }
                 }
             }
-            var dates = try LampWorkspaceSources.workspaceFiles(in: workspace, fileManager: fileManager).mapValues(\.modified)
-            for key in dates.keys {
-                if let date = landed[key] {
-                    dates[key] = date
-                } else if writingFolder == .perFile, LampWorkspaceFileLedger.isDocumentKey(key),
-                          let date = readableLedger?.synced?[key] {
-                    // Per-file document intake already recorded its own baseline.
-                    dates[key] = date
+            try LampWorkspaceFileLedger.documentInventories.holding(workspace) {
+                var dates = try LampWorkspaceSources.workspaceFiles(in: workspace, fileManager: fileManager).mapValues(\.modified)
+                for key in dates.keys {
+                    if let date = landed[key] {
+                        dates[key] = date
+                    } else if writingFolder == .perFile, LampWorkspaceFileLedger.isDocumentKey(key),
+                              let date = readableLedger?.synced?[key] {
+                        // Per-file document intake already recorded its own baseline.
+                        dates[key] = date
+                    }
                 }
+                fileLedger.recordSynced(dates, in: workspace, fileManager: fileManager)
+                // A source that has come back is checked against what left.
+                fileLedger.checkReturns(inContextOf: workspace, sayChanged: true)
+                if readableLedger != nil { try fileLedger.save(in: workspace) }
             }
-            fileLedger.recordSynced(dates, in: workspace, fileManager: fileManager)
-            // A source that has come back is checked against what left.
-            fileLedger.checkReturns(inContextOf: workspace, sayChanged: true)
-            if readableLedger != nil { try fileLedger.save(in: workspace) }
 
             let portableSelection = portableWorkspace.appendingPathComponent("EnabledSkills.json")
             let hasPortableSelection = fileManager.fileExists(atPath: portableSelection.path)

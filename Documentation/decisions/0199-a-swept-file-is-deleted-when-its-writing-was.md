@@ -9,8 +9,11 @@ millisecond past any covered tombstone, keeping a later save.
 
 Both dates only advance when devices merge. A sweep publishes the ledger
 it read, so the survivor can always recognise the sweep, even when an
-upload landed after the writing was deleted. The workspace records a
-swept document as removed by sync before inventory can queue it again.
+upload landed after the writing was deleted. Module cleanup leaves
+tracked documents for the workspace sweep. It clears their baseline
+before unlinking so the next inventory sees no new deletion. A pass
+carrying a document removal also refreshes the writing ledger in case
+the writing went during inventory.
 The deck ledger already dates a sweep no later than the writing's
 deletion. The deck plan needs the same protection as the file plan
 because it runs first.
@@ -39,15 +42,28 @@ because it runs first.
   has only a deck ID and a date capped at the sweep time. A later
   upload can bring it back. Advancing every such deletion would also
   remove decks saved again after an independent deletion.
-- A document deleted separately before the writing went can return
-  once from a device that never applied that deletion, however long
-  it was away.
+- A document or deck deleted separately before the writing went can
+  return once from a device that never applied that deletion, however
+  long it was away.
+- A reader can delete a document after the writing went elsewhere but
+  before this device learns of it. If inventory has yet to notice the
+  missing document, the sweep clears its baseline and dates the removal
+  by the writing. A survivor can put the document back once.
+- Even after the writing is put back, a slower clock can date a document
+  deletion at or before the writing's deletion. A survivor can then
+  restore the document once.
 - In a writing that survived a deletion, a document deleted exactly
   one millisecond past its write can also return once. This can happen
   during upload and can recur while the deleting clock stays behind.
 - The fortnight for retrying a failed server removal and the 180 days
   before pruning run from the stamped deletion. A late sweep can have
   no retry left, leaving a file on the server if removal fails.
+- Until the phone claims sync, its own pass gives surviving writings
+  no protection against sweeps. As before, a sweep can take unchanged
+  files even when the phone keeps the writing.
+- Backup restore and the phone's deck plans use dates on disk. If the
+  library pass could raise a deck's date only in memory, a later plan
+  can still remove the deck.
 - Files held only by sweepers are lost. A kept deck that was never
   uploaded again may stay hidden on the phone because its separate
   pull compares the server date with the deck deletion.
