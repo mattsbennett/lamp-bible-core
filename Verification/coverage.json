@@ -80,7 +80,7 @@
       "boundary": "Writes it, and the footnote definitions the readers that number them share. No merge decision."
     },
     "Sources/LampCore/LampPersonalNotesFile.swift": {
-      "boundary": "Writes the notes file both apps publish, including the same entry rows for editable modules. The encoder makes no merge decision — which note wins is `tombstoneDeletesSecondsCopy` and `decide`. What must hold is that the same records give the same bytes on either app, which is a property of an encoder rather than a rule, and is pinned by digest in LampPersonalNotesFileTests."
+      "boundary": "Writes the notes file both apps publish, including the same entry rows for editable modules. Carries no merge decision — which note wins is `tombstoneDeletesSecondsCopy` and `decide`. What must hold is that the same records give the same bytes on either app, which is a property of an encoder rather than a rule, and is pinned by digest in LampPersonalNotesFileTests."
     },
     "Sources/LampCore/LampPersonalWritingFile.swift": {
       "boundary": "As the notes file, for writings, plus making one ready to travel: unwrapping a plain-text content wrapper and gathering the media its Markdown names. Editable modules use the same rows with their own module ID. Still no merge decision. Its row type exists so that neither app's model of a writing decides what the file may hold. Reading a phone footnote array joins its words with a blank line and loses its labels. Swift tests check the file predicate against that reading. Export carries the stored field."

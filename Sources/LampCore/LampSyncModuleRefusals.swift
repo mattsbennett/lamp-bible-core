@@ -2,8 +2,18 @@ import Foundation
 import LampModuleKit
 
 extension LampSyncLibraryPass {
+    /// How sync treats a failed install, judged from the error alone.
+    /// Sync also refuses only module paths that no editable module here owns,
+    /// so a caller applies its own equivalent of that limit.
     public enum InstallFailure: Sendable, Equatable {
-        case refusal, suspectedDamage, retryable
+        /// The file can never install under these rules, so it is refused on the first pass.
+        case refusal
+        /// A short download looks the same, so it is retried and refused only
+        /// when the same damage returns on the same revision.
+        case suspectedDamage
+        /// Anything else, including errors a client raises itself, such as
+        /// `LampZlib.DecompressionError`, is worth another try.
+        case retryable
     }
 
     /// A short download can cause `decompressionFailed`, `invalidArchive` or
