@@ -1196,12 +1196,12 @@ extension LampDevotional {
 
     /// A title as the library stores it. Titles and tags compare this way,
     /// since a device still on the old store keeps the spacing a person typed.
-    static func storedTitle(_ title: String) -> String {
+    public static func storedTitle(_ title: String) -> String {
         title.trimmingCharacters(in: .whitespacesAndNewlines).nilIfEmpty ?? "Untitled"
     }
 
     /// Tags as the library stores them: each trimmed, blank ones dropped.
-    static func storedTags(_ tags: [String]) -> [String] {
+    public static func storedTags(_ tags: [String]) -> [String] {
         tags.compactMap { $0.trimmingCharacters(in: .whitespacesAndNewlines).nilIfEmpty }
     }
 

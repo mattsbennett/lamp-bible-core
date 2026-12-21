@@ -1063,7 +1063,9 @@ public enum LampBookMediaFiles {
     /// A file URL's path in the parts the file system reads, split at every
     /// `/` scalar.
     static func fileSystemComponents(_ url: URL) -> [String] {
-        LampPath.components(url.standardizedFileURL.path, omittingEmptySubsequences: true)
+        // Standardization can shorten an existing parent but leave /private on a missing child.
+        let path = LampPath.foldingPrivate(url.standardizedFileURL.path)
+        return LampPath.components(path, omittingEmptySubsequences: true)
     }
 
     /// Every regular file under a directory, by its path relative to it.

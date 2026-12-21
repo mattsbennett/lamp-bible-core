@@ -7,6 +7,20 @@ import Testing
 /// folders handed in. A commentary's are found by the same rules, in its
 /// own folder and under its own names.
 struct LampBookMediaFilesTests {
+    #if canImport(Darwin)
+    @Test func aMissingPictureUnderPrivateTmpIsInsideItsFolder() throws {
+        let manager = FileManager.default
+        let root = URL(fileURLWithPath: "/private/tmp", isDirectory: true)
+            .appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try manager.createDirectory(at: root, withIntermediateDirectories: false)
+        defer { try? manager.removeItem(at: root) }
+        let picture = root.appendingPathComponent("new/picture.jpg")
+        #expect(LampBookMediaFiles.isReachedWithoutLinks(picture, from: root, fileManager: manager))
+        try manager.createSymbolicLink(at: root.appendingPathComponent("new"), withDestinationURL: root)
+        #expect(!LampBookMediaFiles.isReachedWithoutLinks(picture, from: root, fileManager: manager))
+    }
+    #endif
+
     private func makeDirectory() throws -> URL {
         let url = FileManager.default.temporaryDirectory
             .appendingPathComponent("book-media-\(UUID().uuidString)", isDirectory: true)

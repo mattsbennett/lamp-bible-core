@@ -1,4 +1,5 @@
 import Foundation
+import GRDB
 @testable import LampCore
 import LampModuleKit
 import Testing
@@ -11,6 +12,81 @@ struct LampSyncLibraryPassConversionTests {
     private let deletion: Int64 = 1_800_000_000_000
     private let verse = 1_001_001
     private let modified = Date(timeIntervalSince1970: 1_700_000_000)
+
+    @Test func storedWritingFieldsMatchASave() async throws {
+        let client = try Client()
+        defer { client.remove() }
+        let tags = [" Grace ", "\n", "Faith\t", "Grace"]
+        for title in [" \n", "\tA title \n"] {
+            try await client.library.savePersonalDevotional(LampDevotional(
+                id: "writing", moduleID: LampPersonalModule.writing.id, moduleName: "My Writing",
+                title: title, tags: tags, content: "Text"
+            ))
+            let saved = try await client.library.personalDevotional(id: "writing")
+            #expect(saved?.title == LampDevotional.storedTitle(title))
+            #expect(saved?.tags == LampDevotional.storedTags(tags))
+        }
+    }
+
+    @Test func creationPredicatesMatchTheLibrary() throws {
+        let limit = String(repeating: "é", count: 124)
+        let reserved = ["NOTES", "Writing", "devotionals", "bible-notes"] + LampPersonalModule.allCases.map(\.id)
+        for id in reserved + ["study", limit, limit + "a"] {
+            let nameTaken = LampLibrary.isReservedForModuleCreation(id)
+            let fits = LampLibrary.fitsModuleCreationLength(id)
+            #expect(nameTaken == reserved.contains(id))
+            #expect(fits == (id != limit + "a"))
+            do {
+                try LampLibrary.checkModuleID(id, heldKeys: [], creating: .notes)
+                #expect(!nameTaken && fits)
+            } catch let error as LampLibraryError {
+                #expect(error == (nameTaken ? .reservedModuleIdentifier(id) : .unsafeModuleIdentifier(id)))
+                #expect(nameTaken || !fits)
+            }
+        }
+    }
+
+    @Test func permanentInstallRefusalsMatchThePass() {
+        let errors: [Error] = [
+            LampLibraryError.unsafeModuleIdentifier("a/b"), LampLibrary.repeatedVerse,
+            LampLibraryError.decompressionFailed, LampPortableModuleInspector.InspectionError.invalidArchive,
+            LampLibraryError.integrityCheckFailed("bad")
+        ]
+        for error in errors + [CancellationError(), CocoaError(.fileReadNoPermission)] {
+            let permanent = LampSyncLibraryPass.isPermanentInstallRefusal(error)
+            #expect(permanent == LampSyncModuleRefusals.isRefusal(error))
+            #expect(permanent == (!(error is CancellationError) && !(error is CocoaError)))
+        }
+    }
+
+    @Test func verseMergeOrderMatchesAnImport() async throws {
+        let client = try Client()
+        defer { client.remove() }
+        let file = client.root.appendingPathComponent("notes.lamp")
+        let rows: [LampPersonalNotesFile.Row] = [
+            .init(id: "c", moduleID: "notes", reference: verse, content: "C", lastModified: 5),
+            .init(id: "b", moduleID: "notes", reference: verse, content: "B", lastModified: 5),
+            .init(id: "a", moduleID: "notes", reference: verse, content: "A", lastModified: 3),
+            .init(id: "d", moduleID: "notes", reference: verse + 1, content: "D", lastModified: nil),
+            .init(id: "e", moduleID: "notes", reference: verse + 1, content: "E", lastModified: 0)
+        ]
+        try LampPersonalNotesFile.archive(rows: rows, moduleID: "notes").write(to: file)
+        let preview = try await DatabaseQueue().write { db in
+            try db.execute(sql: LampPersonalNotesFile.schema)
+            for row in rows { try LampPersonalNotesFile.write(row, into: db) }
+            return try String.fetchAll(db, sql: """
+                SELECT content FROM (
+                    SELECT *, ROW_NUMBER() OVER (
+                        PARTITION BY verse_id ORDER BY \(LampPersonalNotesFile.verseMergeOrder)
+                    ) AS priority FROM note_entries
+                ) WHERE priority = 1 ORDER BY verse_id
+                """)
+        }
+        _ = try await client.library.importNotesForSync(from: file, firstConversion: true)
+        let imported = try await client.library.verseNotes(bookNumber: 1, chapterNumber: 1).map(\.content)
+        #expect(imported == ["B", "D"])
+        #expect(preview == imported)
+    }
 
     private func withClients(_ body: (Client, Client) async throws -> Void) async throws {
         let converting = try Client()

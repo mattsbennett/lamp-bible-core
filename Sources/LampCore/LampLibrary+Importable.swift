@@ -15,6 +15,16 @@ extension LampLibrary {
             .map(LampBookMediaFiles.fileSystemKey)
     )
 
+    /// New modules must leave the personal collections their names on disk.
+    public nonisolated static func isReservedForModuleCreation(_ id: String) -> Bool {
+        reservedCreationKeys.contains(LampBookMediaFiles.fileSystemKey(id))
+    }
+
+    /// A new ID must leave room for the notes picture folder's prefix in one filename.
+    public nonisolated static func fitsModuleCreationLength(_ id: String) -> Bool {
+        id.utf8.count <= 255 - "module-".utf8.count
+    }
+
     /// Creation excludes installed IDs too. An install may replace an installed copy.
     nonisolated static func checkModuleID(_ id: String, heldKeys: Set<String>, creating kind: LampModuleKind? = nil) throws {
         // Bump LampSyncModuleRefusals.rules if ID checks change what sync refuses.
@@ -24,11 +34,10 @@ extension LampLibrary {
             throw LampLibraryError.reservedModuleIdentifier(id)
         }
         guard let kind else { return }
-        guard !reservedCreationKeys.contains(key) else {
+        guard !isReservedForModuleCreation(id) else {
             throw LampLibraryError.reservedModuleIdentifier(id)
         }
-        // The longest filename prefix is the notes picture folder's "module-".
-        guard id.utf8.count <= 255 - "module-".utf8.count else {
+        guard fitsModuleCreationLength(id) else {
             throw LampLibraryError.unsafeModuleIdentifier(id)
         }
         _ = try LampSyncFolderLayout.modulePath(kind: LampSyncContentKind(kind), moduleID: id)

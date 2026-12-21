@@ -2,6 +2,12 @@ import Foundation
 import LampModuleKit
 
 extension LampSyncLibraryPass {
+    /// Whether the file itself can be refused. Sync waits for matching damage
+    /// twice because a short download can look like a broken archive.
+    public nonisolated static func isPermanentInstallRefusal(_ error: Error) -> Bool {
+        LampSyncModuleRefusals.isRefusal(error)
+    }
+
     /// A module this device leaves on one server. Other file kinds are ignored.
     /// Supply the revision as listed by the server (the manifest revision
     /// for a folder), or omit it to withhold while the client supplies it.
