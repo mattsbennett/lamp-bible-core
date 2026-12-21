@@ -27,6 +27,8 @@ public enum LampSyncLocalDeletion: Equatable, Sendable {
     /// The ledger sweep owns the whole folder, even on a device that
     /// never saw the picture as a live member.
     case writingMedia(writingID: String)
+    /// Only My Notes owns a picture folder by verse.
+    case noteMedia(verse: Int)
     /// The review marks of a writing, or of one of the documents beside
     /// it. Deleted with what they are the marks of, and on a device that
     /// deletes it, everywhere: a file only removed here would be fetched
@@ -99,7 +101,12 @@ public enum LampSyncLocalDeletion: Equatable, Sendable {
                 .map(Self.skillFile) ?? .unsupported
         case .devotionalMedia:
             return .writingMedia(writingID: LampPath.components(path)[2])
-        case .noteMedia, .bookMedia, .commentaryMedia, .dictionaryMedia:
+        case .noteMedia:
+            let parts = LampPath.components(path)
+            guard parts.count == 4, LampExactID.same(parts[1], notesCollectionID),
+                  let verse = Int(parts[2]), verse >= 0, String(verse) == parts[2] else { return .unsupported }
+            return .noteMedia(verse: verse)
+        case .bookMedia, .commentaryMedia, .dictionaryMedia:
             return .unsupported
         }
     }
@@ -110,7 +117,7 @@ public enum LampSyncLocalDeletion: Equatable, Sendable {
     /// copy going back up (`thePlanNeverAsksForARefusedDeletion`).
     public var isAllowed: Bool {
         switch self {
-        case .module, .deck, .deckAsset, .writingMedia, .writingReview, .writingDocument, .contextFile, .skillFile: true
+        case .module, .deck, .deckAsset, .writingMedia, .noteMedia, .writingReview, .writingDocument, .contextFile, .skillFile: true
         case .collection, .unsupported: false
         }
     }

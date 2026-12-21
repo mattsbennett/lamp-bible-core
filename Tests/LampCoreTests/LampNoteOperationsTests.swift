@@ -270,7 +270,7 @@ struct LampNoteOperationsTests {
         #expect(!FileManager.default.fileExists(atPath: folder.path))
     }
 
-    @Test func onlyFoldersStillEmptyAtCommitAreRemoved() async throws {
+    @Test func anEditableModuleKeepsItsFolderUntilRemoval() async throws {
         defer { try? FileManager.default.removeItem(at: root) }
         let library = LampLibrary(rootURL: root)
         try await library.createEditableModule(kind: .notes, name: "Study")
@@ -293,6 +293,8 @@ struct LampNoteOperationsTests {
         #expect(revision == 1)
         #expect(FileManager.default.fileExists(atPath: folder.path))
         try await library.applyVerseNoteOperations([.delete(reference: second)], moduleID: "study")
+        #expect(FileManager.default.fileExists(atPath: folder.path))
+        try await library.deleteEditableModule(id: "study")
         #expect(!FileManager.default.fileExists(atPath: folder.path))
     }
 }

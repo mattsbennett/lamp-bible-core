@@ -29,6 +29,13 @@ public struct LampSyncWritingFiles: Sendable {
         documentRoot = libraryRoot
     }
 
+    struct Pictures {
+        var folders = 0
+        var deletions: [String: Int64] = [:]
+        // A shared folder can survive even when its server member goes.
+        var cleared: Set<String> = []
+    }
+
     /// The ledger, the module commit and the gather can each see different
     /// rows. Ask who owns the files at the point that could remove them.
     public struct Sweep: Sendable {
@@ -36,7 +43,8 @@ public struct LampSyncWritingFiles: Sendable {
         private let open: Set<String>
         private let drafts: Set<String>
         private let folders: Set<String>
-        private(set) var sweptPictureFolders = 0
+        fileprivate(set) var sweptPictureFolders = 0
+        private(set) var clearedPictures: Set<String> = []
         public fileprivate(set) var deletions: [String: Int64] = [:]
 
         init(held: Set<String>, open: Set<String>) {
@@ -49,8 +57,8 @@ public struct LampSyncWritingFiles: Sendable {
                 .map(LampWritingWorkspaceLayout.directoryName))
         }
 
-        mutating func includePictures(_ pictures: (folders: Int, deletions: [String: Int64])) {
-            sweptPictureFolders = pictures.folders
+        mutating func includePictures(_ pictures: Pictures) {
+            clearedPictures.formUnion(pictures.cleared)
             deletions.merge(pictures.deletions, uniquingKeysWith: max)
         }
 
@@ -119,7 +127,7 @@ public struct LampSyncWritingFiles: Sendable {
     @LampWritingWorkspaceFiles
     func sweepWorkspaces(
         deletedAt: [String: Int64], held: Set<String>, open: Set<String>, members: [String: Int64],
-        pictureLibrary: LampLibrary? = nil, log: LampSyncLog
+        pictureLibrary: LampLibrary? = nil, recordedPictures: Set<String> = [], log: LampSyncLog
     ) async throws -> Sweep {
         let owners = Sweep(held: held, open: open)
         var deferred = open
@@ -142,9 +150,10 @@ public struct LampSyncWritingFiles: Sendable {
         var sweep = try sweep(deletedAt: deletedAt, held: held, open: deferred, members: members)
         if let pictureLibrary, !deletedAt.isEmpty {
             let pictures = try await pictureLibrary.sweepWritingPictures(
-                deletedAt: deletedAt, owners: sweep, members: members
+                deletedAt: deletedAt, owners: sweep, members: members, recordedPictures: recordedPictures
             )
             sweep.includePictures(pictures)
+            sweep.sweptPictureFolders = pictures.folders
         }
         return sweep
     }
@@ -195,6 +204,7 @@ public struct LampSyncWritingFiles: Sendable {
     static func cancelledSweep(_ paths: Set<String>, in ledger: LampPersonalDeletionLedger) -> Set<String> {
         guard !paths.isEmpty else { return [] }
         let deleted = LampWritingReviewStore.deletedWritings(in: ledger)
+        let verses = LampSyncNotePictures.deletedVerses(in: ledger)
         let folders = Set(deleted.map(LampWritingWorkspaceLayout.directoryName))
         let owners = Set(deleted.map(LampBookMediaFiles.fileSystemKey))
         return paths.filter { path in
@@ -202,6 +212,8 @@ public struct LampSyncWritingFiles: Sendable {
                 return !folders.contains(document.folder)
             }
             switch LampSyncLocalDeletion.target(of: path) {
+            case .noteMedia(let verse):
+                return verses[verse] == nil
             case .writingReview(let id, _), .writingMedia(let id):
                 return !owners.contains(LampBookMediaFiles.fileSystemKey(id))
             default: return false
@@ -258,7 +270,8 @@ public struct LampSyncWritingFiles: Sendable {
                 let deletion: Int64?
                 var review: String?
                 switch file.kind {
-                case .devotionalMedia:
+                case .noteMedia, .devotionalMedia:
+                    guard LampSyncLocalDeletion.target(of: path).isAllowed else { continue }
                     if unreadable {
                         files.withheld.insert(path)
                         continue

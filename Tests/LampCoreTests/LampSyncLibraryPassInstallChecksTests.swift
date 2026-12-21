@@ -1999,6 +1999,7 @@ struct LampSyncLibraryPassInstallChecksTests {
             through link: URL? = nil, receiver: PublicationRecorder? = nil,
             secondStore: MemoryStore? = nil, setAside: Set<LampSyncLibraryPass.SetAside> = [],
             openWritings: (@MainActor @Sendable () -> Set<String>)? = nil,
+            openNotes: (@MainActor @Sendable () -> LampSyncOpenNotes)? = nil,
             whileGathering: (@MainActor @Sendable () async -> Void)? = nil
         ) async throws -> Set<String> {
             let workspace = root.appendingPathComponent("pass-\(UUID().uuidString)", isDirectory: true)
@@ -2012,7 +2013,7 @@ struct LampSyncLibraryPassInstallChecksTests {
                     workspace: workspace, defaults: defaults, defaultsDomain: defaultsDomain ?? suiteName,
                     deviceName: "Test device", syncsWorkspaceFiles: syncsWorkspaceFiles,
                     syncsDecks: syncsDecks, adoptsEditableModules: adoptsEditableModules,
-                    openWritings: openWritings, here: here, settings: settings, receiver: receiver,
+                    openWritings: openWritings, openNotes: openNotes, here: here, settings: settings, receiver: receiver,
                     seedHighlightModuleIDs: seedHighlightModuleIDs, setAside: setAside, log: log
                 ).run()
             }

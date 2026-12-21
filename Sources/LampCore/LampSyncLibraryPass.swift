@@ -183,6 +183,7 @@ public struct LampSyncLibraryPass {
     let syncsWorkspaceFiles: Bool
     private let syncsDecks: Bool
     private let adoptsEditableModules: Bool
+    private let openNotes: (@MainActor @Sendable () -> LampSyncOpenNotes)?
     private let openWritings: (@MainActor @Sendable () -> Set<String>)?
     let receiver: (any LampDocumentPublicationReceiver)?
     /// Nil where the library's filesystem keeps no identity worth trusting.
@@ -201,6 +202,8 @@ public struct LampSyncLibraryPass {
     /// among them, judges against it, even when the pass fails later.
     let observe: (Observation) -> Void
 
+    /// Each picture sweep needs its own editor snapshot. Omit a callback
+    /// when the client cannot tell which folders a pane may still save.
     public init(
         library: LampLibrary,
         store: any LampSyncRemoteStore,
@@ -216,6 +219,7 @@ public struct LampSyncLibraryPass {
         syncsDecks: Bool = true,
         adoptsEditableModules: Bool = false,
         openWritings: (@MainActor @Sendable () -> Set<String>)? = nil,
+        openNotes: (@MainActor @Sendable () -> LampSyncOpenNotes)? = nil,
         here: String = LampSyncLibraryPass.defaultHere,
         settings: Settings = .macDefaults,
         confirmByReading: @escaping (LampSyncFileKind) -> Bool = { _ in false },
@@ -247,6 +251,7 @@ public struct LampSyncLibraryPass {
         self.syncsDecks = syncsDecks
         self.adoptsEditableModules = adoptsEditableModules
         self.openWritings = openWritings
+        self.openNotes = openNotes
         self.receiver = receiver
         self.digests = digests
         self.seedHighlightModuleIDs = seedHighlightModuleIDs
@@ -934,15 +939,31 @@ public struct LampSyncLibraryPass {
                 manifestTimes[member.path] = member.presentSince ?? 0
             }
         }
+        let deletedAt = LampWritingReviewStore.deletedWritingTimes(in: personalLedger)
+        // Only a record from this source needs settling under an existing tombstone.
+        let tombstones = Set(manifest.tombstones.lazy.filter {
+            $0.kind == .devotionalMedia || LampSyncNotePictures.verse(of: $0.path) != nil
+        }.map(\.path))
+        let recordedPictures = tombstones.filter { agreed.record($0, in: source) != nil }
         // A move deferred for an editor that closed during gather must
         // still get its turn before the next sweep.
-        let deletedAt = LampWritingReviewStore.deletedWritingTimes(in: personalLedger)
-        let sweep = try await writingFiles.sweepWorkspaces(
+        var combined = try await writingFiles.sweepWorkspaces(
             deletedAt: deletedAt,
             held: held, open: openAtMove.union(openWritings?() ?? []),
-            members: manifestTimes, pictureLibrary: openWritings == nil ? nil : library, log: log
+            members: manifestTimes, pictureLibrary: openWritings == nil ? nil : library,
+            recordedPictures: recordedPictures, log: log
         )
 
+        let deletedNotes = openNotes == nil ? [:] : LampSyncNotePictures.deletedVerses(in: personalLedger)
+        var sweptNotes = 0
+        if let openNotes {
+            let pictures = try await library.sweepNotePictures(
+                deletedAt: deletedNotes, open: openNotes, members: manifestTimes, recordedPictures: recordedPictures
+            )
+            combined.includePictures(pictures)
+            sweptNotes = pictures.folders
+        }
+        let sweep = combined
         let writings = try await library.personalDevotionals()
         // The media the manifest already names. Disk discovery may only
         // answer for one of these: a file at a path nobody names would be
@@ -1028,7 +1049,6 @@ public struct LampSyncLibraryPass {
         )
 
         let deletedWritingKeys = Set(deletedAt.keys.map(LampBookMediaFiles.fileSystemKey))
-        let tombstones = Set(manifest.tombstones.lazy.filter { $0.kind == .devotionalMedia }.map(\.path))
         if !tombstones.isEmpty {
             let named = try await passLibrary.otherNamedPictures(
                 under: tombstones, installed: modulesHere, collections: collections, deletedWritingKeys: deletedWritingKeys
@@ -1045,6 +1065,20 @@ public struct LampSyncLibraryPass {
                 unrecorded.subtract(await library.installedWritingFolders(matching: unrecorded))
             }
             log(.info, "Writing picture folders swept \(sweep.sweptPictureFolders), "
+                + "unrecorded but still claimed \(unrecorded.count)", nil)
+        }
+
+        if let openNotes {
+            let claimed = Set(notePictures.candidates.compactMap {
+                mediaMembers.contains($0.path) ? LampSyncNotePictures.verse(of: $0.path) : nil
+            })
+            var unrecorded = claimed.subtracting(deletedNotes.keys)
+            if !unrecorded.isEmpty {
+                unrecorded.subtract(try await library.heldNoteVerses())
+                let panes = openNotes()
+                unrecorded = unrecorded.filter { !panes.holds($0) }
+            }
+            log(.info, "Note picture folders swept \(sweptNotes), "
                 + "unrecorded but still claimed \(unrecorded.count)", nil)
         }
 
@@ -1128,7 +1162,11 @@ public struct LampSyncLibraryPass {
 
         candidates += LampSyncLocalFiles.writingReviews(inLibraryAt: library.rootURL, fileManager: fileManager)
         if sweep.hasDrafts {
-            result.gathered.withheld.formUnion(manifest.paths.filter(sweep.withholds))
+            // An unclaimed tombstone has no transfer to defer. Report its
+            // record while the editor still holds the folder.
+            result.gathered.withheld.formUnion(manifest.paths.filter {
+                sweep.withholds($0) && !recordedPictures.contains($0)
+            })
             var draftDecks = Set<String>()
             // A deck tombstone can accompany the writing deletion that
             // produced it, even if this device never swept the deck.
@@ -1569,7 +1607,10 @@ public struct LampSyncLibraryPass {
         // carried it is the module this source published it under.
         let personal = personalLedger
         let uniqueNames = LampSyncHighlightModules.unambiguousModuleIDs(moduleIDs)
-        result.swept = Set(sweep.deletions.keys)
+        result.gathered.sweptPictures = { [paths = sweep.clearedPictures, fileManager] in
+            try LampSyncDevotionalMedia.stillAbsent(paths, in: library.rootURL, fileManager: fileManager)
+        }
+        result.swept = Set(sweep.deletions.keys).union(sweep.clearedPictures)
         result.alsoQueued = result.gathered.deletedLocally.filter { result.swept.contains($0.key) }
         result.gathered.deletedLocally.merge(sweep.deletions, uniquingKeysWith: max)
         let setDeletions = LampSyncHighlightModules.queuedDeletions(

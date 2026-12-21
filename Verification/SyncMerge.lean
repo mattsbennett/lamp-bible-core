@@ -3852,6 +3852,20 @@ theorem aforgottenRecordIsNotReportedAgain (e : ManifestEntry)
     deletionNotCarriedOut e none claimed deletedHere deletable = false := by
   simp [deletionNotCarriedOut]
 
+-- A folder sweep is local evidence independent of the server reap. A
+-- competing presence or a live closing member preserves the agreement.
+def pictureRecordAfterSweep (recorded : Option Nat) (cleared cancelled member : Bool) : Option Nat :=
+  if cleared && !cancelled && !member then none else recorded
+
+theorem aSweptPictureIsNotReported (e : ManifestEntry) (recorded : Option Nat) :
+    deletionNotCarriedOut e (pictureRecordAfterSweep recorded true false false) false false true = false :=
+  aforgottenRecordIsNotReportedAgain e false false true
+
+theorem aKeptPictureRetainsItsRecord (r : Nat) (cleared cancelled member : Bool)
+    (kept : cleared = false ∨ cancelled = true ∨ member = true) :
+    pictureRecordAfterSweep (some r) cleared cancelled member = some r := by
+  rcases kept with h | h | h <;> simp [pictureRecordAfterSweep, h]
+
 -- The shape the reading plan actually had by the time anybody looked: the
 -- Mac had already reaped the file, so the server listed nothing and the plan
 -- for the path was empty — no fetch to notice, no reap to notice. The pass
@@ -4945,12 +4959,12 @@ ledger instead. Any other notes or writing module is a module, and so is a
 highlight set: one file per set, so deleting a set deletes it everywhere. -/
 
 inductive LocalKind where
-  | module | collection | deck | deckAsset | writingMedia | media | workspaceFile | writingReview | writingDocument
+  | module | collection | deck | deckAsset | writingMedia | noteMedia | media | workspaceFile | writingReview | writingDocument
   | contextFile | skillFile | outside
   deriving DecidableEq, Repr
 
 inductive LocalDeletion where
-  | module (id : Nat) | deck | deckAsset | writingMedia | writingReview | writingDocument | contextFile
+  | module (id : Nat) | deck | deckAsset | writingMedia | noteMedia | writingReview | writingDocument | contextFile
   | skillFile | collection | unsupported
   deriving DecidableEq, Repr
 
@@ -4961,6 +4975,7 @@ def deleteTarget : LocalKind → Option Nat → LocalDeletion
   | .deck, _ => .deck
   | .deckAsset, _ => .deckAsset
   | .writingMedia, _ => .writingMedia
+  | .noteMedia, _ => .noteMedia
   | .writingReview, _ => .writingReview
   | .writingDocument, _ => .writingDocument
   | .contextFile, _ => .contextFile
@@ -4968,7 +4983,7 @@ def deleteTarget : LocalKind → Option Nat → LocalDeletion
   | .media, _ | .workspaceFile, _ | .outside, _ => .unsupported
 
 def deleteAllowed : LocalDeletion → Bool
-  | .module _ | .deck | .deckAsset | .writingMedia | .writingReview | .writingDocument
+  | .module _ | .deck | .deckAsset | .writingMedia | .noteMedia | .writingReview | .writingDocument
   | .contextFile | .skillFile => true
   | .collection | .unsupported => false
 
@@ -4984,22 +4999,49 @@ theorem aWritingsPicturesAreDeletedEverywhere (id : Option Nat) (w r t : Nat) :
     removeFile, ManifestEntry.withStamps, ManifestEntry.written, ManifestEntry.deleted,
     laterStamp, stampLE, optKey, bound]
 
+theorem aNotesPicturesAreDeletedEverywhere (id : Option Nat) (w r t : Nat) :
+    let allowed := deleteAllowed (deleteTarget .noteMedia id)
+    let d := documentDeletionStamp (some w) t
+    let plan := filePlanAction .media (some ⟨some w, some r, none, none⟩) none (some d) none allowed
+    allowed = true ∧ plan.tombstone = some d ∧ plan.reap = some r :=
+  aWritingsPicturesAreDeletedEverywhere id w r t
+
+theorem aNotesModulesPictureIsNotDeletedAsAFile (id : Option Nat) :
+    deleteAllowed (deleteTarget .media id) = false := rfl
+
+-- A later save reuses the verse's ledger key even before the row arrives.
+theorem aRewrittenVerseStopsTheSweep (now : Nat) (entry : Tombstone) (held isOpen : Bool) :
+    writingFilesSwept (tombstoneDeletesSecondsCopy (stampSet now entry) none) held isOpen = false := by
+  have saved : tombstoneDeletesSecondsCopy (stampSet now entry) none = false := by
+    rcases entry with ⟨p, d⟩
+    cases d with
+    | none => cases p <;> rfl
+    | some d =>
+      cases p with
+      | none => exact anExactSaveStillCounts (max now (d + 1)) d (by omega)
+      | some p => exact anExactSaveStillCounts (max p (max now (d + 1))) d (by omega)
+  simp [writingFilesSwept, saved]
+
 -- Pictures have no independent deletions. A name is enough to date the
--- held bytes past the tombstone, even without a writing deletion here.
-theorem aNamedPictureOutlivesItsTombstone (changed : Bool) (last written rev removed : Option Nat)
+-- held bytes past the tombstone, even without an owner deletion here.
+theorem aNamedPictureOutlivesItsTombstone (kind : LocalKind)
+    (picture : kind = .writingMedia ∨ kind = .noteMedia) (changed : Bool) (last written rev removed : Option Nat)
     (d saved : Nat) (tombstone : entryIsMember ⟨written, rev, some d, removed⟩ = false) :
     let file : HeldFile := ⟨changed, last, some (documentDeletionStamp (some d) saved)⟩
     filePlanAction .media (some ⟨written, rev, some d, removed⟩) (some file) none none
-        (deleteAllowed (deleteTarget .writingMedia none)) =
+        (deleteAllowed (deleteTarget kind none)) =
       { uploadAction .ifAbsent with supersede := some d } := by
   have after : d < max saved (d + 1) := by omega
-  simp [filePlanAction, deleteAllowed, deleteTarget, tombstone, savedAfter, documentDeletionStamp, after]
+  rcases picture with rfl | rfl <;>
+    simp [filePlanAction, deleteAllowed, deleteTarget, tombstone, savedAfter, documentDeletionStamp, after]
 
-theorem anUnnamedPictureIsNotFetchedUnderATombstone (written rev removed : Option Nat) (d : Nat)
+theorem anUnnamedPictureIsNotFetchedUnderATombstone (kind : LocalKind)
+    (picture : kind = .writingMedia ∨ kind = .noteMedia) (written rev removed : Option Nat) (d : Nat)
     (tombstone : entryIsMember ⟨written, rev, some d, removed⟩ = false) :
     filePlanAction .media (some ⟨written, rev, some d, removed⟩) none none none
-        (deleteAllowed (deleteTarget .writingMedia none)) = {} := by
-  simp [filePlanAction, deleteAllowed, deleteTarget, tombstone]
+        (deleteAllowed (deleteTarget kind none)) = {} := by
+  rcases picture with rfl | rfl <;>
+    simp [filePlanAction, deleteAllowed, deleteTarget, tombstone]
 
 -- A writing's review marks go with the writing, everywhere: a file removed
 -- here and not recorded would come back from the server's copy.
@@ -8184,7 +8226,7 @@ def manifestEntries : List ManifestEntry :=
 
 def localKindName : LocalKind → String
   | .module => "module" | .collection => "collection" | .deck => "deck"
-  | .writingMedia => "writingMedia"
+  | .writingMedia => "writingMedia" | .noteMedia => "noteMedia"
   | .deckAsset => "deckAsset" | .media => "media" | .workspaceFile => "workspaceFile"
   | .writingReview => "writingReview" | .writingDocument => "writingDocument"
   | .contextFile => "contextFile" | .skillFile => "skillFile" | .outside => "outside"
@@ -8192,13 +8234,13 @@ def localKindName : LocalKind → String
 -- A module removal is checked to name the path's own ID, 7 here.
 def localDeletionName : LocalDeletion → String
   | .module id => if id == 7 then "module:own" else "module:other"
-  | .writingMedia => "writingMedia"
+  | .writingMedia => "writingMedia" | .noteMedia => "noteMedia"
   | .deck => "deck" | .deckAsset => "deckAsset" | .writingReview => "writingReview"
   | .writingDocument => "writingDocument" | .contextFile => "contextFile" | .skillFile => "skillFile"
   | .collection => "collection" | .unsupported => "unsupported"
 
 #eval show IO Unit from do
-  for kind in [LocalKind.module, .collection, .deck, .deckAsset, .writingMedia, .media, .workspaceFile,
+  for kind in [LocalKind.module, .collection, .deck, .deckAsset, .writingMedia, .noteMedia, .media, .workspaceFile,
                .writingReview, .writingDocument, .contextFile, .skillFile, .outside] do
     IO.println <| conformanceLine "deleteTarget"
       [localKindName kind, localDeletionName (deleteTarget kind (some 7)),

@@ -3124,13 +3124,14 @@ struct LampSyncBundlePassTests {
     }
 
     /// Unlisted picture tombstones can expire in the update that
-    /// publishes them. Writing folders are swept by the ledger even
+    /// publishes them. Writing and verse folders follow the ledger even
     /// when the manifest no longer records a deletion.
     @Test func everyDeletablePathIsOneAlistingReaches() throws {
         let paths = [
             "Translations/kjv.lamp", "Plans/mcheyne.lamp", "Notes/notes.lamp",
             "Notes/imported.lamp", "Highlights/set-1.lamp", "Quizzes/q1.lamp",
-            "WritingMedia/devotionals/w1/a.jpg", "BookMedia/atonement/plate.jpg",
+            "WritingMedia/devotionals/w1/a.jpg", "NoteMedia/notes/1001001/a.jpg",
+            "NoteMedia/study/a.jpg", "BookMedia/atonement/plate.jpg",
             "CommentaryMedia/study/plate.jpg",
             "Workspaces/Presentations/sunday.lampdeck",
             "Workspaces/Presentations/Assets/a1b2c3.jpg",
@@ -3145,7 +3146,8 @@ struct LampSyncBundlePassTests {
         }
         #expect(
             sawUnlistedAndDeletable == [
-                "WritingMedia/devotionals/w1/a.jpg", "Workspaces/Presentations/Assets/a1b2c3.jpg",
+                "WritingMedia/devotionals/w1/a.jpg", "NoteMedia/notes/1001001/a.jpg",
+                "Workspaces/Presentations/Assets/a1b2c3.jpg",
             ],
             "an unlisted kind a library deletes can lose a late deletion to the prune"
         )
@@ -3165,6 +3167,24 @@ struct LampSyncBundlePassTests {
         #expect(absent == .download)
         let held = LampSyncFilePlan.action(
             kind: .devotionalMedia, entry: entry,
+            local: .init(path: path, changedSinceUpload: false, lastRevision: "old", savedAt: nil),
+            deletedHere: nil, listed: nil, deletable: allowed
+        )
+        #expect(held == .init(upload: .ifAbsent, supersede: 100))
+    }
+
+    @Test func anOlderBuildsNotePictureTombstoneIsUnchanged() throws {
+        // A module picture still follows the rule older builds used for all notes.
+        let allowed = LampSyncLocalDeletion.target(of: "NoteMedia/study/a.png").isAllowed
+        let path = "NoteMedia/notes/1001001/a.png"
+        let manifest = try LampSyncLibraryManifest().removing(path, at: 100, revision: nil)
+        let entry = try #require(manifest.entry(at: path))
+        let absent = LampSyncFilePlan.action(
+            kind: .noteMedia, entry: entry, local: nil, deletedHere: nil, listed: nil, deletable: allowed
+        )
+        #expect(absent == .download)
+        let held = LampSyncFilePlan.action(
+            kind: .noteMedia, entry: entry,
             local: .init(path: path, changedSinceUpload: false, lastRevision: "old", savedAt: nil),
             deletedHere: nil, listed: nil, deletable: allowed
         )

@@ -134,19 +134,19 @@ extension LampSyncLocalFiles {
                 id: LampLibrary.noteMediaOwnerID(note.reference), mediaJSON: note.mediaJSON
             )
             do {
-                candidates.append(contentsOf: try LampSyncDevotionalMedia.outgoingFileURLs(
+                // A missing attachment cannot hide a named sibling under a tombstone.
+                let files = try LampSyncDevotionalMedia.outgoingFileURLs(
                     scope: .note, owners: [owner], to: remoteModuleID,
                     from: libraryRoot, fileManager: fileManager
-                ).map {
-                    Candidate(path: $0.remotePath, kind: .noteMedia, url: $0.localURL)
-                })
-            } catch LampSyncDevotionalMedia.UploadError.invalidLocalFile(let path) {
-                missing.append(Unreadable(
-                    path: path,
-                    reason: "A note on "
-                        + LampPersonalMarkdownWriter.noteHeading(reference: note.reference)
-                        + " refers to a file the library does not hold"
-                ))
+                ) { path in
+                    missing.append(Unreadable(
+                        path: path,
+                        reason: "A note on "
+                            + LampPersonalMarkdownWriter.noteHeading(reference: note.reference)
+                            + " refers to a file the library does not hold"
+                    ))
+                }
+                candidates += files.map { Candidate(path: $0.remotePath, kind: .noteMedia, url: $0.localURL) }
             } catch {
                 missing.append(Unreadable(
                     path: LampSyncFolderLayout.noteMediaDirectory + "/" + owner.id,

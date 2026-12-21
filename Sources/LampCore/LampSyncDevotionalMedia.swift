@@ -162,21 +162,51 @@ public enum LampSyncDevotionalMedia {
 
     // Enumerate the actual spellings once. The ledger can name the same
     // folder in another case, even on a case-sensitive volume.
-    static func writingFolders(
-        matching keys: Set<String>, in library: URL, fileManager: FileManager
-    ) throws -> [String: [URL]] {
+    static func pictureFolders(
+        scope: LampMediaScope, matching keys: Set<String>, in library: URL, fileManager: FileManager
+    ) throws -> [String: [URL]]? {
         let root = library.appendingPathComponent("Media", isDirectory: true)
-            .appendingPathComponent(LampMediaScope.devotional.folder, isDirectory: true)
-        guard LampSyncLocalWork.isReachedWithoutALink(root, from: library.standardizedFileURL, fileManager: fileManager),
-              fileManager.fileExists(atPath: root.path) else { return [:] }
+            .appendingPathComponent(scope.folder, isDirectory: true)
+        guard LampSyncLocalWork.isReachedWithoutALink(root, from: library.standardizedFileURL, fileManager: fileManager)
+        else { return nil }
+        let contents: [URL]
+        do {
+            contents = try fileManager.contentsOfDirectory(at: root, includingPropertiesForKeys: nil)
+        } catch CocoaError.fileNoSuchFile, CocoaError.fileReadNoSuchFile {
+            return [:]
+        } catch {
+            try Task.checkCancellation()
+            LampLibrary.logWritingCleanupFailure("Picture folders could not be read, so the sweep kept them. \(error)")
+            return nil
+        }
         var folders: [String: [URL]] = [:]
-        for folder in try fileManager.contentsOfDirectory(at: root, includingPropertiesForKeys: nil) {
+        for folder in contents {
             try Task.checkCancellation()
             let key = LampBookMediaFiles.fileSystemKey(folder.lastPathComponent)
-            guard keys.contains(key), LampWorkspaceSources.isSafeDirectory(folder) else { continue }
+            // Keep unsafe entries in the inventory so a skipped folder cannot count as absent.
+            guard keys.contains(key) else { continue }
             folders[key, default: []].append(folder)
         }
         return folders
+    }
+
+    // A folder may appear after enumeration or come back during a transfer.
+    // Confirm absence again before the pass retires this source's records.
+    static func stillAbsent(_ paths: Set<String>, in library: URL, fileManager: FileManager) throws -> Set<String> {
+        var absent = Set<String>()
+        for scope in [LampMediaScope.devotional, .note] {
+            let kind: LampSyncFileKind = scope == .note ? .noteMedia : .devotionalMedia
+            var byOwner: [String: [String]] = [:]
+            for path in paths where LampSyncFolderLayout.kind(of: path) == kind {
+                let key = LampBookMediaFiles.fileSystemKey(LampPath.components(path)[2])
+                byOwner[key, default: []].append(path)
+            }
+            guard !byOwner.isEmpty, let folders = try pictureFolders(
+                scope: scope, matching: Set(byOwner.keys), in: library, fileManager: fileManager
+            ) else { continue }
+            for (key, names) in byOwner where folders[key] == nil { absent.formUnion(names) }
+        }
+        return absent
     }
 
     /// Every media file one scope actually has on disk, whatever owns it.

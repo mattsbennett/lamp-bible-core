@@ -300,6 +300,9 @@ public struct LampSyncBundlePass {
         package var sourceAttachments: [String: LampSyncSourceAttachment]?
         /// What this client has deleted since its last pass, by remote path.
         public var deletedLocally: [String: Int64] = [:]
+        /// A library sweeping by owner confirms which folders are gone.
+        /// Clients deleting individual files leave this nil.
+        package var sweptPictures: (() throws -> Set<String>)?
         /// Modules removed here whose IDs were never agreed with this source.
         /// Forget the old copy without asking this source to delete anything.
         package var localOnlyModuleRemovals: Set<String> = []
@@ -1098,9 +1101,19 @@ public struct LampSyncBundlePass {
             }
         }
 
+        // Neither a server reap nor an old tombstone proves that a
+        // shared local picture folder went with it.
+        func needsSweep(_ path: String) -> Bool {
+            guard gathered.sweptPictures != nil else { return false }
+            switch LampSyncLocalDeletion.target(of: path) {
+            case .writingMedia, .noteMedia: return true
+            default: return false
+            }
+        }
+
         // 5. Drop what was deleted elsewhere.
         var unresolved = Set<String>()
-        for path in plan.deleteLocally.sorted() {
+        for path in plan.deleteLocally.sorted() where !needsSweep(path) {
             do {
                 guard unchangedSincePlanned(filesByPath[path]) else { throw ChangedDuringPass() }
                 let agreed = records.record(path, in: source)?.uploadedDigest
@@ -1205,7 +1218,7 @@ public struct LampSyncBundlePass {
                 try await store.delete(path: path, condition: .ifRevision(revision))
                 // Reaping the server copy says nothing about a local
                 // removal refused by its owner. Keep that record for retry.
-                if !unresolved.contains(path) { records.forget(path, in: source) }
+                if !unresolved.contains(path), !needsSweep(path) { records.forget(path, in: source) }
                 outcome.reaped.append(path)
                 // A deletion queued here whose file is now gone has nothing
                 // left to do; the model's pass drops it the same way.
@@ -1223,6 +1236,16 @@ public struct LampSyncBundlePass {
             guard case .module = LampSyncLocalDeletion.target(of: path),
                   snapshot.bundle.manifest.entry(at: path)?.isMember != true else { continue }
             records.forgetRemovedModule(path)
+        }
+
+        // A retry can find the folder already gone. Wait for the final
+        // ledger and manifest before settling this source's record.
+        if let swept = gathered.sweptPictures {
+            let cleared = try swept().filter {
+                isPlanned($0) && !cancelled.contains($0) && snapshot.bundle.manifest.entry(at: $0)?.isMember != true
+            }
+            for path in cleared { records.forget(path, in: source) }
+            outcome.deletionsNotCarriedOut.removeAll(where: cleared.contains)
         }
 
         // Reported once, not on every pass for ever: the record behind a
@@ -1269,7 +1292,7 @@ public struct LampSyncBundlePass {
         // install compares against. And a refused path is protected by
         // `isPlanned` under either spelling, while the report matches exactly,
         // so the folded check belongs here too (`decisions/0013`).
-        for path in outcome.deletionsNotCarriedOut where !actedOn.contains(path) {
+        for path in outcome.deletionsNotCarriedOut where !actedOn.contains(path) && !needsSweep(path) {
             guard let deletedAt = manifest.entry(at: path)?.deletedAt,
                   now - deletedAt >= Self.reapRetryWindow,
                   !refusedSpellings.contains(folded(path)),

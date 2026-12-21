@@ -1318,6 +1318,20 @@ public struct LampSyncLibrarySide: LampSyncSourceLibrary {
         deletedWritingKeys: Set<String>
     ) async throws -> [LampSyncLocalFiles.Candidate] {
         var result: [LampSyncLocalFiles.Candidate] = []
+        if tombstones.contains(where: { LampSyncNotePictures.verse(of: $0) != nil }) {
+            for pair in try await library.pendingSyncConflictPairs(kind: .note) {
+                guard case .note(let local, let incoming) = pair.copies,
+                      LampExactID.same(local.moduleID, LampPersonalModule.notes.id),
+                      local.reference == incoming.reference else { continue }
+                let files = LampSyncLocalFiles.noteMedia(
+                    for: [incoming], remoteModuleID: Self.remoteNotesModuleID,
+                    inLibraryAt: library.rootURL, fileManager: fileManager
+                )
+                result += files.candidates.filter { tombstones.contains($0.path) }
+            }
+        }
+        let writings = tombstones.filter { LampSyncFolderLayout.kind(of: $0) == .devotionalMedia }
+        guard !writings.isEmpty else { return result }
         func include(_ writing: LampDevotional, module: String) {
             let files = LampSyncLocalFiles.devotionalMedia(
                 for: [writing], remoteModuleID: module, inLibraryAt: library.rootURL, fileManager: fileManager
@@ -1333,7 +1347,7 @@ public struct LampSyncLibrarySide: LampSyncSourceLibrary {
             grouping: installed.filter { canClaimWritingPictures($0, in: collections) }, by: { LampExactID($0.id) }
         )
         var checked = Set<LampExactID>()
-        for path in tombstones {
+        for path in writings {
             try Task.checkCancellation()
             let parts = LampPath.components(path)
             // The ledger arrives before gather, but the installed archive
@@ -1783,7 +1797,7 @@ public struct LampSyncLibrarySide: LampSyncSourceLibrary {
             try removeFile(named: filename, from: deckStore.decksDirectoryURL)
         case .deckAsset(let filename):
             try removeFile(named: filename, from: deckStore.assetsDirectoryURL)
-        case .writingMedia:
+        case .writingMedia, .noteMedia:
             // The gather sweeps the folder under the ledger and editor
             // checks. A path alone cannot authorise unlinking a shared file.
             return

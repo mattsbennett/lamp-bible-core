@@ -1286,9 +1286,11 @@ struct SyncModelConformanceTests {
             "media:true": [
                 try LampSyncFolderLayout.deckAssetPath(filename: "a.png"),
                 "WritingMedia/m/w/a.png",
+                "NoteMedia/notes/1001001/a.png",
             ],
             "media:false": [
-                "NoteMedia/notes/1001001/a.png",
+                "NoteMedia/1001001/a.png",
+                "NoteMedia/study/1001001/a.png",
                 "BookMedia/b/plates/a.png",
                 try LampSyncFolderLayout.commentaryMediaPath(moduleID: "c", filename: "a.png"),
                 "DictionaryMedia/d/a.png",
@@ -1369,8 +1371,14 @@ struct SyncModelConformanceTests {
                 try LampSyncFolderLayout.devotionalMediaPath(moduleID: "m", devotionalID: "w", filename: "a.png"),
                 "WritingMedia/writing/w/a.png",
             ],
+            "noteMedia": ["NoteMedia/notes/1001001/a.png", "NoteMedia/notes/1001000/a.png"],
             "media": [
-                "NoteMedia/notes/1001001/a.png",
+                "NoteMedia/notes/a.png",
+                "NoteMedia/1001001/a.png",
+                "NoteMedia/Notes/1001001/a.png",
+                "NoteMedia/study/1001001/a.png",
+                "NoteMedia/notes/01001001/a.png",
+                "NoteMedia/notes/-1/a.png",
                 try LampSyncFolderLayout.bookMediaPath(moduleID: "b", path: "plates/a.png"),
                 try LampSyncFolderLayout.commentaryMediaPath(moduleID: "c", filename: "a.png"),
                 "DictionaryMedia/d/a.png",
@@ -1416,6 +1424,8 @@ struct SyncModelConformanceTests {
                 return id == LampSyncFolderLayout.remoteModuleID(of: path) ? "module:own" : "module:other"
             case .deck: return "deck"
             case .deckAsset: return "deckAsset"
+            case .noteMedia(let verse):
+                return String(verse) == LampPath.components(path)[2] ? "noteMedia" : "noteMedia:other"
             case .writingMedia(let id): return id == "w" ? "writingMedia" : "writingMedia:other"
             case .writingReview(let id, let documentKey):
                 let target = LampSyncFolderLayout.reviewTarget(ofPath: path)

@@ -14,6 +14,15 @@ already there. Disk discovery alone can answer only live members.
 Otherwise a leftover file could undo every sweep. An unrecorded folder
 stays claimed because a missing row cannot establish a deletion.
 
+In My Notes the verse owns the folder. An open verse or chapter pane
+can still save an attachment or put back a deleted note, so the sweep
+waits for the pane to close. A notes module owns its own pictures until
+removal, even after its last note goes. A new note on the same verse
+reuses the ledger key. If it arrives before any device sweeps, the old
+pictures stay on the server. A device that receives both changes together
+keeps its files too. Sweeping inside a held verse by date could lose a
+live attachment when clocks disagree.
+
 An older build can keep an unnamed local copy and request the missing
 picture every pass until the tombstone expires. A named copy goes back
 up. Pictures have no revision probes, so a failed server removal can

@@ -1,6 +1,6 @@
 import Foundation
 import GRDB
-@testable import LampCore
+@_spi(Testing) @testable import LampCore
 import LampModuleKit
 import Testing
 
@@ -117,13 +117,89 @@ struct LampSyncDocumentPassTests {
                 #expect(outcome.reaped.contains(path))
                 #expect(store.body(at: path) == nil)
             }
-            for client in [a, c] { _ = try await client.pass(openWritings: { [] }) }
+            for client in [a, c] {
+                _ = try await client.pass(openWritings: { [] })
+                #expect(client.lastOutcome?.deletionsNotCarriedOut.isEmpty == true)
+                #expect(client.record(picture) == nil)
+            }
             for client in [a, b, c] {
                 #expect(!FileManager.default.fileExists(atPath: pictureFolder(client).path))
                 #expect(try await client.pass(openWritings: { [] }).isEmpty)
                 let quiet = try #require(client.lastOutcome)
+                #expect(quiet.deletionsNotCarriedOut.isEmpty)
                 #expect(quiet.uploaded.isEmpty && quiet.installed.isEmpty && quiet.reconciled.isEmpty)
                 #expect(quiet.tombstoned.isEmpty && quiet.reaped.isEmpty && quiet.failures.isEmpty)
+            }
+        }
+    }
+
+    @Test(arguments: [true, false])
+    func aClosingMemberOrPresenceKeepsThePictureRecord(member: Bool) async throws {
+        try await withClients { a, b, store in
+            try await publishPictures(a)
+            _ = try await b.pass(openWritings: { [] })
+            try await b.library.deletePersonalDevotional(id: "w")
+            _ = try await b.pass(openWritings: { [] })
+            try await a.library.setPersonalVerseNote(reference: 1_001_001, content: "New")
+            store.beforeBundle = {
+                _ = try await LampSyncSettingsStore.update(in: store) { bundle in
+                    if member {
+                        bundle.manifest = try bundle.manifest.recordingWrite(
+                            picture, revision: "new", replacing: nil, at: deletion + 5_000
+                        )
+                    } else {
+                        var ledger = LampSyncBundleLedgers.personalDeletions(in: bundle) ?? .init()
+                        ledger.recordPresence(.devotional, "w", at: deletion + 5_000)
+                        bundle.personalDeletions = try ledger.encoded()
+                    }
+                }
+            }
+            _ = try await a.pass(openWritings: { [] })
+            try #require(store.beforeBundle == nil)
+            #expect(a.lastOutcome?.written?.bundle.manifest.entry(at: picture)?.isMember == member)
+            #expect(a.record(picture) != nil)
+        }
+    }
+
+    @Test func aRetriedPictureSweepForgetsOnlyThisSourcesRecord() async throws {
+        try await withClients { a, b, store in
+            try await publishPictures(a)
+            _ = try await b.pass(openWritings: { [] })
+            try await b.library.deletePersonalDevotional(id: "w")
+            _ = try await b.pass(openWritings: { [] })
+            let other = "other"
+            var records = LampSyncFileRecords.load(fromLibraryAt: a.library.rootURL)
+            records.recordInstall(picture, in: other, revision: "still here", digest: "other")
+            try records.save(toLibraryAt: a.library.rootURL)
+            // The incoming deletion alone can leave the bundle unchanged.
+            try await a.library.setPersonalVerseNote(reference: 1_001_001, content: "New")
+            store.rejectBundle = true
+            await #expect(throws: Store.BundleFailure.self) { try await a.pass(openWritings: { [] }) }
+            store.rejectBundle = false
+            try #require(!FileManager.default.fileExists(atPath: pictureFolder(a).path))
+            try #require(a.record(picture) != nil)
+            _ = try await a.pass(openWritings: { [] })
+            #expect(a.record(picture) == nil)
+            #expect(a.lastOutcome?.deletionsNotCarriedOut.isEmpty == true)
+            let after = LampSyncFileRecords.load(fromLibraryAt: a.library.rootURL)
+            #expect(after.record(picture, in: other) == records.record(picture, in: other))
+        }
+    }
+
+    @Test func aKeptPictureStillReportsItsRecordAfterTheRetryWindow() async throws {
+        try await withClients { a, b, _ in
+            try await publishPictures(a)
+            _ = try await b.pass(openWritings: { [] })
+            try await b.library.deletePersonalDevotional(id: "w")
+            _ = try await b.pass(openWritings: { [] })
+            try await LampLibrary.$fixedMilliseconds.withValue(deletion + LampSyncBundlePass.reapRetryWindow) {
+                _ = try await a.pass()
+                #expect(a.lastOutcome?.deletionsNotCarriedOut.contains(picture) == true)
+                #expect(a.record(picture) != nil)
+                _ = try await a.pass(openWritings: { ["W"] })
+                #expect(a.lastOutcome?.deletionsNotCarriedOut.contains(picture) == true)
+                #expect(a.record(picture) != nil)
+                #expect(try Data(contentsOf: pictureFolder(a).appendingPathComponent("sun.png")) == draft)
             }
         }
     }
@@ -259,14 +335,52 @@ struct LampSyncDocumentPassTests {
             _ = try await LampSyncSettingsStore.update(in: store) { bundle in
                 bundle.manifest = try bundle.manifest.recordingWrite(picture, revision: revision, replacing: nil, at: 1)
             }
+            var records = LampSyncFileRecords.load(fromLibraryAt: b.library.rootURL)
+            records.recordInstall(picture, in: b.source, revision: revision)
+            try records.save(toLibraryAt: b.library.rootURL)
             var ledger = LampPersonalDeletionLedger()
             ledger.recordDeletion(.devotional, "W", at: deletion)
             try await b.library.mergePersonalDeletionLedger(ledger)
             _ = try await b.pass(openWritings: { [] })
+            #expect(b.record(picture) != nil)
             #expect(try Data(contentsOf: sun) == draft)
             #expect(store.body(at: "WritingMedia/study/w/sun.png") == draft)
             #expect(store.body(at: picture) == nil)
             #expect(b.lastOutcome?.written?.bundle.manifest.entry(at: picture)?.deletedAt == deletion)
+            _ = try await b.pass(openWritings: { [] })
+            #expect(b.lastOutcome?.deletionsNotCarriedOut.contains(picture) == true)
+        }
+    }
+
+    @Test func anUnreadableInstalledWritingKeepsThePictureRecord() async throws {
+        try await withClients { a, b, store in
+            try await a.library.createEditableModule(kind: .devotional, name: "Study", id: "study", renamedAt: 1)
+            try await publishPictures(a, module: "study")
+            _ = try await b.pass(openWritings: { [] })
+            let database = try #require(b.library.installedDatabaseURL(moduleID: "study"))
+            var ledger = LampPersonalDeletionLedger()
+            ledger.recordDeletion(.devotional, "w", at: deletion)
+            try await b.library.mergePersonalDeletionLedger(ledger)
+            var records = LampSyncFileRecords.load(fromLibraryAt: b.library.rootURL)
+            records.recordInstall(picture, in: b.source, revision: "old")
+            try records.save(toLibraryAt: b.library.rootURL)
+            _ = try await LampSyncSettingsStore.update(in: store) { bundle in
+                bundle.manifest = try bundle.manifest.removing(picture, at: deletion, revision: "old")
+            }
+            try await confirmation { logged in
+                try await LampLibrary.$logWritingCleanupFailure.withValue({ _ in logged() }) {
+                    // The database can disappear after the inventory found the archive.
+                    try await LampLibrary.$beforeScanningInstalledWritingIDs.withValue({
+                        do { try FileManager.default.moveItem(at: database, to: database.appendingPathExtension("away")) }
+                        catch { Issue.record(error) }
+                    }) {
+                        _ = try await b.pass(openWritings: { [] })
+                    }
+                }
+            }
+            #expect(FileManager.default.fileExists(atPath: pictureFolder(b).path))
+            #expect(b.record(picture) != nil)
+            #expect(b.lastOutcome?.deletionsNotCarriedOut.contains(picture) == true)
         }
     }
 
@@ -387,9 +501,461 @@ struct LampSyncDocumentPassTests {
             _ = try await b.pass(openWritings: { [] })
             try #require(store.beforeBundle == nil)
             #expect(store.body(at: picture) == draft)
+            #expect(b.record(picture) != nil)
             #expect(store.body(at: secondPicture) == nil)
             #expect(b.lastOutcome?.written?.bundle.manifest.entry(at: secondPicture)?.deletedAt == deletion + 5_000)
             #expect(LampSyncRemovedModules.load(fromLibraryAt: b.library.rootURL).removedAt[secondPicture] == nil)
+        }
+    }
+
+    private let verse = 1_001_001
+    private let notePath = "NoteMedia/notes/1001001/sun.png"
+    private let noteMedia = #"[{"id":"s","type":"image","filename":"sun.png"}]"#
+
+    private func noteFolder(_ client: Client, _ reference: Int = 1_001_001) -> URL {
+        client.library.rootURL.appendingPathComponent("Media/Notes/\(reference)", isDirectory: true)
+    }
+
+    private func attach(_ folder: URL, name: String = "sun.png") throws {
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        try draft.write(to: folder.appendingPathComponent(name))
+    }
+
+    private func publishNote(_ client: Client) async throws {
+        try attach(noteFolder(client))
+        try await client.library.setPersonalVerseNote(reference: verse, content: "Dawn", mediaJSON: noteMedia)
+        _ = try await client.pass(openNotes: { .init() })
+    }
+
+    private func deleteNote(_ client: Client) async throws {
+        try await LampLibrary.$fixedMilliseconds.withValue(deletion) {
+            try await client.library.applyVerseNoteOperations([.delete(reference: verse)])
+        }
+    }
+
+    @Test func deletingANoteRemovesItsPicturesEverywhere() async throws {
+        try await withClients { a, b, store in
+            let c = try Client(sharing: store)
+            defer { c.remove() }
+            try await publishNote(a)
+            for client in [b, c] {
+                _ = try await client.pass(openNotes: { .init() })
+                try #require(try Data(contentsOf: noteFolder(client).appendingPathComponent("sun.png")) == draft)
+            }
+            try await deleteNote(b)
+            try #require(!FileManager.default.fileExists(atPath: noteFolder(b).path))
+            let downloads = store.downloads(of: notePath)
+            _ = try await b.pass(openNotes: { .init() })
+            #expect(b.lastOutcome?.written?.bundle.manifest.entry(at: notePath)?.deletedAt == deletion)
+            #expect(b.lastOutcome?.reaped.contains(notePath) == true)
+            #expect(store.body(at: notePath) == nil)
+            #expect(store.downloads(of: notePath) == downloads)
+            for client in [a, c] {
+                _ = try await client.pass(openNotes: { .init() })
+                #expect(client.lastOutcome?.deletionsNotCarriedOut.isEmpty == true)
+            }
+            for client in [a, b, c] {
+                #expect(!FileManager.default.fileExists(atPath: noteFolder(client).path))
+                #expect(client.record(notePath) == nil)
+                #expect(try await client.pass(openNotes: { .init() }).isEmpty)
+                let quiet = try #require(client.lastOutcome)
+                #expect(quiet.deletionsNotCarriedOut.isEmpty && quiet.fetchedAgain.isEmpty)
+                #expect(quiet.uploaded.isEmpty && quiet.installed.isEmpty && quiet.reconciled.isEmpty)
+                #expect(quiet.tombstoned.isEmpty && quiet.reaped.isEmpty && quiet.failures.isEmpty)
+            }
+        }
+    }
+
+    @Test func aPictureAHeldNoteNamesOutlivesTheTombstone() async throws {
+        try await withClients { a, _, store in
+            let stray = "NoteMedia/notes/1001001/stray.png"
+            let manifest = try LampSyncLibraryManifest().removing(notePath, at: deletion, revision: nil)
+                .removing(stray, at: deletion, revision: nil)
+            try await store.seed(.init(manifest: manifest))
+            try attach(noteFolder(a))
+            try attach(noteFolder(a), name: "stray.png")
+            let media = #"[{"id":"x","type":"image","filename":"lost.png"},{"id":"s","type":"image","filename":"sun.png"}]"#
+            try await a.library.setPersonalVerseNote(reference: verse, content: "Held", mediaJSON: media)
+            _ = try await a.pass(openNotes: { .init() })
+            #expect(store.body(at: notePath) == draft)
+            #expect(a.lastOutcome?.written?.bundle.manifest.entry(at: notePath)?.isMember == true)
+            #expect(store.body(at: stray) == nil && store.downloads(of: stray) == 0)
+        }
+    }
+
+    @Test func noNotePicturesAreSweptWithoutAnOpenSet() async throws {
+        try await withClients { a, _, store in
+            try await publishNote(a)
+            try await deleteNote(a)
+            try attach(noteFolder(a))
+            // Omit openNotes so a change to the public default reaches this pass.
+            let result = try await LampSyncLibraryPass(
+                library: a.library, store: store, source: a.source, preferenceSource: a.source,
+                workspace: a.root.appendingPathComponent("pass"), defaults: a.defaults, defaultsDomain: a.suiteName,
+                deviceName: "Test device", syncsWorkspaceFiles: false, openWritings: { [] }
+            ).run()
+            #expect(FileManager.default.fileExists(atPath: noteFolder(a).path))
+            #expect(result.manifest.entry(at: notePath)?.isMember == true)
+            #expect(store.body(at: notePath) == draft)
+        }
+    }
+
+    @Test func aPictureAttachedBeforeTheFirstSaveSurvivesAPass() async throws {
+        try await withClients { a, _, store in
+            try await deleteNote(a)
+            try attach(noteFolder(a))
+            _ = try await a.pass(openNotes: { .init(verses: [1_001_001]) })
+            #expect(FileManager.default.fileExists(atPath: noteFolder(a).path))
+            try await a.library.setPersonalVerseNote(reference: verse, content: "First", mediaJSON: noteMedia)
+            _ = try await a.pass(openNotes: { .init() })
+            #expect(store.body(at: notePath) == draft)
+        }
+    }
+
+    @Test func aNotePutBackFromAnOpenPaneRestoresItsPictures() async throws {
+        try await withClients { a, b, store in
+            try await publishNote(a)
+            _ = try await b.pass(openNotes: { .init() })
+            try await deleteNote(b)
+            _ = try await b.pass(openNotes: { .init() })
+            try #require(store.body(at: notePath) == nil)
+            _ = try await a.pass(openNotes: { .init(verses: [1_001_001]) })
+            try #require(try await a.library.verseNotes(reference: verse).isEmpty)
+            #expect(a.lastOutcome?.deletionsNotCarriedOut.contains(notePath) == true)
+            #expect(a.record(notePath) != nil)
+            try await a.library.setPersonalVerseNote(reference: verse, content: "Restored", mediaJSON: noteMedia)
+            _ = try await a.pass(openNotes: { .init() })
+            #expect(store.body(at: notePath) == draft)
+            _ = try await b.pass(openNotes: { .init() })
+            #expect(try Data(contentsOf: noteFolder(b).appendingPathComponent("sun.png")) == draft)
+        }
+    }
+
+    @Test func aSaveAsThePaneClosesKeepsItsPictures() async throws {
+        try await withClients { a, _, _ in
+            try await deleteNote(a)
+            try attach(noteFolder(a))
+            let database = try DatabaseQueue(path: a.library.rootURL.appendingPathComponent("UserData.sqlite").path)
+            let result = try await a.library.sweepNotePictures(
+                deletedAt: [verse: deletion], open: {
+                    // A save can commit without the module lock as the pane closes.
+                    do {
+                        try database.write { db in
+                            try db.execute(sql: """
+                                INSERT INTO personal_notes
+                                    (id, module_id, verse_id, book, chapter, verse, content, last_modified)
+                                VALUES ('personal-notes:1001001', 'personal-notes', 1001001, 1, 1, 1, 'New', 2000000001)
+                                """)
+                        }
+                    } catch { Issue.record(error) }
+                    return .init()
+                }, members: [notePath: 1], recordedPictures: []
+            )
+            #expect(result.deletions.isEmpty)
+            #expect(FileManager.default.fileExists(atPath: noteFolder(a).path))
+        }
+    }
+
+    @Test func aClosedPaneIsSweptOnTheNextPass() async throws {
+        try await withClients { a, _, store in
+            try await publishNote(a)
+            try await deleteNote(a)
+            try attach(noteFolder(a))
+            _ = try await a.pass(openNotes: { .init(verses: [1_001_001]) })
+            try #require(FileManager.default.fileExists(atPath: noteFolder(a).path))
+            try #require(store.body(at: notePath) == draft)
+            try await confirmation { logged in
+                _ = try await a.pass(log: { _, message, _ in
+                    if message == "Note picture folders swept 1, unrecorded but still claimed 0" { logged() }
+                }, openNotes: { .init() })
+            }
+            #expect(!FileManager.default.fileExists(atPath: noteFolder(a).path))
+            #expect(store.body(at: notePath) == nil)
+        }
+    }
+
+    @Test func aChapterHoldCoversEveryVerseInIt() async throws {
+        try await withClients { a, _, _ in
+            let verses = [1_001_000, verse, 1_001_002, 1_002_001]
+            try await a.library.applyVerseNoteOperations(verses.map { .delete(reference: $0) })
+            for ref in verses { try attach(noteFolder(a, ref)) }
+            _ = try await a.pass(openNotes: { .init(chapters: [1_001]) })
+            for ref in verses {
+                #expect(FileManager.default.fileExists(atPath: noteFolder(a, ref).path) == (ref != 1_002_001))
+            }
+        }
+    }
+
+    @Test func aNewNoteOnTheVerseKeepsTheFolder() async throws {
+        try await withClients { a, b, store in
+            try await publishNote(a)
+            _ = try await b.pass(openNotes: { .init() })
+            try await deleteNote(a)
+            try await a.library.setPersonalVerseNote(reference: verse, content: "New")
+            _ = try await a.pass(openNotes: { .init() })
+            _ = try await b.pass(openNotes: { .init() })
+            // A third device receives the presence before downloading the new row.
+            let c = try Client(sharing: store)
+            defer { c.remove() }
+            try attach(noteFolder(c))
+            try attach(noteFolder(c), name: "local.png")
+            _ = try await c.pass(openNotes: { .init() })
+            #expect(FileManager.default.fileExists(atPath: noteFolder(c).appendingPathComponent("local.png").path))
+            // The new note need not name the picture to stop a whole-folder sweep.
+            #expect(try await b.library.verseNotes(reference: verse).first?.content == "New")
+            #expect(FileManager.default.fileExists(atPath: noteFolder(b).path))
+            #expect(store.body(at: notePath) == draft)
+            #expect(b.lastOutcome?.written?.bundle.manifest.entry(at: notePath)?.isMember == true)
+        }
+    }
+
+    @Test func aNoteWrittenAfterTheSweepKeepsItsNewPicture() async throws {
+        try await withClients { a, b, store in
+            try await publishNote(a)
+            try await deleteNote(a)
+            _ = try await a.pass(openNotes: { .init() })
+            try #require(store.body(at: notePath) == nil)
+            try attach(noteFolder(a), name: "new.png")
+            try await a.library.setPersonalVerseNote(
+                reference: verse, content: "New", mediaJSON: #"[{"id":"n","type":"image","filename":"new.png"}]"#
+            )
+            _ = try await a.pass(openNotes: { .init() })
+            _ = try await b.pass(openNotes: { .init() })
+            let new = "NoteMedia/notes/1001001/new.png"
+            #expect(store.body(at: new) == draft)
+            #expect(b.lastOutcome?.written?.bundle.manifest.entry(at: new)?.isMember == true)
+            #expect(try Data(contentsOf: noteFolder(b).appendingPathComponent("new.png")) == draft)
+        }
+    }
+
+    @Test func aMovedNotesOldVerseIsSwept() async throws {
+        try await withClients { a, b, store in
+            try await publishNote(a)
+            _ = try await b.pass(openNotes: { .init() })
+            try attach(noteFolder(a, verse + 1))
+            try await a.library.applyVerseNoteOperations([
+                .save(reference: verse + 1, edit: .init(content: "Moved", mediaJSON: noteMedia)),
+                .delete(reference: verse)
+            ])
+            _ = try await a.pass(openNotes: { .init() })
+            // Check the mover before a receiver can repair a missed deletion.
+            #expect(store.body(at: notePath) == nil)
+            #expect(a.lastOutcome?.tombstoned.contains(notePath) == true)
+            _ = try await b.pass(openNotes: { .init() })
+            #expect(!FileManager.default.fileExists(atPath: noteFolder(b).path))
+            #expect(store.body(at: "NoteMedia/notes/1001002/sun.png") == draft)
+            #expect(try Data(contentsOf: noteFolder(b, verse + 1).appendingPathComponent("sun.png")) == draft)
+        }
+    }
+
+    @Test func aStrayRowHoldsItsVersesFolder() async throws {
+        try await withClients { a, _, _ in
+            try await deleteNote(a)
+            try attach(noteFolder(a))
+            let stray = LampVerseNote(id: "stray", reference: verse, content: "Kept",
+                                      lastModified: Date(timeIntervalSince1970: 1_000))
+            try await a.library.plantVerseNote(stray, preserveLastModified: true)
+            _ = try await a.pass(openNotes: { .init() })
+            #expect(FileManager.default.fileExists(atPath: noteFolder(a).path))
+        }
+    }
+
+    @Test func aSweptNotePictureIsDatedByItsNotesDeletion() async throws {
+        try await withClients { a, b, store in
+            try await publishNote(a)
+            _ = try await b.pass(openNotes: { .init() })
+            try await deleteNote(b)
+            try await LampLibrary.$fixedMilliseconds.withValue(deletion + 50_000) {
+                _ = try await b.pass(openNotes: { .init() })
+                #expect(b.lastOutcome?.written?.bundle.manifest.entry(at: notePath)?.deletedAt == deletion)
+                _ = try await a.pass(openNotes: { .init() })
+                #expect(a.lastOutcome?.written?.bundle.manifest.entry(at: notePath)?.deletedAt == deletion)
+                #expect(a.lastOutcome?.tombstoned.contains(notePath) == false)
+                // A later upload under the same deleted owner sets a higher floor.
+                try attach(noteFolder(b))
+                let url = noteFolder(b).appendingPathComponent("sun.png")
+                let revision = try await store.write(fileAt: url, to: notePath, condition: .ifAbsent)
+                _ = try await LampSyncSettingsStore.update(in: store) { bundle in
+                    bundle.manifest = try bundle.manifest.recordingWrite(
+                        notePath, revision: revision, replacing: nil, at: deletion + 100
+                    )
+                }
+                _ = try await a.pass(openNotes: { .init() })
+                #expect(a.lastOutcome?.written?.bundle.manifest.entry(at: notePath)?.deletedAt == deletion + 101)
+            }
+        }
+    }
+
+    @Test(arguments: [true, false])
+    func aNoteSweepRacingANewPresenceIsCancelled(presenceFirst: Bool) async throws {
+        try await withClients { a, b, store in
+            try await publishNote(a)
+            _ = try await b.pass(openNotes: { .init() })
+            try await deleteNote(b)
+            _ = try await b.pass(openNotes: { .init(verses: [1_001_001]) })
+            try await LampLibrary.$fixedMilliseconds.withValue(deletion + 2_000) {
+                try await a.library.setPersonalVerseNote(reference: verse, content: "Edited", mediaJSON: noteMedia)
+            }
+            let first = presenceFirst ? a : b
+            let retrying = presenceFirst ? b : a
+            store.beforeBundle = { _ = try await first.pass(openNotes: { .init() }) }
+            _ = try await retrying.pass(openNotes: { .init() })
+            try #require(store.beforeBundle == nil)
+            if presenceFirst {
+                #expect(b.record(notePath) != nil)
+                #expect(b.lastOutcome?.tombstoned.contains(notePath) == false)
+                #expect(b.lastOutcome?.reaped.contains(notePath) == false)
+            } else {
+                #expect(b.lastOutcome?.reaped.contains(notePath) == true)
+                _ = try await a.pass(openNotes: { .init() })
+            }
+            #expect(store.body(at: notePath) == draft)
+            _ = try await b.pass(openNotes: { .init() })
+            #expect(b.lastOutcome?.written?.bundle.manifest.entry(at: notePath)?.isMember == true)
+            #expect(try Data(contentsOf: noteFolder(b).appendingPathComponent("sun.png")) == draft)
+        }
+    }
+
+    @Test func anUnreadableIncomingLedgerDefersNamedNotePictures() async throws {
+        try await withClients { a, _, store in
+            let manifest = try LampSyncLibraryManifest().removing(notePath, at: deletion, revision: nil)
+            try await store.seed(.init(personalDeletions: Data([0xff]), manifest: manifest))
+            try await publishNote(a)
+            #expect(a.lastOutcome?.withheld.contains(notePath) == true)
+            #expect(store.body(at: notePath) == nil)
+            #expect(a.lastOutcome?.written?.bundle.manifest.entry(at: notePath)?.isMember == false)
+        }
+    }
+
+    @Test func aPendingChoiceKeepsTheOtherNotesPicture() async throws {
+        try await withClients { a, _, store in
+            try await a.library.setPersonalVerseNote(reference: verse, content: "Here")
+            let id = LampLibrary.noteID(moduleID: LampPersonalModule.notes.id, reference: verse)
+            let payload = try LampSyncConflictPayload.encode(LampVerseNote(
+                id: id, reference: verse, content: "Other", mediaJSON: noteMedia,
+                lastModified: Date(timeIntervalSince1970: 1_999_999_990)
+            ))
+            let database = try DatabaseQueue(path: a.library.rootURL.appendingPathComponent("UserData.sqlite").path)
+            try await database.write { db in
+                try db.execute(sql: """
+                    INSERT INTO sync_conflicts (kind, id, detected, payload_json)
+                    VALUES ('note', ?, 1700000000, ?)
+                    """, arguments: [id, payload])
+            }
+            try attach(noteFolder(a))
+            let manifest = try LampSyncLibraryManifest().removing(notePath, at: deletion, revision: nil)
+            try await store.seed(.init(manifest: manifest))
+            _ = try await a.pass(openNotes: { .init() })
+            #expect(store.body(at: notePath) == draft)
+            #expect(a.lastOutcome?.written?.bundle.manifest.entry(at: notePath)?.isMember == true)
+        }
+    }
+
+    private func publishModuleNote(_ a: Client, module: String) async throws -> URL {
+        try await a.library.createEditableModule(kind: .notes, name: "Study", id: module, renamedAt: 1)
+        let folder = a.library.rootURL.appendingPathComponent("Media/Notes/module-\(module)", isDirectory: true)
+        try attach(folder)
+        try await a.library.setPersonalVerseNote(
+            reference: verse, moduleID: module, content: "Study", mediaJSON: noteMedia
+        )
+        _ = try await a.pass(openNotes: { .init() })
+        return folder
+    }
+
+    @Test func aNotesModulesPicturesAreNeverSweptByAVerse() async throws {
+        try await withClients { a, _, store in
+            let module = String(verse)
+            let path = "NoteMedia/\(module)/sun.png"
+            let folder = try await publishModuleNote(a, module: module)
+            try #require(store.body(at: path) == draft)
+            let other = "NoteMedia/study/\(verse)/sun.png"
+            _ = try await LampSyncSettingsStore.update(in: store) { bundle in
+                bundle.manifest = try bundle.manifest.recordingWrite(other, revision: "other", replacing: nil, at: 1)
+            }
+            try await deleteNote(a)
+            try attach(noteFolder(a))
+            _ = try await a.pass(openNotes: { .init() })
+            #expect(!FileManager.default.fileExists(atPath: noteFolder(a).path))
+            #expect(try Data(contentsOf: folder.appendingPathComponent("sun.png")) == draft)
+            #expect(store.body(at: path) == draft)
+            #expect(a.lastOutcome?.written?.bundle.manifest.entry(at: path)?.isMember == true)
+            #expect(a.lastOutcome?.written?.bundle.manifest.entry(at: other)?.isMember == true)
+            #expect(LampSyncLocalDeletion.target(of: other) == .unsupported)
+        }
+    }
+
+    @Test func notePicturesTheLedgerDoesNotRecordAreStillClaimed() async throws {
+        try await withClients { a, _, store in
+            try attach(noteFolder(a))
+            let file = noteFolder(a).appendingPathComponent("sun.png")
+            let revision = try await store.write(fileAt: file, to: notePath, condition: .ifAbsent)
+            let manifest = try LampSyncLibraryManifest().recordingWrite(notePath, revision: revision, replacing: nil, at: 1)
+            try await store.seed(.init(manifest: manifest))
+            var records = LampSyncFileRecords()
+            records.recordInstall(notePath, in: a.source, revision: revision, digest: try LampSyncContentRevision.digest(forFileAt: file))
+            try records.save(toLibraryAt: a.library.rootURL)
+            var ledger = LampPersonalDeletionLedger()
+            for key in ["study:1001001", "personal-notes:01001001", "personal-notes:+1001001",
+                        "Personal-notes:1001001", "personal-notes:1001002"] {
+                ledger.recordDeletion(.note, key, at: deletion)
+            }
+            try await a.library.mergePersonalDeletionLedger(ledger)
+            try await confirmation { logged in
+                _ = try await a.pass(log: { _, message, _ in
+                    if message == "Note picture folders swept 0, unrecorded but still claimed 1" { logged() }
+                }, openNotes: { .init() })
+            }
+            #expect(FileManager.default.fileExists(atPath: file.path))
+            #expect(store.downloads(of: notePath) == 0)
+            #expect(a.lastOutcome?.written?.bundle.manifest.entry(at: notePath)?.isMember == true)
+        }
+    }
+
+    @Test func deletingAnEditableModulesLastNoteDownloadsNothing() async throws {
+        try await withClients { a, _, store in
+            let folder = try await publishModuleNote(a, module: "study")
+            let path = "NoteMedia/study/sun.png"
+            try #require(store.body(at: path) == draft)
+            let before = store.downloads(of: path)
+            try await a.library.setPersonalVerseNote(reference: verse, moduleID: "study", content: "")
+            #expect(FileManager.default.fileExists(atPath: folder.path))
+            _ = try await a.pass(openNotes: { .init() })
+            #expect(store.downloads(of: path) == before)
+            #expect(a.lastOutcome?.fetchedAgain.isEmpty == true)
+            #expect(try Data(contentsOf: folder.appendingPathComponent("sun.png")) == draft)
+            try await a.library.deleteEditableModule(id: "study")
+            #expect(!FileManager.default.fileExists(atPath: folder.path))
+        }
+    }
+
+    @Test func aPictureFolderThatReturnsBeforeCommitKeepsItsRecord() async throws {
+        try await withClients { a, b, store in
+            try await publishNote(a)
+            _ = try await b.pass(openNotes: { .init() })
+            try await deleteNote(b)
+            _ = try await b.pass(openNotes: { .init() })
+            try await a.library.setPersonalVerseNote(reference: verse + 1, content: "New")
+            store.beforeBundle = { try attach(noteFolder(a)) }
+            _ = try await a.pass(openNotes: { .init() })
+            try #require(store.beforeBundle == nil)
+            #expect(a.record(notePath) != nil)
+            #expect(a.lastOutcome?.deletionsNotCarriedOut.contains(notePath) == true)
+        }
+    }
+
+    @Test func aDeletedOwnerLosesPicturesWithNoSyncRecord() async throws {
+        try await withClients { a, _, _ in
+            var ledger = LampPersonalDeletionLedger()
+            ledger.recordDeletion(.devotional, "w", at: deletion)
+            ledger.recordDeletion(.note, "personal-notes:1001001", at: deletion)
+            try await a.library.mergePersonalDeletionLedger(ledger)
+            // An attachment can arrive before its manifest entry, without a file record.
+            try attach(pictureFolder(a))
+            try attach(noteFolder(a))
+            try #require(a.record(picture) == nil && a.record(notePath) == nil)
+            _ = try await a.pass(openWritings: { [] }, openNotes: { .init() })
+            #expect(!FileManager.default.fileExists(atPath: pictureFolder(a).path))
+            #expect(!FileManager.default.fileExists(atPath: noteFolder(a).path))
         }
     }
 
