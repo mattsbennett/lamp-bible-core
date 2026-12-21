@@ -917,8 +917,8 @@ public struct LampSyncLibraryPass {
         let writingFiles = LampSyncWritingFiles(libraryRoot: library.rootURL, fileManager: fileManager)
         let reviewStore = writingFiles.reviews
         let documentStore = writingFiles.documents
-        // A whole-module deletion removes its rows before the gather but
-        // the archive afterwards. Leave those members for a reinstall.
+        // Keep pictures available for a reinstall while the module's
+        // tombstone stands, even after the archive has gone.
         let removedModules = Set(manifest.tombstones.compactMap { entry -> LampExactID? in
             guard entry.kind == .module(.devotionals),
                   let id = LampSyncFolderLayout.remoteModuleID(of: entry.path),
@@ -936,8 +936,9 @@ public struct LampSyncLibraryPass {
         }
         // A move deferred for an editor that closed during gather must
         // still get its turn before the next sweep.
+        let deletedAt = LampWritingReviewStore.deletedWritingTimes(in: personalLedger)
         let sweep = try await writingFiles.sweepWorkspaces(
-            deletedAt: LampWritingReviewStore.deletedWritingTimes(in: personalLedger),
+            deletedAt: deletedAt,
             held: held, open: openAtMove.union(openWritings?() ?? []),
             members: manifestTimes, pictureLibrary: openWritings == nil ? nil : library, log: log
         )
@@ -1026,21 +1027,25 @@ public struct LampSyncLibraryPass {
             claimedBy: mediaMembers, installed: modulesHere, collections: collections, fileManager: fileManager
         )
 
+        let deletedWritingKeys = Set(deletedAt.keys.map(LampBookMediaFiles.fileSystemKey))
         let tombstones = Set(manifest.tombstones.lazy.filter { $0.kind == .devotionalMedia }.map(\.path))
         if !tombstones.isEmpty {
             let named = try await passLibrary.otherNamedPictures(
-                under: tombstones, installed: modulesHere, collections: collections
+                under: tombstones, installed: modulesHere, collections: collections, deletedWritingKeys: deletedWritingKeys
             )
             var seen = Set(candidates.map(\.path))
             candidates += named.filter { seen.insert($0.path).inserted }
         }
         if openWritings != nil {
-            let recorded = Set(personalLedger.entries(of: .devotional).keys.map(LampBookMediaFiles.fileSystemKey))
             let claimed = Set(candidates.lazy.filter {
                 $0.kind == .devotionalMedia && mediaMembers.contains($0.path)
             }.map { LampBookMediaFiles.fileSystemKey(LampPath.components($0.path)[2]) })
+            var unrecorded = sweep.unheldPictureKeys(in: claimed).subtracting(deletedWritingKeys)
+            if !unrecorded.isEmpty, installedByKind[.devotional] != nil {
+                unrecorded.subtract(await library.installedWritingFolders(matching: unrecorded))
+            }
             log(.info, "Writing picture folders swept \(sweep.sweptPictureFolders), "
-                + "unrecorded but still claimed \(claimed.subtracting(recorded).count)", nil)
+                + "unrecorded but still claimed \(unrecorded.count)", nil)
         }
 
         // Keep the manifest's names in the gather even for an arriving book.

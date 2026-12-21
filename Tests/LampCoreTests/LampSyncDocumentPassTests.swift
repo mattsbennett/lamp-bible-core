@@ -202,6 +202,120 @@ struct LampSyncDocumentPassTests {
         }
     }
 
+    @Test func aStaleInstalledWritingCannotRestoreDeletedPictures() async throws {
+        try await withClients { a, b, store in
+            try await a.library.createEditableModule(kind: .devotional, name: "Study", id: "study", renamedAt: 1)
+            try await publishPictures(a, module: "study")
+            _ = try await b.pass(openWritings: { [] })
+            try #require(try await b.library.heldWritingIDs().isEmpty)
+            let names = ["sun.png", "moon.png"]
+            for name in names {
+                try #require(FileManager.default.fileExists(atPath: pictureFolder(b).appendingPathComponent(name).path))
+            }
+            try await LampLibrary.$fixedMilliseconds.withValue(deletion) {
+                try await a.library.deleteEditableModuleWriting(moduleID: "study", id: "w")
+            }
+            for client in [a, b, a] {
+                _ = try await client.pass(openWritings: { [] })
+                for name in names {
+                    #expect(store.body(at: "WritingMedia/study/w/\(name)") == nil)
+                }
+                if client === b { #expect(b.lastOutcome?.uploaded.isEmpty == true) }
+            }
+            for client in [b, a] {
+                #expect(try await client.pass(openWritings: { [] }).isEmpty)
+                let quiet = try #require(client.lastOutcome)
+                #expect(quiet.uploaded.isEmpty && quiet.installed.isEmpty && quiet.reconciled.isEmpty)
+                #expect(quiet.deletedLocally.isEmpty && quiet.fetchedAgain.isEmpty)
+                #expect(quiet.tombstoned.isEmpty && quiet.reaped.isEmpty && quiet.failures.isEmpty)
+            }
+        }
+    }
+
+    @Test func anUnreadableIncomingLedgerDefersNamedPictures() async throws {
+        try await withClients { a, _, store in
+            let manifest = try LampSyncLibraryManifest().removing(picture, at: deletion, revision: nil)
+            try await store.seed(.init(personalDeletions: Data([0xff]), manifest: manifest))
+            try await publishPictures(a)
+            #expect(a.lastOutcome?.withheld.contains(picture) == true)
+            #expect(store.body(at: picture) == nil)
+            #expect(a.lastOutcome?.written?.bundle.manifest.entry(at: picture)?.isMember == false)
+            #expect(store.body(at: secondPicture) == edit)
+        }
+    }
+
+    @Test func anInstalledEntryKeepsOnlyTheLocalFolder() async throws {
+        try await withClients { a, b, store in
+            try await a.library.createEditableModule(kind: .devotional, name: "Study", id: "study", renamedAt: 1)
+            try await publishPictures(a, module: "study")
+            _ = try await b.pass(openWritings: { [] })
+            try await confirmation { logged in
+                _ = try await b.pass(log: { _, message, _ in
+                    if message.hasSuffix("unrecorded but still claimed 0") { logged() }
+                }, openWritings: { [] })
+            }
+            let sun = pictureFolder(b).appendingPathComponent("sun.png")
+            let revision = try await store.write(fileAt: sun, to: picture, condition: .ifAbsent)
+            _ = try await LampSyncSettingsStore.update(in: store) { bundle in
+                bundle.manifest = try bundle.manifest.recordingWrite(picture, revision: revision, replacing: nil, at: 1)
+            }
+            var ledger = LampPersonalDeletionLedger()
+            ledger.recordDeletion(.devotional, "W", at: deletion)
+            try await b.library.mergePersonalDeletionLedger(ledger)
+            _ = try await b.pass(openWritings: { [] })
+            #expect(try Data(contentsOf: sun) == draft)
+            #expect(store.body(at: "WritingMedia/study/w/sun.png") == draft)
+            #expect(store.body(at: picture) == nil)
+            #expect(b.lastOutcome?.written?.bundle.manifest.entry(at: picture)?.deletedAt == deletion)
+        }
+    }
+
+    @Test func anOldDeletionWithoutPicturesSkipsTheInstalledScan() async throws {
+        try await withClients { a, b, _ in
+            try await a.library.createEditableModule(kind: .devotional, name: "Study", id: "study", renamedAt: 1)
+            try await a.library.savePersonalDevotional(.init(
+                id: "other", moduleID: "study", moduleName: "Study", title: "Other", content: "Text"
+            ))
+            _ = try await a.pass(openWritings: { [] })
+            _ = try await b.pass(openWritings: { [] })
+            var ledger = LampPersonalDeletionLedger()
+            ledger.recordDeletion(.devotional, "w", at: deletion)
+            try await b.library.mergePersonalDeletionLedger(ledger)
+            try await confirmation(expectedCount: 0) { scanned in
+                try await LampLibrary.$beforeScanningInstalledWritingIDs.withValue({ scanned() }) {
+                    _ = try await b.pass(openWritings: { [] })
+                }
+            }
+            // A matching local folder alone still needs the ownership check.
+            try FileManager.default.createDirectory(at: pictureFolder(b), withIntermediateDirectories: true)
+            try await confirmation { scanned in
+                try await LampLibrary.$beforeScanningInstalledWritingIDs.withValue({ scanned() }) {
+                    _ = try await b.pass(openWritings: { [] })
+                }
+            }
+            #expect(!FileManager.default.fileExists(atPath: pictureFolder(b).path))
+        }
+    }
+
+    @Test func aNewHeldRowProtectsPicturesAcrossCaseVariants() async throws {
+        try await withClients { a, _, _ in
+            let folder = pictureFolder(a)
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            let sun = folder.appendingPathComponent("sun.png")
+            try draft.write(to: sun)
+            // The row can arrive after the gather has already read its owners.
+            let owners = LampSyncWritingFiles.Sweep(held: [], open: [])
+            try await a.library.savePersonalDevotional(.init(
+                id: "W", moduleID: LampPersonalModule.writing.id, moduleName: "Writing", title: "Dawn", content: "Text"
+            ))
+            let result = try await a.library.sweepWritingPictures(
+                deletedAt: ["w": deletion], owners: owners, members: [picture: 1]
+            )
+            #expect(result.deletions.isEmpty)
+            #expect(FileManager.default.fileExists(atPath: sun.path))
+        }
+    }
+
     @Test func aPendingChoiceKeepsTheOtherWritingsPicture() async throws {
         try await withClients { a, _, store in
             try await a.library.savePersonalDevotional(writing)

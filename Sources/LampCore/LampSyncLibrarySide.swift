@@ -1314,7 +1314,8 @@ public struct LampSyncLibrarySide: LampSyncSourceLibrary {
     /// choice can still restore the other copy, and an installed writing
     /// can name a picture even though only editable rows are exported.
     func otherNamedPictures(
-        under tombstones: Set<String>, installed: [LampInstalledModule], collections: EditableCollections
+        under tombstones: Set<String>, installed: [LampInstalledModule], collections: EditableCollections,
+        deletedWritingKeys: Set<String>
     ) async throws -> [LampSyncLocalFiles.Candidate] {
         var result: [LampSyncLocalFiles.Candidate] = []
         func include(_ writing: LampDevotional, module: String) {
@@ -1335,7 +1336,10 @@ public struct LampSyncLibrarySide: LampSyncSourceLibrary {
         for path in tombstones {
             try Task.checkCancellation()
             let parts = LampPath.components(path)
+            // The ledger arrives before gather, but the installed archive
+            // can still name the deleted writing until downloads finish.
             guard let module = modules[LampExactID(parts[1])]?.first,
+                  !deletedWritingKeys.contains(LampBookMediaFiles.fileSystemKey(parts[2])),
                   checked.insert(LampExactID(LampPath.splitLast(path).folder)).inserted,
                   let writing = try await library.installedWriting(module: module, id: parts[2]) else { continue }
             include(writing, module: module.id)

@@ -65,6 +65,10 @@ public struct LampSyncWritingFiles: Sendable {
             return Self.swept(deleted: true, held: held.contains(key), open: open.contains(key))
         }
 
+        func unheldPictureKeys(in claimed: Set<String>) -> Set<String> {
+            claimed.subtracting(held).subtracting(open)
+        }
+
         var hasDrafts: Bool { !drafts.isEmpty }
 
         func isDraft(_ id: String) -> Bool {
@@ -255,6 +259,10 @@ public struct LampSyncWritingFiles: Sendable {
                 var review: String?
                 switch file.kind {
                 case .devotionalMedia:
+                    if unreadable {
+                        files.withheld.insert(path)
+                        continue
+                    }
                     // Disk claims only cover live members. Under a tombstone
                     // only a named picture reaches us, and pictures are never
                     // removed individually, so there is no upper bound.

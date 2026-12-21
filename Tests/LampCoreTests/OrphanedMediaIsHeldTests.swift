@@ -67,7 +67,11 @@ struct OrphanedMediaIsHeldTests {
         let path = "WritingMedia/writing/\(owner)/one.jpg"
         let url = try writeMedia(in: client.library.rootURL, scope: .devotional, owner: owner, named: "one.jpg")
         let revision = try await client.store.write(fileAt: url, to: path, condition: .ifAbsent)
+        let livePath = "WritingMedia/writing/live/two.jpg"
+        let live = try writeMedia(in: client.library.rootURL, scope: .devotional, owner: "live", named: "two.jpg")
+        let liveRevision = try await client.store.write(fileAt: live, to: livePath, condition: .ifAbsent)
         let manifest = try LampSyncLibraryManifest().recordingWrite(path, revision: revision, replacing: nil, at: 1)
+            .recordingWrite(livePath, revision: liveRevision, replacing: nil, at: 1)
         try await client.store.seed(.init(manifest: manifest))
         var records = LampSyncFileRecords()
         records.recordInstall(path, in: client.source, revision: revision, digest: try LampSyncContentRevision.digest(forFileAt: url))
@@ -77,14 +81,33 @@ struct OrphanedMediaIsHeldTests {
             id: "gone", moduleID: LampPersonalModule.writing.id, moduleName: "Writing", title: "Gone", content: "Text"
         ))
         try await client.library.deletePersonalDevotional(id: "gone")
+        try await client.library.savePersonalDevotional(.init(
+            id: "live", moduleID: LampPersonalModule.writing.id, moduleName: "Writing", title: "Live", content: "Text",
+            mediaJSON: #"[{"id":"pic","type":"image","filename":"two.jpg"}]"#
+        ), preserveLastModified: true)
+        try #require(try await client.library.personalDeletionLedger().entry(.devotional, "live") == nil)
         try await confirmation { logged in
             _ = try await client.pass(log: { _, message, _ in
-                if message.contains("unrecorded but still claimed 1") { logged() }
+                if message.hasSuffix("unrecorded but still claimed 1") { logged() }
             }, openWritings: { [] })
         }
         #expect(FileManager.default.fileExists(atPath: url.path))
         #expect(client.store.downloads(of: path) == 0)
         #expect(client.lastOutcome?.written?.bundle.manifest.entry(at: path)?.isMember == true)
+        // A presence can arrive before the row that would own the folder.
+        var ledger = LampPersonalDeletionLedger()
+        ledger.recordPresence(.devotional, owner, at: 1)
+        try await client.library.mergePersonalDeletionLedger(ledger)
+        try await confirmation { logged in
+            _ = try await client.pass(log: { _, message, _ in
+                if message.hasSuffix("unrecorded but still claimed 1") { logged() }
+            }, openWritings: { [] })
+        }
+        try await confirmation { logged in
+            _ = try await client.pass(log: { _, message, _ in
+                if message.hasSuffix("unrecorded but still claimed 0") { logged() }
+            }, openWritings: { [owner.lowercased()] })
+        }
     }
 
     /// A note's picture whose note is gone, the same way: one hole, both

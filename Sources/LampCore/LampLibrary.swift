@@ -7219,38 +7219,72 @@ public actor LampLibrary {
     func sweepWritingPictures(
         deletedAt: [String: Int64], owners: LampSyncWritingFiles.Sweep, members: [String: Int64]
     ) throws -> (folders: Int, deletions: [String: Int64]) {
-        let lock = try lockModuleIDs()
-        defer { lock.unlock() }
-        var gone = Dictionary(deletedAt.filter { owners.sweeps($0.key) }.map {
+        let deleted = Dictionary(deletedAt.filter { owners.sweeps($0.key) }.map {
             (LampBookMediaFiles.fileSystemKey($0.key), $0.value)
         }, uniquingKeysWith: max)
-        for id in try heldWritingIDs() { gone[LampBookMediaFiles.fileSystemKey(id)] = nil }
-        for key in try matchingInstalledFolders(Set(gone.keys)) { gone[key] = nil }
+        guard !deleted.isEmpty else { return (0, [:]) }
+
+        // Old deletions stay in the ledger. Find any work before blocking
+        // new rows or reading the entries of installed archives.
+        let folders = try LampSyncDevotionalMedia.writingFolders(
+            matching: Set(deleted.keys), in: rootURL, fileManager: fileManager
+        )
+        var gone = Set(folders.keys)
+        var pictures: [(path: String, module: LampExactID, key: String, stamp: Int64)] = []
+        for (path, written) in members where LampSyncFolderLayout.kind(of: path) == .devotionalMedia {
+            let parts = LampPath.components(path)
+            let key = LampBookMediaFiles.fileSystemKey(parts[2])
+            guard let deletion = deleted[key] else { continue }
+            gone.insert(key)
+            let stamp = LampWritingDocumentStore.deletionStamp(written: written, deletion: deletion)
+            pictures.append((path, LampExactID(parts[1]), key, stamp))
+        }
+        guard !gone.isEmpty else { return (0, [:]) }
+
+        let lock = try lockModuleIDs()
+        defer { lock.unlock() }
+        for id in try heldWritingIDs() { gone.remove(LampBookMediaFiles.fileSystemKey(id)) }
         guard !gone.isEmpty else { return (0, [:]) }
 
         // A removed module leaves its server pictures for a reinstall.
         var modules = Set(try editableModules(kind: .devotional).map { LampExactID($0.id) })
         modules.insert(LampExactID(LampSyncLocalDeletion.writingCollectionID))
         var deletions: [String: Int64] = [:]
-        for (path, written) in members where LampSyncFolderLayout.kind(of: path) == .devotionalMedia {
-            let parts = LampPath.components(path)
-            guard modules.contains(LampExactID(parts[1])),
-                  let deletion = gone[LampBookMediaFiles.fileSystemKey(parts[2])] else { continue }
-            deletions[path] = LampWritingDocumentStore.deletionStamp(written: written, deletion: deletion)
+        for picture in pictures where modules.contains(picture.module) && gone.contains(picture.key) {
+            deletions[picture.path] = picture.stamp
         }
-        let folders = try LampSyncDevotionalMedia.removeFolders(
-            matching: Set(gone.keys), in: rootURL, fileManager: fileManager
-        )
-        return (folders, deletions)
+
+        // Installed entries share local bytes but have their own server paths.
+        let local = gone.intersection(folders.keys)
+        let installed = try matchingInstalledFolders(local)
+        var removed = 0
+        for key in local.subtracting(installed) {
+            for candidate in folders[key, default: []] {
+                try Task.checkCancellation()
+                // Discard directory attributes cached before taking the lock.
+                let folder = URL(fileURLWithPath: candidate.path, isDirectory: true)
+                guard LampSyncLocalWork.isReachedWithoutALink(
+                    folder, from: rootURL.standardizedFileURL, fileManager: fileManager
+                ), LampWorkspaceSources.isSafeDirectory(folder) else { continue }
+                try fileManager.removeItem(at: folder)
+                removed += 1
+            }
+        }
+        return (removed, deletions)
     }
 
     // An installed writing uses the same folder as a stored writing.
     // Only pictures already published on this source can be fetched again.
     // Check just IDs, once per sweep, and keep the folders on a read error.
     private func installedWritingFolders(among ids: [String]) -> Set<String> {
-        let keys = Set(ids.map(LampBookMediaFiles.fileSystemKey))
+        installedWritingFolders(matching: Set(ids.map(LampBookMediaFiles.fileSystemKey)))
+    }
+
+    func installedWritingFolders(matching keys: Set<String>) -> Set<String> {
         return (try? matchingInstalledFolders(keys)) ?? keys
     }
+
+    @TaskLocal static var beforeScanningInstalledWritingIDs: (@Sendable () -> Void)?
 
     // A sweep conservatively keeps files on a read error. An import needs
     // the error itself so it does not report an owner it never found.
@@ -7258,6 +7292,7 @@ public actor LampLibrary {
         guard !keys.isEmpty else { return [] }
         var needed = Set<String>()
         for module in try installedModules() where module.kind == .devotional {
+            Self.beforeScanningInstalledWritingIDs?()
             try openDatabase(moduleID: module.id).read { db in
                 let rows = try String.fetchCursor(db, sql: "SELECT id FROM devotional_entries")
                 while let id = try rows.next() {

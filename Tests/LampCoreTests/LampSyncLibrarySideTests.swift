@@ -46,8 +46,8 @@ struct LampSyncLibrarySideTests {
         )
         #expect(answers.map(\.path) == [path])
         let shadowed = try await side.otherNamedPictures(
-            under: ["WritingMedia/study/a/sun.png", "WritingMedia/writing/a/sun.png"],
-            installed: installed, collections: collections
+            under: ["WritingMedia/study/a/sun.png", "WritingMedia/writing/a/sun.png", "WritingMedia/held/B/sun.png"],
+            installed: installed, collections: collections, deletedWritingKeys: ["b"]
         )
         #expect(shadowed.isEmpty)
     }

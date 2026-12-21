@@ -162,20 +162,21 @@ public enum LampSyncDevotionalMedia {
 
     // Enumerate the actual spellings once. The ledger can name the same
     // folder in another case, even on a case-sensitive volume.
-    static func removeFolders(matching keys: Set<String>, in library: URL, fileManager: FileManager) throws -> Int {
+    static func writingFolders(
+        matching keys: Set<String>, in library: URL, fileManager: FileManager
+    ) throws -> [String: [URL]] {
         let root = library.appendingPathComponent("Media", isDirectory: true)
             .appendingPathComponent(LampMediaScope.devotional.folder, isDirectory: true)
         guard LampSyncLocalWork.isReachedWithoutALink(root, from: library.standardizedFileURL, fileManager: fileManager),
-              fileManager.fileExists(atPath: root.path) else { return 0 }
-        var removed = 0
+              fileManager.fileExists(atPath: root.path) else { return [:] }
+        var folders: [String: [URL]] = [:]
         for folder in try fileManager.contentsOfDirectory(at: root, includingPropertiesForKeys: nil) {
             try Task.checkCancellation()
-            guard keys.contains(LampBookMediaFiles.fileSystemKey(folder.lastPathComponent)),
-                  LampWorkspaceSources.isSafeDirectory(folder) else { continue }
-            try fileManager.removeItem(at: folder)
-            removed += 1
+            let key = LampBookMediaFiles.fileSystemKey(folder.lastPathComponent)
+            guard keys.contains(key), LampWorkspaceSources.isSafeDirectory(folder) else { continue }
+            folders[key, default: []].append(folder)
         }
-        return removed
+        return folders
     }
 
     /// Every media file one scope actually has on disk, whatever owns it.
