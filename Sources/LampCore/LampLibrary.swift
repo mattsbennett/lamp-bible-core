@@ -444,9 +444,12 @@ public actor LampLibrary {
         let fallbackID = sourceURL.deletingPathExtension().lastPathComponent
         let lock = try lockModuleIDs()
         defer { lock.unlock() }
-        let verified = try Self.importable(
-            databaseAt: stagedDatabaseURL, fallbackID: fallbackID, editableIDs: editableModuleIDs()
-        )
+        // Only damage to the incoming database says anything about the
+        // download. Read the library's own IDs outside that check.
+        let editable = try editableModuleIDs()
+        let verified = try Self.readingIncomingModule(expectedID: expectedID) {
+            try Self.importable(databaseAt: stagedDatabaseURL, fallbackID: fallbackID, editableIDs: editable)
+        }
         if let expectedKind, verified.module.kind != expectedKind {
             throw LampPortableModuleInspector.InspectionError.wrongKind(expected: expectedKind, actual: verified.module.kind)
         }
@@ -458,6 +461,20 @@ public actor LampLibrary {
             moduleURL: stagedModuleURL, databaseURL: stagedDatabaseURL, fallbackID: fallbackID,
             staging: staging, verified: verified, dating: dating, sourceDate: sourceDate
         )
+    }
+
+    /// Only the read of the downloaded database can establish a refusal.
+    /// The same errors from a local database must leave the path retryable.
+    private nonisolated static func readingIncomingModule<T>(expectedID: String?, _ read: () throws -> T) throws -> T {
+        guard expectedID != nil else { return try read() }
+        do {
+            return try read()
+        } catch ResultCode.SQLITE_CORRUPT, ResultCode.SQLITE_NOTADB, ResultCode.SQLITE_FORMAT {
+            throw LampPortableModuleInspector.InspectionError.invalidArchive
+        } catch let error as DatabaseError where error.resultCode == .SQLITE_ERROR
+            && (error.message?.hasPrefix("no such column:") == true || error.message?.hasPrefix("no such table:") == true) {
+            throw LampLibraryError.unsupportedModuleSchema
+        }
     }
 
     @discardableResult
@@ -545,7 +562,9 @@ public actor LampLibrary {
         do {
             try LampPublishedSQLite.pack(fileAt: database, to: module)
         } catch LampPublishedSQLite.Failure.notVerified {
-            throw LampLibraryError.decompressionFailed
+            // Failing to verify a locally repacked copy says nothing
+            // about the original download, which must remain retryable.
+            throw CocoaError(.fileReadCorruptFile, userInfo: [NSURLErrorKey: module])
         }
     }
 
@@ -6360,10 +6379,12 @@ public actor LampLibrary {
         let identity = records.flatMap { _ in try? LampFileIdentity(regularFileAt: url) }
         let digest = try identity.map { _ in try LampSyncContentRevision.digest(forFileAt: url) }
         if digest != nil { try Self.beforeReadingImportedArchive?() }
-        let archive = try readEditableArchive(
-            from: url, honoursReadOnly: honoursReadOnly, expectedID: expectedID, expectedKind: expectedKind,
-            restoring: restoring
-        )
+        let archive = try Self.readingIncomingModule(expectedID: expectedID) {
+            try readEditableArchive(
+                from: url, honoursReadOnly: honoursReadOnly, expectedID: expectedID, expectedKind: expectedKind,
+                restoring: restoring
+            )
+        }
         let agreedDigest: String?
         if let digest, let identity, identity == (try? LampFileIdentity(regularFileAt: url)),
            let path = try? LampSyncFolderLayout.modulePath(kind: LampSyncContentKind(archive.kind), moduleID: archive.id) {

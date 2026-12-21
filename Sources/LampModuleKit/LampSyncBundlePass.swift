@@ -196,6 +196,10 @@ public struct LampSyncBundlePass {
         /// A file the server would not take, or one whose work failed. The
         /// pass carries on and reports, rather than abandoning the rest.
         public var failures: [String] = []
+        // The library needs the revision of the body it refused. A listing
+        // can already be stale when the download starts.
+        package var failedInstalls: [(path: String, revision: String, error: Error)] = []
+        package var withheld: Set<String> = []
         /// Files fetched although this client's own records say it installed
         /// those very bytes and has not deleted them since
         /// (`LampSyncUnclaimedInstalls`). Not a failure of this pass — it
@@ -348,6 +352,13 @@ public struct LampSyncBundlePass {
         /// those records carry is why this is a policy rather than an
         /// inference: it asserts nothing about *why* the file is absent.
         public var withheld: Set<String> = []
+        package var withheldRevisions: [LampExactID: Set<String>] = [:]
+
+        func withholds(_ path: String, revision: String?) -> Bool {
+            guard !withheldRevisions.isEmpty, let revisions = withheldRevisions[LampExactID(path)] else { return false }
+            guard let revision else { return true }
+            return revisions.contains { LampSyncConditionalWrite.namesSameRevision($0, revision) }
+        }
 
         // A revision check can open the draft's file. A listed review can
         // belong to the draft even before the manifest names it.
@@ -486,7 +497,7 @@ public struct LampSyncBundlePass {
 
         // Only now: the library has had the other devices' deletions applied
         // to it, so this is what it actually holds.
-        let gathered = try await gathering()
+        var gathered = try await gathering()
         gathered.clearDocumentAgreements(in: &records, source: source)
         // A download in this pass can establish a new agreement at the same path.
         for path in gathered.localOnlyModuleRemovals { records.forgetRemovedModule(path) }
@@ -499,9 +510,10 @@ public struct LampSyncBundlePass {
         // before the refusal it would have reported.
         let refusedSpellings = Set(gathered.refused.keys.map(folded))
         let listed = try await LampSyncFilePlan.listingAndFolders(
-            in: store, manifest: manifest,
+            in: store, manifest: manifest, checkingRevisionFor: Set(gathered.withheldRevisions.keys),
             skippingRevisionFor: { path, kind in
-                !plannedKinds(kind) || refusedSpellings.contains(folded(path)) || gathered.isDraftPath?(path) == true
+                if case .module = kind, gathered.withheld.contains(path) { return true }
+                return !plannedKinds(kind) || refusedSpellings.contains(folded(path)) || gathered.isDraftPath?(path) == true
             }
         )
         var listing = listed.listing
@@ -544,10 +556,17 @@ public struct LampSyncBundlePass {
             }
         }
 
+        // Only a different revision releases a path. An absent listing
+        // cannot turn a device's choice into a deletion or a missing file.
+        for path in gathered.withheldRevisions.keys where gathered.withholds(path.string, revision: listing[path.string]) {
+            gathered.withheld.insert(path.string)
+        }
+        outcome.withheld = gathered.withheld
+
         // A document or module deleted while a pass sent it can have a
         // manifest write later than the deletion. Date the deletion past
         // that write when this client recorded the copy (`queuedDeletionTime`).
-        var deletedLocally = gathered.deletedLocally
+        var deletedLocally = gathered.deletedLocally.filter { !gathered.withheld.contains($0.key) }
         // A deletion whose file the server was asked about and gave no
         // answer for is left queued for the next pass, and nothing is
         // planned of it in this one: planned blind, it would be settled on
@@ -618,7 +637,9 @@ public struct LampSyncBundlePass {
             return LampSyncFolderLayout.kind(of: path).map(plannedKinds) ?? false
         }
         for (path, reason) in gathered.refused.sorted(by: { $0.key < $1.key }) {
-            outcome.failures.append("\(path): \(reason)")
+            if !withheldSpellings.contains(folded(path)) {
+                outcome.failures.append("\(path): \(reason)")
+            }
         }
 
         var plan = LampSyncFilePlan.plan(
@@ -698,7 +719,7 @@ public struct LampSyncBundlePass {
             // not sync, so a deletion at one is not a deletion this pass
             // failed to carry out.
             notSynced: Set(gathered.refused.keys).union(gathered.withheld)
-        )
+        ).filter(isPlanned)
 
         // A merge or kept export can record the download and its row offers
         // before the library knows which paths to hold back.
@@ -736,13 +757,26 @@ public struct LampSyncBundlePass {
                         // and for anything else the next pass sees it again.
                         return
                     }
+                    // A stale listing can offer a revision the device set aside.
+                    if gathered.withholds(path, revision: downloaded.revision) {
+                        outcome.withheld.insert(path)
+                        return
+                    }
                     guard unchangedSincePlanned(filesByPath[path]) else {
                         outcome.changedDuringPass.append(path)
                         return
                     }
-                    let held = try await library.install(
-                        path, from: downloaded.url, agreedDigest: records.record(path, in: source)?.uploadedDigest
-                    )
+                    let held: String?
+                    do {
+                        held = try await library.install(
+                            path, from: downloaded.url, agreedDigest: records.record(path, in: source)?.uploadedDigest
+                        )
+                    } catch {
+                        if let revision = downloaded.revision {
+                            outcome.failedInstalls.append((path, revision, error))
+                        }
+                        throw error
+                    }
                     let digest = held ?? (try? LampSyncContentRevision.digest(forFileAt: downloaded.url))
                     if LampSyncFolderLayout.kind(of: path)?.isTakenInTogether == true {
                         staged.append((path, downloaded.revision, digest))
@@ -789,7 +823,7 @@ public struct LampSyncBundlePass {
         func reconcileGroup(_ paths: [String], label: String) async {
             do {
                 let result = try await reconcile(
-                    paths, local: filesByPath, preferredOver: gathered.preferredOver,
+                    paths, local: filesByPath, gathered: gathered,
                     records: &records, staged: &staged, outcome: &outcome
                 )
                 republish.merge(result.republish) { _, merged in merged }
@@ -808,6 +842,14 @@ public struct LampSyncBundlePass {
         }
         if !together.isEmpty { await reconcileGroup(together, label: "merging") }
         outcome.reconciled.sort()
+        if outcome.withheld.count > gathered.withheld.count {
+            // A download the listing got wrong cannot settle a removal
+            // or tell the manifest to adopt the revision it listed.
+            plan = plan.only { !outcome.withheld.contains($0) }
+            let skipped = outcome.withheld
+            outcome.fetchedAgain.removeAll(where: skipped.contains)
+            outcome.deletionsNotCarriedOut.removeAll(where: skipped.contains)
+        }
 
         // 3. Let whatever arrived as part of a tree be taken in together,
         //    and only then record it.
@@ -1417,7 +1459,7 @@ public struct LampSyncBundlePass {
     private func reconcile(
         _ paths: [String],
         local: [String: LampSyncLocalFile],
-        preferredOver: [LampExactID: String],
+        gathered: Gathered,
         records: inout LampSyncFileRecords,
         staged: inout [(path: String, revision: String?, digest: String?)],
         outcome: inout Outcome
@@ -1439,6 +1481,10 @@ public struct LampSyncBundlePass {
         for (index, path) in paths.enumerated() {
             let url = scratch.appendingPathComponent("\(index)")
             guard let file = try await store.read(path: path, into: url) else { continue }
+            if gathered.withholds(path, revision: file.revision) {
+                outcome.withheld.insert(path)
+                continue
+            }
             if let revision = file.revision { fetchedRevisions[path] = revision }
             let fetched = try? LampSyncContentRevision.digest(forFileAt: file.url)
             // Check the live archive after the fetch, before recording
@@ -1468,7 +1514,7 @@ public struct LampSyncBundlePass {
             case .merge:
                 // A later write has its own date. Never use the opening
                 // manifest's date to replace a different revision.
-                if let expected = preferredOver[LampExactID(path)],
+                if let expected = gathered.preferredOver[LampExactID(path)],
                    LampSyncConditionalWrite.namesSameRevision(file.revision, expected),
                    let held = local[path] {
                     ahead[path] = held.url
@@ -1482,7 +1528,17 @@ public struct LampSyncBundlePass {
         }
         outcome.alreadyInStep.append(contentsOf: unchanged)
         guard !downloaded.isEmpty else { return (ahead, fetchedRevisions) }
-        let republish = try await library.reconcile(downloaded)
+        let republish: [String: URL]
+        do {
+            republish = try await library.reconcile(downloaded)
+        } catch {
+            // An independent replacement also goes through the installer.
+            if let path = paths.first, paths.count == 1, library.reconcilesIndependently(path),
+               let revision = fetchedRevisions[path] {
+                outcome.failedInstalls.append((path, revision, error))
+            }
+            throw error
+        }
         // Recorded only once the merge is in. Recorded before it, a merge
         // that failed left the records naming the server's copy as taken
         // over a copy here that never took it, and the next pass sent this

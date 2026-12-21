@@ -296,6 +296,7 @@ public enum LampSyncFilePlan {
     static func listingAndFolders(
         in store: any LampSyncRemoteStore,
         manifest: LampSyncLibraryManifest,
+        checkingRevisionFor: Set<LampExactID> = [],
         skippingRevisionFor isSkipped: (String, LampSyncFileKind) -> Bool = { _, _ in false }
     ) async throws -> (listing: [String: String], folders: Set<String>, found: Set<String>) {
         var listing: [String: String] = [:]
@@ -310,7 +311,9 @@ public enum LampSyncFilePlan {
                 found.insert(path)
                 let entry = manifest.entry(at: path)
                 let recorded = entry?.isMember == true ? entry?.revision : nil
-                if let revision = item.revision ?? recorded {
+                // A replacement by hand can release a withheld revision
+                // even before another client updates the manifest.
+                if let revision = item.revision ?? (checkingRevisionFor.contains(LampExactID(path)) ? nil : recorded) {
                     listing[path] = revision
                 } else if !isSkipped(path, kind), let revision = try await store.revision(path: path) {
                     listing[path] = revision

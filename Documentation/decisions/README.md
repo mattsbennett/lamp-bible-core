@@ -447,3 +447,6 @@ phone switches passes and folders together and how it recovers ownership.
 
 0198 (the phone converts before sync) covers when a rebuild could replace
 a richer file and why queued deletions move one source at a time.
+
+0199 (a device can leave a module on the server) covers client choices
+and the revisions core withholds after a refused install.

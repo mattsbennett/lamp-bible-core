@@ -84,7 +84,7 @@ public enum LampModuleMedia {
             }
             do {
                 _ = try Int64.fetchOne(db, sql: "SELECT rowid FROM \(tableName) LIMIT 1")
-            } catch {
+            } catch ResultCode.SQLITE_ERROR {
                 throw refusal("\(tableName) has no rowid")
             }
 
@@ -242,9 +242,9 @@ public enum LampModuleMedia {
         return try queue.read { db in
             try files.enumerated().map { index, file in
                 var blob: OpaquePointer?
-                guard sqlite3_blob_open(db.sqliteConnection, "main", tableName, "bytes", file.rowid, 0, &blob)
-                    == SQLITE_OK, let blob else {
-                    throw refusal("\(file.path)'s bytes cannot be read")
+                let opened = sqlite3_blob_open(db.sqliteConnection, "main", tableName, "bytes", file.rowid, 0, &blob)
+                guard opened == SQLITE_OK, let blob else {
+                    throw DatabaseError(resultCode: ResultCode(rawValue: opened))
                 }
                 defer { sqlite3_blob_close(blob) }
                 guard Int64(sqlite3_blob_bytes(blob)) == file.size else {
@@ -258,8 +258,9 @@ public enum LampModuleMedia {
                 var offset: Int64 = 0
                 while offset < file.size {
                     let count = Int(min(Int64(chunkSize), file.size - offset))
-                    guard sqlite3_blob_read(blob, chunk, Int32(count), Int32(offset)) == SQLITE_OK else {
-                        throw refusal("\(file.path)'s bytes cannot be read")
+                    let read = sqlite3_blob_read(blob, chunk, Int32(count), Int32(offset))
+                    guard read == SQLITE_OK else {
+                        throw DatabaseError(resultCode: ResultCode(rawValue: read))
                     }
                     hasher.update(bufferPointer: UnsafeRawBufferPointer(start: chunk, count: count))
                     var written = 0

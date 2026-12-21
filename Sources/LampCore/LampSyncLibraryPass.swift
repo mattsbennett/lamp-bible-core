@@ -27,6 +27,8 @@ public struct LampSyncLibraryPass {
             return outcome.installed + outcome.reconciled.filter { !kept.contains(LampExactID($0)) }
         }
 
+        /// New module refusals, reported on the pass that encountered them.
+        public let refusals: [Refusal]
         public let gaps: [LampSyncLocalFiles.Unreadable]
         public let skippedHighlightSets: [String]
         public let foldedHighlightSets: [LampLibrary.HighlightSetFold]
@@ -188,6 +190,7 @@ public struct LampSyncLibraryPass {
     /// A highlight set mapping the client kept before the records did,
     /// seeded rather than read.
     let seedHighlightModuleIDs: [String: String]
+    private let setAside: Set<SetAside>
     let log: LampSyncLog
     let holdWhileSavingRecords: Hold
     /// What the client keeps beside its decks, pruned once a writing's decks
@@ -220,6 +223,7 @@ public struct LampSyncLibraryPass {
         receiver: (any LampDocumentPublicationReceiver)? = nil,
         digests: LampSyncDigestCache? = nil,
         seedHighlightModuleIDs: [String: String] = [:],
+        setAside: Set<SetAside> = [],
         log: @escaping LampSyncLog = { _, _, _ in },
         holdWhileSavingRecords: Hold = .none,
         afterRemovingDecks: @escaping () throws -> Void = {},
@@ -246,6 +250,7 @@ public struct LampSyncLibraryPass {
         self.receiver = receiver
         self.digests = digests
         self.seedHighlightModuleIDs = seedHighlightModuleIDs
+        self.setAside = setAside
         self.log = log
         self.holdWhileSavingRecords = holdWhileSavingRecords
         self.afterRemovingDecks = afterRemovingDecks
@@ -345,6 +350,7 @@ public struct LampSyncLibraryPass {
             LampSyncFileRecords.readIfAvailable(fromLibraryAt: recordsRoot, fileManager: recordsFiles)
         }.value
         var records = loaded ?? LampSyncFileRecords()
+        var refusals = try LampSyncModuleRefusals(root: recordsRoot, fileManager: recordsFiles)
         let erased = try await library.pendingErasure()
         erased.apply(to: &records)
         var migratedInstalledDates = false
@@ -519,6 +525,7 @@ public struct LampSyncLibraryPass {
                 // the queue read. Never publish its path deletion ahead
                 // of the item deletions committed before it was queued.
                 var files = gathered.gathered
+                refusals.gather(setAside, source: source, into: &files)
                 let queued = carriedDeletions.filter { path, _ in
                     let kind = LampSyncFolderLayout.kind(of: path)
                     return kind == .module(.notes) || kind == .module(.devotionals)
@@ -693,7 +700,7 @@ public struct LampSyncLibraryPass {
             let completed = Set(outcome.uploaded + outcome.installed + outcome.reconciled
                 + outcome.alreadyInStep + outcome.deletedLocally)
             let finished = repicked.keys.filter { path in
-                guard !outcome.changedDuringPass.contains(path) else { return false }
+                guard !outcome.withheld.contains(path), !outcome.changedDuringPass.contains(path) else { return false }
                 if LampSyncFolderLayout.kind(of: path) == .writingDocument {
                     return completed.contains(path)
                 }
@@ -706,7 +713,8 @@ public struct LampSyncLibraryPass {
         }
         try clientCommit.get()
         return Result(
-            outcome: outcome, gaps: gaps, skippedHighlightSets: skippedHighlightSets,
+            outcome: outcome, refusals: try refusals.record(outcome, source: source),
+            gaps: gaps.filter { !outcome.withheld.contains($0.path) }, skippedHighlightSets: skippedHighlightSets,
             foldedHighlightSets: learned.foldedHighlightSets,
             adoption: adoption.map { ($0.module.id, $0.module.kind, $0.verdict, $0.skipped) },
             skippedItems: learned.skippedItems, rescued: learned.rescued,

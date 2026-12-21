@@ -127,9 +127,7 @@ extension LampModuleMedia {
                     throw refusal("the module reads differently without its media")
                 }
             } catch LampPortableModuleInspector.InspectionError.missingIdentity {
-            } catch let error as LampLibraryError {
-                throw error
-            } catch {
+            } catch is LampPortableModuleInspector.InspectionError {
                 throw refusal("the module does not read without its media")
             }
         } catch {
