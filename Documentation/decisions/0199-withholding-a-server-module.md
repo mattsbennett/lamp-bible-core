@@ -25,6 +25,11 @@ place. An upgrade that changes the rules stamp or an explicit reset clears
 core’s cache across sources. The client keeps its own choices.
 
 Suspected damage takes two matching failures because a short response can
-look like a broken archive. We accept that a proxy cutting the same response
+look like a broken archive. This accepts that a proxy cutting the same response
 at the same point twice can confirm damage to a valid module. A new revision
 or `clearModuleRefusals` releases it.
+
+Held copies are matched with spelling folded, so on a case-sensitive volume a
+local `Books/Study.lamp` keeps a refused server `Books/study.lamp` failing on
+every pass rather than withheld. Twins that differ only by case are left for a
+person to resolve.
