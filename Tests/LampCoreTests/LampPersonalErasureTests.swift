@@ -1151,7 +1151,7 @@ struct LampPersonalErasureTests {
         try queue.close()
     }
 
-    enum Change: CaseIterable { case compacted, erased, earlier, overtaken, swapped, another }
+    enum Change: CaseIterable { case compacted, erased, earlier, advanced, overtaken, swapped, another }
 
     /// `library` folded "b" into "a", and a reader still marks under "b".
     /// Another library's compaction leaves that alone and its erase ends it.
@@ -1190,16 +1190,16 @@ struct LampPersonalErasureTests {
         case .erased:
             _ = try await other.erasePersonalData(kinds: [.highlights])
             try await set("a", in: other)
-        case .earlier, .overtaken, .swapped, .another:
+        case .earlier, .advanced, .overtaken, .swapped, .another:
             let schema = try await database().read { try Int.fetchOne($0, sql: "PRAGMA schema_version") ?? 0 }
             let queue = try DatabaseQueue(path: copy.path)
-            if change != .earlier {
+            if change != .earlier, change != .advanced {
                 try await queue.write {
                     try $0.execute(sql: "UPDATE personal_revisions SET revision = revision + 100 WHERE kind = 'highlight'")
                 }
             }
             try queue.close()
-            if change != .overtaken { try setSchemaVersion(of: copy, to: schema) }
+            if change != .overtaken { try setSchemaVersion(of: copy, to: change == .advanced ? schema + 9 : schema) }
             if change == .swapped {
                 try FileManager.default.removeItem(at: file)
                 try FileManager.default.moveItem(at: copy, to: file)
@@ -1210,6 +1210,13 @@ struct LampPersonalErasureTests {
                 try handle.write(contentsOf: data)
                 try handle.truncate(atOffset: UInt64(data.count))
                 try handle.close()
+            }
+        }
+        if change == .advanced {
+            // Other edits pass the count at the fold before anyone marks under "b".
+            _ = try await library.highlightSets()
+            try await database().write {
+                try $0.execute(sql: "UPDATE personal_revisions SET revision = revision + 100 WHERE kind = 'highlight'")
             }
         }
         #expect(try await mark() == (change == .compacted ? "a" : "b"))
@@ -1442,6 +1449,32 @@ struct LampPersonalErasureTests {
         #expect(try await uncleared().isEmpty)
         for name in names.values { #expect(FileManager.default.fileExists(atPath: root.appendingPathComponent("Indexes/\(name)").path)) }
     }
+
+    #if canImport(Darwin)
+    @Test func anIndexThatCannotBeLookedForIsClearedLater() async throws {
+        let folder = root.appendingPathComponent("Indexes")
+        defer {
+            chmod(folder.path, 0o755)
+            try? FileManager.default.removeItem(at: root)
+        }
+        let library = LampLibrary(rootURL: root)
+        try await library.setPersonalVerseNote(reference: verse, content: "Secretword")
+        try #require(try await library.searchModules(query: "secretword").count == 1)
+        let index = folder.appendingPathComponent("PersonalNotes.sqlite")
+        try #require(chmod(folder.path, 0) == 0)
+        let logged = Logged()
+        _ = try await LampLibrary.$logErasureFailure.withValue({ logged.add($0) }) {
+            try await library.erasePersonalData(kinds: [.notes])
+        }
+        #expect(logged.count == 1)
+        #expect(try await uncleared() == ["erased_note_index"])
+        try #require(chmod(folder.path, 0o755) == 0)
+        try #require(try holds("Secretword", index) || holds("secretword", index))
+        _ = try await library.pendingErasure()
+        #expect(try await uncleared().isEmpty)
+        #expect(try !holds("Secretword", index) && !holds("secretword", index))
+    }
+    #endif
 
     @Test func erasureRequiresTheModuleIDLock() async throws {
         defer { try? FileManager.default.removeItem(at: root) }

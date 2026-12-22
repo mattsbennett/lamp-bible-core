@@ -2146,7 +2146,10 @@ public actor LampLibrary {
     /// refreshing it and searching it, finds an index with nothing in it.
     private func clearPersonalIndex(_ index: PersonalIndex, configuration: Configuration) throws {
         let url = personalIndexURL(index)
-        guard fileManager.fileExists(atPath: url.path) else { return }
+        do {
+            // An index that can't be looked for isn't known to be gone.
+            _ = try fileManager.attributesOfItem(atPath: url.path)
+        } catch CocoaError.fileNoSuchFile, CocoaError.fileReadNoSuchFile { return }
         do {
             try DatabaseQueue(path: url.path, configuration: configuration).writeWithoutTransaction { db in
                 try db.execute(sql: "PRAGMA secure_delete = ON")
@@ -11924,6 +11927,11 @@ public actor LampLibrary {
         personalDatabaseGeneration += 1
         personalArchiveGeneration += 1
         try queue.writeWithoutTransaction(Self.prepareUserTables)
+        // Asked before anything is written here: a copy from before a fold
+        // can later count as many changes as the file that held it.
+        if !highlightRedirects.isEmpty, let history = try queue.read(HighlightHistory.init) {
+            highlightRedirects = highlightRedirects.filter { history.includes($0.value.fold) }
+        }
         if try !queue.read({ try Self.uncleared($0).isEmpty }) { clearErasedText(waiting: false) }
         let schema = try queue.read { try Int.fetchOne($0, sql: "PRAGMA schema_version") ?? 0 }
         preparedUserDatabase = file.map { ($0, schema) }
