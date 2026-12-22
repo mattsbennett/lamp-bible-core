@@ -3819,7 +3819,8 @@ public actor LampLibrary {
     public func deleteEditableModuleWriting(moduleID: String, id: String) throws -> Date {
         let lock = try lockModuleIDs()
         defer { lock.unlock() }
-        let (savedAt, shared) = try openUserDatabase().write { db in
+        let queue = try openUserDatabase()
+        let (savedAt, shared) = try queue.write { db in
             guard !moduleID.utf8.contains(0), !LampExactID.same(moduleID, LampPersonalModule.writing.id),
                   try Self.writingModuleName(db, id: moduleID) != nil else {
                 throw LampLibraryError.moduleNotFound(moduleID)
@@ -3840,7 +3841,8 @@ public actor LampLibrary {
             }
             return (savedAt, false)
         }
-        removeDeletedWritingFiles([id], cleanup: writingCleanup(for: shared ? [] : [id]), keepingSharedFiles: shared)
+        removeDeletedWritingFiles([id], in: queue, cleanup: writingCleanup(for: shared ? [] : [id]),
+                                  keepingSharedFiles: shared)
         return savedAt
     }
 
@@ -6830,7 +6832,8 @@ public actor LampLibrary {
         // Keep the ID unavailable until the old pictures are gone.
         let lock = try lockModuleIDs()
         defer { lock.unlock() }
-        let (module, writings, time) = try openUserDatabase().write { db in
+        let queue = try openUserDatabase()
+        let (module, writings, time) = try queue.write { db in
             guard let row = try Row.fetchOne(db, sql: "SELECT * FROM editable_modules WHERE id = ?", arguments: [id])
             else { throw LampLibraryError.moduleNotFound(id) }
             let module = try Self.editableModule(row)
@@ -6844,7 +6847,7 @@ public actor LampLibrary {
         defer {
             finishModuleRemoval(id: id, kind: module.kind)
             if let writings {
-                removeDeletedWritingFiles(writings, cleanup: writingCleanup(for: writings))
+                removeDeletedWritingFiles(writings, in: queue, cleanup: writingCleanup(for: writings))
             }
         }
         let stamp = LampSyncRemovedModules.removalStamp(for: module, now: time)
@@ -7060,7 +7063,6 @@ public actor LampLibrary {
             if !claimed {
                 let cleanup = writingCleanup(for: [draft.id])
                 finishWritingMoves(queue, ids: [LampExactID(draft.id)], open: [], cleanup: cleanup)
-                removeDeletedWritingMedia([draft.id], cleanup: cleanup)
             }
             return copy
         }
@@ -7210,10 +7212,38 @@ public actor LampLibrary {
         try await workspaceOwners().index(open: open, directoryName: directoryName)
     }
 
+    private static func pendingWritingMoveSourceIDs(_ db: Database) throws -> [String] {
+        try String.fetchAll(db, sql: "SELECT old_id FROM writing_file_moves")
+    }
+
     func pendingWritingMoveSourceIDs() throws -> [String] {
-        try openUserDatabase().read { db in
-            try String.fetchAll(db, sql: "SELECT old_id FROM writing_file_moves")
+        try openUserDatabase().read(Self.pendingWritingMoveSourceIDs)
+    }
+
+    // A recovery writes its new row and the move together. Read both in
+    // one snapshot under the module lock, including moves left by a retry.
+    private static func writingSweepRows(in database: DatabaseQueue) throws -> (held: [String], moving: [String]) {
+        try database.read { db in
+            (try String.fetchAll(db, sql: "SELECT id FROM personal_devotionals"),
+             try pendingWritingMoveSourceIDs(db))
         }
+    }
+
+    func deckSweepRows() throws -> (held: [String], moving: [String]) {
+        let lock = try lockModuleIDs()
+        defer { lock.unlock() }
+        return try Self.writingSweepRows(in: openUserDatabase())
+    }
+
+    // The Mac can sweep decks outside a pass, supplying only the library root.
+    static func deckSweepRows(at root: URL, using files: FileManager) throws -> (held: [String], moving: [String]) {
+        let lock = try lockModuleIDs(at: root, using: files)
+        defer { lock.unlock() }
+        let url = root.appendingPathComponent("UserData.sqlite")
+        guard files.fileExists(atPath: url.path) else { return ([], []) }
+        var configuration = sharedFileConfiguration
+        configuration.readonly = true
+        return try writingSweepRows(in: DatabaseQueue(path: url.path, configuration: configuration))
     }
 
     // The move journal and picture cleanup must make the same decision.
@@ -7304,6 +7334,7 @@ public actor LampLibrary {
         let now = Date(timeIntervalSince1970: Double(Self.nowMilliseconds()) / 1_000)
         lazy var removals = queuedRemovals ?? Set(LampSyncRemovedModules.load(fromLibraryAt: rootURL).removedAt.keys)
         var failure: Error?
+        var finishedSources = [String]()
         for (old, new) in moves where ids?.contains(LampExactID(old)) != false {
             do {
                 if cleanup.importingKeys.contains(LampBookMediaFiles.fileSystemKey(old)) || owners.isDraft(old) { continue }
@@ -7313,19 +7344,28 @@ public actor LampLibrary {
                     ) { paths in
                         if let queueRemovals { return try queueRemovals(paths) }
                         try LampSyncRemovedModules.update(inLibraryAt: rootURL) { removals in
-                            for (path, stamp) in paths { removals.record(path, at: stamp) }
+                            // Redating an earlier attempt wakes the next sync
+                            // even when the same file still cannot move.
+                            for (path, stamp) in paths where removals.removedAt[path] == nil {
+                                removals.record(path, at: stamp)
+                            }
                         }
                     }
                     guard finished else { continue }
-                    // Immediate callers clean up at commit. On replay the editor
-                    // has released the originals already copied to the rescue.
-                    if ids == nil { removeDeletedWritingMedia([old], cleanup: cleanup) }
                 }
                 try queue.write { db in
                     try db.execute(sql: "DELETE FROM writing_file_moves WHERE old_id = ? AND new_id = ?",
                                    arguments: [old, new])
                 }
+                if owners.sweeps(old) { finishedSources.append(old) }
             } catch { failure = error }
+        }
+        // Pictures were copied at commit. Keep the originals until even
+        // the last move sharing this folder has cleared its journal row.
+        if !finishedSources.isEmpty {
+            let waiting = try queue.read(Self.pendingWritingMoveSourceIDs)
+            let sweep = LampSyncWritingFiles.Sweep(held: [], open: [], moving: waiting)
+            removeDeletedWritingMedia(finishedSources.filter(sweep.sweeps), cleanup: cleanup)
         }
         if let failure { throw failure }
     }
@@ -7481,8 +7521,7 @@ public actor LampLibrary {
         let editors = open.union(await openWritings?() ?? [])
         finishWritingMoves(queue, ids: rescued, open: editors, cleanup: cleanup)
         let closed = ids.filter(LampSyncWritingFiles.Sweep(held: [], open: editors).sweeps)
-        removeDeletedWritingFiles(closed.filter { !rescued.contains(LampExactID($0)) }, cleanup: cleanup)
-        removeDeletedWritingMedia(closed.filter { rescued.contains(LampExactID($0)) }, cleanup: cleanup)
+        removeDeletedWritingFiles(closed.filter { !rescued.contains(LampExactID($0)) }, in: queue, cleanup: cleanup)
     }
 
     // A removal from another device must not date a new item deletion
@@ -7566,15 +7605,12 @@ public actor LampLibrary {
         openWritings: (@MainActor @Sendable () -> Set<String>)?, members: [String: Int64],
         sweepPictures: Bool, recordedPictures: Set<String>, log: LampSyncLog
     ) async throws -> LampSyncWritingFiles.Sweep {
-        guard !deletedAt.isEmpty else {
-            return .init(held: held, open: openAtMove.union(await openWritings?() ?? []))
-        }
-        try await Self.beforeWritingSweep?()
+        if !deletedAt.isEmpty { try await Self.beforeWritingSweep?() }
         var pictures = try sweepPictures ? writingPictures(
             deletedAt: deletedAt, owners: .init(held: held, open: openAtMove),
             members: members, recordedPictures: recordedPictures
         ) : WritingPictures()
-        let work = files.workspaceSweep(deletedAt: deletedAt, members: members)
+        let work = deletedAt.isEmpty ? nil : files.workspaceSweep(deletedAt: deletedAt, members: members)
         let database = try openUserDatabase()
         let lock = try lockModuleIDs()
         // Finish all actor-isolated reads before handing off the lock.
@@ -7594,7 +7630,7 @@ public actor LampLibrary {
     // A writer may already be blocking the library actor on this lock.
     // Neither the workspace operation nor unlock may need that actor.
     private nonisolated func sweepWritingFiles(
-        _ files: LampSyncWritingFiles, work: LampSyncWritingFiles.WorkspaceSweep,
+        _ files: LampSyncWritingFiles, work: LampSyncWritingFiles.WorkspaceSweep?,
         held: Set<String>, openAtMove: Set<String>, openWritings: (@MainActor @Sendable () -> Set<String>)?,
         pictures: WritingPictures, database: DatabaseQueue, fileManager: FileManager, lock: sending LampFileLock,
         log: LampSyncLog
@@ -7605,12 +7641,19 @@ public actor LampLibrary {
         var open = openAtMove.union(await openWritings?() ?? [])
         open.formUnion(LampWritingImportHolds.open(in: rootURL))
         try Task.checkCancellation()
-        let rows = held.union(try Self.heldWritingIDs(in: database))
-        // Even with only old deletions, gather needs the current drafts.
-        // No disk work or hop to the workspace actor in that case.
-        if work.times.isEmpty && pictures.candidates.isEmpty { return .init(held: rows, open: open) }
+        let rows = try Self.writingSweepRows(in: database)
+        // A source seen at gather may have been deleted again. Only a
+        // current row can resume sync for a move still waiting here.
+        let moving = Set(rows.moving.map(LampBookMediaFiles.fileSystemKey))
+        let earlier = moving.isEmpty ? held : held.filter { !moving.contains(LampBookMediaFiles.fileSystemKey($0)) }
+        let owners = earlier.union(rows.held)
+        // A module rescue can leave a move without a writing deletion.
+        // Its queued paths still need protection during planning.
+        guard let work, !work.times.isEmpty || !pictures.candidates.isEmpty else {
+            return .init(held: owners, open: open, moving: rows.moving)
+        }
         var sweep = try await files.sweepWorkspaces(
-            work, held: rows, open: open, writes: writes, log: log
+            work, held: owners, open: open, moving: rows.moving, writes: writes, log: log
         )
         let gone = sweep.unheldPictureKeys(in: pictures.candidates)
         guard !gone.isEmpty else { return sweep }
@@ -7699,8 +7742,16 @@ public actor LampLibrary {
     /// Clean up after commit while the module lock still protects these IDs.
     /// Leave sources and chats alone.
     private nonisolated func removeDeletedWritingFiles(
-        _ ids: [String], cleanup: WritingCleanup, keepingSharedFiles: Bool = false
+        _ ids: [String], in queue: DatabaseQueue, cleanup: WritingCleanup, keepingSharedFiles: Bool = false
     ) {
+        guard !ids.isEmpty else { return }
+        // An old ID can be reused and deleted again before replay.
+        guard let waiting = try? queue.read(Self.pendingWritingMoveSourceIDs) else {
+            Self.logWritingCleanupFailure("Could not check pending moves before removing writing files.")
+            return
+        }
+        let owners = LampSyncWritingFiles.Sweep(held: [], open: [], moving: waiting)
+        let ids = ids.filter(owners.sweeps)
         guard !ids.isEmpty else { return }
         let fileManager = cleanup.fileManager
         let now = Self.nowMilliseconds()
@@ -8577,7 +8628,7 @@ public actor LampLibrary {
         try Task.checkCancellation()
         let held = try Self.heldNoteVerses(in: database)
         let gone = candidates.filter {
-            LampSyncWritingFiles.Sweep.swept(deleted: true, held: held.contains($0), open: panes.holds($0))
+            LampSyncWritingFiles.Sweep.swept(deleted: true, held: held.contains($0), open: panes.holds($0), moving: false)
         }
         for (path, verse) in pictures where gone.contains(verse) {
             guard let written = members[path], let deletion = deletedAt[verse] else { continue }

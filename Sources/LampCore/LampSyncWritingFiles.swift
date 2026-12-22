@@ -41,20 +41,28 @@ public struct LampSyncWritingFiles: Sendable {
     public struct Sweep: Sendable {
         private let held: Set<String>
         private let open: Set<String>
+        private let moving: Set<String>
+        private let movingFolders: Set<String>
         private let drafts: Set<String>
         private let folders: Set<String>
         fileprivate(set) var sweptPictureFolders = 0
         private(set) var clearedPictures: Set<String> = []
         public fileprivate(set) var deletions: [String: Int64] = [:]
 
-        init(held: Set<String>, open: Set<String>) {
+        init(held: Set<String>, open: Set<String>, moving: [String] = []) {
             self.held = Set(held.map(LampBookMediaFiles.fileSystemKey))
             self.open = Set(open.map(LampBookMediaFiles.fileSystemKey))
-            let drafts = self.open.subtracting(self.held)
+            self.moving = Set(moving.map(LampBookMediaFiles.fileSystemKey))
+            let drafts = self.open.union(self.moving).subtracting(self.held)
             self.drafts = drafts
-            // Workspace names hash the original ID, so keep its spelling after matching owners.
-            folders = Set(open.filter { drafts.contains(LampBookMediaFiles.fileSystemKey($0)) }
-                .map(LampWritingWorkspaceLayout.directoryName))
+            // SQLite can hold two canonically equivalent source IDs. Hash each
+            // original spelling before putting the folder names in a set.
+            func folders(_ ids: some Sequence<String>) -> Set<String> {
+                Set(ids.filter { drafts.contains(LampBookMediaFiles.fileSystemKey($0)) }
+                    .map(LampWritingWorkspaceLayout.directoryName))
+            }
+            movingFolders = folders(moving)
+            self.folders = movingFolders.union(folders(open))
         }
 
         mutating func includePictures(_ pictures: Pictures, writing: Bool = false) {
@@ -64,18 +72,24 @@ public struct LampSyncWritingFiles: Sendable {
         }
 
         /// An editor can still put the writing back or recover under a new ID
-        /// after its row has gone (`writingFilesSwept`).
-        static func swept(deleted: Bool, held: Bool, open: Bool) -> Bool {
-            deleted && !held && !open
+        /// after its row has gone. A waiting move still needs the originals (`writingFilesSwept`).
+        static func swept(deleted: Bool, held: Bool, open: Bool, moving: Bool) -> Bool {
+            deleted && !held && !open && !moving
         }
 
         func sweeps(_ id: String) -> Bool {
             let key = LampBookMediaFiles.fileSystemKey(id)
-            return Self.swept(deleted: true, held: held.contains(key), open: open.contains(key))
+            return Self.swept(deleted: true, held: held.contains(key), open: open.contains(key),
+                              moving: moving.contains(key))
         }
 
         func unheldPictureKeys(in claimed: Set<String>) -> Set<String> {
-            claimed.subtracting(held).subtracting(open)
+            claimed.subtracting(held).subtracting(open).subtracting(moving)
+        }
+
+        func isMovingPicture(_ path: String) -> Bool {
+            guard !moving.isEmpty, LampSyncFolderLayout.kind(of: path) == .devotionalMedia else { return false }
+            return moving.contains(LampBookMediaFiles.fileSystemKey(LampPath.components(path)[2]))
         }
 
         var hasDrafts: Bool { !drafts.isEmpty }
@@ -84,8 +98,8 @@ public struct LampSyncWritingFiles: Sendable {
             drafts.contains(LampBookMediaFiles.fileSystemKey(id))
         }
 
-        /// With a row, sync normally. Without one, wait for the editor to
-        /// choose the destination before syncing the draft's files.
+        /// With a row, sync normally. Otherwise an editor or a pending move
+        /// needs the originals untouched, even under a remote tombstone.
         public func withholds(_ path: String) -> Bool {
             guard hasDrafts else { return false }
             switch LampSyncFolderLayout.kind(of: path) {
@@ -93,6 +107,10 @@ public struct LampSyncWritingFiles: Sendable {
                 return LampSyncFolderLayout.writingID(ofReviewPath: path).map(isDraft) == true
             case .writingDocument:
                 return LampWritingWorkspaceLayout.document(ofPath: path).map { folders.contains($0.folder) } == true
+            case .workspaceFile:
+                guard !movingFolders.isEmpty, let file = LampWritingWorkspaceLayout.contextFile(ofPath: path),
+                      movingFolders.contains(file.folder) else { return false }
+                return LampWritingWorkspaceLayout.isToolOutput(relativePath: file.relativePath)
             case .devotionalMedia:
                 return isDraft(LampPath.components(path)[2])
             default:
@@ -178,10 +196,11 @@ public struct LampSyncWritingFiles: Sendable {
     /// must not look like a fresh local deletion at the next export.
     @LampWritingWorkspaceFiles
     func sweepWorkspaces(
-        _ work: WorkspaceSweep, held: Set<String>, open: Set<String>, writes: Writes? = nil, log: LampSyncLog
+        _ work: WorkspaceSweep, held: Set<String>, open: Set<String>, moving: [String] = [],
+        writes: Writes? = nil, log: LampSyncLog
     ) throws -> Sweep {
         let deletedAt = work.times
-        let owners = Sweep(held: held, open: open)
+        let owners = Sweep(held: held, open: open, moving: moving)
         guard !deletedAt.isEmpty else { return owners }
         var deferred = open
         for id in deletedAt.keys where owners.sweeps(id) {
@@ -200,7 +219,7 @@ public struct LampSyncWritingFiles: Sendable {
             }
             if ledger.synced != before { try ledger.save(in: workspace) }
         }
-        let candidates = Sweep(held: held, open: deferred)
+        let candidates = Sweep(held: held, open: deferred, moving: moving)
         let gone = deletedAt.filter { candidates.sweeps($0.key) }
         guard !gone.isEmpty else { return candidates }
         func mayRemove(_ url: URL, _ id: String) -> Bool {
@@ -213,7 +232,7 @@ public struct LampSyncWritingFiles: Sendable {
             of: gone, members: work.members, byFolder: work.byFolder, mayRemove: mayRemove
         )
         deletions.merge(removed, uniquingKeysWith: max)
-        var sweep = Sweep(held: held, open: deferred)
+        var sweep = Sweep(held: held, open: deferred, moving: moving)
         sweep.deletions = deletions.filter { !sweep.withholds($0.key) }
         return sweep
     }

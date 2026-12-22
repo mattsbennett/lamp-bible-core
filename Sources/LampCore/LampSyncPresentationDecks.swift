@@ -180,10 +180,12 @@ public enum LampPresentationDeckSync {
         now: Date = Date(),
         afterRemovingDecks: () throws -> Void
     ) throws -> [String] {
-        try removeDecksOfDeletedWritings(
-            sweep: .init(held: heldWritingIDs, open: openWritingIDs), deletedWritings: deletedWritings,
+        let rows = try LampLibrary.deckSweepRows(at: libraryRoot, using: fileManager)
+        let held = heldWritingIDs.union(rows.held)
+        return try removeDecksOfDeletedWritings(
+            sweep: .init(held: held, open: openWritingIDs, moving: rows.moving), deletedWritings: deletedWritings,
             in: libraryRoot, fileManager: fileManager, now: now,
-            keeps: .init(held: Array(heldWritingIDs), ledger: deletedWritings), log: { _, _, _ in },
+            keeps: .init(held: Array(held), ledger: deletedWritings), log: { _, _, _ in },
             afterRemovingDecks: afterRemovingDecks
         ).removed
     }

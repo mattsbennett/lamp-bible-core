@@ -1487,8 +1487,8 @@ struct SyncModelConformanceTests {
     @Test func writingFilesSwept() throws {
         try conform("writingFilesSwept") { f in
             String(LampSyncWritingFiles.Sweep.swept(
-                deleted: f[0] == "true", held: f[1] == "true", open: f[2] == "true"
-            )) == f[3]
+                deleted: f[0] == "true", held: f[1] == "true", open: f[2] == "true", moving: f[3] == "true"
+            )) == f[4]
         }
         try conform("documentDeletionStamp") { f in
             let path = "Workspaces/Writing/w/Documents/a.md"

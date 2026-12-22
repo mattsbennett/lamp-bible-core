@@ -4569,11 +4569,12 @@ theorem anUnreadableSourceIsNotAbsent (expected : Option Nat) (gathered current 
 
 /-! ### A deleted writing's files
 
-The stores sweep only when neither a row nor an editor holds the writing.
+A row, an open editor or a waiting move from this ID prevents a sweep.
 A sweep takes the writing's deletion time, advanced past the last upload.
 A held row uses the same bound on every gather, even after a failed pass. -/
 
-def writingFilesSwept (deleted held isOpen : Bool) : Bool := deleted && !held && !isOpen
+def writingFilesSwept (deleted held isOpen moving : Bool) : Bool :=
+  deleted && !held && !isOpen && !moving
 
 -- Classification is only a report. The file plan never consults it.
 inductive WorkspaceStatus where
@@ -4789,12 +4790,16 @@ theorem aSweptFileOfAHeldWritingSurvives (cls : FileClass) (ordinary : cls ≠ .
   aKeptWritingsFileOutlivesItsTombstone cls ordinary changed last saved y r _ b tombstone
     (aSweepIsWithinItsWritingsBound a b x y deletion written)
 
-theorem aHeldWritingKeepsItsDocuments (deleted isOpen : Bool) :
-    writingFilesSwept deleted true isOpen = false := by
+theorem aHeldWritingKeepsItsDocuments (deleted isOpen moving : Bool) :
+    writingFilesSwept deleted true isOpen moving = false := by
   simp [writingFilesSwept]
 
-theorem anOpenWritingKeepsItsFiles (deleted held : Bool) :
-    writingFilesSwept deleted held true = false := by
+theorem anOpenWritingKeepsItsFiles (deleted held moving : Bool) :
+    writingFilesSwept deleted held true moving = false := by
+  simp [writingFilesSwept]
+
+theorem aWaitingMoveKeepsItsSourceFiles (deleted held isOpen : Bool) :
+    writingFilesSwept deleted held isOpen true = false := by
   simp [writingFilesSwept]
 
 -- The sweep's tombstone removes the write it was dated after, whatever the
@@ -5173,7 +5178,7 @@ theorem aNotesModulesPictureIsNotDeletedAsAFile (id : Option Nat) :
 
 -- A later save reuses the verse's ledger key even before the row arrives.
 theorem aRewrittenVerseStopsTheSweep (now : Nat) (entry : Tombstone) (held isOpen : Bool) :
-    writingFilesSwept (tombstoneDeletesSecondsCopy (stampSet now entry) none) held isOpen = false := by
+    writingFilesSwept (tombstoneDeletesSecondsCopy (stampSet now entry) none) held isOpen false = false := by
   have saved : tombstoneDeletesSecondsCopy (stampSet now entry) none = false := by
     rcases entry with ⟨p, d⟩
     cases d with
@@ -8585,8 +8590,10 @@ def documentDecisionName : DocumentDecision → String
   for deleted in [false, true] do
     for held in [false, true] do
       for isOpen in [false, true] do
-        IO.println <| conformanceLine "writingFilesSwept"
-          [toString deleted, toString held, toString isOpen, toString (writingFilesSwept deleted held isOpen)]
+        for moving in [false, true] do
+          IO.println <| conformanceLine "writingFilesSwept"
+            [toString deleted, toString held, toString isOpen, toString moving,
+             toString (writingFilesSwept deleted held isOpen moving)]
   for memberWrite in [none, some 4000, some 5000] do
     for now in [4000, 9000] do
       IO.println <| conformanceLine "documentDeletionStamp"

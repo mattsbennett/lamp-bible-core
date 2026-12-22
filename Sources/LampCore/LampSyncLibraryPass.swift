@@ -1222,10 +1222,10 @@ public struct LampSyncLibraryPass {
 
         candidates += LampSyncLocalFiles.writingReviews(inLibraryAt: library.rootURL, fileManager: fileManager)
         if sweep.hasDrafts {
-            // An unclaimed tombstone has no transfer to defer. Report its
-            // record while the editor still holds the folder.
+            // Report an editor's unclaimed picture tombstone. For a waiting
+            // move, deferring that deletion is intentional on every retry.
             result.gathered.withheld.formUnion(manifest.paths.filter {
-                sweep.withholds($0) && !recordedPictures.contains($0)
+                sweep.withholds($0) && (!recordedPictures.contains($0) || sweep.isMovingPicture($0))
             })
             var draftDecks = Set<String>()
             // A deck tombstone can accompany the writing deletion that
@@ -1448,7 +1448,9 @@ public struct LampSyncLibraryPass {
         // is added.
         let toolOutput = syncsWorkspaceFiles
             ? try await LampSyncRemovedModules.queueToolOutput(
-                amongMembers: manifest.members.map { (path: $0.path, presentSince: $0.presentSince) },
+                amongMembers: manifest.members.compactMap {
+                    sweep.withholds($0.path) ? nil : (path: $0.path, presentSince: $0.presentSince)
+                },
                 inLibraryAt: library.rootURL, fileManager: fileManager
             )
             : []
@@ -1458,14 +1460,11 @@ public struct LampSyncLibraryPass {
         // Removed modules and individual documents share a queue because
         // neither deletion leaves a trace in the personal ledger.
         var removals = LampSyncRemovedModules.load(fromLibraryAt: library.rootURL, fileManager: fileManager).removedAt
-        // Leave the queue on disk until the editor chooses the destination.
+        // A move queues its sources before copying. Until it finishes, keep
+        // that evidence on disk and never count the original as made again.
         if sweep.hasDrafts {
             removals = removals.filter { !sweep.withholds($0.key) }
         }
-        // A move queues its sources before copying. If moving the marks
-        // failed, the original document is still waiting there for a retry.
-        let movingIDs = inspected.isEmpty ? [] : try await library.pendingWritingMoveSourceIDs()
-        let movingFolders = Set(movingIDs.map(LampWritingWorkspaceLayout.directoryName))
         // A queued removal distinguishes a new document or a fresh pick
         // from the agreed copy even with identical bytes. Keep that evidence
         // on disk until the pass succeeds. An archive restored at the epoch
@@ -1473,8 +1472,6 @@ public struct LampSyncLibraryPass {
         for (path, time) in inspected {
             guard let removed = removals[path], removed <= time else { continue }
             if heldDocuments[path] != nil {
-                if let document = LampWritingWorkspaceLayout.document(ofPath: path),
-                   movingFolders.contains(document.folder) { continue }
                 result.gathered.madeAgain.insert(path)
             } else if installedTimes[path] == nil {
                 continue

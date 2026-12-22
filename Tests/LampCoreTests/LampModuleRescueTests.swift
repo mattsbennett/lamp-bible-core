@@ -897,16 +897,21 @@ struct LampModuleRescueTests {
     @Test func aStuckMarksMoveDoesNotUploadTheOriginalDocumentAgain() async throws {
         try await withClients(.devotional) { a, _ in
             let files = LampSyncWritingFiles(libraryRoot: a.library.rootURL)
-            let new = try await pending(a)
             let path = try LampWritingWorkspaceLayout.documentPath(writingID: "original", name: "A.md")
             try files.documents.write(Data([1]), writingID: "original", name: "A.md", replacing: nil)
+            _ = try await a.pass()
+            try #require(a.lastOutcome?.uploaded.contains(path) == true)
+            let new = try await pending(a)
             try files.reviews.save(marked("original", document: "A.md"))
             let url = try files.reviews.url(writingID: "original", document: "A.md")
             try marked("different", document: "A.md").encoded().write(to: url)
 
             _ = try await a.pass()
-            try #require(a.lastOutcome?.uploaded.contains(path) == true)
-            _ = try await a.pass()
+            #expect(a.lastOutcome?.uploaded.contains(path) == false)
+            let queued = LampSyncRemovedModules.load(fromLibraryAt: a.library.rootURL)
+            try #require(queued.removedAt[path] != nil)
+            _ = try await LampLibrary.$fixedMilliseconds.withValue(deletion + 5_000) { try await a.pass() }
+            #expect(LampSyncRemovedModules.load(fromLibraryAt: a.library.rootURL) == queued)
             #expect(try await moves(a) == [new])
             #expect(try files.documents.documents(writingID: "original").map(\.data) == [Data([1])])
             #expect(a.lastOutcome?.uploaded.contains(path) == false)
@@ -1218,6 +1223,196 @@ struct LampModuleRescueTests {
     private func putBack(_ a: Client) async throws {
         try #require(try await a.library.deletePersonalDevotional(id: "original") != nil)
         try await a.library.savePersonalDevotional(myDraft())
+    }
+
+    @Test(arguments: [false, true])
+    func aRecoveredWritingWaitsForItsFilesAcrossDevices(peerSweeps: Bool) async throws {
+        let a = try Client()
+        defer { a.remove() }
+        let b = try Client(sharing: a.store)
+        defer { b.remove() }
+        let root = a.library.rootURL
+        let files = try draftFiles(a)
+        let paths = try files.reviews.paths() + files.documents.held().keys
+        let prose = try files.reviews.review(writingID: "original")
+        let outline = try files.reviews.review(writingID: "original", document: "Outline.md")
+        try #require(paths.count == 3)
+        try await LampLibrary.$fixedMilliseconds.withValue(deletion - 10_000) {
+            try await a.library.savePersonalDevotional(myDraft())
+            _ = try await a.pass()
+            _ = try await b.pass()
+            try #require(paths.allSatisfy { a.store.body(at: $0) != nil })
+        }
+        let peerOpen: @MainActor @Sendable () -> Set<String> = { peerSweeps ? [] : ["original"] }
+        try await LampLibrary.$fixedMilliseconds.withValue(deletion) {
+            try #require(try await b.library.deletePersonalDevotional(id: "original") != nil)
+            _ = try await b.pass(openWritings: peerOpen)
+            try #require(paths.allSatisfy { b.lastOutcome?.tombstoned.contains($0) == peerSweeps })
+        }
+        // Opening through the same root uses the library default, with automatic moves off.
+        let new = try await LampLibrary.$fixedMilliseconds.withValue(deletion + 10_000) {
+            _ = try await a.pass(through: root, openWritings: { ["original"] })
+            let library = LampLibrary(rootURL: root, movesWritingFiles: false)
+            try #require(try await library.heldWriting(id: "original") == nil)
+            let recovered = try #require(try await library.recoverWriting(myDraft(), savedAt: nil))
+            try #require(recovered.writing.id != "original")
+            _ = try await a.pass(through: root, openWritings: { [] })
+            try #require(try files.documents.documents(writingID: "original").map(\.data) == [Data([3])])
+            _ = try await b.pass(openWritings: peerOpen)
+            let downloads = paths.map(a.store.downloads)
+            for _ in 0..<2 {
+                for client in [a, b] {
+                    let broughtDown = try await client.pass(
+                        through: client === a ? root : nil, openWritings: client === a ? { [] } : peerOpen
+                    )
+                    let outcome = try #require(client.lastOutcome)
+                    #expect(broughtDown.isEmpty && outcome.uploaded.isEmpty && outcome.failures.isEmpty)
+                    #expect(outcome.deletionsNotCarriedOut.isEmpty && outcome.fetchedAgain.isEmpty)
+                    #expect(outcome.deletedLocally.isEmpty && outcome.tombstoned.isEmpty && outcome.reaped.isEmpty)
+                }
+            }
+            #expect(paths.map(a.store.downloads) == downloads)
+            #expect(paths.allSatisfy { (a.store.body(at: $0) == nil) == peerSweeps })
+            #expect(try files.reviews.review(writingID: "original").marks == prose.marks)
+            #expect(try files.reviews.review(writingID: "original", document: "Outline.md").marks == outline.marks)
+            #expect(try await moves(a) == [recovered.writing.id])
+            return recovered.writing.id
+        }
+        try await LampLibrary.$fixedMilliseconds.withValue(deletion + 5 * 86_400_000) {
+            _ = try await a.pass(openWritings: { [] })
+            #expect(try await moves(a).isEmpty)
+            let committed = try #require(a.lastOutcome?.written?.bundle.manifest)
+            for path in paths {
+                #expect(a.store.body(at: path) == nil)
+                #expect(committed.entry(at: path)?.isMember == false)
+            }
+            #expect(LampSyncRemovedModules.load(fromLibraryAt: root).removedAt.isEmpty)
+            _ = try await b.pass(openWritings: { [] })
+            for client in [a, b] {
+                let local = LampSyncWritingFiles(libraryRoot: client.library.rootURL)
+                #expect(try local.documents.documents(writingID: "original").isEmpty)
+                #expect(try local.documents.documents(writingID: new).map(\.data) == [Data([3])])
+                #expect(try local.reviews.reviewed().map(\.writingID) == [new, new])
+                #expect(try local.reviews.review(writingID: new).marks == prose.marks)
+                #expect(try local.reviews.review(writingID: new, document: "Outline.md").marks == outline.marks)
+                try await client.expectQuietPass()
+            }
+        }
+    }
+
+    @Test func aFailedMoveKeepsItsSourcesAndQueuedPathsDuringGather() async throws {
+        try await withClients(.devotional) { a, _ in
+            let (files, new) = try await rescueOpenWriting(a)
+            let paths = Set(try files.reviews.paths() + files.documents.held().keys)
+            var ledger = LampPersonalDeletionLedger()
+            ledger.recordDeletion(.devotional, "original", at: deletion)
+            try await a.library.mergePersonalDeletionLedger(ledger)
+            enum Stop: Error { case afterCopy }
+            try await confirmation { copied in
+                try await LampSyncWritingFiles.$afterCopy.withValue({ _ in
+                    copied()
+                    throw Stop.afterCopy
+                }) {
+                    _ = try await a.pass(openWritings: { [] })
+                }
+            }
+            #expect(try await moves(a) == [new])
+            #expect(Set(LampSyncRemovedModules.load(fromLibraryAt: a.library.rootURL).removedAt.keys) == paths)
+            #expect(paths.isDisjoint(with: a.lastOutcome?.tombstoned ?? []))
+            try expectDraftFiles(files, under: "original")
+            _ = try await a.pass()
+            #expect(try await moves(a).isEmpty)
+            try expectDraftFiles(files, under: new)
+        }
+    }
+
+    @Test func waitingMovesShareADestinationButKeepTheirOwnFolders() async throws {
+        let a = try Client(movesWritingFiles: false)
+        defer { a.remove() }
+        let root = a.library.rootURL
+        let files = LampSyncWritingFiles(libraryRoot: root)
+        let ids = ["caf\u{e9}", "cafe\u{301}", "original"]
+        try await a.library.savePersonalDevotional(myDraft())
+        let db = try DatabaseQueue(path: root.appendingPathComponent("UserData.sqlite").path)
+        try await db.write { db in
+            for id in ids {
+                try db.execute(sql: "INSERT INTO writing_file_moves VALUES (?, 'new')", arguments: [id])
+            }
+        }
+        for id in ids {
+            try files.documents.write(Data([3]), writingID: id, name: "A.md", replacing: nil)
+        }
+        let paths = try ids.map { try LampWritingWorkspaceLayout.documentPath(writingID: $0, name: "A.md") }
+        try LampSyncRemovedModules.update(inLibraryAt: root) { queue in
+            for path in paths { queue.record(path, at: deletion) }
+        }
+        _ = try await a.pass(syncsWorkspaceFiles: true)
+        #expect(Set(a.lastOutcome?.uploaded ?? []).intersection(paths) == [paths[2]])
+        #expect(Set(LampSyncRemovedModules.load(fromLibraryAt: root).removedAt.keys) == Set(paths.prefix(2)))
+        #expect(a.lastResult?.workspaceInventory?.folders.filter { $0.kind == .owned }.count == 3)
+        let reopened = LampLibrary(rootURL: root, movesWritingFiles: true)
+        try await reopened.moveRescuedWritingFiles(device: "Mac")
+        #expect(try await moves(a).isEmpty)
+        #expect(try files.documents.documents(writingID: "original").map(\.data) == [Data([3])])
+        #expect(try files.documents.documents(writingID: "new").map(\.data) == [Data([3])])
+    }
+
+    @Test func deletingAReusedSourceLeavesTheWaitingFilesAlone() async throws {
+        try await withClients(.devotional) { a, _ in
+            let files = try draftFiles(a)
+            let library = LampLibrary(rootURL: a.library.rootURL, movesWritingFiles: false)
+            let recovered = try #require(try await library.recoverWriting(myDraft(), savedAt: nil))
+            try expectDraftFiles(files, under: "original")
+            try await saveWriting(a, "Back")
+            // The pass saw a row at gather. It is gone by the locked read.
+            var ledger = LampPersonalDeletionLedger()
+            ledger.recordDeletion(.devotional, "elsewhere", at: deletion)
+            try await library.mergePersonalDeletionLedger(ledger)
+            let paths = Set(try files.reviews.paths() + files.documents.held().keys)
+            try await LampLibrary.$beforeWritingSweep.withValue({
+                _ = try await library.deleteEditableModuleWriting(moduleID: "study", id: "original")
+            }) {
+                _ = try await a.pass(through: library.rootURL)
+            }
+            #expect(paths.isDisjoint(with: a.lastOutcome?.uploaded ?? []))
+            try expectDraftFiles(files, under: "original")
+            _ = try await a.pass()
+            try expectDraftFiles(files, under: recovered.writing.id)
+            #expect(try await moves(a).isEmpty)
+        }
+    }
+
+    @Test func aWaitingMoveProtectsDecksPicturesAndToolOutput() async throws {
+        let a = try Client(movesWritingFiles: false)
+        defer { a.remove() }
+        let root = a.library.rootURL
+        let deck = try draftDeck(a)
+        _ = try draftFiles(a)
+        let picture = "WritingMedia/\(LampSyncLibrarySide.remoteWritingModuleID)/ORIGINAL/sun.png"
+        let folder = LampWritingWorkspaceLayout.directoryName(for: "original")
+        let tools = try ["first", "queued"].map {
+            try LampWritingWorkspaceLayout.contextPath(folder: folder, relativePath: "node_modules/\($0).js")
+        }
+        var manifest = LampSyncLibraryManifest()
+        for path in tools + [picture] {
+            let revision = try #require(try await a.store.write(Data([1]), to: path, condition: .ifAbsent))
+            manifest = try manifest.recordingWrite(path, revision: revision, replacing: nil, at: deletion - 1)
+        }
+        try await a.store.seed(.init(personalDeletions: deletionLedger(), manifest: manifest))
+        try LampSyncRemovedModules.update(inLibraryAt: root) { $0.record(tools[1], at: deletion) }
+        _ = try await a.library.heldWritingIDs()
+        let db = try DatabaseQueue(path: root.appendingPathComponent("UserData.sqlite").path)
+        try await db.write { try $0.execute(sql: "INSERT INTO writing_file_moves VALUES ('original','new')") }
+        _ = try await a.pass(syncsWorkspaceFiles: true, openWritings: { [] })
+        #expect(try LampPresentationDeckStore(rootURL: root).decks().map(\.id) == [deck.id])
+        #expect(try LampPresentationDeckSync.deletions(in: root).isEmpty)
+        #expect(try LampPresentationDeckSync.removeDecksOfDeletedWritings(
+            heldWritingIDs: [], deletedWritings: try await a.library.personalDeletionLedger(),
+            in: root, afterRemovingDecks: {}).isEmpty)
+        #expect(a.lastOutcome?.tombstoned.isEmpty == true)
+        #expect((tools + [picture]).allSatisfy { a.store.body(at: $0) != nil })
+        #expect(LampSyncRemovedModules.load(fromLibraryAt: root).removedAt == [tools[1]: deletion])
+        #expect(try Data(contentsOf: root.appendingPathComponent("Media/Devotionals/original/sun.png")) == Data([1]))
     }
 
     @Test func aPutBackRestoresAgreedDocumentsAndBothKindsOfMarks() async throws {
