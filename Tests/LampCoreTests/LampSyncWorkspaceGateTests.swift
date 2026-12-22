@@ -376,7 +376,7 @@ struct LampSyncWorkspaceGateTests {
     private func pass(
         _ c: Client, enabled: Bool = true, account: String? = "user:a",
         open: (@MainActor @Sendable () -> Set<String>)? = { [] },
-        holds: (@MainActor @Sendable () -> Set<String>)? = { [] }
+        holds: (@MainActor @Sendable () -> Set<String>?)? = { [] }
     ) async throws -> LampSyncLibraryPass.Result {
         try await LampSyncLibraryPass(
             library: c.library, store: c.store, source: c.source, preferenceSource: c.source,
@@ -843,6 +843,14 @@ struct LampSyncWorkspaceGateTests {
         }
     }
 
+    @Test func unavailableHoldsAtReadCloseThePass() async throws {
+        try await fixture { c in
+            let result = try await pass(c, holds: { nil })
+            let gate = try #require(result.workspaceGate)
+            #expect(gate.gaps.contains(.holds) && gate.days.isEmpty)
+        }
+    }
+
     @Test func disabledPassDoesNoWork() async throws {
         try await fixture { c in
             _ = try await c.pass(syncsWorkspaceFiles: true)
@@ -936,7 +944,7 @@ struct LampSyncWorkspaceGateTests {
     @Test func quietPassReusesRequestsAndDigests() async throws {
         try await fixture { c in
             let cache = LampSyncDigestCache()
-            let holds: @MainActor @Sendable () -> Set<String> = { [] }
+            let holds: @MainActor @Sendable () -> Set<String>? = { [] }
             @MainActor func gather(_ enabled: Bool) async throws -> LampSyncLibraryPass.Result {
                 c.store.forgetAsked()
                 return try await LampSyncLibraryPass(

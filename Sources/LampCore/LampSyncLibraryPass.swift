@@ -191,7 +191,7 @@ public struct LampSyncLibraryPass {
     private let openNotes: (@MainActor @Sendable () -> LampSyncOpenNotes)?
     private let openWritings: (@MainActor @Sendable () -> Set<String>)?
     private let workspaceAccount: String?
-    private let workspaceHolds: (@MainActor @Sendable () -> Set<String>)?
+    private let workspaceHolds: (@MainActor @Sendable () -> Set<String>?)?
     let receiver: (any LampDocumentPublicationReceiver)?
     /// Nil where the library's filesystem keeps no identity worth trusting.
     let digests: LampSyncDigestCache?
@@ -231,7 +231,7 @@ public struct LampSyncLibraryPass {
         openWritings: (@MainActor @Sendable () -> Set<String>)? = nil,
         openNotes: (@MainActor @Sendable () -> LampSyncOpenNotes)? = nil,
         workspaceAccount: String? = nil,
-        workspaceHolds: (@MainActor @Sendable () -> Set<String>)? = nil,
+        workspaceHolds: (@MainActor @Sendable () -> Set<String>?)? = nil,
         here: String = LampSyncLibraryPass.defaultHere,
         settings: Settings = .macDefaults,
         confirmByReading: @escaping (LampSyncFileKind) -> Bool = { _ in false },
