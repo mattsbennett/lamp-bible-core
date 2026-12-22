@@ -8782,7 +8782,9 @@ public actor LampLibrary {
     /// Whether a stored note says what another does, apart from its ID and
     /// time. The other can be a load, or the note a save was given: reading a
     /// footnote back trims it and drops styles the column doesn't keep.
-    private static func saysTheSame(_ stored: LampVerseNote, _ other: LampVerseNote) throws -> Bool {
+    /// `savePersonalVerseNote(_:reference:moduleID:over:)` refuses an edit by
+    /// this, so a caller telling the reader that a note changed asks it too.
+    public static func saysTheSame(_ stored: LampVerseNote, _ other: LampVerseNote) throws -> Bool {
         func title(_ note: LampVerseNote) -> String? { note.title?.nilIfBlank == nil ? nil : note.title }
         return try stored.reference == other.reference && LampExactID.same(stored.moduleID, other.moduleID)
             && LampExactID.same(title(stored), title(other)) && LampExactID.same(stored.content, other.content)

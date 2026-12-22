@@ -9,7 +9,9 @@ cleared, and sync would carry either to every device.
 So an automatic save writes only over the note the draft was loaded from,
 and a blank one does nothing. Core reads, compares and writes in one database
 transaction, because an agent's process writes the same file. A refused edit
-goes back to the Mac, which still has the draft.
+goes back to the Mac, which still has the draft. A tab or window then stays
+open. Quitting asks, and a reader who keeps their words replaces the version
+they were asked about, and no later one.
 
 The comparison is of what the note says: title, text, verse references,
 footnotes and media. The modified time doesn't count. A sync can date the
