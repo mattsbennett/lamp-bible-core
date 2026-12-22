@@ -1261,7 +1261,7 @@ extension LampSyncLibrarySideTests {
             // The document lock has been released. Wait for cleanup to
             // meet the inventory lock or finish if the lock is missing.
             let attempted = DispatchSemaphore(value: 0)
-            queue.yield(Task.detached {
+            queue.yield(Task.detached(executorPreference: OwnThread()) {
                 defer { attempted.signal() }
                 try await FileLocks.$onContention.withValue({ _ in attempted.signal() }) {
                     _ = try await library.deleteEditableModuleWriting(moduleID: "study", id: "w")

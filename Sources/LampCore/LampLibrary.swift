@@ -143,8 +143,9 @@ public actor LampLibrary {
     /// open on the same folder, changes them.
     private var installedTranslationIDs: (files: Set<String>, ids: Set<String>)?
     private var strongsIndexQueue: DatabaseQueue?
-    /// The personal indexes opened, by path.
-    private(set) var personalIndexQueues: [String: DatabaseQueue] = [:]
+    /// The personal indexes opened, by path, each with the file it opened.
+    private var personalIndexes: [String: (file: LampDatabaseFileIdentity, queue: DatabaseQueue)] = [:]
+    var personalIndexQueues: [String: DatabaseQueue] { personalIndexes.mapValues(\.queue) }
     /// The module databases whose words are being listed, by path, and the
     /// revision each was last looked at in, so it is looked at again only
     /// once it changes.
@@ -2126,11 +2127,10 @@ public actor LampLibrary {
 
     /// The next search builds it again. Another process with the index open
     /// keeps the removed file until it closes it or searches. A search there
-    /// finds the path empty, or finds that SQLite won't write to the removed
-    /// file, and builds it again too.
+    /// finds the path empty or holding another file, and opens that instead.
     private func discardPersonalIndex(_ index: PersonalIndex) -> Error? {
         let url = personalIndexURL(index)
-        personalIndexQueues[url.path] = nil
+        personalIndexes[url.path] = nil
         var failure: Error?
         for suffix in ["", "-journal", "-wal", "-shm"] {
             do {
@@ -2140,6 +2140,18 @@ public actor LampLibrary {
             } catch { failure = error }
         }
         return failure
+    }
+
+    /// The index already open at `url`, if its file is still the one there.
+    /// Another library can remove the file and build it again. The removed
+    /// one still reads, and nothing in it says that it's out of date.
+    private func openPersonalIndex(at url: URL) -> DatabaseQueue? {
+        guard let held = personalIndexes[url.path] else { return nil }
+        if let file = try? LampDatabaseFileRevision.identity(of: url), LampDatabaseFileIdentity(file) == held.file {
+            return held.queue
+        }
+        personalIndexes[url.path] = nil
+        return nil
     }
 
     private struct PersonalIndexChanges {
@@ -2154,16 +2166,16 @@ public actor LampLibrary {
         reading read: (Database, String, [String]) throws -> [(id: String, item: Item)],
         inserting insert: (Database, Item, Int64) throws -> Void
     ) throws -> DatabaseQueue {
+        // Opening the library can clear an index that an erase left behind.
+        let source = try openUserDatabase()
         let url = personalIndexURL(index)
-        if personalIndexQueues[url.path] != nil, !fileManager.fileExists(atPath: url.path) {
-            personalIndexQueues[url.path] = nil
-        }
         let queue: DatabaseQueue
-        if let cached = personalIndexQueues[url.path] {
+        if let cached = openPersonalIndex(at: url) {
             queue = cached
         } else {
             try fileManager.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
             queue = try DatabaseQueue(path: url.path, configuration: Self.sharedFileConfiguration)
+            let opened = LampDatabaseFileIdentity(try LampDatabaseFileRevision.identity(of: url))
             func needsSchema(_ db: Database) throws -> Bool {
                 try Int.fetchOne(db, sql: "PRAGMA user_version") != index.version
             }
@@ -2182,10 +2194,9 @@ public actor LampLibrary {
                     return .commit
                 }
             }
-            personalIndexQueues[url.path] = queue
+            personalIndexes[url.path] = (opened, queue)
         }
 
-        let source = try openUserDatabase()
         let file = try LampDatabaseFileRevision.identity(of: userDatabaseURL)
         let collection = index.collection.id
         func dates(_ user: Database, in moduleID: String) throws -> [(id: String, modified: Int64)] {
@@ -2280,7 +2291,7 @@ public actor LampLibrary {
     private func removeFromIndex(_ id: String, index: PersonalIndex) throws {
         let url = personalIndexURL(index)
         guard fileManager.fileExists(atPath: url.path) else { return }
-        let queue = try personalIndexQueues[url.path] ?? DatabaseQueue(path: url.path, configuration: Self.sharedFileConfiguration)
+        let queue = try openPersonalIndex(at: url) ?? DatabaseQueue(path: url.path, configuration: Self.sharedFileConfiguration)
         try queue.write { db in
             guard try Int.fetchOne(db, sql: "PRAGMA user_version") == index.version else { return }
             try Self.dropIndexedModule(id, from: index, in: db)
@@ -3735,10 +3746,19 @@ public actor LampLibrary {
         let queue = try openUserDatabase()
         // Check and update in one transaction. Release SQLite before waiting
         // for the module lock, then check ownership again under both locks.
-        if let result = try queue.write({ try save($0, canInsert: false) }) { return result }
+        func write(canInsert: Bool) throws -> PersonalDevotionalWrite? {
+            try LampWritingImportHolds.savingRow { saved in
+                try queue.write { db in
+                    let result = try save(db, canInsert: canInsert)
+                    if case .written = result { saved() }
+                    return result
+                }
+            }
+        }
+        if let result = try write(canInsert: false) { return result }
         let lock = try lockModuleIDs()
         defer { lock.unlock() }
-        guard let result = try queue.write({ try save($0, canInsert: true) }) else {
+        guard let result = try write(canInsert: true) else {
             preconditionFailure("a locked save never needs to retry")
         }
         return result
@@ -3820,16 +3840,18 @@ public actor LampLibrary {
         let lock = try lockModuleIDs()
         defer { lock.unlock() }
         guard try matchingInstalledFolders([LampBookMediaFiles.fileSystemKey(writing.id)]).isEmpty else { return nil }
-        let stored = try openUserDatabase().write { db -> LampDevotional? in
-            guard try !Self.collidesWithHeldWriting(db, id: writing.id),
-                  case .written(_, let stored) = try writePersonalDevotional(
-                    writing, preserveLastModified: true, condition: .some(current),
-                    recordingPresence: true, importingIn: db
-                  ) else { return nil }
-            return stored
+        let queue = try openUserDatabase()
+        return try LampWritingImportHolds.savingRow { saved in
+            try queue.write { db in
+                guard try !Self.collidesWithHeldWriting(db, id: writing.id),
+                      case .written(_, let stored) = try writePersonalDevotional(
+                        writing, preserveLastModified: true, condition: .some(current),
+                        recordingPresence: true, importingIn: db
+                      ) else { return nil }
+                saved()
+                return stored
+            }
         }
-        if stored != nil { LampWritingImportHolds.rowSaved() }
-        return stored
     }
 
     /// Delete just this module's writing. The ledger key is the writing
@@ -7385,42 +7407,52 @@ public actor LampLibrary {
         let now = Date(timeIntervalSince1970: Double(Self.nowMilliseconds()) / 1_000)
         lazy var removals = queuedRemovals ?? Set(LampSyncRemovedModules.load(fromLibraryAt: rootURL).removedAt.keys)
         var failure: Error?
-        var finishedSources = [String]()
+        func retire(_ old: String, _ new: String) throws {
+            try queue.write { db in
+                try db.execute(sql: "DELETE FROM writing_file_moves WHERE old_id = ? AND new_id = ?",
+                               arguments: [old, new])
+            }
+        }
+        var finished = [(old: String, new: String)]()
         for (old, new) in moves where ids?.contains(LampExactID(old)) != false {
             do {
                 if cleanup.importingKeys.contains(LampBookMediaFiles.fileSystemKey(old)) || owners.isDraft(old) { continue }
-                if owners.sweeps(old) {
-                    let finished = try files.move(
-                        from: old, to: new, device: device, at: now, queuedRemovals: removals
-                    ) { paths in
-                        if let queueRemovals { return try queueRemovals(paths) }
-                        try LampSyncRemovedModules.update(inLibraryAt: rootURL) { removals in
-                            // Redating an earlier attempt wakes the next sync
-                            // even when the same file still cannot move.
-                            for (path, stamp) in paths where removals.removedAt[path] == nil {
-                                removals.record(path, at: stamp)
-                            }
+                guard owners.sweeps(old) else {
+                    try retire(old, new)
+                    continue
+                }
+                let done = try files.move(
+                    from: old, to: new, device: device, at: now, queuedRemovals: removals
+                ) { paths in
+                    if let queueRemovals { return try queueRemovals(paths) }
+                    try LampSyncRemovedModules.update(inLibraryAt: rootURL) { removals in
+                        // Redating an earlier attempt wakes the next sync
+                        // even when the same file still cannot move.
+                        for (path, stamp) in paths where removals.removedAt[path] == nil {
+                            removals.record(path, at: stamp)
                         }
                     }
-                    guard finished else { continue }
-                    // Only this row still names pictures that a module we
-                    // can't read might own. Ask again at the next retry.
-                    if cleanup.unsure.contains(LampBookMediaFiles.fileSystemKey(old)),
-                       hasWritingPictures(old, fileManager: cleanup.fileManager) { continue }
                 }
-                try queue.write { db in
-                    try db.execute(sql: "DELETE FROM writing_file_moves WHERE old_id = ? AND new_id = ?",
-                                   arguments: [old, new])
-                }
-                if owners.sweeps(old) { finishedSources.append(old) }
+                if done { finished.append((old, new)) }
             } catch { failure = error }
         }
-        // Pictures were copied at commit. Keep the originals until even
-        // the last move sharing this folder has cleared its journal row.
-        if !finishedSources.isEmpty {
-            let waiting = try queue.read(Self.pendingWritingMoveSourceIDs)
-            let sweep = LampSyncWritingFiles.Sweep(held: [], open: [], moving: waiting)
-            removeDeletedWritingMedia(finishedSources.filter(sweep.sweeps), cleanup: cleanup)
+        // Pictures were copied at commit. Two IDs can share the folder of
+        // originals, so it stays until every move naming it has finished.
+        // Only these rows name it, so each goes once the pictures have, or
+        // once they are known to belong to an installed module.
+        if !finished.isEmpty {
+            let done = Set(finished.map { LampExactID($0.old) })
+            let waiting = Set(try queue.read(Self.pendingWritingMoveSourceIDs)
+                .filter { !done.contains(LampExactID($0)) }.map(LampBookMediaFiles.fileSystemKey))
+            for (old, new) in finished {
+                let key = LampBookMediaFiles.fileSystemKey(old)
+                if waiting.contains(key) { continue }
+                let cleared = cleanup.unsure.contains(key)
+                    ? !hasWritingPictures(old, fileManager: cleanup.fileManager)
+                    : removeDeletedWritingMedia(old, cleanup: cleanup)
+                guard cleared else { continue }
+                do { try retire(old, new) } catch { failure = error }
+            }
         }
         if let failure { throw failure }
     }
@@ -7777,12 +7809,12 @@ public actor LampLibrary {
         return rest
     }
 
+    /// A folder that can't be read might hold some.
     private nonisolated func hasWritingPictures(_ id: String, fileManager: FileManager) -> Bool {
         guard let folder = LampPortableDevotionalMedia.folderURL(rootURL: rootURL, scope: .devotional, ownerID: id)
         else { return false }
         do {
-            _ = try fileManager.attributesOfItem(atPath: folder.path)
-            return true
+            return try !fileManager.contentsOfDirectory(atPath: folder.path).isEmpty
         } catch CocoaError.fileNoSuchFile, CocoaError.fileReadNoSuchFile {
             return false
         } catch { return true }
@@ -7879,24 +7911,32 @@ public actor LampLibrary {
                 }
             }
         }
-        if !keepingSharedFiles { removeDeletedWritingMedia(ids, cleanup: cleanup) }
+        if !keepingSharedFiles {
+            for id in ids { removeDeletedWritingMedia(id, cleanup: cleanup) }
+        }
     }
 
     // Pictures have already been copied at commit. Documents and marks can
     // still be waiting for an editor, a device name or a retry.
-    private nonisolated func removeDeletedWritingMedia(_ ids: [String], cleanup: WritingCleanup) {
+    // Says whether none are left that this ID has to answer for.
+    @discardableResult
+    private nonisolated func removeDeletedWritingMedia(_ id: String, cleanup: WritingCleanup) -> Bool {
         let fileManager = cleanup.fileManager
-        for id in ids {
-            let key = LampBookMediaFiles.fileSystemKey(id)
-            if cleanup.installed.contains(key) || cleanup.importingKeys.contains(key) { continue }
-            guard let folder = LampPortableDevotionalMedia.folderURL(rootURL: rootURL, scope: .devotional, ownerID: id),
-                  LampSyncLocalWork.isReachedWithoutALink(folder, from: rootURL.standardizedFileURL, fileManager: fileManager),
-                  fileManager.fileExists(atPath: folder.path) else { continue }
-            do { try fileManager.removeItem(at: folder) }
-            catch {
-                let failure = error as NSError
-                Self.logWritingCleanupFailure("Could not remove writing media (\(failure.domain) \(failure.code))")
-            }
+        let key = LampBookMediaFiles.fileSystemKey(id)
+        if cleanup.installed.contains(key) { return true }
+        if cleanup.importingKeys.contains(key) { return false }
+        guard let folder = LampPortableDevotionalMedia.folderURL(rootURL: rootURL, scope: .devotional, ownerID: id)
+        else { return true }
+        guard LampSyncLocalWork.isReachedWithoutALink(folder, from: rootURL.standardizedFileURL, fileManager: fileManager),
+              fileManager.fileExists(atPath: folder.path)
+        else { return !hasWritingPictures(id, fileManager: fileManager) }
+        do {
+            try fileManager.removeItem(at: folder)
+            return true
+        } catch {
+            let failure = error as NSError
+            Self.logWritingCleanupFailure("Could not remove writing media (\(failure.domain) \(failure.code))")
+            return !hasWritingPictures(id, fileManager: fileManager)
         }
     }
 
@@ -7924,10 +7964,14 @@ public actor LampLibrary {
 
     /// Read before using any source's agreements, including for adoption.
     public func pendingErasure() throws -> PendingErasure {
-        try openUserDatabase().read { db in
+        let (pending, cleared) = try openUserDatabase().read { db in
             let rows = try Row.fetchAll(db, sql: "SELECT id, path FROM pending_erasure ORDER BY id")
-            return PendingErasure(paths: rows.map { $0["path"] }, through: rows.last?["id"] ?? 0)
+            return (PendingErasure(paths: rows.map { $0["path"] }, through: rows.last?["id"] ?? 0),
+                    try Self.uncleared(db).isEmpty)
         }
+        // Every pass starts here.
+        if !cleared { clearErasedText(waiting: false) }
+        return pending
     }
 
     func pathsErased(after pending: PendingErasure, among paths: [String]) throws -> Set<String> {
@@ -7959,6 +8003,15 @@ public actor LampLibrary {
     /// into them; clearing the ledger then would bring back items this device
     /// deleted. A debug reset clears both.
     ///
+    /// A client can take the return as its commit point. Every kind, its
+    /// ledger and what is left to retry commit together, so a throw means
+    /// that all of their rows, pictures and indexes are as they were, and
+    /// from the commit on nothing throws: what fails is logged, and counted
+    /// or tried again. Cancelling the task changes neither. One thing can go
+    /// before a throw: a module installed under the ID of one held here, and
+    /// not yet joined to it, is a file. It's removed last before the commit,
+    /// so only a failure in that removal or the commit itself can follow it.
+    ///
     /// The next pass forgets the erased paths at every source. Deleting a
     /// module between erase and that pass therefore leaves no agreement
     /// to delete against. The removal is dropped and the module comes back.
@@ -7966,8 +8019,14 @@ public actor LampLibrary {
     /// Media removal follows commit and is best effort, and takes the
     /// pictures of a writing open in an editor. Pictures an import has
     /// added to a writing it hasn't saved yet stay for it to save or roll
-    /// back. The search index of each erased kind goes too, and the next
-    /// search builds it again.
+    /// back.
+    ///
+    /// The erased words are overwritten in the library's database file as
+    /// their rows go. After the commit the file is compacted, which clears
+    /// what earlier edits left in it, and the search index of each erased
+    /// kind is removed for the next search to build again. If either can't
+    /// be done yet, it's logged and tried again when a library next opens
+    /// the file, at the next pass and at the next erase.
     ///
     /// A recovered writing whose files still wait to move has pictures under
     /// its old ID, which only the waiting move names. They go with the rest
@@ -7983,13 +8042,46 @@ public actor LampLibrary {
         kinds: Set<LampPersonalDataKind>, includingLedger: Bool = false, keepingModules: Bool = false
     ) throws -> LampPersonalErasure {
         guard !kinds.isEmpty else { return LampPersonalErasure() }
+        let result = try eraseRowsAndMedia(
+            kinds: kinds, includingLedger: includingLedger, keepingModules: keepingModules
+        )
+        // The rows are gone, so nothing from here may throw: a client reads
+        // that as an erase that didn't happen, and puts its own copy back.
+        clearErasedText(waiting: true)
+        return result
+    }
+
+    private func eraseRowsAndMedia(
+        kinds: Set<LampPersonalDataKind>, includingLedger: Bool, keepingModules: Bool
+    ) throws -> LampPersonalErasure {
         // A create or install must not claim a folder still due for removal.
         let lock = try lockModuleIDs()
         defer { lock.unlock() }
-        let erased = try openUserDatabase().write { db in
-            try LampPersonalDataKind.allCases.filter(kinds.contains).map { kind in
-                try erasePersonalRows(db, kind: kind, includingLedger: includingLedger, keepingModules: keepingModules)
+        let erased = try openUserDatabase().writeWithoutTransaction { db in
+            // SQLite can be set to leave deleted words in the pages it frees.
+            let setting = try Int.fetchOne(db, sql: "PRAGMA secure_delete") ?? 0
+            try db.execute(sql: "PRAGMA secure_delete = ON")
+            defer { try? db.execute(sql: "PRAGMA secure_delete = \(setting == 2 ? "FAST" : "\(setting)")") }
+            var erased: [PersonalErasure] = []
+            try db.inTransaction(.immediate) {
+                erased = try LampPersonalDataKind.allCases.filter(kinds.contains).map { kind in
+                    try erasePersonalRows(db, kind: kind, includingLedger: includingLedger, keepingModules: keepingModules)
+                }
+                for place in ErasedText.allCases where place.kind.map(kinds.contains) != false {
+                    try db.execute(sql: """
+                        INSERT INTO personal_revisions (kind, revision) VALUES (?, 1)
+                        ON CONFLICT(kind) DO UPDATE SET revision = revision + 1
+                        """, arguments: [place.rawValue])
+                }
+                // A rollback can't bring a file back, so these go last.
+                for change in erased where change.collection != nil {
+                    for id in change.modules {
+                        try removeInterruptedInstall(id: id, kind: change.kind == .notes ? .notes : .devotional)
+                    }
+                }
+                return .commit
             }
+            return erased
         }
         if kinds.contains(.highlights) { highlightRedirects.removeAll() }
         var result = LampPersonalErasure()
@@ -8001,10 +8093,6 @@ public actor LampLibrary {
                 let prefix = (item.rawValue + ":").utf8
                 personalArchives = personalArchives.filter { !$0.key.utf8.starts(with: prefix) }
                 for id in change.modules { personalArchives["editable:\(id)"] = nil }
-                if let error = discardPersonalIndex(item == .note ? Self.noteIndex : Self.writingIndex) {
-                    let failure = error as NSError
-                    Self.logErasureFailure("Could not remove the \(item.rawValue) search index (\(failure.domain) \(failure.code))")
-                }
                 if item == .note {
                     var stuck = Set<String>()
                     for owner in change.owners {
@@ -8018,6 +8106,80 @@ public actor LampLibrary {
             result.pathsToForget += change.paths
         }
         return result
+    }
+
+    /// Where erased words can outlast their rows. Each is a row of
+    /// personal_revisions, whose keys are open, from the erase's own commit
+    /// until it has been cleared, so a failure or a quit leaves it to retry.
+    private enum ErasedText: String, CaseIterable {
+        case noteIndex = "erased_note_index"
+        case writingIndex = "erased_writing_index"
+        case freePages = "erased_free_pages"
+
+        /// The only kind of data whose erase leaves words here, or nil for any.
+        var kind: LampPersonalDataKind? {
+            switch self {
+            case .noteIndex: .notes
+            case .writingIndex: .writing
+            case .freePages: nil
+            }
+        }
+    }
+
+    private static func uncleared(_ db: Database) throws -> [(place: ErasedText, count: Int64)] {
+        try ErasedText.allCases.compactMap { place in
+            try Int64.fetchOne(db, sql: "SELECT revision FROM personal_revisions WHERE kind = ?",
+                               arguments: [place.rawValue]).map { (place, $0) }
+        }
+    }
+
+    @TaskLocal static var compact: @Sendable (Database) throws -> Void = { try $0.execute(sql: "VACUUM") }
+
+    /// The erase waits for another connection's read or write to end, as
+    /// any write does. A retry doesn't: opening the library or starting a
+    /// pass shouldn't stall for it, and there will be another.
+    private func clearErasedText(waiting: Bool) {
+        func attempt(_ name: String, _ body: () throws -> Void) {
+            do { try body() } catch {
+                let failure = error as NSError
+                Self.logErasureFailure("Could not clear erased text from \(name) (\(failure.domain) \(failure.code))")
+            }
+        }
+        attempt("the library") {
+            var configuration = Self.sharedFileConfiguration
+            if !waiting { configuration.busyMode = .immediateError }
+            let queue = try DatabaseQueue(path: userDatabaseURL.path, configuration: configuration)
+            for (place, count) in try queue.read(Self.uncleared) {
+                attempt(place.rawValue) {
+                    switch place {
+                    case .noteIndex: if let error = discardPersonalIndex(Self.noteIndex) { throw error }
+                    case .writingIndex: if let error = discardPersonalIndex(Self.writingIndex) { throw error }
+                    case .freePages: try compactUserDatabase(queue)
+                    }
+                    // Another library's later erase still has its own to clear.
+                    try queue.write { db in
+                        try db.execute(sql: "DELETE FROM personal_revisions WHERE kind = ? AND revision = ?",
+                                       arguments: [place.rawValue, count])
+                    }
+                }
+            }
+        }
+    }
+
+    /// Edits made before the erase left words in free pages too. SQLite may
+    /// renumber a table's rowids here, but only one with no index, and every
+    /// table whose rowids are read has a primary key.
+    private func compactUserDatabase(_ queue: DatabaseQueue) throws {
+        try queue.writeWithoutTransaction { db in
+            let schema = try Int.fetchOne(db, sql: "PRAGMA schema_version")
+            try Self.compact(db)
+            // It moves the schema version on by one and changes no row, so
+            // what this library has cached still answers.
+            if let schema, preparedUserDatabase?.schema == schema,
+               try Int.fetchOne(db, sql: "PRAGMA schema_version") == schema + 1 {
+                preparedUserDatabase?.schema = schema + 1
+            }
+        }
     }
 
     private struct PersonalErasure {
@@ -8075,7 +8237,6 @@ public actor LampLibrary {
             try queue(LampSyncFolderLayout.modulePath(kind: content, moduleID: collection))
             for id in change.modules {
                 try queue(LampSyncFolderLayout.modulePath(kind: content, moduleID: id))
-                try removeInterruptedInstall(id: id, kind: module)
             }
             try db.execute(sql: """
                 DELETE FROM agreed_module_exports
@@ -8141,7 +8302,8 @@ public actor LampLibrary {
                 if hasWritingPictures(id, fileManager: fileManager) { continue }
             } else if !kept.contains(key) {
                 guard removeErasedMedia(scope: .devotional, owner: id, sparing: imports[key] ?? [],
-                                        stuck: &stuck, counts: &change.counts) else { continue }
+                                        stuck: &stuck, counts: &change.counts)
+                        || !hasWritingPictures(id, fileManager: fileManager) else { continue }
             }
             finished.append(id)
         }
@@ -11697,6 +11859,7 @@ public actor LampLibrary {
         personalDatabaseGeneration += 1
         personalArchiveGeneration += 1
         try queue.writeWithoutTransaction(Self.prepareUserTables)
+        if try !queue.read({ try Self.uncleared($0).isEmpty }) { clearErasedText(waiting: false) }
         let schema = try queue.read { try Int.fetchOne($0, sql: "PRAGMA schema_version") ?? 0 }
         preparedUserDatabase = (try? LampDatabaseFileRevision.identity(of: userDatabaseURL))
             .map { ($0.device, $0.inode, schema) }

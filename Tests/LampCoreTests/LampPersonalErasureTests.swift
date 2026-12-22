@@ -431,36 +431,128 @@ struct LampPersonalErasureTests {
         #expect(try await library.pendingWritingMoveSourceIDs().isEmpty)
     }
 
-    @Test func aMoveWithNoPicturesGoesEvenIfAnInstallCannotBeRead() async throws {
-        defer { try? FileManager.default.removeItem(at: root) }
-        let library = LampLibrary(rootURL: root, movesWritingFiles: false)
-        _ = try await waitingMove(library)
-        try FileManager.default.removeItem(at: picture("Devotionals/old").deletingLastPathComponent())
+    enum Folder: CaseIterable { case missing, empty, unreadable }
+
+    /// A folder that can't be listed might hold a picture.
+    @Test(arguments: Folder.allCases, [false, true])
+    func aMoveWithNoPicturesGoesEvenIfAnInstallCannotBeRead(_ state: Folder, erasing: Bool) async throws {
+        let fm = FileManager.default
+        let folder = picture("Devotionals/old").deletingLastPathComponent()
+        defer {
+            try? fm.setAttributes([.posixPermissions: 0o700], ofItemAtPath: folder.path)
+            try? fm.removeItem(at: root)
+        }
+        let library = LampLibrary(rootURL: root, movesWritingFiles: !erasing)
+        if erasing {
+            _ = try await waitingMove(library)
+        } else {
+            _ = try await waitingMove(LampLibrary(rootURL: root, movesWritingFiles: false))
+        }
+        switch state {
+        case .missing: try fm.removeItem(at: folder)
+        case .empty: try fm.removeItem(at: picture("Devotionals/old"))
+        case .unreadable: try fm.setAttributes([.posixPermissions: 0], ofItemAtPath: folder.path)
+        }
         try Data("not a database".utf8).write(to: root.appendingPathComponent("Databases/broken.sqlite"))
-        _ = try await library.erasePersonalData(kinds: [.writing])
+        if erasing {
+            _ = try await library.erasePersonalData(kinds: [.writing])
+        } else {
+            try await library.moveRescuedWritingFiles(device: "Mac")
+        }
+        #expect(try await library.pendingWritingMoveSourceIDs() == (state == .unreadable ? ["old"] : []))
+    }
+
+    /// The erase can't remove the pictures, and neither can the retry. The
+    /// move is all that names them, so it waits until something can.
+    @Test func aRetryKeepsTheMoveWhileItsPicturesStay() async throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let fm = FileManager.default
+        let library = LampLibrary(rootURL: root, movesWritingFiles: true)
+        _ = try await waitingMove(LampLibrary(rootURL: root, movesWritingFiles: false))
+        let folder = picture("Devotionals/old").deletingLastPathComponent()
+        let elsewhere = root.appendingPathComponent("Elsewhere")
+        try fm.moveItem(at: folder, to: elsewhere)
+        try fm.createSymbolicLink(at: folder, withDestinationURL: elsewhere)
+        let result = try await LampLibrary.$logErasureFailure.withValue({ _ in }) {
+            try await library.erasePersonalData(kinds: [.writing])
+        }
+        #expect(result[.writing].folderRemovalFailures == 1)
+        for _ in 1...2 {
+            try await library.moveRescuedWritingFiles(device: "Mac")
+            #expect(try await library.pendingWritingMoveSourceIDs() == ["old"])
+        }
+        #expect(fm.fileExists(atPath: elsewhere.appendingPathComponent("picture.png").path))
+        try fm.removeItem(at: folder)
+        try fm.moveItem(at: elsewhere, to: folder)
+        try await library.moveRescuedWritingFiles(device: "Mac")
+        #expect(!fm.fileExists(atPath: folder.path))
         #expect(try await library.pendingWritingMoveSourceIDs().isEmpty)
     }
 
-    /// The library, but it is erased as soon as a writing is saved.
-    private struct ErasingStore: LampWritingImportStore {
-        let library: LampLibrary
-        func importableWritings() async throws -> [LampDevotional] { try await library.importableWritings() }
-        func writingDeletion(id: String) async throws -> LampPersonalDeletionLedger.Entry? {
-            try await library.writingDeletion(id: id)
+    /// "OLD" has a document whose name is taken where it's going, so it
+    /// can't move until a pass says which device to name the copy after.
+    /// The two can share a folder, so its pictures and both moves wait.
+    @Test func picturesWaitForEveryMoveThatNamesTheirFolder() async throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let library = LampLibrary(rootURL: root, movesWritingFiles: true)
+        _ = try await waitingMove(LampLibrary(rootURL: root, movesWritingFiles: false))
+        try await database().write {
+            try $0.execute(sql: "INSERT INTO writing_file_moves (old_id, new_id) VALUES ('OLD', 'other')")
         }
-        func writingRefusal(id: String) async throws -> String? { try await library.writingRefusal(id: id) }
+        let documents = LampWritingDocumentStore(rootURL: LampWritingWorkspace.root(libraryRootURL: root))
+        for (id, byte) in [("OLD", UInt8(1)), ("other", 2)] {
+            #expect(try documents.write(Data([byte]), writingID: id, name: "A.md", replacing: nil))
+        }
+        try await library.moveRescuedWritingFiles(device: nil)
+        #expect(FileManager.default.fileExists(atPath: picture("Devotionals/old").path))
+        #expect(Set(try await library.pendingWritingMoveSourceIDs()) == ["old", "OLD"])
+        try await library.moveRescuedWritingFiles(device: "Mac")
+        #expect(!FileManager.default.fileExists(atPath: picture("Devotionals/old").path))
+        #expect(try await library.pendingWritingMoveSourceIDs().isEmpty)
+    }
+
+    #if canImport(Darwin)
+    @Test func aRetryKeepsTheMoveWhenRemovingItsPicturesFails() async throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        final class RefuseOld: FileManager, @unchecked Sendable {
+            override func removeItem(at url: URL) throws {
+                if url.lastPathComponent == "old" { throw CocoaError(.fileWriteNoPermission) }
+                try super.removeItem(at: url)
+            }
+        }
+        _ = try await waitingMove(LampLibrary(rootURL: root, movesWritingFiles: false))
+        let refusing = LampLibrary(rootURL: root, fileManager: RefuseOld(), movesWritingFiles: true)
+        try await confirmation { logged in
+            try await LampLibrary.$logWritingCleanupFailure.withValue({ _ in logged() }) {
+                try await refusing.moveRescuedWritingFiles(device: "Mac")
+            }
+        }
+        #expect(try await refusing.pendingWritingMoveSourceIDs() == ["old"])
+        #expect(FileManager.default.fileExists(atPath: picture("Devotionals/old").path))
+    }
+    #endif
+
+    /// A store whose library is erased as soon as a writing is saved.
+    private struct ErasingStore<Store: LampWritingImportStore>: LampWritingImportStore {
+        let store: Store
+        let library: LampLibrary
+        func importableWritings() async throws -> [LampDevotional] { try await store.importableWritings() }
+        func writingDeletion(id: String) async throws -> LampPersonalDeletionLedger.Entry? {
+            try await store.writingDeletion(id: id)
+        }
+        func writingRefusal(id: String) async throws -> String? { try await store.writingRefusal(id: id) }
         func saveImportedWriting(_ writing: LampDevotional, expecting current: LampDevotional?) async throws -> LampDevotional? {
-            let saved = try await library.saveImportedWriting(writing, expecting: current)
+            let saved = try await store.saveImportedWriting(writing, expecting: current)
             try await library.erasePersonalData(kinds: [.writing])
             return saved
         }
-        func recordWritingsPresent(_ ids: [String]) async throws {}
+        func recordWritingsPresent(_ ids: [String]) async throws { try await store.recordWritingsPresent(ids) }
         func deleteImportedWriting(id: String, expecting current: LampDevotional) async throws -> Bool { false }
         func storeImportedMedia(from url: URL, writingID: String) async throws -> String {
-            try await library.storeImportedMedia(from: url, writingID: writingID)
+            try await store.storeImportedMedia(from: url, writingID: writingID)
         }
         func removeImportedMedia(writingID: String, filename: String) async throws {
-            try await library.removeImportedMedia(writingID: writingID, filename: filename)
+            try await store.removeImportedMedia(writingID: writingID, filename: filename)
         }
         var supportsDecks: Bool { false }
         func importableDecks() async throws -> [LampPresentationDeck] { [] }
@@ -468,6 +560,23 @@ struct LampPersonalErasureTests {
             _ deck: LampPresentationDeck, assets: [String: URL], expecting current: LampPresentationDeck?
         ) async throws -> Bool { false }
         func deleteImportedDeck(id: String, expecting current: LampPresentationDeck) async throws -> Bool { false }
+    }
+
+    /// Import a writing called "old" with one new picture.
+    private func importOld(to store: some LampWritingImportStore) async throws -> LampWritingImportResult {
+        let png = Data(base64Encoded:
+            "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==")!
+        let source = root.appendingPathComponent("new.png")
+        try png.write(to: source)
+        let files = [LampWritingImportFile(
+            path: "old.md", markdown: "---\nid: old\ntitle: Dawn\n---\n\nNew ![Sun](new.png)",
+            attachments: ["new.png": source]
+        )]
+        let plan = try await LampWritingImport.plan(files, in: store, workspace: LampWritingImportNoWorkspace())
+        let item = try #require(plan.items.first)
+        try #require(item.canImport && item.writingID == "old")
+        return try await LampWritingImport.apply(
+            plan, selecting: [item.id], to: store, workspace: LampWritingImportNoWorkspace())
     }
 
     enum Arrival: CaseIterable { case new, update, saved }
@@ -486,31 +595,17 @@ struct LampPersonalErasureTests {
         } else {
             _ = try await waitingMove(library)
         }
-        let png = Data(base64Encoded:
-            "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==")!
-        let source = root.appendingPathComponent("new.png")
-        try png.write(to: source)
-        let files = [LampWritingImportFile(
-            path: "old.md", markdown: "---\nid: old\ntitle: Dawn\n---\n\nNew ![Sun](new.png)",
-            attachments: ["new.png": source]
-        )]
         let store = library.writingImportStore(newWritingsInto: LampPersonalModule.writing.id)
-        func apply(to store: some LampWritingImportStore) async throws -> LampWritingImportResult {
-            let plan = try await LampWritingImport.plan(files, in: store, workspace: LampWritingImportNoWorkspace())
-            let item = try #require(plan.items.first)
-            try #require(item.canImport && item.writingID == "old")
-            return try await LampWritingImport.apply(
-                plan, selecting: [item.id], to: store, workspace: LampWritingImportNoWorkspace())
-        }
         let result: LampWritingImportResult
         if arrival == .saved {
-            result = try await apply(to: ErasingStore(library: library))
+            result = collections ? try await importOld(to: ErasingStore(store: store, library: library))
+                : try await importOld(to: ErasingStore(store: library, library: library))
         } else {
             result = try await LampWritingImportHolds.$afterCopy.withValue({
                 do { try await library.erasePersonalData(kinds: [.writing]) } catch { Issue.record(error) }
                 #expect(!fm.fileExists(atPath: original.path))
             }) {
-                collections ? try await apply(to: store) : try await apply(to: library)
+                collections ? try await importOld(to: store) : try await importOld(to: library)
             }
         }
 
@@ -525,6 +620,62 @@ struct LampPersonalErasureTests {
             #expect(result.refused.count == (arrival == .update ? 1 : 0))
             #expect(try await library.heldWritingIDs().isEmpty)
             #expect(left == [])
+        }
+    }
+
+    /// Updating a writing takes no module lock, so another library's erase can
+    /// start the moment the save commits. It takes the row and its pictures.
+    @Test func anEraseRightAfterAnImportCommitsTakesItsPictures() async throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let library = LampLibrary(rootURL: root)
+        let other = LampLibrary(rootURL: root)
+        try await save(library, id: "old", module: LampPersonalModule.writing.id, body: "Before")
+        try put(picture("Devotionals/old"))
+        let (requests, queue) = AsyncStream<Task<Void, Error>>.makeStream()
+        let result = try await LampWritingImportHolds.$afterCommit.withValue({
+            let erased = DispatchSemaphore(value: 0)
+            queue.yield(Task.detached(executorPreference: OwnThread()) {
+                defer { erased.signal() }
+                try await other.erasePersonalData(kinds: [.writing])
+            })
+            // A sweep that reads the holds first and the rows after must
+            // still find the files spoken for.
+            #expect(LampWritingImportHolds.open(in: root) == ["old"])
+            #expect(erased.wait(timeout: .now() + 30) == .success)
+        }) {
+            try await importOld(to: library)
+        }
+        queue.finish()
+        var erases = 0
+        for await request in requests {
+            try await request.value
+            erases += 1
+        }
+        #expect(erases == 1)
+        #expect(result.imported.count == 1)
+        #expect(try await library.heldWritingIDs().isEmpty)
+        #expect(!FileManager.default.fileExists(atPath: picture("Devotionals/old").deletingLastPathComponent().path))
+        #expect(LampWritingImportHolds.open(in: root).isEmpty)
+    }
+
+    /// A save that rolls back leaves the pictures waiting for a row.
+    @Test func aRolledBackSaveKeepsItsHold() throws {
+        let token = UUID()
+        defer { LampWritingImportHolds.release(token) }
+        try LampWritingImportHolds.$item.withValue(token) {
+            LampWritingImportHolds.hold("old", file: "new.png", in: root)
+            #expect(throws: CancellationError.self) {
+                try LampWritingImportHolds.savingRow { saved in
+                    saved()
+                    #expect(LampWritingImportHolds.files(in: root).isEmpty)
+                    throw CancellationError()
+                }
+            }
+            #expect(LampWritingImportHolds.files(in: root).values.first == ["new.png"])
+            LampWritingImportHolds.savingRow { _ in }
+            #expect(LampWritingImportHolds.files(in: root).values.first == ["new.png"])
+            LampWritingImportHolds.savingRow { saved in saved() }
+            #expect(LampWritingImportHolds.open(in: root).isEmpty)
         }
     }
 
@@ -617,6 +768,370 @@ struct LampPersonalErasureTests {
         }
         #expect(try Data(contentsOf: indexes.appendingPathComponent(name)).range(of: Data("Secretword".utf8)) == nil)
     }
+
+    /// The removed index holds the same writing saved in the same second,
+    /// so only the file shows that it's out of date. Where SQLite notices for
+    /// itself, a search would clear the new index away with the old one.
+    @Test func aSearchNoticesAnIndexBuiltAgainByAnotherLibrary() async throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let library = LampLibrary(rootURL: root)
+        let other = LampLibrary(rootURL: root)
+        func write(_ text: String) async throws {
+            let date = Date(timeIntervalSince1970: 1_700_000_000)
+            _ = try await library.savePersonalDevotional(LampDevotional(
+                id: "mine", moduleID: LampPersonalModule.writing.id, moduleName: "Writing", title: "Title",
+                content: text, created: date, lastModified: date, isEditable: true
+            ), preserveLastModified: true, onlyOver: nil)
+        }
+        func count(_ word: String, in library: LampLibrary) async throws -> Int {
+            try await library.searchModules(query: word, kinds: [.devotional]).count
+        }
+        try await write("Secretword")
+        for library in [library, other] { try #require(try await count("secretword", in: library) == 1) }
+        _ = try await library.erasePersonalData(kinds: [.writing])
+        try await write("Fresh")
+        let index = root.appendingPathComponent("Indexes/PersonalDevotionals.sqlite")
+        var built: [LampDatabaseFileIdentity] = []
+        for library in [library, other] {
+            #expect(try await count("secretword", in: library) == 0)
+            #expect(try await count("fresh", in: library) == 1)
+            built.append(.init(try LampDatabaseFileRevision.identity(of: index)))
+        }
+        #expect(built[0] == built[1])
+    }
+
+    // MARK: - Words left in the library's file
+
+    /// Erased writings and notes, and what an edit had already replaced.
+    private let words = ["Zebrafinch", "Quokkanote", "Oldfalcon"]
+
+    private func occurrences() throws -> [Int] {
+        let data = try Data(contentsOf: root.appendingPathComponent("UserData.sqlite"))
+        return words.map { word in
+            var count = 0
+            var from = data.startIndex
+            while let found = data.range(of: Data(word.utf8), in: from..<data.endIndex) {
+                count += 1
+                from = found.upperBound
+            }
+            return count
+        }
+    }
+
+    private func uncleared() async throws -> [String] {
+        try await database().read {
+            try String.fetchAll($0, sql: "SELECT kind FROM personal_revisions WHERE kind LIKE 'erased%' ORDER BY kind")
+        }
+    }
+
+    /// One writing and one note by the library, then 39 of each beside them.
+    private func fill(_ library: LampLibrary) async throws {
+        func body(_ word: String) -> String { String(repeating: word + " ", count: 900) }
+        try await save(library, id: "w1", module: LampPersonalModule.writing.id, body: body("Oldfalcon"))
+        try await library.setPersonalVerseNote(
+            reference: verse + 1, content: String(repeating: "Quokkanote ", count: 40)
+        )
+        let copies = "WITH RECURSIVE n(i) AS (SELECT 2 UNION ALL SELECT i + 1 FROM n WHERE i < 40)"
+        try await database().write { db in
+            try db.execute(sql: """
+                \(copies) INSERT INTO personal_devotionals
+                    (id, module_id, title, tags_json, key_scriptures_json, content, created, last_modified)
+                    SELECT 'w' || i, module_id, title, tags_json, key_scriptures_json, content, created, last_modified
+                    FROM n, personal_devotionals;
+                \(copies) INSERT INTO personal_notes
+                    (id, module_id, verse_id, book, chapter, verse, content, last_modified)
+                    SELECT module_id || ':' || (verse_id + i), module_id, verse_id + i, book, chapter, verse + i, content,
+                        last_modified FROM n, personal_notes;
+                """)
+        }
+        try await database().write { db in
+            try db.execute(sql: "UPDATE personal_devotionals SET content = 'Short' WHERE rowid > 20")
+            try db.execute(sql: "UPDATE personal_devotionals SET content = ? WHERE rowid <= 20", arguments: [body("Zebrafinch")])
+        }
+        let found = try occurrences()
+        try #require(found.allSatisfy { $0 > 0 })
+    }
+
+    /// `second` stands for lamp-mcp or a sync pass with the file open.
+    @Test(arguments: [false, true])
+    func erasureLeavesNoErasedWordsInTheFile(second: Bool) async throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let library = LampLibrary(rootURL: root)
+        try await fill(library)
+        for id in ["first", "study"] { try await library.createEditableModule(kind: .notes, name: id, id: id) }
+        try await library.deleteEditableModule(id: "first")
+        let mark = try await library.saveVerseHighlight(
+            translationID: "text", reference: verse, startOffset: 0, endOffset: 2
+        )
+        let revisions = "SELECT rowid, * FROM personal_revisions WHERE kind IN ('note:study', 'highlight') ORDER BY kind"
+        let open = second ? try database() : nil
+        defer { try? open?.close() }
+        let kept = try await database().read { try Row.fetchAll($0, sql: revisions).map(\.description) }
+        let held = try await open?.read { try Int.fetchOne($0, sql: "SELECT COUNT(*) FROM personal_devotionals") }
+        try #require(held == (second ? 40 : nil))
+
+        _ = try await library.erasePersonalData(kinds: [.notes, .writing], keepingModules: true)
+
+        #expect(try occurrences() == [0, 0, 0])
+        #expect(try await uncleared().isEmpty)
+        let files = try FileManager.default.contentsOfDirectory(atPath: root.path)
+        #expect(files.filter { $0.hasPrefix("UserData") } == ["UserData.sqlite"])
+        // A module's archive and index are told apart by its counter's rowid.
+        let after = try await database().read { try Row.fetchAll($0, sql: revisions).map(\.description) }
+        #expect(kept.count == 2 && after.count == 2 && after[0] == kept[0])
+        #expect(try await database().read {
+            try Int.fetchOne($0, sql: "SELECT rowid FROM personal_revisions WHERE kind = 'note:study'") ?? 0
+        } < 0)
+        #expect(try await library.verseHighlights(translationID: "text", reference: verse).map(\.id) == [mark.id])
+        // Only the search indexes, which go whole, are full-text tables.
+        #expect(try await database().read {
+            try Int.fetchOne($0, sql: "SELECT COUNT(*) FROM sqlite_master WHERE sql LIKE 'CREATE VIRTUAL%'")
+        } == 0)
+        guard let open else { return }
+        #expect(try await open.read { try Int.fetchOne($0, sql: "SELECT COUNT(*) FROM personal_devotionals") } == 0)
+        try await open.write { try $0.execute(sql: "UPDATE personal_revisions SET revision = revision + 1 WHERE kind = 'note'") }
+        #expect(try await open.read { try String.fetchOne($0, sql: "PRAGMA integrity_check") } == "ok")
+    }
+
+    enum Retry: CaseIterable { case reopen, pass, erase }
+
+    /// The rows are gone and their words overwritten before the file is
+    /// compacted, so a reader that stops that part costs only a retry.
+    @Test(arguments: Retry.allCases)
+    func aCompactionThatFailsIsTriedAgain(by retry: Retry) async throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let library = LampLibrary(rootURL: root)
+        try await fill(library)
+        var configuration = Configuration()
+        configuration.allowsUnsafeTransactions = true
+        let reader = try DatabaseQueue(path: root.appendingPathComponent("UserData.sqlite").path, configuration: configuration)
+        try await confirmation { logged in
+            try await LampLibrary.$logErasureFailure.withValue({ _ in logged() }) {
+                try await LampLibrary.$compact.withValue({ db in
+                    try reader.unsafeRead {
+                        try $0.beginTransaction(.deferred)
+                        _ = try Int.fetchOne($0, sql: "SELECT COUNT(*) FROM personal_devotionals")
+                    }
+                    try db.execute(sql: "PRAGMA busy_timeout = 0")
+                    try db.execute(sql: "VACUUM")
+                }) {
+                    let result = try await library.erasePersonalData(kinds: [.notes, .writing])
+                    #expect(result[.writing].rows == 40 && result[.notes].rows == 40)
+                }
+            }
+        }
+        var left = try occurrences()
+        #expect(left[0] == 0 && left[1] == 0)
+        try #require(left[2] > 0)
+        #expect(try await uncleared() == ["erased_free_pages"])
+        try reader.unsafeRead { try $0.rollback() }
+
+        switch retry {
+        case .reopen: #expect(try await LampLibrary(rootURL: root).heldWritingIDs().isEmpty)
+        case .pass: _ = try await library.pendingErasure()
+        case .erase: _ = try await library.erasePersonalData(kinds: [.highlights])
+        }
+        left = try occurrences()
+        #expect(left == [0, 0, 0])
+        #expect(try await uncleared().isEmpty)
+    }
+
+    // MARK: - The commit is the point of no return
+
+    enum Before: CaseIterable { case lock, rows, ledger, marker, commit }
+
+    /// The last kind's step fails, after the others have done theirs.
+    @Test(arguments: Before.allCases)
+    func aFailureBeforeTheCommitErasesNothing(_ step: Before) async throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let library = LampLibrary(rootURL: root, movesWritingFiles: false)
+        try await seed(library)
+        _ = try await waitingMove(library)
+        // What an interrupted conversion leaves. Its removal comes last, so
+        // only the commit can fail after it.
+        let modules = root.appendingPathComponent("Modules")
+        try FileManager.default.createDirectory(at: modules, withIntermediateDirectories: true)
+        // An installed file is named by the SHA-256 of its module ID.
+        let name = "0c87ed818fb90f3f88faa6b362cf1e99025f3c1248f8fe513cdb38d03d9dce65.lamp"
+        if step != .commit {
+            try FileManager.default.copyItem(at: file("study"), to: modules.appendingPathComponent(name))
+        }
+        for query in ["my note", "after"] { try #require(try await !library.searchModules(query: query).isEmpty) }
+        let trigger: String? = switch step {
+        case .lock: nil
+        case .rows: """
+            CREATE TRIGGER stop BEFORE DELETE ON personal_devotionals
+            BEGIN SELECT RAISE(ABORT, 'stop'); END
+            """
+        case .ledger: """
+            CREATE TRIGGER stop BEFORE DELETE ON personal_sync_ledger WHEN OLD.kind = 'devotional'
+            BEGIN SELECT RAISE(ABORT, 'stop'); END
+            """
+        case .marker: """
+            CREATE TRIGGER stop BEFORE INSERT ON personal_revisions WHEN NEW.kind = 'erased_free_pages'
+            BEGIN SELECT RAISE(ABORT, 'stop'); END
+            """
+        // SQLite looks for the parent row only as it commits.
+        case .commit: """
+            CREATE TABLE parent (id INTEGER PRIMARY KEY);
+            CREATE TABLE child (id INTEGER REFERENCES parent(id) DEFERRABLE INITIALLY DEFERRED);
+            CREATE TRIGGER stop AFTER DELETE ON personal_devotionals BEGIN INSERT INTO child VALUES (1); END;
+            """
+        }
+        if let trigger { try await database().write { try $0.execute(sql: trigger) } }
+        try await warm(library)
+        let lock = root.appendingPathComponent(".module-ids.lock")
+        if step == .lock {
+            try FileManager.default.removeItem(at: lock)
+            try FileManager.default.createDirectory(at: lock, withIntermediateDirectories: false)
+        }
+        func state() async throws -> [String: [String]] {
+            var state = try await tables()
+            state["moves"] = try await library.pendingWritingMoveSourceIDs()
+            state["pending"] = try await library.pendingErasure().paths
+            state["archives"] = await library.cachedPersonalArchiveKeys.sorted()
+            for folder in ["Media", "Indexes", "Modules"] {
+                state[folder] = try FileManager.default.subpathsOfDirectory(
+                    atPath: root.appendingPathComponent(folder).path).sorted()
+            }
+            return state
+        }
+        let before = try await state()
+        try #require(before["Indexes"]?.count == 2)
+        try #require(before["Modules"]?.count == (step == .commit ? 0 : 1))
+        await #expect(throws: (any Error).self) {
+            try await library.erasePersonalData(kinds: all, includingLedger: true)
+        }
+        #expect(try await state() == before)
+    }
+
+    enum After: CaseIterable {
+        case pictures, installs, moves, compaction, marker, cancelled
+        #if canImport(Darwin)
+        case index, file
+        #endif
+    }
+
+    #if canImport(Darwin)
+    private final class Failing: FileManager, @unchecked Sendable {
+        let step: After
+        let database: String
+        /// Set once the library is ready to erase.
+        var armed = false
+        init(_ step: After, database: String) {
+            (self.step, self.database) = (step, database)
+            super.init()
+        }
+        override func removeItem(at url: URL) throws {
+            // The first thing the erase removes after its commit is a picture.
+            if armed, step == .file { chmod(database, 0) }
+            try super.removeItem(at: url)
+        }
+        override func removeItem(atPath path: String) throws {
+            if armed, step == .index { throw CocoaError(.fileWriteNoPermission) }
+            try super.removeItem(atPath: path)
+        }
+    }
+    #endif
+
+    @Test(arguments: After.allCases)
+    func aFailureAfterTheCommitStillReturns(_ step: After) async throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let file = root.appendingPathComponent("UserData.sqlite").path
+        #if canImport(Darwin)
+        let failing = Failing(step, database: file)
+        let library = LampLibrary(rootURL: root, fileManager: failing, movesWritingFiles: false)
+        #else
+        let library = LampLibrary(rootURL: root, movesWritingFiles: false)
+        #endif
+        try await seed(library)
+        _ = try await waitingMove(library)
+        for query in ["my note", "after"] { try #require(try await !library.searchModules(query: query).isEmpty) }
+        if step == .pictures {
+            for name in ["Notes/module-study", "Devotionals/one"] {
+                let folder = picture(name).deletingLastPathComponent()
+                try FileManager.default.removeItem(at: folder)
+                try FileManager.default.createSymbolicLink(at: folder, withDestinationURL: root)
+            }
+        }
+        if step == .installs {
+            let broken = try DatabaseQueue(path: root.appendingPathComponent("Databases/broken.sqlite").path)
+            try await broken.write { try $0.execute(sql: "CREATE TABLE devotional_entries (missing_id TEXT)") }
+            try broken.close()
+        }
+        let trigger: String? = switch step {
+        case .moves: """
+            CREATE TRIGGER stop BEFORE DELETE ON writing_file_moves BEGIN SELECT RAISE(ABORT, 'stop'); END
+            """
+        case .marker: """
+            CREATE TRIGGER stop BEFORE DELETE ON personal_revisions WHEN OLD.kind LIKE 'erased%'
+            BEGIN SELECT RAISE(ABORT, 'stop'); END
+            """
+        default: nil
+        }
+        if let trigger { try await database().write { try $0.execute(sql: trigger) } }
+        #if canImport(Darwin)
+        failing.armed = true
+        #endif
+        let logged = Logged()
+        let result = try await LampLibrary.$logErasureFailure.withValue({ logged.add($0) }) {
+            try await LampLibrary.$compact.withValue({ db in
+                if step == .compaction { throw CocoaError(.fileWriteOutOfSpace) }
+                if step == .cancelled { withUnsafeCurrentTask { $0?.cancel() } }
+                try db.execute(sql: "VACUUM")
+            }) {
+                let task = Task {
+                    if step == .cancelled { withUnsafeCurrentTask { $0?.cancel() } }
+                    return try await library.erasePersonalData(kinds: all, includingLedger: true)
+                }
+                return try await task.value
+            }
+        }
+        chmod(file, 0o600)
+        #expect(result[.notes].rows == 2 && result[.writing].rows == 3 && result[.highlights].rows == 3)
+        let messages: [After: Int] = [.installs: 0, .cancelled: 0, .pictures: 2, .marker: 3]
+        #expect(logged.count >= (messages[step] ?? 1))
+        let after = try await tables()
+        for table in ["highlight_sets", "highlights", "highlight_themes", "personal_notes", "personal_devotionals",
+                      "editable_modules", "personal_sync_ledger", "sync_conflicts"] {
+            #expect(after[table] == [])
+        }
+    }
+
+    private final class Logged: @unchecked Sendable {
+        private let lock = NSLock()
+        private var messages: [String] = []
+        func add(_ message: String) { lock.withLock { messages.append(message) } }
+        var count: Int { lock.withLock { messages.count } }
+    }
+
+    #if canImport(Darwin)
+    @Test(arguments: [LampPersonalDataKind.notes, .writing])
+    func anIndexThatStaysIsRemovedLater(kind: LampPersonalDataKind) async throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        final class RefuseIndexes: FileManager, @unchecked Sendable {
+            override func removeItem(atPath path: String) throws {
+                if path.hasSuffix(".sqlite") { throw CocoaError(.fileWriteNoPermission) }
+                try super.removeItem(atPath: path)
+            }
+        }
+        let library = LampLibrary(rootURL: root, fileManager: RefuseIndexes())
+        try await library.setPersonalVerseNote(reference: verse, content: "Secretword")
+        try await save(library, id: "mine", module: LampPersonalModule.writing.id, body: "Secretword")
+        try #require(try await library.searchModules(query: "secretword").count == 2)
+        try await confirmation { logged in
+            try await LampLibrary.$logErasureFailure.withValue({ _ in logged() }) {
+                let result = try await library.erasePersonalData(kinds: [kind])
+                #expect(result[kind].rows == 1)
+            }
+        }
+        #expect(try await uncleared() == [kind == .notes ? "erased_note_index" : "erased_writing_index"])
+        _ = try await LampLibrary(rootURL: root).pendingErasure()
+        #expect(try await uncleared().isEmpty)
+        let indexes = try FileManager.default.contentsOfDirectory(atPath: root.appendingPathComponent("Indexes").path)
+        #expect(indexes == [kind == .notes ? "PersonalDevotionals.sqlite" : "PersonalNotes.sqlite"])
+    }
+    #endif
 
     @Test func erasureRequiresTheModuleIDLock() async throws {
         defer { try? FileManager.default.removeItem(at: root) }

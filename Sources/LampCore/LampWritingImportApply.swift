@@ -18,7 +18,7 @@ enum LampWritingImportHolds {
     @TaskLocal static var item: UUID?
     @TaskLocal static var afterCopy: (@Sendable () async -> Void)?
     private static let lock = NSLock()
-    private static var active: [UUID: (root: String, id: String, files: Set<String>)] = [:]
+    private static var active: [UUID: (root: String, id: String, files: Set<String>, saved: Bool)] = [:]
 
     /// Name each file before it lands, so an erase that finds it knows it
     /// from the pictures the folder already had.
@@ -28,13 +28,27 @@ enum LampWritingImportHolds {
         lock.withLock {
             var files = active[item]?.files ?? []
             if let file { files.insert(file) }
-            active[item] = (key, id, files)
+            active[item] = (key, id, files, false)
         }
     }
 
-    /// The row now owns the files, and an erase that takes it takes them.
-    static func rowSaved() {
-        if let item { release(item) }
+    @TaskLocal static var afterCommit: (@Sendable () -> Void)?
+
+    /// Run the save that gives held files their row. `write` calls `saved`
+    /// inside its transaction. An erase deletes the rows in one of its own,
+    /// so by then the hold says whether this row was among them. To a sweep
+    /// the files stay held until the commit is over.
+    static func savingRow<T>(_ write: (_ saved: () -> Void) throws -> T) rethrows -> T {
+        guard let item else { return try write({}) }
+        do {
+            let result = try write { lock.withLock { active[item]?.saved = true } }
+            afterCommit?()
+            lock.withLock { if active[item]?.saved == true { active[item] = nil } }
+            return result
+        } catch {
+            lock.withLock { active[item]?.saved = false }
+            throw error
+        }
     }
 
     static func release(_ token: UUID) {
@@ -46,11 +60,11 @@ enum LampWritingImportHolds {
         return lock.withLock { Set(active.values.compactMap { $0.root == key ? $0.id : nil }) }
     }
 
-    /// The files waiting for a row, by the filesystem key of their folder.
+    /// The files with no row yet, by the filesystem key of their folder.
     static func files(in root: URL) -> [String: Set<String>] {
         let key = root.resolvingSymlinksInPath().path
         return lock.withLock {
-            Dictionary(active.values.filter { $0.root == key }.map {
+            Dictionary(active.values.filter { $0.root == key && !$0.saved }.map {
                 (LampBookMediaFiles.fileSystemKey($0.id), $0.files)
             }, uniquingKeysWith: { $0.union($1) })
         }
@@ -1660,9 +1674,7 @@ extension LampLibrary: LampWritingImportStore {
     public func saveImportedWriting(
         _ writing: LampDevotional, expecting current: LampDevotional?
     ) throws -> LampDevotional? {
-        let stored = try savePersonalDevotional(writing, preserveLastModified: true, onlyOver: current)
-        if stored != nil { LampWritingImportHolds.rowSaved() }
-        return stored
+        try savePersonalDevotional(writing, preserveLastModified: true, onlyOver: current)
     }
 
     /// Each save records its writing as present already, at its own time.
