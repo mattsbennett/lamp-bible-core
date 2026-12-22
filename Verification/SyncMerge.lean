@@ -4599,6 +4599,7 @@ structure WorkspaceProof where
   editors : Bool
   databases : Bool
   archives : Bool
+  archiveIDs : Bool
   agreed : Bool
   localCopy : Bool
   clock : Bool
@@ -4609,7 +4610,7 @@ structure WorkspaceProof where
   recordMatches : Bool
 
 def workspaceDue (p : WorkspaceProof) (days : Nat) : Bool :=
-  p.merged && p.supplied && p.editors && p.databases && p.archives && p.agreed &&
+  p.merged && p.supplied && p.editors && p.databases && p.archives && p.archiveIDs && p.agreed &&
   p.localCopy && p.clock &&
   p.unique && p.deleted && p.free && p.readable && p.recordMatches && days == 31
 
@@ -4628,6 +4629,10 @@ theorem workspaceDueNeedsDatabases (p : WorkspaceProof) (d : Nat) :
 theorem workspaceDueNeedsArchives (p : WorkspaceProof) (d : Nat) :
     workspaceDue p d = true → p.archives = true := by
   cases h : p.archives <;> simp [workspaceDue, h]
+
+theorem workspaceDueNeedsArchiveIDs (p : WorkspaceProof) (d : Nat) :
+    workspaceDue p d = true → p.archiveIDs = true := by
+  cases h : p.archiveIDs <;> simp [workspaceDue, h]
 
 theorem workspaceDueNeedsAgreed (p : WorkspaceProof) (d : Nat) :
     workspaceDue p d = true → p.agreed = true := by
@@ -8547,10 +8552,10 @@ def documentDecisionName : DocumentDecision → String
          documentDecisionName (documentMerge held 1 agreed)]
 
 #eval show IO Unit from do
-  for mask in [:8192] do
+  for mask in [:16384] do
     let bit := fun n => mask.testBit n
-    let p : WorkspaceProof := ⟨bit 0, bit 1, bit 2, bit 3, bit 4, bit 5,
-                                bit 6, bit 7, bit 8, bit 9, bit 10, bit 11, bit 12⟩
+    let p : WorkspaceProof := ⟨bit 0, bit 1, bit 2, bit 3, bit 4, bit 5, bit 6,
+                                bit 7, bit 8, bit 9, bit 10, bit 11, bit 12, bit 13⟩
     for days in [30, 31] do
       IO.println <| conformanceLine "workspaceDue"
         [toString mask, toString days, toString (workspaceDue p days)]

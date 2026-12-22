@@ -9836,20 +9836,30 @@ public actor LampLibrary {
         return data
     }
 
-    private func readStudyArchive<T>(
-        at archiveURL: URL, fallbackModuleID: String,
-        read: (Database, URL, Set<String>, LampModuleKind?, String) throws -> T
+    nonisolated static func readStudyDatabase<T>(
+        at archiveURL: URL, fileManager: FileManager, read: (Database, URL) throws -> T
     ) throws -> T {
         let databaseURL = fileManager.temporaryDirectory
             .appendingPathComponent("lamp-study-import-\(UUID().uuidString)")
             .appendingPathExtension("sqlite")
-        defer { try? fileManager.removeItem(at: databaseURL) }
+        defer {
+            try? fileManager.removeItem(at: databaseURL)
+            try? fileManager.removeItem(atPath: databaseURL.path + "-shm")
+            try? fileManager.removeItem(atPath: databaseURL.path + "-wal")
+        }
         try Self.unpack(archiveURL, to: databaseURL)
 
         var configuration = Configuration()
         configuration.readonly = true
         let queue = try DatabaseQueue(path: databaseURL.path, configuration: configuration)
-        return try queue.read { db in
+        return try queue.read { db in try read(db, databaseURL) }
+    }
+
+    private func readStudyArchive<T>(
+        at archiveURL: URL, fallbackModuleID: String,
+        read: (Database, URL, Set<String>, LampModuleKind?, String) throws -> T
+    ) throws -> T {
+        try Self.readStudyDatabase(at: archiveURL, fileManager: fileManager) { db, databaseURL in
             let quickCheck = try String.fetchAll(db, sql: "PRAGMA quick_check")
             guard quickCheck == ["ok"] else {
                 throw LampLibraryError.integrityCheckFailed(quickCheck.joined(separator: "; "))

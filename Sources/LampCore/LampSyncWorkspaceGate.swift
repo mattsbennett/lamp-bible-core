@@ -12,6 +12,9 @@ public struct LampSyncWorkspaceGate {
         case ambiguous(String), unrecorded(String), folder(String)
     }
 
+    /// `days` and `due` describe the waits as of that day's check. A same-day
+    /// repeat can still show a folder as due after its owner returns.
+    /// Nothing may act on either value.
     public struct Result: Sendable {
         public internal(set) var gaps: [Gap] = []
         public internal(set) var alreadyChecked = false
@@ -19,9 +22,16 @@ public struct LampSyncWorkspaceGate {
         public internal(set) var days: [String: Int64] = [:]
         public internal(set) var due: Set<String> = []
 
+        fileprivate var incomplete: Bool {
+            gaps.contains { gap in
+                if case .unrecorded = gap { return false }
+                return true
+            }
+        }
+
         func logTotals(_ log: LampSyncLog) {
             guard !alreadyChecked else { return }
-            log(gaps.isEmpty ? .notice : .warning,
+            log(incomplete ? .warning : .notice,
                 "Writing workspace waits \(days.count), due \(due.count), gaps \(gaps.count)", nil)
         }
     }
@@ -37,7 +47,7 @@ public struct LampSyncWorkspaceGate {
     let files: FileManager
     let storageKey: (String) -> String
 
-    static let version: Int64 = 2
+    static let version: Int64 = 3
     @TaskLocal static var beforeCommit: (@Sendable () -> Void)?
     @TaskLocal static var beforeReading: (@Sendable () -> Void)?
     @TaskLocal static var didLock: (@Sendable (LampFileLock) -> Void)?
@@ -65,11 +75,11 @@ public struct LampSyncWorkspaceGate {
     }
 
     struct Proof {
-        let merged, supplied, editors, databases, archives, agreed, localCopy, clock: Bool
+        let merged, supplied, editors, databases, archives, archiveIDs, agreed, localCopy, clock: Bool
         let unique, deleted, free, readable: Bool
 
         var complete: Bool {
-            merged && supplied && editors && databases && archives && agreed && localCopy && clock
+            merged && supplied && editors && databases && archives && archiveIDs && agreed && localCopy && clock
                 && unique && deleted && free && readable
         }
 
@@ -143,6 +153,7 @@ public struct LampSyncWorkspaceGate {
         var owners = Owners()
         var databases = true
         var archives = true
+        var archiveIDs = true
     }
 
     /// Retain only the last unsuccessful walk. Recheck all non-module
@@ -224,7 +235,7 @@ public struct LampSyncWorkspaceGate {
         Self.afterModules?()
         let counted = try record(installs)
         attempt = nil
-        if let state, !counted.gaps.isEmpty {
+        if let state, counted.incomplete {
             attempt = Attempt(day: day, source: LampExactID(source), account: LampExactID(account),
                               state: state, installs: installs, gaps: counted.gaps)
         }
@@ -313,7 +324,8 @@ public struct LampSyncWorkspaceGate {
                 && readableFolder(folder, listed: local?.contains(name) == true)
             if local != nil && unique && !readable && names.contains(name) { result.gaps.append(.folder(folder)) }
             let proof = Proof(merged: ledgerMerged, supplied: holds != nil, editors: open != nil,
-                              databases: installs.databases, archives: installs.archives, agreed: agreed,
+                              databases: installs.databases, archives: installs.archives,
+                              archiveIDs: installs.archiveIDs, agreed: agreed,
                               localCopy: localCopy, clock: clock, unique: unique, deleted: entry?.deleted == true,
                               free: rowsReadable && !owned, readable: readable)
             let samePair = old.map(unchanged) ?? false
@@ -338,7 +350,7 @@ public struct LampSyncWorkspaceGate {
             }
         }
         if let previous, result.gaps != previous { throw Retry() }
-        if result.gaps.isEmpty {
+        if !result.incomplete {
             for wait in absent {
                 try clear(wait, in: db)
                 result.days[wait.folder] = nil
@@ -446,6 +458,14 @@ public struct LampSyncWorkspaceGate {
         return state
     }
 
+    private func protectWritings(in db: Database, owners: inout Owners) throws {
+        let rows = try String.fetchCursor(db, sql: "SELECT id FROM devotional_entries")
+        while let id = try rows.next() {
+            try Task.checkCancellation()
+            owners.protect(id)
+        }
+    }
+
     /// Read each file by its actual path. Even a stray database or one whose
     /// metadata names another ID can contain the only copy of a writing.
     private func readInstalls() throws -> Installs {
@@ -463,15 +483,20 @@ public struct LampSyncWorkspaceGate {
         if !installs.databases { installs.gaps.append(.databases) }
         if !installs.archives { installs.gaps.append(.archives) }
         let names = Set(databases ?? [])
+        var paired: [String: String] = [:]
         for name in (archives ?? []).sorted() where name.hasSuffix(".lamp") {
             let key = name.dropLast(5)
-            if LampLibrary.isStorageKey(key), !names.contains(key + ".sqlite") {
+            guard LampLibrary.isStorageKey(key) else { continue }
+            if names.contains(key + ".sqlite") {
+                paired[key + ".sqlite"] = name
+            } else {
                 installs.archives = false
                 installs.gaps.append(.archive(name))
             }
         }
         for name in (databases ?? []).sorted() where name.hasSuffix(".sqlite") {
             try Task.checkCancellation()
+            var writing = false
             do {
                 let url = directory.appendingPathComponent(name)
                 _ = try LampFileIdentity(regularFileAt: url)
@@ -482,16 +507,15 @@ public struct LampSyncWorkspaceGate {
                 try queue.read { db in
                     let tables = try LampModuleText.tableNames(in: db)
                     if tables.contains("devotional_entries") {
-                        let rows = try String.fetchCursor(db, sql: "SELECT id FROM devotional_entries")
-                        while let id = try rows.next() {
-                            try Task.checkCancellation()
-                            installs.owners.protect(id)
-                        }
+                        writing = true
+                        try protectWritings(in: db, owners: &installs.owners)
                         installs.writingDatabases.insert(LampExactID(name))
                     } else if tables.contains("module_format") {
                         guard let type = try String.fetchOne(db, sql: "SELECT module_type FROM module_format LIMIT 1"),
-                              let kind = LampModuleKind(rawValue: type), kind != .devotional
+                              let kind = LampModuleKind(rawValue: type)
                         else { throw LampLibraryError.unsupportedModuleSchema }
+                        writing = kind == .devotional
+                        if writing { throw LampLibraryError.unsupportedModuleSchema }
                     } else if tables.isDisjoint(with: ["translation_meta", "translations", "module_metadata",
                         "series_meta", "commentary_books", "book_modules", "plans", "quiz_modules",
                         "note_entries", "highlight_meta", "highlight_sets"]) {
@@ -502,6 +526,22 @@ public struct LampSyncWorkspaceGate {
                 try Task.checkCancellation()
                 installs.databases = false
                 installs.gaps.append(.database(name))
+            }
+            // An install replaces the database first. If the second rename
+            // fails, the archive sync still sees can hold different writings.
+            guard writing, let archive = paired[name] else { continue }
+            try Task.checkCancellation()
+            do {
+                let url = modules.appendingPathComponent(archive)
+                _ = try LampFileIdentity(regularFileAt: url)
+                Self.openingModule?(url)
+                try LampLibrary.readStudyDatabase(at: url, fileManager: files) { db, _ in
+                    try protectWritings(in: db, owners: &installs.owners)
+                }
+            } catch {
+                try Task.checkCancellation()
+                installs.archiveIDs = false
+                installs.gaps.append(.archive(archive))
             }
         }
         return installs
