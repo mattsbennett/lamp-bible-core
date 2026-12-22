@@ -1634,6 +1634,96 @@ struct LampLibraryTests {
         #expect(arrived.planID == "PLAN")
     }
 
+    /// The Mac publishes what it just received before the phone can send its offline drop.
+    @Test func planProgressReceivedLateCannotUndoAnOfflineDrop() async throws {
+        let (phone, phoneURL) = try planLibrary()
+        defer { try? FileManager.default.removeItem(at: phoneURL) }
+        let (mac, macURL) = try planLibrary()
+        defer { try? FileManager.default.removeItem(at: macURL) }
+
+        // Give the phone a fixed local choice so only the Mac receives it through sync.
+        _ = try await phone.selectedPlanIDs()
+        let queue = try DatabaseQueue(path: phoneURL.appendingPathComponent("UserData.sqlite").path)
+        try await queue.write { db in
+            try db.execute(
+                sql: "INSERT INTO selected_plans (plan_id, selected_at) VALUES ('p', ?)",
+                arguments: [Date(timeIntervalSince1970: 1)]
+            )
+        }
+        var bundle = LampSyncSettingsBundle()
+        try await LampSyncBundleLedgers.contribute(from: phone, to: &bundle)
+
+        var choices = try await phone.planProgressLedger()
+        choices.recordDeselection("p", at: 2_000)
+        try await phone.mergePlanProgressLedger(choices)
+        try await phone.applyPlanProgress()
+        #expect(try await phone.selectedPlanIDs().isEmpty)
+
+        try await LampSyncBundleLedgers.apply(bundle, to: mac, afterRemovingDecks: {})
+        #expect(try await mac.selectedPlanIDs() == ["p"])
+        #expect(try await storedSelection(in: macURL) == Date(timeIntervalSince1970: 1))
+        try await LampSyncBundleLedgers.contribute(from: mac, to: &bundle)
+        #expect(LampSyncBundleLedgers.planProgress(in: bundle)?.selections["p"]?.presentSince == 1_000)
+
+        try await LampSyncBundleLedgers.apply(bundle, to: phone, afterRemovingDecks: {})
+        try await LampSyncBundleLedgers.contribute(from: phone, to: &bundle)
+        try await LampSyncBundleLedgers.apply(bundle, to: mac, afterRemovingDecks: {})
+        for library in [phone, mac] {
+            #expect(try await library.selectedPlanIDs().isEmpty)
+            #expect(try await library.planProgressLedger().selectedPlanIDs.isEmpty)
+        }
+    }
+
+    private func storedSelection(in root: URL) async throws -> Date? {
+        let queue = try DatabaseQueue(path: root.appendingPathComponent("UserData.sqlite").path)
+        return try await queue.read { db in
+            try Date.fetchOne(db, sql: "SELECT selected_at FROM selected_plans WHERE plan_id = 'p'")
+        }
+    }
+
+    @Test func planProgressWithoutASelectionTimeLosesToTheFirstDrop() async throws {
+        let (library, url) = try planLibrary()
+        defer { try? FileManager.default.removeItem(at: url) }
+        var incoming = LampSyncPlanProgress()
+        incoming.recordHeld(completed: [:], selected: ["p": 0])
+        try await library.mergePlanProgressLedger(incoming)
+        try await library.applyPlanProgress()
+
+        #expect(try await storedSelection(in: url) == Date(timeIntervalSince1970: 0))
+
+        incoming.recordDeselection("p", at: 1)
+        try await library.mergePlanProgressLedger(incoming)
+        try await library.applyPlanProgress()
+        #expect(try await library.selectedPlanIDs().isEmpty)
+    }
+
+    /// A stored date can read back a millisecond early. Late would outrank the choice it came from.
+    @Test func aStoredSelectionTimeNeverReadsBackLater() async throws {
+        let (library, url) = try planLibrary()
+        defer { try? FileManager.default.removeItem(at: url) }
+        var incoming = LampSyncPlanProgress()
+        for n in 0..<1_000 { incoming.recordSelection("p\(n)", at: 1_790_000_000_000 + Int64(n) * 1_009) }
+        try await library.mergePlanProgressLedger(incoming)
+        try await library.applyPlanProgress()
+
+        #expect(try await library.planProgressLedger() == incoming)
+        #expect(try await library.applyPlanProgress() == false)
+    }
+
+    @Test func planProgressAppliedTwiceLeavesTheSelectionAlone() async throws {
+        let (library, url) = try planLibrary()
+        defer { try? FileManager.default.removeItem(at: url) }
+        var incoming = LampSyncPlanProgress()
+        incoming.recordSelection("p", at: 1_001)
+        try await library.mergePlanProgressLedger(incoming)
+        #expect(try await library.applyPlanProgress())
+        let first = try #require(await storedSelection(in: url))
+
+        #expect(try await library.applyPlanProgress() == false)
+        #expect(try await storedSelection(in: url) == first)
+        #expect(try await library.planProgressLedger() == incoming)
+    }
+
     /// Applying twice must not undo itself or keep reporting work.
     @Test func applyingTheSameRecordAgainChangesNothing() async throws {
         let (library, url) = try planLibrary()

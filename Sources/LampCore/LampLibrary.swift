@@ -5497,9 +5497,11 @@ public actor LampLibrary {
                 )
             }
             for planID in changes.select {
+                // Seeding from the arrival time would undo a drop made after the original choice.
+                let at = ledger.selections[planID]?.presentSince ?? 0
                 try db.execute(
                     sql: "INSERT OR REPLACE INTO selected_plans (plan_id, selected_at) VALUES (?, ?)",
-                    arguments: [planID, Date()]
+                    arguments: [planID, Date(timeIntervalSince1970: Double(at) / 1_000)]
                 )
             }
             for planID in changes.deselect {

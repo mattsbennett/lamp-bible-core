@@ -125,8 +125,8 @@ public struct LampSyncPlanProgress: Equatable, Sendable {
         /// and ones it holds as finished earlier.
         public var complete: [String: Int64] = [:]
         public var uncomplete: Set<String> = []
-        /// Plans to start following. A followed plan isn't re-chosen at a
-        /// later time: nothing reads when a plan was chosen.
+        /// Only missing plans need a row because the ledger already keeps
+        /// the latest choice for a plan the device follows.
         public var select: Set<String> = []
         public var deselect: Set<String> = []
 

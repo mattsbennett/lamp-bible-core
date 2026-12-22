@@ -2136,6 +2136,12 @@ theorem noClearingNeverDrops (p held : Option Nat) : planApply ⟨p, none⟩ hel
 
 theorem later_none (a : Option Nat) : later a none = a := by cases a <;> rfl
 
+-- Reading a selection back must preserve the mark so a later drop still wins.
+theorem reseedingAPlanPreservesItsMark (chosen stored : Nat) (d : Option Nat)
+    (h : stored ≤ chosen) :
+    mergeTombstone ⟨some chosen, d⟩ ⟨some stored, none⟩ = ⟨some chosen, d⟩ := by
+  cases d <;> simp [mergeTombstone, later, Nat.max_eq_left h]
+
 -- The joined mark, spelled out.
 theorem planApply_eq (p d held : Option Nat) :
     planApply ⟨p, d⟩ held =
