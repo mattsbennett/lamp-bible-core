@@ -277,7 +277,7 @@
         "planStamp",
         "planApply"
       ],
-      "boundary": "Plans followed and readings finished join the deletion ledger's marks with a tie that keeps the tick. Recording a change stamps it after the time it overrides. Seeding from a held selection preserves the joined mark when the stored time is no later than the choice. Swift tests check that LampLibrary stores an incoming selection at its joined time, never later once read back, that a later drop survives the next contribution and that applying twice changes nothing. Reading IDs are parsed from the right, and the file format refuses a later version rather than reading it in part. Keeping the ledger in the same transaction as the plan tables is each app's."
+      "boundary": "Plans followed and readings finished join the deletion ledger's marks with a tie that keeps the tick. Recording a change stamps it after the time it overrides. Seeding from a held selection preserves the joined mark when the stored time is no later than the choice. Swift tests check that LampLibrary stores an incoming selection at its joined time, never later once read back, that a later drop survives the next contribution and that applying twice changes nothing. Reading IDs are parsed from the right, and the file format refuses a later version rather than reading it in part. Keeping the ledger in the same transaction as the plan tables is each app's. So is a choice, drop or untick arriving in another device's settings row on the phone: it is stamped on arrival only when the ledger that came with it holds no dated mark for that plan or reading, and the join decides otherwise. Versions merged with no base stamp nothing."
     },
     "Sources/LampCore/LampSyncBookReading.swift": {
       "rules": [
