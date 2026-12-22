@@ -140,7 +140,10 @@ public struct LampWritingDocumentStore: Sendable {
                 return false
             }
             guard try Self.contents(of: url) == expected else { return false }
-            if expected == data { return true }
+            if expected == data {
+                LampSyncWritingFiles.Writes.record(url)
+                return true
+            }
             try FileManager.default.createDirectory(
                 at: url.deletingLastPathComponent(), withIntermediateDirectories: true
             )
@@ -402,10 +405,24 @@ public struct LampWritingDocumentStore: Sendable {
                       held: held, members: members)
     }
 
+    @TaskLocal static var memberFolder: @Sendable (String) -> String? = {
+        LampWritingWorkspaceLayout.document(ofPath: $0)?.folder
+    }
+
+    static func membersByFolder(_ members: [String: Int64]) -> [String: [String]] {
+        var folders: [String: [String]] = [:]
+        for path in members.keys {
+            if let folder = memberFolder(path) { folders[folder, default: []].append(path) }
+        }
+        return folders
+    }
+
     func removeFiles(
-        of times: [String: Int64], members: [String: Int64],
+        of times: [String: Int64], members: [String: Int64], byFolder: [String: [String]]? = nil,
         mayRemove: (URL, String) -> Bool = { _, _ in true }
     ) throws -> [String: Int64] {
+        guard !times.isEmpty else { return [:] }
+        let folders = byFolder ?? Self.membersByFolder(members)
         var result: [String: Int64] = [:]
         for (id, deletion) in times {
             let folder = LampWritingWorkspaceLayout.directoryName(for: id)
@@ -415,7 +432,7 @@ public struct LampWritingDocumentStore: Sendable {
                 try remove(at: file, source: .remoteRemoval) { mayRemove(file, id) }
                 result[path] = Self.deletionTime(of: path, members: members, now: deletion)
             }
-            for path in members.keys where LampWritingWorkspaceLayout.document(ofPath: path)?.folder == folder {
+            for path in folders[folder] ?? [] {
                 result[path] = Self.deletionTime(of: path, members: members, now: deletion)
             }
         }
@@ -467,7 +484,10 @@ public struct LampWritingDocumentStore: Sendable {
         try locks.holding(url) {
             let before = try LampDocumentPublication.Observation(at: url, data: Self.contents(of: url))
             let data = Data(contents.utf8)
-            guard before.data != data else { return }
+            guard before.data != data else {
+                LampSyncWritingFiles.Writes.record(url)
+                return
+            }
             try data.write(to: url, options: .atomic)
             LampDocumentPublication.record(at: url, from: before, to: data, source: .localSave)
         }
@@ -486,7 +506,9 @@ public struct LampWritingDocumentStore: Sendable {
             let current = try observed.data.map { try LampWorkspaceTextFileStore.editableFile($0, at: url) }
             var publication: LampDocumentPublication?
             let result = openedDocumentSave(contents, current: current?.text, expecting: expectation)
-            if case .saved = result {
+            if case .alreadyCurrent = result {
+                LampSyncWritingFiles.Writes.record(url)
+            } else if case .saved = result {
                 let data = try LampWritingDocumentText.encode(
                     contents, keepingSignature: current?.hasSignature == true
                 )

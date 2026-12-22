@@ -133,14 +133,19 @@ struct LampSyncDocumentPassTests {
             let start = AsyncStream<Void>.makeStream()
             let copied = AsyncStream<Void>.makeStream()
             let finish = AsyncStream<Void>.makeStream()
+            let saving = AsyncStream<Void>.makeStream()
             let importing = Task {
-                defer { copied.continuation.finish() }
+                defer { copied.continuation.finish(); saving.continuation.finish() }
                 for await _ in start.stream { break }
                 return try await LampWritingImportHolds.$afterCopy.withValue({
                     copied.continuation.yield(())
                     for await _ in finish.stream { break }
                 }) {
-                    try await a.library.applyWritingImport(plan, selecting: [item.id])
+                    try await LampFileLock.$onContention.withValue({ _ in
+                        saving.continuation.yield(())
+                    }) {
+                        try await a.library.applyWritingImport(plan, selecting: [item.id])
+                    }
                 }
             }
             defer { start.continuation.finish(); finish.continuation.finish() }
@@ -151,7 +156,12 @@ struct LampSyncDocumentPassTests {
                 _ = try await a.pass(openWritings: { [] })
             }
             start.continuation.finish()
+            // Stop the insert itself, after the attachment loop has ended.
+            let lock = try LampFileLock(url: a.library.rootURL.appendingPathComponent(".module-ids.lock"))
             finish.continuation.finish()
+            for await _ in saving.stream { break }
+            #expect(LampWritingImportHolds.open(in: a.library.rootURL) == ["w"])
+            lock.unlock()
             let result = try await importing.value
             try #require(result.imported.count == 1)
             let saved = try #require(try await a.library.heldWriting(id: "w"))
@@ -161,6 +171,145 @@ struct LampSyncDocumentPassTests {
             }
             for (path, bytes) in server { #expect(store.body(at: path) == bytes) }
             #expect(LampWritingImportHolds.open(in: a.library.rootURL).isEmpty)
+        }
+    }
+
+    @Test(arguments: [true, false])
+    func aHoldFollowsTheLibraryPath(throughLink: Bool) async throws {
+        try await withClients { a, _, _ in
+            _ = try await deletedFiles(a)
+            let root = a.library.rootURL
+            let link = a.root.appendingPathComponent("alias")
+            try FileManager.default.createSymbolicLink(at: link, withDestinationURL: root)
+            let alias = URL(fileURLWithPath: (throughLink ? link : root).path, isDirectory: false)
+            let token = UUID()
+            defer { LampWritingImportHolds.release(token) }
+            LampWritingImportHolds.$item.withValue(token) { LampWritingImportHolds.hold("w", in: root) }
+            _ = try await a.pass(through: alias, openWritings: { [] })
+            #expect(FileManager.default.fileExists(atPath: pictureFolder(a).path))
+        }
+    }
+
+    @Test func aRowArrivingAsTheEditorClosesKeepsItsFiles() async throws {
+        try await withClients { a, _, _ in
+            _ = try await deletedFiles(a)
+            let db = try DatabaseQueue(path: a.library.rootURL.appendingPathComponent("UserData.sqlite").path)
+            let token = UUID()
+            defer { LampWritingImportHolds.release(token) }
+            LampWritingImportHolds.$item.withValue(token) { LampWritingImportHolds.hold("w", in: a.library.rootURL) }
+            let result = try await a.library.sweepWritingFiles(
+                .init(libraryRoot: a.library.rootURL), deletedAt: ["w": deletion], held: [], openAtMove: [],
+                openWritings: {
+                    do {
+                        try db.write { db in
+                            try db.execute(sql: """
+                                INSERT INTO personal_devotionals (id,title,tags_json,key_scriptures_json,content,created,last_modified)
+                                VALUES ('w','Dawn','[]','[]','Back',1,2)
+                                """)
+                        }
+                        LampWritingImportHolds.release(token)
+                    } catch { Issue.record(error) }
+                    return []
+                }, members: [picture: 1], sweepPictures: true, recordedPictures: [], log: { _, _, _ in }
+            )
+            #expect(result.deletions.isEmpty)
+            #expect(FileManager.default.fileExists(atPath: pictureFolder(a).path))
+        }
+    }
+
+    @Test func closingAfterTheMoveDoesNotReleaseFilesToThisSweep() async throws {
+        try await withClients { a, _, _ in
+            _ = try await deletedFiles(a)
+            let editor = Editor()
+            editor.open = true
+            try await LampLibrary.$beforeWritingSweep.withValue({ editor.open = false }) {
+                _ = try await a.pass(openWritings: { editor.open ? ["w"] : [] })
+            }
+            #expect(FileManager.default.fileExists(atPath: pictureFolder(a).path))
+            #expect(try documents(a).documents(writingID: "w").map(\.data) == [draft])
+        }
+    }
+
+    @Test func noteRecoveryWaitsForThePictureLock() async throws {
+        try await withClients { a, _, _ in
+            try attach(noteFolder(a))
+            let draft = LampVerseNote(moduleID: "study", reference: verse, content: "![Sun](media/p)",
+                                      mediaJSON: #"[{"id":"p","filename":"sun.png"}]"#)
+            let lock = try LampFileLock(url: a.library.rootURL.appendingPathComponent(".module-ids.lock"))
+            let reached = AsyncStream<Bool>.makeStream()
+            let recovery = Task {
+                defer { reached.continuation.yield(false) }
+                return try await LampFileLock.$onContention.withValue({ url in
+                    reached.continuation.yield(url.lastPathComponent == ".module-ids.lock")
+                }) { try await a.library.recoverNote(draft) }
+            }
+            for await blocked in reached.stream { #expect(blocked); break }
+            lock.unlock()
+            let saved = try #require(try await recovery.value)
+            #expect(!saved.droppedPictures)
+        }
+    }
+
+    @Test(arguments: [true, false])
+    func aSweepIndexesEachMemberOnceBeforeLocking(hasWork: Bool) async throws {
+        try await withClients { a, _, _ in
+            let root = a.library.rootURL
+            try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+            let times = Dictionary(uniqueKeysWithValues: (0..<100).map { ("gone-\($0)", deletion) })
+            var members = [String: Int64]()
+            for n in 0..<500 {
+                members[try LampWritingWorkspaceLayout.documentPath(writingID: "live-\(n / 10)", name: "\(n).md")] = 1
+            }
+            for id in times.keys where hasWork {
+                members[try LampWritingWorkspaceLayout.documentPath(writingID: id, name: "server.md")] = deletion
+            }
+            try await confirmation(expectedCount: members.count) { visit in
+                try await LampWritingDocumentStore.$memberFolder.withValue({ path in
+                    visit()
+                    do { #expect(try !Self.locked(root)) } catch { Issue.record(error) }
+                    return LampWritingWorkspaceLayout.document(ofPath: path)?.folder
+                }) {
+                    let result = try await a.library.sweepWritingFiles(
+                        .init(libraryRoot: root), deletedAt: times, held: [], openAtMove: [],
+                        openWritings: { [] }, members: members, sweepPictures: true, recordedPictures: [], log: { _, _, _ in }
+                    )
+                    #expect(result.deletions.count == (hasWork ? times.count : 0))
+                    #expect(result.deletions.values.allSatisfy { $0 == deletion + 1 })
+                }
+            }
+        }
+    }
+
+    enum Save: CaseIterable { case document, review, opened, alreadyCurrent }
+
+    @Test(arguments: Save.allCases)
+    func unchangedSavesAreHeldThroughRemoval(_ save: Save) async throws {
+        try await withClients { a, _, _ in
+            let files = LampSyncWritingFiles(libraryRoot: a.library.rootURL)
+            let marks = LampWritingReview(writingID: "w")
+            try files.reviews.save(marks)
+            try files.documents.write(draft, writingID: "w", name: "outline.md", replacing: nil)
+            let url = try files.documents.url(writingID: "w", name: "outline.md")
+            let workspace = url.deletingLastPathComponent()
+            let work = files.workspaceSweep(deletedAt: ["w": deletion], members: [:])
+            let writes = LampSyncWritingFiles.Writes()
+            defer { writes.finish() }
+            switch save {
+            case .document:
+                #expect(try files.documents.write(draft, writingID: "w", name: "outline.md", replacing: draft))
+            case .review:
+                #expect(try !files.reviews.save(marks))
+            case .opened:
+                try LampWorkspaceTextFileStore.write("Draft", to: url, in: workspace)
+            case .alreadyCurrent:
+                let result = try await LampWorkspaceTextFileStore.writeOpened("Draft", to: url, in: workspace, expecting: .force)
+                #expect(result.result == .alreadyCurrent(observed: "Draft"))
+                #expect(result.publication == nil)
+            }
+            let sweep = try await files.sweepWorkspaces(work, held: [], open: [], writes: writes) { _, _, _ in }
+            let kept = try save == .review ? files.reviews.url(writingID: "w") : url
+            #expect(FileManager.default.fileExists(atPath: kept.path))
+            #expect(sweep.deletions.isEmpty)
         }
     }
 
@@ -288,6 +437,57 @@ struct LampSyncDocumentPassTests {
     }
 
     #if canImport(Darwin)
+    @Test func writingPicturesStayLockedUntilRemoval() async throws {
+        final class CheckingRemoval: FileManager {
+            let root: URL
+            init(_ root: URL) { self.root = root }
+
+            override func removeItem(at url: URL) throws {
+                if url.lastPathComponent == "w" {
+                    #expect(try LampSyncDocumentPassTests.locked(root))
+                }
+                try super.removeItem(at: url)
+            }
+        }
+        try await withClients { a, _, _ in
+            _ = try await deletedFiles(a)
+            let root = a.library.rootURL
+            let library = LampLibrary(rootURL: root, fileManager: CheckingRemoval(root))
+            let result = try await library.sweepWritingFiles(
+                .init(libraryRoot: root), deletedAt: ["w": deletion], held: [], openAtMove: [],
+                openWritings: { [] }, members: [:], sweepPictures: true, recordedPictures: [], log: { _, _, _ in }
+            )
+            #expect(result.sweptPictureFolders == 1)
+            #expect(try !Self.locked(root))
+        }
+    }
+
+    @Test(arguments: LampMediaScope.allCases)
+    func aFinderLockedPictureCanBeAttached(_ scope: LampMediaScope) async throws {
+        try await withClients { a, _, _ in
+            let fm = FileManager.default
+            let source = a.root.appendingPathComponent("locked.png")
+            let parent = a.library.rootURL.appendingPathComponent("Media/\(scope.folder)")
+            let owner = scope == .note ? String(verse) : "w"
+            try draft.write(to: source)
+            try fm.setAttributes([.immutable: true], ofItemAtPath: source.path)
+            defer {
+                try? fm.setAttributes([.immutable: false], ofItemAtPath: source.path)
+                // A broken copy can leave an immutable file even on failure.
+                if let files = fm.enumerator(at: parent, includingPropertiesForKeys: nil)?.allObjects {
+                    for case let file as URL in files {
+                        try? fm.setAttributes([.immutable: false], ofItemAtPath: file.path)
+                    }
+                }
+            }
+            let stored = try await a.library.storePersonalMedia(from: source, scope: scope, ownerID: owner)
+            #expect(try Data(contentsOf: stored) == draft)
+            #expect(try fm.attributesOfItem(atPath: source.path)[.immutable] as? Bool == true)
+            #expect(try fm.attributesOfItem(atPath: stored.path)[.immutable] as? Bool != true)
+            #expect(try fm.contentsOfDirectory(atPath: parent.path) == [owner])
+        }
+    }
+
     @Test(arguments: [true, false])
     func aFailedPersonalStoreLeavesNoFileOrLock(duringCopy: Bool) async throws {
         final class Interrupted: FileManager {
@@ -1877,7 +2077,7 @@ struct LampSyncDocumentPassTests {
             let files = LampSyncWritingFiles(libraryRoot: a.library.rootURL)
             try await confirmation { warning in
                 let sweep = try await files.sweepWorkspaces(
-                    deletedAt: ["w": deletion], held: [], open: [], members: [:]
+                    files.workspaceSweep(deletedAt: ["w": deletion], members: [:]), held: [], open: []
                 ) { level, _, id in
                     if level == .warning, id == "w" { warning() }
                 }

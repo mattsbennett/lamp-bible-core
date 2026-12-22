@@ -18,11 +18,11 @@ enum LampWritingImportHolds {
     @TaskLocal static var item: UUID?
     @TaskLocal static var afterCopy: (@Sendable () async -> Void)?
     private static let lock = NSLock()
-    private static var active: [UUID: (root: URL, id: String)] = [:]
+    private static var active: [UUID: (root: String, id: String)] = [:]
 
     static func hold(_ id: String, in root: URL) {
         guard let item else { return }
-        let key = root.resolvingSymlinksInPath()
+        let key = root.resolvingSymlinksInPath().path
         lock.withLock { active[item] = (key, id) }
     }
 
@@ -31,7 +31,7 @@ enum LampWritingImportHolds {
     }
 
     static func open(in root: URL) -> Set<String> {
-        let key = root.resolvingSymlinksInPath()
+        let key = root.resolvingSymlinksInPath().path
         return lock.withLock { Set(active.values.compactMap { $0.root == key ? $0.id : nil }) }
     }
 }

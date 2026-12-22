@@ -1838,7 +1838,7 @@ public struct LampSyncLibrarySide: LampSyncSourceLibrary {
                     id: moduleID, kind: module.kind, ifUnchangedSince: revision,
                     moduleExportAgreed: revision != nil && moduleExportAgreed,
                     writingsRemovedByLedger: gathered.writingsRemovedByLedger(in: moduleID),
-                    open: await openWritings?() ?? [],
+                    open: await openWritings?() ?? [], openWritings: openWritings,
                     onRescue: { [learned] in learned.note(rescue: $0) }
                 ) else { throw LampSyncBundlePass.ChangedDuringPass() }
             } else {

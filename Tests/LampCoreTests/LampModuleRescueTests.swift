@@ -1074,6 +1074,80 @@ struct LampModuleRescueTests {
         return (files, new)
     }
 
+    @Test func anAgreedModuleWaitsWhenNoMoveCouldRetryCleanup() async throws {
+        try await withClients(.devotional) { a, _ in
+            try await saveWriting(a, dawn().content)
+            _ = try draftFiles(a)
+            let root = a.library.rootURL
+            let token = UUID()
+            defer { LampWritingImportHolds.release(token) }
+            LampWritingImportHolds.$item.withValue(token) { LampWritingImportHolds.hold("ORIGINAL", in: root) }
+            #expect(try await !a.library.removeEditableModuleDeletedElsewhere(
+                id: "study", kind: .devotional, ifUnchangedSince: nil, moduleExportAgreed: true))
+            LampWritingImportHolds.release(token)
+            #expect(try await a.library.removeEditableModuleDeletedElsewhere(
+                id: "study", kind: .devotional, ifUnchangedSince: nil, moduleExportAgreed: true))
+            #expect(!FileManager.default.fileExists(atPath: root.appendingPathComponent("Media/Devotionals/original").path))
+        }
+    }
+
+    enum Cleanup: CaseIterable { case replay, recovery, module }
+
+    @Test(arguments: Cleanup.allCases)
+    func anImportDefersCleanupUntilItsMoveCanFinish(_ cleanup: Cleanup) async throws {
+        try await withClients(.devotional) { a, _ in
+            switch cleanup {
+            case .replay: _ = try await rescueOpenWriting(a)
+            case .recovery: _ = try draftFiles(a)
+            case .module:
+                _ = try draftFiles(a)
+                try await saveWriting(a, dawn().content)
+            }
+            let root = a.library.rootURL
+            let file = root.appendingPathComponent("Media/Devotionals/original/new.png")
+            let token = UUID()
+            defer { LampWritingImportHolds.release(token) }
+            LampWritingImportHolds.$item.withValue(token) { LampWritingImportHolds.hold("ORIGINAL", in: root) }
+            try Data([2]).write(to: file)
+            switch cleanup {
+            case .replay: _ = try await a.pass(openWritings: { [] })
+            case .recovery: _ = try await a.library.recoverWriting(dawn(), savedAt: nil)
+            case .module:
+                try #require(try await a.library.removeEditableModuleDeletedElsewhere(
+                    id: "study", kind: .devotional, ifUnchangedSince: nil))
+            }
+            #expect((try? Data(contentsOf: file)) == Data([2]))
+            #expect(try await moves(a).count == 1)
+            LampWritingImportHolds.release(token)
+            _ = try await a.pass(openWritings: { [] })
+            #expect(try await moves(a).isEmpty)
+            #expect(!FileManager.default.fileExists(atPath: file.deletingLastPathComponent().path))
+        }
+    }
+
+    @Test(arguments: [true, false])
+    func aMoveChecksEditorsUnderTheLock(replay: Bool) async throws {
+        try await withClients(.devotional) { a, _ in
+            if replay {
+                _ = try await rescueOpenWriting(a)
+            } else {
+                _ = try draftFiles(a)
+                try await saveWriting(a, dawn().content)
+                let manifest = try LampSyncLibraryManifest().removing("Writing/study.lamp", at: deletion, revision: nil)
+                try await a.store.seed(.init(manifest: manifest))
+            }
+            let root = a.library.rootURL
+            _ = try await a.pass(openWritings: {
+                let fd = open(root.appendingPathComponent(".module-ids.lock").path, O_RDWR)
+                guard fd >= 0 else { return [] }
+                defer { close(fd) }
+                return flock(fd, LOCK_EX | LOCK_NB) != 0 && errno == EWOULDBLOCK ? ["original"] : []
+            })
+            #expect(try await moves(a).count == 1)
+            #expect(FileManager.default.fileExists(atPath: root.appendingPathComponent("Media/Devotionals/original").path))
+        }
+    }
+
     @Test func closingWithoutSavingRemovesTheRescuedWritingsOldPictureFolder() async throws {
         try await withClients(.devotional) { a, _ in
             let (files, new) = try await rescueOpenWriting(a)

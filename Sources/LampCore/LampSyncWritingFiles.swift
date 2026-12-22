@@ -150,14 +150,39 @@ public struct LampSyncWritingFiles: Sendable {
         }
     }
 
+    struct WorkspaceSweep: Sendable {
+        let times: [String: Int64]
+        let members: [String: Int64]
+        let byFolder: [String: [String]]
+        let reviews: [String: Int64]
+    }
+
+    // Narrow the work before taking the module lock. A missing folder
+    // cannot have a baseline to settle. As with pictures, a file first
+    // appearing after this inventory can wait until the next pass.
+    func workspaceSweep(deletedAt: [String: Int64], members: [String: Int64]) -> WorkspaceSweep {
+        let folders = LampWritingDocumentStore.membersByFolder(members)
+        let marks = members.filter { $0.key.hasPrefix(LampSyncFolderLayout.writingReviewDirectory + "/") }
+        let local = try? reviews.writingIDs()
+        let owners = Set(((local ?? []) + marks.keys.compactMap(LampSyncFolderLayout.writingID(ofReviewPath:)))
+            .map(LampBookMediaFiles.fileSystemKey))
+        let times = deletedAt.filter { id, _ in
+            local == nil || owners.contains(LampBookMediaFiles.fileSystemKey(id))
+                || folders[LampWritingWorkspaceLayout.directoryName(for: id)] != nil
+                || FileManager.default.fileExists(atPath: documents.folderURL(writingID: id).path)
+        }
+        return WorkspaceSweep(times: times, members: members, byFolder: folders, reviews: marks)
+    }
+
     /// Settle the baseline before unlinking anything. Even a partial sweep
     /// must not look like a fresh local deletion at the next export.
     @LampWritingWorkspaceFiles
     func sweepWorkspaces(
-        deletedAt: [String: Int64], held: Set<String>, open: Set<String>, members: [String: Int64],
-        writes: Writes? = nil, log: LampSyncLog
+        _ work: WorkspaceSweep, held: Set<String>, open: Set<String>, writes: Writes? = nil, log: LampSyncLog
     ) throws -> Sweep {
+        let deletedAt = work.times
         let owners = Sweep(held: held, open: open)
+        guard !deletedAt.isEmpty else { return owners }
         var deferred = open
         for id in deletedAt.keys where owners.sweeps(id) {
             let workspace = documents.folderURL(writingID: id)
@@ -183,8 +208,10 @@ public struct LampSyncWritingFiles: Sendable {
             deferred.insert(id)
             return false
         }
-        var deletions = try reviews.removeFiles(of: gone, members: members, mayRemove: mayRemove)
-        let removed = try documents.removeFiles(of: gone, members: members, mayRemove: mayRemove)
+        var deletions = try reviews.removeFiles(of: gone, members: work.reviews, mayRemove: mayRemove)
+        let removed = try documents.removeFiles(
+            of: gone, members: work.members, byFolder: work.byFolder, mayRemove: mayRemove
+        )
         deletions.merge(removed, uniquingKeysWith: max)
         var sweep = Sweep(held: held, open: deferred)
         sweep.deletions = deletions.filter { !sweep.withholds($0.key) }

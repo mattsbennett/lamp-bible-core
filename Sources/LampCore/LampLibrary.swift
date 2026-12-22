@@ -835,6 +835,7 @@ public actor LampLibrary {
                 try? fileManager.removeItem(at: leftover)
             }
         }
+        clearStaleAttachments(before: dayAgo)
         let folder = parent.appendingPathComponent(UUID().uuidString, isDirectory: true)
         try fileManager.createDirectory(at: folder, withIntermediateDirectories: false)
         return folder
@@ -3839,7 +3840,7 @@ public actor LampLibrary {
             }
             return (savedAt, false)
         }
-        removeDeletedWritingFiles([id], keepingSharedFiles: shared)
+        removeDeletedWritingFiles([id], cleanup: writingCleanup(for: shared ? [] : [id]), keepingSharedFiles: shared)
         return savedAt
     }
 
@@ -4811,6 +4812,45 @@ public actor LampLibrary {
         return destinationURL
     }
 
+    // A plus cannot occur in an owner ID. Older builds staged a bare
+    // file with a dash, which can also be the name of a real owner folder.
+    private static func isAttachmentStage(_ url: URL, using fm: FileManager) throws -> Bool {
+        let name = url.lastPathComponent
+        guard name.hasPrefix(".attachment+") || name.hasPrefix(".attachment-"),
+              UUID(uuidString: String(name.dropFirst(".attachment+".count))) != nil else { return false }
+        if name.hasPrefix(".attachment+") { return true }
+        return try fm.attributesOfItem(atPath: url.path)[.type] as? FileAttributeType == .typeRegular
+    }
+
+    private func clearStaleAttachments(before cutoff: Date) {
+        for scope in LampMediaScope.allCases {
+            let parent = rootURL.appendingPathComponent("Media/\(scope.folder)", isDirectory: true)
+            guard LampSyncLocalWork.isReachedWithoutALink(parent, from: rootURL.standardizedFileURL, fileManager: fileManager)
+            else { continue }
+            for name in (try? fileManager.contentsOfDirectory(atPath: parent.path)) ?? [] {
+                let item = parent.appendingPathComponent(name)
+                guard (try? Self.isAttachmentStage(item, using: fileManager)) == true,
+                      let attributes = try? fileManager.attributesOfItem(atPath: item.path),
+                      let date = attributes[.modificationDate] as? Date, date < cutoff else { continue }
+                if attributes[.type] as? FileAttributeType == .typeDirectory {
+                    Self.unlockAttachment(item.appendingPathComponent("file"), using: fileManager)
+                } else {
+                    Self.unlockAttachment(item, using: fileManager)
+                }
+                try? fileManager.removeItem(at: item)
+            }
+        }
+    }
+
+    private static func unlockAttachment(_ url: URL, using fm: FileManager) {
+        #if canImport(Darwin)
+        if let attributes = try? fm.attributesOfItem(atPath: url.path),
+           attributes[.type] as? FileAttributeType == .typeRegular, attributes[.immutable] as? Bool == true {
+            try? fm.setAttributes([.immutable: false], ofItemAtPath: url.path)
+        }
+        #endif
+    }
+
     // Never wait for a provider under the module lock. Stage outside every
     // owner folder, even when a sweep is about to remove the entire folder.
     static func placePersonalMedia(
@@ -4818,11 +4858,16 @@ public actor LampLibrary {
         replacing: Bool, stage: (URL) throws -> Void
     ) throws {
         let folder = destination.deletingLastPathComponent()
+        // Age the fresh directory, never the copied photo. Stay on the
+        // media volume even when the library root lives on another disk.
         let staging = folder.deletingLastPathComponent()
+            .appendingPathComponent(".attachment+\(UUID().uuidString)", isDirectory: true)
         try fileManager.createDirectory(at: staging, withIntermediateDirectories: true)
-        let staged = staging.appendingPathComponent(".attachment-\(UUID().uuidString)")
-        defer { try? fileManager.removeItem(at: staged) }
+        let staged = staging.appendingPathComponent("file")
+        defer { try? fileManager.removeItem(at: staging) }
         try stage(staged)
+        // Finder's Locked flag travels with the copy and prevents rename.
+        unlockAttachment(staged, using: fileManager)
         try Task.checkCancellation()
         let lock = try lockModuleIDs(at: root, using: fileManager)
         defer { lock.unlock() }
@@ -6796,7 +6841,12 @@ public actor LampLibrary {
         }
         // A failed transaction must never queue a tombstone. Even a failed
         // queue write leaves the local removal committed and due for cleanup.
-        defer { finishModuleRemoval(id: id, writings: writings) }
+        defer {
+            finishModuleRemoval(id: id, kind: module.kind)
+            if let writings {
+                removeDeletedWritingFiles(writings, cleanup: writingCleanup(for: writings))
+            }
+        }
         let stamp = LampSyncRemovedModules.removalStamp(for: module, now: time)
         if recordingRemoval {
             _ = try LampSyncRemovedModules.record(
@@ -7008,8 +7058,9 @@ public actor LampLibrary {
         func committed(_ copy: LampWritingRecovery) -> LampWritingRecovery {
             files.commit()
             if !claimed {
-                finishWritingMoves(queue, ids: [LampExactID(draft.id)], open: [])
-                removeDeletedWritingMedia([draft.id])
+                let cleanup = writingCleanup(for: [draft.id])
+                finishWritingMoves(queue, ids: [LampExactID(draft.id)], open: [], cleanup: cleanup)
+                removeDeletedWritingMedia([draft.id], cleanup: cleanup)
             }
             return copy
         }
@@ -7165,6 +7216,24 @@ public actor LampLibrary {
         }
     }
 
+    // The move journal and picture cleanup must make the same decision.
+    // Sample once under the module lock. An import starting later cannot
+    // place its first picture until we unlock.
+    private struct WritingCleanup {
+        let fileManager: FileManager
+        let installed: Set<String>
+        let imports: Set<String>
+        let importingKeys: Set<String>
+    }
+
+    private func writingCleanup(for ids: [String], imports: Set<String>? = nil) -> WritingCleanup {
+        let imports = imports ?? LampWritingImportHolds.open(in: rootURL)
+        return WritingCleanup(
+            fileManager: fileManager, installed: installedWritingFolders(among: ids),
+            imports: imports, importingKeys: Set(imports.map(LampBookMediaFiles.fileSystemKey))
+        )
+    }
+
     /// A client keeping files outside the library supplies both stores and
     /// its queued paths so a retry can recognize an interrupted document move.
     public func moveRescuedWritingFiles(
@@ -7175,21 +7244,50 @@ public actor LampLibrary {
         guard movesWritingFiles || files != nil else { return }
         let lock = try lockModuleIDs()
         defer { lock.unlock() }
-        try moveWritingFiles(try openUserDatabase(), in: files, device: device, open: open,
+        let cleanup = try writingCleanup(for: pendingWritingMoveSourceIDs())
+        try moveWritingFiles(try openUserDatabase(), in: files, device: device, open: open, cleanup: cleanup,
                              queuedRemovals: queuedRemovals, queueRemovals: queueRemovals)
+    }
+
+    func replayWritingMoves(
+        device: String?, open: inout Set<String>, openWritings: (@MainActor @Sendable () -> Set<String>)?
+    ) async throws {
+        guard movesWritingFiles else { return }
+        let lock = try lockModuleIDs()
+        let ids = try pendingWritingMoveSourceIDs()
+        guard !ids.isEmpty else { return }
+        try await replayWritingMoves(
+            try openUserDatabase(), device: device, open: &open, openWritings: openWritings,
+            cleanup: writingCleanup(for: ids), lock: lock
+        )
+    }
+
+    private nonisolated func replayWritingMoves(
+        _ queue: DatabaseQueue, device: String?, open: inout Set<String>,
+        openWritings: (@MainActor @Sendable () -> Set<String>)?, cleanup: WritingCleanup, lock: sending LampFileLock
+    ) async throws {
+        defer { lock.unlock() }
+        let editors = open.union(await openWritings?() ?? [])
+        try Task.checkCancellation()
+        // Keep the answer even if a different move fails.
+        open = editors.union(cleanup.imports)
+        try moveWritingFiles(queue, in: nil, device: device, open: editors, cleanup: cleanup, queueRemovals: nil)
     }
 
     // A file failure after commit cannot undo a save. Retry at gather, when
     // the client can also tell us which other editors are still open.
-    private func finishWritingMoves(_ queue: DatabaseQueue, ids: Set<LampExactID>, open: Set<String>) {
+    private nonisolated func finishWritingMoves(
+        _ queue: DatabaseQueue, ids: Set<LampExactID>, open: Set<String>, cleanup: WritingCleanup
+    ) {
         guard movesWritingFiles, !ids.isEmpty else { return }
-        do { try moveWritingFiles(queue, only: ids, in: nil, device: nil, open: open, queueRemovals: nil) }
-        catch { Self.logWritingCleanupFailure("Could not finish moving rescued writing files. Sync will retry.") }
+        do {
+            try moveWritingFiles(queue, only: ids, in: nil, device: nil, open: open, cleanup: cleanup, queueRemovals: nil)
+        } catch { Self.logWritingCleanupFailure("Could not finish moving rescued writing files. Sync will retry.") }
     }
 
-    private func moveWritingFiles(
+    private nonisolated func moveWritingFiles(
         _ queue: DatabaseQueue, only ids: Set<LampExactID>? = nil,
-        in stores: LampSyncWritingFiles?, device: String?, open: Set<String>,
+        in stores: LampSyncWritingFiles?, device: String?, open: Set<String>, cleanup: WritingCleanup,
         queuedRemovals: Set<String>? = nil,
         queueRemovals: (@Sendable ([String: Int64]) throws -> Void)?
     ) throws {
@@ -7199,17 +7297,16 @@ public actor LampLibrary {
             }
         }
         guard !moves.isEmpty else { return }
-        let owners = try queue.read { db in
-            let held = try String.fetchAll(db, sql: "SELECT id FROM personal_devotionals")
-            return LampSyncWritingFiles.Sweep(held: Set(held), open: open)
-        }
+        // An import can still roll back. Leave its move in the journal
+        // until a row owns the originals or a retry can clear them.
+        let owners = try LampSyncWritingFiles.Sweep(held: Set(Self.heldWritingIDs(in: queue)), open: open)
         let files = stores ?? LampSyncWritingFiles(libraryRoot: rootURL)
         let now = Date(timeIntervalSince1970: Double(Self.nowMilliseconds()) / 1_000)
         lazy var removals = queuedRemovals ?? Set(LampSyncRemovedModules.load(fromLibraryAt: rootURL).removedAt.keys)
         var failure: Error?
         for (old, new) in moves where ids?.contains(LampExactID(old)) != false {
             do {
-                if owners.isDraft(old) { continue }
+                if cleanup.importingKeys.contains(LampBookMediaFiles.fileSystemKey(old)) || owners.isDraft(old) { continue }
                 if owners.sweeps(old) {
                     let finished = try files.move(
                         from: old, to: new, device: device, at: now, queuedRemovals: removals
@@ -7222,7 +7319,7 @@ public actor LampLibrary {
                     guard finished else { continue }
                     // Immediate callers clean up at commit. On replay the editor
                     // has released the originals already copied to the rescue.
-                    if ids == nil { removeDeletedWritingMedia([old]) }
+                    if ids == nil { removeDeletedWritingMedia([old], cleanup: cleanup) }
                 }
                 try queue.write { db in
                     try db.execute(sql: "DELETE FROM writing_file_moves WHERE old_id = ? AND new_id = ?",
@@ -7290,13 +7387,41 @@ public actor LampLibrary {
     func removeEditableModuleDeletedElsewhere(
         id: String, kind: LampModuleKind, ifUnchangedSince gathered: PersonalRevision?,
         moduleExportAgreed: Bool = false, writingsRemovedByLedger: [String] = [],
-        open: Set<String> = [],
+        open: Set<String> = [], openWritings: (@MainActor @Sendable () -> Set<String>)? = nil,
         beforeMoving: (@Sendable (URL) -> Void)? = nil,
         onRescue: @Sendable (LampRescueNotice) -> Void = { _ in }
-    ) throws -> Bool {
+    ) async throws -> Bool {
         let lock = try lockModuleIDs()
-        defer { lock.unlock() }
         let queue = try openUserDatabase()
+        let imports = kind == .devotional ? LampWritingImportHolds.open(in: rootURL) : []
+        let result = try commitModuleRemoval(
+            queue, id: id, kind: kind, gathered: gathered, moduleExportAgreed: moduleExportAgreed,
+            writingsRemovedByLedger: writingsRemovedByLedger, open: open, imports: imports, beforeMoving: beforeMoving
+        )
+        if case .absent = result { return true }
+        guard case let .removed(writings, rescued, notice) = result else { return false }
+        if let ids = writings {
+            await finishRemovedWritings(
+                ids, rescued: rescued, queue: queue, open: open, openWritings: openWritings,
+                cleanup: writingCleanup(for: ids, imports: imports), lock: lock
+            )
+        } else {
+            lock.unlock()
+        }
+        if let notice { onRescue(notice) }
+        return true
+    }
+
+    private enum ModuleRemoval {
+        case absent, changed
+        case removed([String]?, Set<LampExactID>, LampRescueNotice?)
+    }
+
+    private func commitModuleRemoval(
+        _ queue: DatabaseQueue, id: String, kind: LampModuleKind, gathered: PersonalRevision?,
+        moduleExportAgreed: Bool, writingsRemovedByLedger: [String], open: Set<String>, imports: Set<String>,
+        beforeMoving: (@Sendable (URL) -> Void)?
+    ) throws -> ModuleRemoval {
         let prepared = try queue.read { db -> RemovalPreparation in
             guard let row = try Row.fetchOne(db, sql: "SELECT * FROM editable_modules WHERE id = ? AND kind = ?",
                                              arguments: [id, kind.rawValue]) else { return .absent }
@@ -7305,10 +7430,21 @@ public actor LampLibrary {
             else { return .changed }
             return .remove(state, try prepareRescue(db, module: Self.editableModule(row), state: state))
         }
-        if case .absent = prepared { return true }
-        guard case .remove(let state, var rescue) = prepared else { return false }
+        if case .absent = prepared { return .absent }
+        guard case .remove(let state, var rescue) = prepared else { return .changed }
         let rescued = Set(rescue.writings.map { LampExactID($0.id) })
         let files = LampRescueFiles(root: rootURL, staging: importStagingURL, beforeMoving: beforeMoving)
+        if !imports.isEmpty {
+            // A remote module deletion need not carry an item deletion.
+            // Without a rescue move there is no journal to retry cleanup.
+            let holds = Set(imports.map(LampBookMediaFiles.fileSystemKey))
+            let ids = try queue.read {
+                try String.fetchAll($0, sql: "SELECT id FROM personal_devotionals WHERE module_id = ?", arguments: [id])
+            }
+            for old in ids where !rescued.contains(LampExactID(old)) {
+                if holds.contains(LampBookMediaFiles.fileSystemKey(old)) { return .changed }
+            }
+        }
         if !rescued.isEmpty { rescue.workspaceStayedUnderOldID = files.hasWorkspace(for: rescued) }
         defer { files.discardUncommittedCopies() }
         try rescue.copyPictures(using: files)
@@ -7329,13 +7465,24 @@ public actor LampLibrary {
             }
             return (ids, notice)
         }
-        guard let result else { return false }
+        guard let result else { return .changed }
         files.commit()
-        finishWritingMoves(queue, ids: rescued, open: open)
-        finishModuleRemoval(id: id, writings: result.writings?.filter { !rescued.contains(LampExactID($0)) })
-        removeDeletedWritingMedia(result.writings?.filter { rescued.contains(LampExactID($0)) } ?? [])
-        if let notice = result.notice { onRescue(notice) }
-        return true
+        finishModuleRemoval(id: id, kind: kind)
+        return .removed(result.writings, rescued, result.notice)
+    }
+
+    // A store waiting on this lock can already occupy the library actor.
+    // Finish the committed rescue and unlock without going back to it.
+    private nonisolated func finishRemovedWritings(
+        _ ids: [String], rescued: Set<LampExactID>, queue: DatabaseQueue, open: Set<String>,
+        openWritings: (@MainActor @Sendable () -> Set<String>)?, cleanup: WritingCleanup, lock: sending LampFileLock
+    ) async {
+        defer { lock.unlock() }
+        let editors = open.union(await openWritings?() ?? [])
+        finishWritingMoves(queue, ids: rescued, open: editors, cleanup: cleanup)
+        let closed = ids.filter(LampSyncWritingFiles.Sweep(held: [], open: editors).sweeps)
+        removeDeletedWritingFiles(closed.filter { !rescued.contains(LampExactID($0)) }, cleanup: cleanup)
+        removeDeletedWritingMedia(closed.filter { rescued.contains(LampExactID($0)) }, cleanup: cleanup)
     }
 
     // A removal from another device must not date a new item deletion
@@ -7367,12 +7514,10 @@ public actor LampLibrary {
         return writings
     }
 
-    private func finishModuleRemoval(id: String, writings: [String]?) {
+    private func finishModuleRemoval(id: String, kind: LampModuleKind) {
         personalArchives["editable:\(id)"] = nil
-        try? removeFromIndex(id, index: writings == nil ? Self.noteIndex : Self.writingIndex)
-        if let writings {
-            removeDeletedWritingFiles(writings)
-        } else if let folder = LampPortableDevotionalMedia.folderURL(
+        try? removeFromIndex(id, index: kind == .notes ? Self.noteIndex : Self.writingIndex)
+        if kind == .notes, let folder = LampPortableDevotionalMedia.folderURL(
             rootURL: rootURL, scope: .note, ownerID: Self.noteModuleMediaOwnerID(id)
         ) {
             try? fileManager.removeItem(at: folder)
@@ -7429,6 +7574,7 @@ public actor LampLibrary {
             deletedAt: deletedAt, owners: .init(held: held, open: openAtMove),
             members: members, recordedPictures: recordedPictures
         ) : WritingPictures()
+        let work = files.workspaceSweep(deletedAt: deletedAt, members: members)
         let database = try openUserDatabase()
         let lock = try lockModuleIDs()
         // Finish all actor-isolated reads before handing off the lock.
@@ -7440,16 +7586,16 @@ public actor LampLibrary {
             }
         }
         return try await sweepWritingFiles(
-            files, deletedAt: deletedAt, held: held, openAtMove: openAtMove, openWritings: openWritings,
-            members: members, pictures: pictures, database: database, fileManager: fileManager, lock: lock, log: log
+            files, work: work, held: held, openAtMove: openAtMove, openWritings: openWritings,
+            pictures: pictures, database: database, fileManager: fileManager, lock: lock, log: log
         )
     }
 
     // A writer may already be blocking the library actor on this lock.
     // Neither the workspace operation nor unlock may need that actor.
     private nonisolated func sweepWritingFiles(
-        _ files: LampSyncWritingFiles, deletedAt: [String: Int64], held: Set<String>, openAtMove: Set<String>,
-        openWritings: (@MainActor @Sendable () -> Set<String>)?, members: [String: Int64],
+        _ files: LampSyncWritingFiles, work: LampSyncWritingFiles.WorkspaceSweep,
+        held: Set<String>, openAtMove: Set<String>, openWritings: (@MainActor @Sendable () -> Set<String>)?,
         pictures: WritingPictures, database: DatabaseQueue, fileManager: FileManager, lock: sending LampFileLock,
         log: LampSyncLog
     ) async throws -> LampSyncWritingFiles.Sweep {
@@ -7460,8 +7606,11 @@ public actor LampLibrary {
         open.formUnion(LampWritingImportHolds.open(in: rootURL))
         try Task.checkCancellation()
         let rows = held.union(try Self.heldWritingIDs(in: database))
+        // Even with only old deletions, gather needs the current drafts.
+        // No disk work or hop to the workspace actor in that case.
+        if work.times.isEmpty && pictures.candidates.isEmpty { return .init(held: rows, open: open) }
         var sweep = try await files.sweepWorkspaces(
-            deletedAt: deletedAt, held: rows, open: open, members: members, writes: writes, log: log
+            work, held: rows, open: open, writes: writes, log: log
         )
         let gone = sweep.unheldPictureKeys(in: pictures.candidates)
         guard !gone.isEmpty else { return sweep }
@@ -7549,10 +7698,11 @@ public actor LampLibrary {
 
     /// Clean up after commit while the module lock still protects these IDs.
     /// Leave sources and chats alone.
-    private func removeDeletedWritingFiles(
-        _ ids: [String], keepingSharedFiles: Bool = false
+    private nonisolated func removeDeletedWritingFiles(
+        _ ids: [String], cleanup: WritingCleanup, keepingSharedFiles: Bool = false
     ) {
         guard !ids.isEmpty else { return }
+        let fileManager = cleanup.fileManager
         let now = Self.nowMilliseconds()
         let reviews = LampWritingReviewStore(rootURL: rootURL)
         func local(_ folder: URL) -> Bool {
@@ -7588,15 +7738,16 @@ public actor LampLibrary {
                 }
             }
         }
-        if !keepingSharedFiles { removeDeletedWritingMedia(ids) }
+        if !keepingSharedFiles { removeDeletedWritingMedia(ids, cleanup: cleanup) }
     }
 
     // Pictures have already been copied at commit. Documents and marks can
     // still be waiting for an editor, a device name or a retry.
-    private func removeDeletedWritingMedia(_ ids: [String]) {
-        guard !ids.isEmpty else { return }
-        let installed = installedWritingFolders(among: ids)
-        for id in ids where !installed.contains(LampBookMediaFiles.fileSystemKey(id)) {
+    private nonisolated func removeDeletedWritingMedia(_ ids: [String], cleanup: WritingCleanup) {
+        let fileManager = cleanup.fileManager
+        for id in ids {
+            let key = LampBookMediaFiles.fileSystemKey(id)
+            if cleanup.installed.contains(key) || cleanup.importingKeys.contains(key) { continue }
             guard let folder = LampPortableDevotionalMedia.folderURL(rootURL: rootURL, scope: .devotional, ownerID: id),
                   LampSyncLocalWork.isReachedWithoutALink(folder, from: rootURL.standardizedFileURL, fileManager: fileManager),
                   fileManager.fileExists(atPath: folder.path) else { continue }
@@ -9771,8 +9922,9 @@ public actor LampLibrary {
             let writingKeys = Set(try heldWritingIDs().map(LampBookMediaFiles.fileSystemKey))
             for source in try fileManager.contentsOfDirectory(at: mediaSource, includingPropertiesForKeys: nil) {
                 let destination = mediaDestination.appendingPathComponent(source.lastPathComponent)
-                guard LampBookMediaFiles.fileSystemKey(source.lastPathComponent)
-                        == LampBookMediaFiles.fileSystemKey(LampMediaScope.devotional.folder),
+                let key = LampBookMediaFiles.fileSystemKey(source.lastPathComponent)
+                let writing = key == LampBookMediaFiles.fileSystemKey(LampMediaScope.devotional.folder)
+                guard writing || key == LampBookMediaFiles.fileSystemKey(LampMediaScope.note.folder),
                       try fileManager.attributesOfItem(atPath: source.path)[.type] as? FileAttributeType != .typeSymbolicLink else {
                     try fileManager.copyItem(at: source, to: destination)
                     continue
@@ -9782,7 +9934,8 @@ public actor LampLibrary {
                 ) else { throw CocoaError(.fileReadNoPermission) }
                 try fileManager.createDirectory(at: destination, withIntermediateDirectories: true)
                 for folder in try fileManager.contentsOfDirectory(at: source, includingPropertiesForKeys: nil)
-                    where writingKeys.contains(LampBookMediaFiles.fileSystemKey(folder.lastPathComponent)) {
+                    where !writing || writingKeys.contains(LampBookMediaFiles.fileSystemKey(folder.lastPathComponent)) {
+                    if try Self.isAttachmentStage(folder, using: fileManager) { continue }
                     try fileManager.copyItem(at: folder, to: destination.appendingPathComponent(folder.lastPathComponent))
                 }
             }

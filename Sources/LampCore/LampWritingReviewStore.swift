@@ -96,7 +96,10 @@ public struct LampWritingReviewStore: Sendable {
         let url = try url(writingID: review.writingID, document: review.document)
         let data = try review.encoded()
         return try Self.locks.holding(url) {
-            if (try? Data(contentsOf: url)) == data { return false }
+            if (try? Data(contentsOf: url)) == data {
+                LampSyncWritingFiles.Writes.record(url)
+                return false
+            }
             try FileManager.default.createDirectory(at: directoryURL, withIntermediateDirectories: true)
             try data.write(to: url, options: .atomic)
             LampSyncWritingFiles.Writes.record(url)

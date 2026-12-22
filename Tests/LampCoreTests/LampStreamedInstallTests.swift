@@ -314,6 +314,35 @@ struct LampStreamedInstallTests {
         #expect(fixture.nothingStaged)
     }
 
+    @Test(arguments: LampMediaScope.allCases)
+    func attachmentCleanupUsesTheStagingFoldersDate(_ scope: LampMediaScope) async throws {
+        let fixture = try Fixture()
+        defer { fixture.remove() }
+        let fm = FileManager.default
+        let parent = fixture.library.rootURL.appendingPathComponent("Media/\(scope.folder)")
+        let stale = parent.appendingPathComponent(".attachment+\(UUID().uuidString)")
+        let live = parent.appendingPathComponent(".attachment+\(UUID().uuidString)")
+        let legacy = parent.appendingPathComponent(".attachment-\(UUID().uuidString)")
+        let old = Date(timeIntervalSince1970: 1)
+        for folder in [stale, live] {
+            try fm.createDirectory(at: folder, withIntermediateDirectories: true)
+            let file = folder.appendingPathComponent("file")
+            try Data([1]).write(to: file)
+            try fm.setAttributes([.modificationDate: old], ofItemAtPath: file.path)
+        }
+        try Data([2]).write(to: legacy)
+        for item in [stale, legacy] {
+            try fm.setAttributes([.modificationDate: old], ofItemAtPath: item.path)
+        }
+        let backup = fixture.root.appendingPathComponent("backup")
+        try fm.createDirectory(at: backup, withIntermediateDirectories: true)
+        _ = try await fixture.library.exportPortableBackup(to: backup)
+        let files = backup.appendingPathComponent("Media/\(scope.folder)")
+        #expect(try fm.contentsOfDirectory(atPath: files.path).isEmpty)
+        _ = try await fixture.library.install(from: fixture.module(translation(name: "Alpha")))
+        #expect(try fm.contentsOfDirectory(atPath: parent.path) == [live.lastPathComponent])
+    }
+
     /// An install that died more than a day ago leaves a folder the next
     /// install clears; a younger one may be another process's, still going.
     @Test func aStaleStagingFolderIsClearedAndAYoungOneKept() async throws {

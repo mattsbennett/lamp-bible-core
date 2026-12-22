@@ -831,9 +831,9 @@ public struct LampSyncLibraryPass {
     ) async throws -> GatheredLibrary {
         // A quit can leave the old files beside a committed rescue. Give
         // them their new owner before any sweep sees a deleted writing.
-        let openAtMove = openWritings?() ?? []
+        var openAtMove = openWritings?() ?? []
         do {
-            try await library.moveRescuedWritingFiles(device: deviceName, open: openAtMove)
+            try await library.replayWritingMoves(device: deviceName, open: &openAtMove, openWritings: openWritings)
         } catch {
             try Task.checkCancellation()
             log(.warning, "Could not finish moving rescued writing files. Sync will retry.", String(describing: error))
