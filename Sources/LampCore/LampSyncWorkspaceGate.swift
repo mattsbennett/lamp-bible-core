@@ -509,13 +509,10 @@ public struct LampSyncWorkspaceGate {
                     if tables.contains("devotional_entries") {
                         writing = true
                         try protectWritings(in: db, owners: &installs.owners)
-                        installs.writingDatabases.insert(LampExactID(name))
                     } else if tables.contains("module_format") {
                         guard let type = try String.fetchOne(db, sql: "SELECT module_type FROM module_format LIMIT 1"),
-                              let kind = LampModuleKind(rawValue: type)
+                              let kind = LampModuleKind(rawValue: type), kind != .devotional
                         else { throw LampLibraryError.unsupportedModuleSchema }
-                        writing = kind == .devotional
-                        if writing { throw LampLibraryError.unsupportedModuleSchema }
                     } else if tables.isDisjoint(with: ["translation_meta", "translations", "module_metadata",
                         "series_meta", "commentary_books", "book_modules", "plans", "quiz_modules",
                         "note_entries", "highlight_meta", "highlight_sets"]) {
@@ -538,6 +535,9 @@ public struct LampSyncWorkspaceGate {
                 try LampLibrary.readStudyDatabase(at: url, fileManager: files) { db, _ in
                     try protectWritings(in: db, owners: &installs.owners)
                 }
+                // Alone, the database can be from an install that failed
+                // after the archive the server's records describe was lost.
+                installs.writingDatabases.insert(LampExactID(name))
             } catch {
                 try Task.checkCancellation()
                 installs.archiveIDs = false

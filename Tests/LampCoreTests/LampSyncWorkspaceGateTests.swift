@@ -407,7 +407,7 @@ struct LampSyncWorkspaceGateTests {
         }
     }
 
-    @Test func lostInstallCannotEarnThirtyOneDays() async throws {
+    @Test(arguments: [false, true]) func lostInstallCannotEarnThirtyOneDays(leavesDatabase: Bool) async throws {
         try await fixture { c in
             let publisher = try Client(sharing: c.store)
             defer { publisher.remove() }
@@ -421,7 +421,8 @@ struct LampSyncWorkspaceGateTests {
             #expect(try await c.library.editableModule(id: "study") == nil)
             let db = try #require(c.library.installedDatabaseURL(moduleID: "study"))
             let archive = db.deletingPathExtension().lastPathComponent + ".lamp"
-            try fm.removeItem(at: db)
+            // A hand install that fails before its archive is in place leaves only its database.
+            if leavesDatabase { try await install(c, id: "older") } else { try fm.removeItem(at: db) }
             try fm.removeItem(at: c.library.rootURL.appendingPathComponent("Modules/" + archive))
             let revision = try #require(c.record(path)?.effectiveRevision)
             for t: Int64 in 101...132 {
