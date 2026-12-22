@@ -253,6 +253,26 @@ struct LampNoteOperationsTests {
         #expect(try await moduleRevision() == module)
     }
 
+    @Test func aBlankSaveWithoutANoteRecordsNoDeletion() async throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let library = LampLibrary(rootURL: root)
+        try await library.createEditableModule(kind: .notes, name: "Study")
+        for module in [LampPersonalModule.notes.id, "study"] {
+            let id = LampLibrary.noteID(moduleID: module, reference: first)
+            #expect(try await library.setPersonalVerseNote(reference: first, moduleID: module, content: " \n") == nil)
+            #expect(try await library.personalDeletionLedger().entry(.note, id) == nil, "\(module)")
+
+            // Clearing a note that is there still deletes it.
+            try await library.setPersonalVerseNote(reference: first, moduleID: module, content: "Words")
+            try await library.setPersonalVerseNote(reference: first, moduleID: module, content: " ")
+            #expect(try await library.verseNotes(reference: first, moduleID: module).isEmpty)
+            #expect(try await library.personalDeletionLedger().entry(.note, id)?.deletedAt != nil, "\(module)")
+        }
+        await #expect(throws: LampLibraryError.self) {
+            try await library.setPersonalVerseNote(reference: first, moduleID: "gone", content: " ")
+        }
+    }
+
     @Test func aTextOnlyReplacementSweepsTheDeletedNotesPicture() async throws {
         defer { try? FileManager.default.removeItem(at: root) }
         let library = LampLibrary(rootURL: root)

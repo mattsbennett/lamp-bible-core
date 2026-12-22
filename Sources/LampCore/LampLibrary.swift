@@ -7989,6 +7989,16 @@ public actor LampLibrary {
                 // Other devices hold My Notes by verse. Record nothing under a
                 // stray's ID because a module's note can share it elsewhere.
                 guard let edit, !edit.isEmpty else {
+                    // A blank save where there is no note removes nothing.
+                    // Recorded as a deletion, it would outrank an older note
+                    // that another device hasn't sent yet.
+                    if edit != nil, rows.isEmpty,
+                       try Row.fetchOne(db, sql: "SELECT module_id, verse_id FROM personal_notes WHERE id = ?",
+                                        arguments: [id]) == nil {
+                        try Self.requireNotesModule(db, id: moduleID)
+                        saved = nil
+                        continue
+                    }
                     var now = Self.nowMilliseconds()
                     for row in rows where !LampExactID.same(row["id"], id) {
                         let floor = LampPersonalSaveStamp.startOfSecond(after: row["last_modified"])
