@@ -455,6 +455,38 @@ struct LampNoteOperationsTests {
         #expect(try await stored(library, module) == before)
     }
 
+    /// Swift calls two spellings of an accent equal. The file doesn't.
+    @Test func aCheckedSaveTellsTwoSpellingsApart() async throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let (library, elsewhere) = try await libraries()
+        let module = LampPersonalModule.notes.id
+        let (joined, split) = ("caf\u{E9}", "cafe\u{301}")
+        try #require(joined == split)
+        func texts(_ note: LampVerseNote?) -> [[UInt8]] {
+            guard let note else { return [] }
+            return ([note.title ?? "", note.content] + note.footnotes.flatMap { [$0.id, $0.content] }).map { Array($0.utf8) }
+        }
+        func spelled(_ field: Int, _ word: String) -> LampVerseNote {
+            func text(_ place: Int) -> String { place == field ? word : joined }
+            return note(text(1), in: module, title: text(0), footnotes: [.init(id: text(2), kind: "note", content: text(3))])
+        }
+        for field in 0..<4 {
+            let (held, theirs) = (spelled(field, joined), spelled(field, split))
+            try await elsewhere.saveVerseNote(theirs, preserveLastModified: true)
+            let outcome = try await library.savePersonalVerseNote(
+                .init(content: "Mine"), reference: second, moduleID: module, over: held
+            )
+            #expect(outcome == .changed(theirs), "\(field)")
+            #expect(texts(try await shown(library, module)) == texts(theirs), "\(field)")
+
+            _ = try await library.savePersonalVerseNote(
+                .init(title: held.title, content: held.content, footnotes: held.footnotes),
+                reference: second, moduleID: module, over: theirs
+            )
+            #expect(texts(try await shown(library, module)) == texts(held), "\(field)")
+        }
+    }
+
     @Test(arguments: modules) func aBlankCheckedSaveChangesNothing(module: String) async throws {
         defer { try? FileManager.default.removeItem(at: root) }
         let (library, _) = try await libraries()

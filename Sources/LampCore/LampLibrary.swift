@@ -4632,10 +4632,14 @@ public actor LampLibrary {
             && LampExactID.same(a.id, b.id) && LampExactID.same(a.moduleID, b.moduleID)
             && LampExactID.same(a.title, b.title) && LampExactID.same(a.content, b.content)
             && LampExactID.same(a.mediaJSON, b.mediaJSON) && a.verseReferences == b.verseReferences
-            && a.footnotes.elementsEqual(b.footnotes) {
-                LampExactID.same($0.id, $1.id) && LampExactID.same($0.kind, $1.kind)
-                    && LampExactID.same($0.content, $1.content)
-            }
+            && sameFootnotes(a.footnotes, b.footnotes)
+    }
+
+    private static func sameFootnotes(_ a: [LampVerseFootnote], _ b: [LampVerseFootnote]) -> Bool {
+        a.elementsEqual(b) {
+            LampExactID.same($0.id, $1.id) && LampExactID.same($0.kind, $1.kind)
+                && LampExactID.same($0.content, $1.content)
+        }
     }
 
     /// A replacement can carry the same second, even the same preview.
@@ -8781,11 +8785,11 @@ public actor LampLibrary {
     private static func saysTheSame(_ stored: LampVerseNote, _ other: LampVerseNote) throws -> Bool {
         func title(_ note: LampVerseNote) -> String? { note.title?.nilIfBlank == nil ? nil : note.title }
         return try stored.reference == other.reference && LampExactID.same(stored.moduleID, other.moduleID)
-            && title(stored) == title(other) && stored.content == other.content
+            && LampExactID.same(title(stored), title(other)) && LampExactID.same(stored.content, other.content)
             && stored.verseReferences == other.verseReferences
             && LampSyncJSONComparison.sameValue(stored.mediaJSON, other.mediaJSON)
-            && (stored.footnotes == other.footnotes
-                || stored.footnotes == verseFootnotes(from: footnotesJSON(other.footnotes)))
+            && (sameFootnotes(stored.footnotes, other.footnotes)
+                || sameFootnotes(stored.footnotes, verseFootnotes(from: footnotesJSON(other.footnotes))))
     }
 
     private static func footnotesJSON(_ footnotes: [LampVerseFootnote]) throws -> String {
