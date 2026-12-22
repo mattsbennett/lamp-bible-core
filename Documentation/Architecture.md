@@ -98,13 +98,15 @@ a `LampSyncRemoteStore` (WebDAV or a folder) and a `LampSyncPassLibrary`.
   something no ledger records has changed.
 - `LampSyncEditableInstallChecks` hold what a pass promises about an
   editable collection. Core runs them over `LampSyncLibraryPass` on a real
-  library, on Linux too, and each app over its own whole pass.
+  library, on Linux too, and the Mac over its own whole pass.
 
 The Mac runs `LampSyncLibraryPass` from `LibrarySyncController`, passing
 its device name and workspace setting. The controller keeps
 scheduling, credentials, status, offloads and the move from the older
-layout. The phone runs `LampSyncBundlePass` through its own pass over its
-own data layer, and its settings database and provider switch still use
+layout. The phone runs `LampSyncLibraryPass` from `LibrarySyncPass`, after
+its older store has moved into the library. It supplies its own settings
+part, mirrors decks separately and leaves workspace files other than
+writing documents out. Its settings database and provider switch use
 `LampSyncSettingsPlanner` and `LampSyncBackendTransition`.
 
 A library still in the older layout, one archive of the whole library

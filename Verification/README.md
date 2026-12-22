@@ -302,9 +302,8 @@ path on any source makes the copy undated, even after a source switch.
 Failing a match, a record without a digest on the active source cannot
 establish a change. Outside a pass, with no active source, any such
 record leaves the copy undated. Swift selects the record and clears
-old arrival dates on agreed copies once. The phone dates notes modules
-through core with records from all sources and its queued removals.
-It checks only the active source for its six read-only kinds.
+old arrival dates on agreed copies once. Both apps run this pass, so the
+rule is the same for every kind.
 
 A hand install takes the time of the choice. Downloads and portable restores
 take the epoch, which reports no save (`installedModuleSavedAt`). Under a
@@ -622,13 +621,13 @@ imported as sync, so it can clear a pair too; other hand imports leave
 the pair alone. The sweep still removes unreadable copies, missing rows and pairs
 whose contents now agree.
 
-The phone keeps unresolved writing conflicts, and note conflicts until the
-notes claim, in its module database across restarts. A module with an unsettled conflict is held back by the pass,
-neither published nor fetched as missing (`pendingModuleConflictBlocksExport`,
-`changedModuleRevisionBlocksResolvedExport`). Its publication marker is
-cleared only once the records show the module's export uploaded; a failed or
-unconfirmed write leaves it marked (`locallyKeptRowRequiresPublication`,
-`failedModuleWriteRetainsPublication`, `successfulModuleWriteClearsPublication`).
+Until the phone has converted a kind, an unresolved conflict stays in its
+module database across restarts. No pass runs before then. Conversion moves
+each conflict into the library with its item, or saves it in Files if the
+item can't move. A hand import into an unconverted kind marks the module for
+publication if it kept a newer row from here
+(`locallyKeptRowRequiresPublication`). The mark doesn't stop conversion, and
+core's first pass compares the module itself.
 
 **Deletion ledgers.** Personal content, decks and workspace files keep one
 ledger shape: per item, the latest save and the latest deletion, merged by
@@ -736,13 +735,13 @@ skip an import (`changedModulePathRequiresImport`). `needsImport` downloads
 whenever the remote revision is missing, even if the stored one is missing
 too (`missingRemoteRevisionRequiresImport`). Revisions compare as tokens, so a
 quoted listing tag matches the bare revision recorded after this device's own
-upload (`quotedListingOfOwnUploadMaySkip`); a weak tag cannot skip an import,
-because the WebDAV adapters pass on only strong revisions
-(`weakListingCannotSkipThroughTheAdapter`, `needsImportByToken`), and iCloud
-passes a content digest.
+upload (`quotedListingOfOwnUploadMaySkip`). A weak tag cannot skip an import
+if the caller drops it first (`weakListingCannotSkipThroughTheAdapter`,
+`needsImportByToken`). Neither app calls `needsImport`. The file plan decides
+what a pass fetches.
 
-The phone reads a module's body and its revision together: WebDAV returns
-bytes and strong ETag from one GET, and iCloud derives a digest from its
+A store reads a file's body and its revision together: WebDAV returns bytes
+and ETag from one GET, and the folder store derives a digest from its
 coordinated read. The listing revision only decides whether to fetch
 (`changedModuleBetweenListAndGetUsesGetRevision`,
 `iCloudModuleRevisionDescribesReadBody`).
@@ -762,21 +761,18 @@ The inspector also checks every present owner column against the module ID,
 so a matching header over foreign rows is refused
 (`foreignSQLiteOwnerKeepsInstalled`, `foreignPersonalStudyRowCannotMerge`).
 
-The phone replaces a read-only SQLite module by retiring old rows and copying
-new ones inside one write transaction, with its registry metadata; a failed
-copy or metadata save keeps what was installed
+A module opened by hand on the phone goes into the library once its kind is
+converted. Until then the phone replaces a read-only module by retiring old
+rows and copying new ones inside one write transaction, with its registry
+metadata; a failed copy or metadata save keeps what was installed
 (`failedSQLiteCopyKeepsInstalledRows`, `failedMetadataSaveKeepsInstalledRows`).
 Copied child rows use plain `INSERT`, so a key belonging to another module
 fails and rolls back (`foreignImportKeyCollisionKeepsInstalled`). Editable note
 and writing reconciliation reads, merges and saves rows, conflicts and
 publication markers in one transaction
 (`failedEditableMergePreservesWholeState`). The phone imports SQLite modules
-only. The importer for a translation the person opens themselves
-checks the schema type and ID first and replaces in one transaction
-(`wrongTranslationSchemaTypeCannotImport`,
-`invalidTranslationSchemaIDCannotImport`,
-`failedTranslationSchemaReplacementKeepsInstalled`). All of this relies on
-SQLite's transactions.
+only. Core compiles a translation in another format into a module first, and
+it takes the same path. All of this relies on SQLite's transactions.
 
 ### Writing content and media
 
@@ -997,8 +993,8 @@ and writes a literal leading U+FEFF behind one so it survives reopening.
       `preferenceBasesAfterPublish`);
     - revising rich writing blocks (`reviseRichDevotionalBlock` and its kin,
       `devotionalStoredBody`);
-    - which kinds each app reports a save time for: the obligation is
-      modelled, the reporting is each app's.
+    - which kinds the gather reports a save time for: the obligation is
+      modelled, the reporting is Swift's.
     - portable media import (`mediaImportChoice`, `portableMediaMayCommit`,
       `mediaMetadataAfterBridge`).
 
@@ -1016,9 +1012,9 @@ and writes a literal leading U+FEFF behind one so it survives reopening.
 | Path | Shared implementation | Lean rules | Remaining verification boundary |
 | --- | --- | --- | --- |
 | Per-file library and settings bundle | `LampSyncFolderLayout`, `LampSyncLibraryManifest`, `LampSyncFilePlan`, `LampSyncSettingsBundle`, `LampSyncSettingsStore`, conditional `delete(path:condition:)` | `mergeManifestEntry`, `recordWrite`, `adoptFile`, `pruneTombstone`, `filePlanAction`, `listedRevision`, `settingsUpdate` and `bundlePathHolds` (conformance), `bundleRead`, `mayClaim` and `settingsWrite` (conformance), `deletingNeedsATombstone`, `anUnknownFileIsAdopted`, `noRecordNeverOverwrites`, `aRecordedMemberIsNeverRead`, `tombstoneLifetimeCost` | Revisions are compared within one provider; a value-equal import must not mark content changed, which each app's importer keeps |
-| Pass engine | `LampSyncBundlePass`, `LampSyncFileRecords`, `LampSyncLocalFile`, `LampSyncLibraryLayout`, `LampSyncBundleLedgers` | `passTrace` (conformance), `aPassKeepsTheOrder`, `aPassStartsByClaimingTheBundle`, `aPublishPassesTheGate`, `oneBundleWriteAtMost`, `aReapComesWithItsBundleWrite` | What each app gathers, imports and applies is the app's |
+| Pass engine | `LampSyncBundlePass`, `LampSyncFileRecords`, `LampSyncLocalFile`, `LampSyncLibraryLayout`, `LampSyncBundleLedgers` | `passTrace` (conformance), `aPassKeepsTheOrder`, `aPassStartsByClaimingTheBundle`, `aPublishPassesTheGate`, `oneBundleWriteAtMost`, `aReapComesWithItsBundleWrite` | The settings a client supplies, and what it shows of the result, are the client's |
 | Deleting a copy here | `LampSyncLocalDeletion`, the plan's `deletable` | `deleteTarget` (conformance), `mayRecordRemoval`, `everyRecordedRemovalIsCarriedOut`, `aCollectionIsNeverDeletedWhole`, `aModuleRemovalNamesItsPathsID`, `thePlanNeverAsksForARefusedDeletion`, `aRefusedDeletionGoesBackUp`, `aRefusedTombstoneHidesNothing`, `aWriteSupersedesATombstoneFromAFastClock` | Each app must call it on both sides; its library carries the deletion out |
-| Save times and quiet passes | `LampSyncSavedAt`, `LampSyncFilePlan`, `LampSyncFileRecords`, each app's gather | `arrivalAgreed`, `installedChoice`, `installedModuleSavedAt` and `prefersLocalInstall` (conformance), `anAgreedCopyIsNeverAChoice`, `aPathRemovedHereAgreesNothing`, `unreadableRecordsAgreeNothing`, `aSaveAfterTheDeletionSurvives`, `anUnreportedSaveLosesToADeletion`, `aSettledFileNeedsNothing`, `aSettledDeletionNeedsNothing` | Which kinds report a save time is each app's, held by its own tests |
+| Save times and quiet passes | `LampSyncSavedAt`, `LampSyncFilePlan`, `LampSyncFileRecords`, `LampSyncLibrarySide` | `arrivalAgreed`, `installedChoice`, `installedModuleSavedAt` and `prefersLocalInstall` (conformance), `anAgreedCopyIsNeverAChoice`, `aPathRemovedHereAgreesNothing`, `unreadableRecordsAgreeNothing`, `aSaveAfterTheDeletionSurvives`, `anUnreportedSaveLosesToADeletion`, `aSettledFileNeedsNothing`, `aSettledDeletionNeedsNothing` | Which kinds report a save time is the gather's, held by Swift tests |
 | Moving an earlier library | `LampSyncSettingsStore.earlierLibrary`, `migratePhoneLibrary`, `LampSyncLibraryMigration`, `LampSyncArchiveRemote.read`, `LampSyncFolderPublisher.capture` | `earlierLibrary`, `archiveKeeper`, `entryFate` and `macMigrationStep` (conformance), `onlyAnEmptyLibraryIsNew`, `anEntryThePhoneNeverWritesSettlesIt`, `everySettingAndLedgerIsCarried`, `onlyBookkeepingIsDropped`, `theMigrationWritesOnlyOverTheArchiveItImported`, `aMigratedLibraryIsLeftAlone` | Reading the old files is format conversion, tested against captured fixtures |
 | Writes and revisions | `LampSyncConditionalWrite`, `LampWebDAVStorage`, `LampSyncRemoteDirectories`, `LampSyncContentRevision` | `conditionalWrite`, `landing` (conformance), `landingIsSound`, `settleByBytes`, `confirmWrite`, `writeOutcome` (conformance), `namesSameRevision` (conformance), `collectionConfirmed`, `combinedETagsCannotAuthorizeWrite`, `forbiddenWebDAVHeadIsNotAbsence` | The server must honour strong ETag preconditions; transport behaviour is Swift-tested |
 | Folder provider | `LampSyncDirectoryStore`, `LampSyncSettingsBundle.merge(version:)`, `LampSharedPreferenceLedger` | `directoryWrite`, `directoryDelete`, `versionMerges` and `versionMerge` (conformance), `directoryWriteIsTheCoordinatedCheck`, `unresolvedVersionsStopTheFile`, `aVersionIsMergedOrStops`, `versionMergeIgnoresWhichCopyIsCurrent`, `aLaterEditSurvivesEitherWay` | No server-side precondition against a later remote upload; file coordination and `NSFileVersion` are the OS's |
@@ -1026,7 +1022,6 @@ and writes a literal leading U+FEFF behind one so it survives reopening.
 | Phone settings merge | `LampSyncSettingsPlanner`, `LampSyncThreeWaySet`, `LampSyncThreeWayValue` | `mergeMembership`, `chooseWholeValue`, `chooseReading`, `baselessReading` (conformance), `chooseWithoutBase` | SQLite serialisation of the settings database |
 | Mac settings journal | macOS `LampSyncSettingsCommit`, `LampSyncBundleSettings` | `stageMacSettings`, `aSettingChangedDuringThePassIsNeverReverted`, `recoverMacSettings`, `pendingMacSettingsReplayCompletesPull`, `distinctMacSettingsEditBlocksReplay`, `mixedMacSettingsReplayToWholePlan` | Property-list write, UserDefaults flush and journal removal surviving interruption |
 | Module files and import | `LampSyncModuleFiles`, `LampSyncModuleFolder`, `LampPortableModuleInspector` | `selectedCandidateIndex`, `needsImportByToken`, `moduleFolderListing` (conformance), `supersededCanonicalCannotHideActiveLegacy`, `missingRemoteRevisionRequiresImport`, `canonicalModuleRequiresEmbeddedIdentity`, `foreignSQLiteOwnerKeepsInstalled`, `sqliteImportAllowed`, `sqliteReplacementResult`, `failedEditableMergePreservesWholeState` | SQLite execution and JSON decoding |
-| Phone translation JSON | `LampSyncContentRevision` for the file revision; one GRDB transaction for metadata, books, verses and headings | `translationSchemaAllowed`, `failedTranslationSchemaReplacementKeepsInstalled`, `foreignImportKeyCollisionKeepsInstalled` | JSON decoding and SQLite execution |
 | Writing content and media | `LampPortableDevotionalContent`, `LampDevotionalMediaReference`, `LampPortableDevotionalMedia`, `LampSyncReferencedMedia`, `LampSyncDevotionalMedia`, `LampSyncPersonalExport` | `richDevotionalBlocksKeepTheirContent`, `unchangedRichDevotionalBlockIsExact`, `movedRichSectionKeepsIdentity`, `iosRichEditStoresRevisedBlocks`, `bracketedMarkdownWithoutBlockSchemaKeepsMarkdown`, `existingMediaMetadataIsPreserved`, `mediaBatchComplete` (conformance), `failedMediaTransferBlocksCompletion`, `macHighlightAllowsPublish` (conformance), `emptyMacHighlightSetMayBeSkipped` | Media has no merge base; local media files and SQLite rows are separate writes |
 | Phone provider switching | `LampSyncBackendTransition`, `LampSyncEngine`, local recovery record | `deferredBackendWipe`, `backendActivationOccurs`, `backendTransition` and `cancellableRunTrace` (conformance), `pendingBackendMarker`, `newBackendAt` | The switch spans user.db, the old module store and the library, with no transaction across them; sync is suspended until a failed rollback can be recovered |
 | Personal deletions (notes, writing, highlights, themes, sets) | `LampPersonalDeletionLedger`, `LampLibrary` ledger merge and apply, `LampSyncBundleLedgers` | `tombstoneDeletes` and `mergeTombstone` (conformance: `tombstone`, `tombstoneMerge`), `mergeTombstone_comm`, `mergeTombstone_assoc`, `mergeTombstone_idem`, `exchangedLedgersAgree`, `editAfterDeletionSurvives`, `equalTimeFavoursDeletion` | Device clocks are assumed comparable; the SQL upsert is the Swift `merged(with:)` rule |

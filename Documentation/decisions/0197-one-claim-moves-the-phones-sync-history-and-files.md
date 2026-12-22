@@ -8,19 +8,21 @@ after a provider switch.
 Once all nine collections have moved, the phone takes the pass gate.
 It copies writing documents, review marks and module pictures into the
 library and saves the records for every source. One `sync` claim in
-`usermodules.db` switches the phone to core’s pass and the new folders
+`usermodules.db` lets core’s pass run and selects the new folders
 together. If an editor has already taken the old folders, the move waits
 for another launch so the editor can safely save there.
 
-Keeping the originals costs space. It lets the phone’s pass keep working
-until commit. A retry can reuse copies that match in size and modification
-time, but must rebuild the records even if the last row has gone. After
+Keeping the originals costs space. It leaves the old store and its folders
+usable until commit. A retry can reuse copies that match in size and
+content, but must rebuild the records even if the last row has gone. After
 commit the old sync tables are frozen. If the library records are
-unreadable, the phone stops sync.
-Falling back would lose agreements made since the move.
+unreadable, the phone stops sync. Going back to the old records would lose
+agreements made since the move.
 
 The records file can be complete before the claim commits. It cannot
 prove ownership. The phone writes `.lamp-phone-library` only after commit.
 A writable open can restore the marker from the claim or restore all ten
 claims from the marker, even in a replacement database. If both proofs
-are lost, the phone has to use its own pass again.
+are lost, the phone has to convert again before it can sync. It can take
+back personal data already in the library if the old store holds none. A
+read-only module it can’t prove it moved pauses that kind.

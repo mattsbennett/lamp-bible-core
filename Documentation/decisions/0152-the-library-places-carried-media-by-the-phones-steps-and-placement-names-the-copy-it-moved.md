@@ -36,13 +36,13 @@ the staged copy had been copied from another volume, and the library's
   the place in the instant after is never taken for this one, on one volume
   or two. `Placed` is built from it. `place(staged:at:)` stays, answering the
   outcome alone.
-- **No `isNameTaken` in the library.** The phone's pass refuses a
-  commentary's picture whose name its folder holds in another spelling
-  (`mediaNameTaken`), so the phone passes that rule to `place`. The Mac's
-  pass has no such rule: through core's `referencedMedia` and
-  `LampSyncReferencedMedia` it takes such a file as here, and its reader
-  shows it. So the library keeps the placement's answer, the same bytes
-  (`alreadyHere`) or other bytes, as the Mac's pass would.
+- **No `isNameTaken` in the library.** The phone's own import refuses a
+  commentary's picture whose name its folder holds in another spelling, so
+  the phone passes that rule to `place`. Core's pass has no such rule:
+  through `referencedMedia` and `LampSyncReferencedMedia` it takes such a
+  file as here, and the Mac's reader shows it. So the library keeps the
+  placement's answer, the same bytes (`alreadyHere`) or other bytes, as the
+  pass would.
 
 The library now also asks for space for a kind whose table is dropped
 unplaced, the rest of the module twice over, as `prepare` asks. It did not

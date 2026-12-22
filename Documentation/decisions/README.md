@@ -442,11 +442,12 @@ when a document and its marks survive a deletion elsewhere.
 0196 (a removed module leaves its pictures on the server) covers local
 folder ownership and how a reinstall recovers the pictures.
 
-0197 (one claim moves the phone’s sync history and files) covers why the
-phone switches passes and folders together and how it recovers ownership.
+0197 (one claim moves the phone’s sync history and files) covers why sync
+and the new folders start together and how the phone recovers ownership.
 
 0198 (the phone converts before sync) covers when a rebuild could replace
-a richer file and why queued deletions move one source at a time.
+a richer file, what happens to a module that can’t move and why queued
+deletions move one source at a time.
 
 0199 (a device can leave a module on the server) covers client choices
 and the revisions core withholds after a refused install.

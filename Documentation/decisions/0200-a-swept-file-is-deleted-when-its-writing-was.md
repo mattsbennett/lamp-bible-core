@@ -61,9 +61,6 @@ because it runs first.
 - The fortnight for retrying a failed server removal and the 180 days
   before pruning run from the stamped deletion. A late sweep can have
   no retry left, leaving a file on the server if removal fails.
-- Until the phone claims sync, its own pass gives surviving writings
-  no protection against sweeps. As before, a sweep can take unchanged
-  files even when the phone keeps the writing.
 - Backup restore and the phone's deck plans use dates on disk. If the
   library pass could raise a deck's date only in memory, a later plan
   can still remove the deck.

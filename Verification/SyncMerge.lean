@@ -835,51 +835,13 @@ theorem wipedRowsKeepMarkerUntilCleared :
       newBackendAt 5 = false := by
   decide
 
--- iOS keeps unresolved module record conflicts in its local database. A
--- matching remote hash is not permission to publish while any row remains.
--- For iCloud, the hash comparison is a preflight and cannot make the later
--- provider write atomic.
-def editableModuleExportAllowed
-    (pendingConflicts : List Nat) (expected observed : Option Nat) : Bool :=
-  pendingConflicts.isEmpty && expected == observed
-
-theorem pendingModuleConflictBlocksExport
-    (key : Nat) (rest : List Nat) (expected observed : Option Nat) :
-    editableModuleExportAllowed (key :: rest) expected observed = false := by
-  simp [editableModuleExportAllowed]
-
-theorem matchedModuleRevisionAllowsResolvedExport (revision : Nat) :
-    editableModuleExportAllowed [] (some revision) (some revision) = true := by
-  simp [editableModuleExportAllowed]
-
-theorem changedModuleRevisionBlocksResolvedExport
-    (expected observed : Option Nat) (h : expected ≠ observed) :
-    editableModuleExportAllowed [] expected observed = false := by
-  simp [editableModuleExportAllowed, h]
-
-theorem oneResolvedConflictCannotReleaseOther (expected observed : Option Nat) :
-    editableModuleExportAllowed [2] expected observed = false := by
-  simp [editableModuleExportAllowed]
-
 -- A resolved choice and any locally retained newer row need publication.
--- The local marker survives failed writes and disappears only after success.
 def pendingPublicationAfterMerge (previous localKept : Bool) : Bool :=
   previous || localKept
-
-def pendingPublicationAfterWrite (pending writeSucceeded : Bool) : Bool :=
-  pending && !writeSucceeded
 
 theorem locallyKeptRowRequiresPublication (previous : Bool) :
     pendingPublicationAfterMerge previous true = true := by
   simp [pendingPublicationAfterMerge]
-
-theorem failedModuleWriteRetainsPublication (pending : Bool) :
-    pendingPublicationAfterWrite pending false = pending := by
-  simp [pendingPublicationAfterWrite]
-
-theorem successfulModuleWriteClearsPublication (pending : Bool) :
-    pendingPublicationAfterWrite pending true = false := by
-  simp [pendingPublicationAfterWrite]
 
 -- The format model covers the canonical .lamp and legacy .json case. Swift
 -- also ranks .db.zlib and .db between them.
@@ -1247,24 +1209,6 @@ theorem replayableMacSettingsReachPlannedValues
     (allowed : macSettingKeysReplayable keys = true) :
     recoverMacSettingKeys keys = some (keys.map (·.planned)) := by
   simp [recoverMacSettingKeys, allowed]
-
--- Translation-schema replacement uses the same all-or-rollback result for
--- translation metadata, books, verses, and headings.
-theorem failedTranslationSchemaReplacementKeepsInstalled
-    (installed : EditableSyncState) :
-    editableCommit installed none = installed := by
-  rfl
-
-def translationSchemaAllowed (validID translationType : Bool) : Bool :=
-  validID && translationType
-
-theorem wrongTranslationSchemaTypeCannotImport (validID : Bool) :
-    translationSchemaAllowed validID false = false := by
-  simp [translationSchemaAllowed]
-
-theorem invalidTranslationSchemaIDCannotImport (translationType : Bool) :
-    translationSchemaAllowed false translationType = false := by
-  simp [translationSchemaAllowed]
 
 def mediaBatchComplete (referencesAndTransfers : List Bool) : Bool :=
   referencesAndTransfers.all id
@@ -2548,9 +2492,8 @@ theorem namesSameRevision_symm (a b : Option SpelledRevision) :
   simp only [namesSameRevision, beq_iff_eq]
   exact eq_comm
 
--- `LampSyncModuleFiles.needsImport` compares tokens. The WebDAV adapters pass
--- on only strong revisions, so a weak listing tag arrives as no revision at
--- all and forces the import; iCloud passes a content digest.
+-- `LampSyncModuleFiles.needsImport` compares tokens, so a caller must drop a
+-- weak listing tag first. No revision forces the import.
 def webDAVAdapterRevision (r : SpelledRevision) : Option SpelledRevision :=
   if r.weak then none else some r
 

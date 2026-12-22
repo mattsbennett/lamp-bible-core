@@ -714,10 +714,10 @@ public actor LampLibrary {
         // the portable file lags, as it would without media. Found by Codex.
         //
         // A commentary's picture whose name its folder holds in another
-        // spelling is not refused as the phone's pass refuses it
-        // (`isNameTaken`): the Mac's pass, through core's
-        // `LampSyncReferencedMedia`, takes such a file as here, and its
-        // reader shows it. So it reads as the same bytes or as other bytes.
+        // spelling is not refused as the phone's own import refuses it
+        // (`isNameTaken`): core's pass, through `LampSyncReferencedMedia`,
+        // takes such a file as here, and the Mac's reader shows it. So it
+        // reads as the same bytes or as other bytes.
         var placedHere: [LampModuleMedia.Placed] = []
         var report = LampModuleMediaReport()
         var databaseIsIn = false
