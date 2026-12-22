@@ -51,7 +51,7 @@ public enum LampLibraryPlace: String, CaseIterable, Identifiable, Sendable {
     public var displayName: String { label.name }
     public var systemImage: String { label.symbol }
 
-    /// A line under the name, for the iPhone's Library sheet; the Mac's sidebar shows names only.
+    /// A line under the name, for the iPhone's Library; the Mac's sidebar shows names only.
     public var subtitle: String? {
         switch self {
         case .bibles: "Translations & original texts"

@@ -135,7 +135,7 @@ notes and decks.
 _Avoid_: collection, account
 
 **Continue**:
-The strip on Today and in the iPhone’s Library sheet with today’s reading,
+The strip on the Mac’s Today and in the iPhone’s Library with today’s reading,
 then the places and items the reader keeps there, then recent items.
 _Avoid_: pins, favourites, bookmarks
 

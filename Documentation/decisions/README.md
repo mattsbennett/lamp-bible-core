@@ -427,9 +427,6 @@ when the field repeats the body and why flattened text has no labels to check.
 0191 (a module bundle stores whole modules in share order) covers the
 file format chosen for sharing several modules together.
 
-0192 (the iPhone opens the Library as a sheet) covers why the phone has no
-tab bar and keeps its places a tap from Today.
-
 0193 (each reader tab keeps one pinned item) covers what follows the
 passage, what stays put and what Chat gives back.
 
@@ -472,3 +469,5 @@ that sends it.
 0206 (a note written beneath blocks is stored in the Footnotes field) covers
 why a footnote typed on the Mac's page is in the field when the writing is
 next opened, and why it can take another number.
+0209 (the iPhone's Library is a view beneath Lamp's own bar) covers why the
+phone has no system tab bar, and what Back leads to.
