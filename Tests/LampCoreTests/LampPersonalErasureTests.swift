@@ -98,6 +98,8 @@ struct LampPersonalErasureTests {
                           "editable_modules", "personal_revisions", "personal_sync_ledger", "sync_conflicts"] {
                 result[table] = try Row.fetchAll(db, sql: "SELECT rowid, * FROM \(table) ORDER BY rowid").map(\.description)
             }
+            // Each erase of the highlights gives this row another number.
+            result["personal_revisions"]?.removeAll { $0.contains("highlight_history") }
             return result
         }
     }
@@ -806,7 +808,9 @@ struct LampPersonalErasureTests {
     private let words = ["Zebrafinch", "Quokkanote", "Oldfalcon"]
 
     private func occurrences() throws -> [Int] {
-        let data = try Data(contentsOf: root.appendingPathComponent("UserData.sqlite"))
+        let files = try FileManager.default.contentsOfDirectory(at: root, includingPropertiesForKeys: nil)
+        let data = try files.filter { $0.lastPathComponent.hasPrefix("UserData.sqlite") }
+            .reduce(into: Data()) { $0 += try Data(contentsOf: $1) }
         return words.map { word in
             var count = 0
             var from = data.startIndex
@@ -844,7 +848,9 @@ struct LampPersonalErasureTests {
                         last_modified FROM n, personal_notes;
                 """)
         }
-        try await database().write { db in
+        // Builds of SQLite differ in what they leave in a freed page.
+        try await database().writeWithoutTransaction { db in
+            try db.execute(sql: "PRAGMA secure_delete = OFF")
             try db.execute(sql: "UPDATE personal_devotionals SET content = 'Short' WHERE rowid > 20")
             try db.execute(sql: "UPDATE personal_devotionals SET content = ? WHERE rowid <= 20", arguments: [body("Zebrafinch")])
         }
@@ -934,6 +940,223 @@ struct LampPersonalErasureTests {
         left = try occurrences()
         #expect(left == [0, 0, 0])
         #expect(try await uncleared().isEmpty)
+    }
+
+    /// `library` erases again, and can't compact, while `other` is still
+    /// compacting for the first erase. The second erase's mark is its own.
+    @Test func aSlowRetryLeavesALaterErasesMark() async throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let library = LampLibrary(rootURL: root)
+        let other = LampLibrary(rootURL: root)
+        try await fill(library)
+        _ = try await other.heldWritingIDs()
+        let failing: @Sendable (Database) throws -> Void = { _ in throw CocoaError(.fileWriteOutOfSpace) }
+        _ = try await LampLibrary.$logErasureFailure.withValue({ _ in }) {
+            try await LampLibrary.$compact.withValue(failing) { try await library.erasePersonalData(kinds: [.writing]) }
+        }
+        try #require(try await uncleared() == ["erased_free_pages"])
+        let (requests, queue) = AsyncStream<Task<Void, Error>>.makeStream()
+        _ = try await LampLibrary.$compact.withValue({ db in
+            let done = DispatchSemaphore(value: 0)
+            queue.yield(Task.detached(executorPreference: OwnThread()) {
+                defer { done.signal() }
+                _ = try await library.pendingErasure()
+                let left = try await uncleared()
+                #expect(left == [])
+                _ = try await LampLibrary.$logErasureFailure.withValue({ _ in }) {
+                    try await LampLibrary.$compact.withValue(failing) {
+                        try await library.erasePersonalData(kinds: [.writing])
+                    }
+                }
+            })
+            #expect(done.wait(timeout: .now() + 30) == .success)
+            try db.execute(sql: "VACUUM")
+        }) { try await other.pendingErasure() }
+        queue.finish()
+        for await request in requests { try await request.value }
+        #expect(try await uncleared() == ["erased_free_pages"])
+        _ = try await other.pendingErasure()
+        #expect(try await uncleared().isEmpty)
+    }
+
+    /// In WAL mode a compaction can finish and leave the words in the main
+    /// file, or in the log. A reader of the old pages keeps them there.
+    @Test(arguments: [false, true])
+    func erasureEmptiesTheWriteAheadLog(reading: Bool) async throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let library = LampLibrary(rootURL: root)
+        _ = try await library.heldWritingIDs()
+        var configuration = Configuration()
+        configuration.allowsUnsafeTransactions = true
+        let open = try DatabaseQueue(path: root.appendingPathComponent("UserData.sqlite").path, configuration: configuration)
+        defer { try? open.close() }
+        try await open.writeWithoutTransaction { try $0.execute(sql: "PRAGMA journal_mode = WAL") }
+        try await fill(library)
+        try open.unsafeRead {
+            if reading { try $0.beginTransaction(.deferred) }
+            _ = try Int.fetchOne($0, sql: "SELECT COUNT(*) FROM personal_devotionals")
+        }
+        let logged = Logged()
+        let result = try await LampLibrary.$logErasureFailure.withValue({ logged.add($0) }) {
+            try await LampLibrary.$compact.withValue({
+                try $0.execute(sql: "PRAGMA busy_timeout = 0")
+                try $0.execute(sql: "VACUUM")
+            }) { try await library.erasePersonalData(kinds: [.notes, .writing]) }
+        }
+        #expect(result[.writing].rows == 40)
+        #expect(logged.count == (reading ? 1 : 0))
+        #expect(try await uncleared() == (reading ? ["erased_free_pages"] : []))
+        if reading {
+            #expect(try occurrences().allSatisfy { $0 > 0 })
+            try open.unsafeRead { try $0.rollback() }
+            _ = try await library.pendingErasure()
+        }
+        #expect(try occurrences() == [0, 0, 0])
+        #expect(try await uncleared().isEmpty)
+    }
+
+    // MARK: - Another file at the same path
+
+    /// SQLite can refuse to set this itself. It is four bytes of the header.
+    private func setSchemaVersion(of file: URL, to version: Int) throws {
+        let handle = try FileHandle(forWritingTo: file)
+        try handle.seek(toOffset: 40)
+        try handle.write(contentsOf: withUnsafeBytes(of: UInt32(version).bigEndian) { Data($0) })
+        try handle.close()
+        let queue = try DatabaseQueue(path: file.path)
+        try #require(try queue.read { try Int.fetchOne($0, sql: "PRAGMA schema_version") } == version)
+        try queue.close()
+    }
+
+    /// Put `file` in place of the one at `url` once, just after it is opened.
+    private func replacing<T>(_ url: URL, with file: URL, _ body: () async throws -> T) async throws -> T {
+        let replaced = Logged()
+        let name = url.lastPathComponent
+        return try await LampLibrary.$afterOpeningSharedFile.withValue({ opened in
+            guard opened.lastPathComponent == name, replaced.count == 0 else { return }
+            replaced.add(name)
+            do {
+                try FileManager.default.removeItem(at: opened)
+                try FileManager.default.moveItem(at: file, to: opened)
+            } catch { Issue.record(error) }
+        }) { try await body() }
+    }
+
+    /// `other` opens the erased index a moment before the new one arrives.
+    @Test func anIndexReplacedWhileItOpensIsOpenedAgain() async throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let fm = FileManager.default
+        let library = LampLibrary(rootURL: root)
+        let other = LampLibrary(rootURL: root)
+        let index = root.appendingPathComponent("Indexes/PersonalDevotionals.sqlite")
+        let old = root.appendingPathComponent("old.sqlite")
+        let new = root.appendingPathComponent("new.sqlite")
+        func write(_ text: String) async throws {
+            let date = Date(timeIntervalSince1970: 1_700_000_000)
+            _ = try await library.savePersonalDevotional(LampDevotional(
+                id: "mine", moduleID: LampPersonalModule.writing.id, moduleName: "Writing", title: "Title",
+                content: text, created: date, lastModified: date, isEditable: true
+            ), preserveLastModified: true, onlyOver: nil)
+        }
+        func count(_ word: String, in library: LampLibrary) async throws -> Int {
+            try await library.searchModules(query: word, kinds: [.devotional]).count
+        }
+        try await write("Secretword")
+        try #require(try await count("secretword", in: library) == 1)
+        try fm.copyItem(at: index, to: old)
+        _ = try await library.erasePersonalData(kinds: [.writing])
+        try await write("Fresh")
+        try #require(try await count("fresh", in: library) == 1)
+        let built = LampDatabaseFileIdentity(try LampDatabaseFileRevision.identity(of: index))
+        try fm.moveItem(at: index, to: new)
+        try fm.moveItem(at: old, to: index)
+        #expect(try await replacing(index, with: new) { try await count("fresh", in: other) } == 1)
+        #expect(try await count("secretword", in: other) == 0)
+        #expect(LampDatabaseFileIdentity(try LampDatabaseFileRevision.identity(of: index)) == built)
+    }
+
+    /// The file that arrives has no tables, and the schema version of the
+    /// one it replaces, so only which file it is says it isn't prepared.
+    @Test func aLibraryReplacedWhileItOpensIsPrepared() async throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let library = LampLibrary(rootURL: root)
+        try await save(library, id: "mine", module: LampPersonalModule.writing.id, body: "Body")
+        let schema = try await database().read { try Int.fetchOne($0, sql: "PRAGMA schema_version") ?? 0 }
+        let bare = root.appendingPathComponent("bare.sqlite")
+        let queue = try DatabaseQueue(path: bare.path)
+        try await queue.write { try $0.execute(sql: "CREATE TABLE other (id)") }
+        try queue.close()
+        try setSchemaVersion(of: bare, to: schema)
+        let held = try await replacing(root.appendingPathComponent("UserData.sqlite"), with: bare) {
+            try await library.heldWritingIDs()
+        }
+        #expect(held == [])
+        try await save(library, id: "next", module: LampPersonalModule.writing.id, body: "Body")
+        #expect(try await library.heldWritingIDs() == ["next"])
+    }
+
+    enum Change: CaseIterable { case compacted, erased, earlier, overtaken, swapped, another }
+
+    /// `library` folded "b" into "a", and a reader still marks under "b".
+    /// Another library's compaction leaves that alone and its erase ends it.
+    /// So does a copy put in place without the fold, by whichever one thing
+    /// shows it: fewer changes, an older schema, another file or another run.
+    @Test(arguments: Change.allCases)
+    func aFoldIsFollowedOnlyInTheFileThatHoldsIt(_ change: Change) async throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let library = LampLibrary(rootURL: root)
+        let other = LampLibrary(rootURL: root)
+        let file = root.appendingPathComponent("UserData.sqlite")
+        func set(_ id: String, in library: LampLibrary) async throws {
+            _ = try await library.saveHighlightSet(.init(
+                id: id, name: id, translationID: "text", created: Date(timeIntervalSince1970: 1_700_000_000)))
+        }
+        func mark() async throws -> String {
+            try await library.saveVerseHighlight(
+                translationID: "text", reference: verse, startOffset: 0, endOffset: 2, setID: "b").setID
+        }
+        try await set("a", in: library)
+        let copy = root.appendingPathComponent("copy.sqlite")
+        if change == .another {
+            let folder = root.appendingPathComponent("Another")
+            try await set("a", in: LampLibrary(rootURL: folder))
+            try FileManager.default.moveItem(at: folder.appendingPathComponent("UserData.sqlite"), to: copy)
+        } else {
+            try FileManager.default.copyItem(at: file, to: copy)
+        }
+        try await database().writeWithoutTransaction { try $0.execute(sql: "VACUUM") }
+        try await set("b", in: library)
+        _ = try #require(try await library.foldHighlightSet("b", into: "a"))
+        try #require(try await mark() == "a")
+
+        switch change {
+        case .compacted: _ = try await other.erasePersonalData(kinds: [.notes])
+        case .erased:
+            _ = try await other.erasePersonalData(kinds: [.highlights])
+            try await set("a", in: other)
+        case .earlier, .overtaken, .swapped, .another:
+            let schema = try await database().read { try Int.fetchOne($0, sql: "PRAGMA schema_version") ?? 0 }
+            let queue = try DatabaseQueue(path: copy.path)
+            if change != .earlier {
+                try await queue.write {
+                    try $0.execute(sql: "UPDATE personal_revisions SET revision = revision + 100 WHERE kind = 'highlight'")
+                }
+            }
+            try queue.close()
+            if change != .overtaken { try setSchemaVersion(of: copy, to: schema) }
+            if change == .swapped {
+                try FileManager.default.removeItem(at: file)
+                try FileManager.default.moveItem(at: copy, to: file)
+            } else {
+                // Written over, the file keeps its device and inode.
+                let data = try Data(contentsOf: copy)
+                let handle = try FileHandle(forWritingTo: file)
+                try handle.write(contentsOf: data)
+                try handle.truncate(atOffset: UInt64(data.count))
+                try handle.close()
+            }
+        }
+        #expect(try await mark() == (change == .compacted ? "a" : "b"))
     }
 
     // MARK: - The commit is the point of no return

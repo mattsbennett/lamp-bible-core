@@ -155,7 +155,7 @@ public actor LampLibrary {
     /// and inode, and its schema as that left it: until either changes, as
     /// when another process or an older version alters it, it isn't done
     /// again on every call.
-    private var preparedUserDatabase: (device: Int64, inode: UInt64, schema: Int)?
+    private var preparedUserDatabase: (file: LampDatabaseFileIdentity, schema: Int)?
     /// Each translation's fingerprint as last read, until a module is written.
     private var strongsFingerprints: [String: (revision: LampDatabaseFileRevision, value: String)] = [:]
     private var strongsIndexesBuilding: Set<String> = []
@@ -167,7 +167,8 @@ public actor LampLibrary {
     /// Only replacing the database changes the identity in every kind's revision.
     private var personalDatabaseGeneration = 0
     /// A reader can still have a mark open under the ID a fold retired.
-    private var highlightRedirects: [LampExactID: LampExactID] = [:]
+    /// It holds only where the fold does.
+    private var highlightRedirects: [LampExactID: (into: LampExactID, fold: HighlightHistory)] = [:]
     /// A pass can throw after a local fold commits, before returning its report.
     public private(set) var highlightSetFoldCount: UInt64 = 0
     /// Replacing the database or erasing a collection invalidates compiles
@@ -2174,8 +2175,8 @@ public actor LampLibrary {
             queue = cached
         } else {
             try fileManager.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
-            queue = try DatabaseQueue(path: url.path, configuration: Self.sharedFileConfiguration)
-            let opened = LampDatabaseFileIdentity(try LampDatabaseFileRevision.identity(of: url))
+            let opened = try Self.openSharedFile(at: url)
+            queue = opened.queue
             func needsSchema(_ db: Database) throws -> Bool {
                 try Int.fetchOne(db, sql: "PRAGMA user_version") != index.version
             }
@@ -2194,10 +2195,12 @@ public actor LampLibrary {
                     return .commit
                 }
             }
-            personalIndexes[url.path] = (opened, queue)
+            personalIndexes[url.path] = opened.file.map { ($0, queue) }
         }
 
-        let file = try LampDatabaseFileRevision.identity(of: userDatabaseURL)
+        // The file `source` is open on, whatever is at its path by now.
+        let file = try preparedUserDatabase?.file
+            ?? LampDatabaseFileIdentity(LampDatabaseFileRevision.identity(of: userDatabaseURL))
         let collection = index.collection.id
         func dates(_ user: Database, in moduleID: String) throws -> [(id: String, modified: Int64)] {
             try Row.fetchAll(user, sql: index.changeQuery, arguments: [moduleID]).map {
@@ -8067,10 +8070,13 @@ public actor LampLibrary {
                 erased = try LampPersonalDataKind.allCases.filter(kinds.contains).map { kind in
                     try erasePersonalRows(db, kind: kind, includingLedger: includingLedger, keepingModules: keepingModules)
                 }
+                // Every kind has queued a path, under an ID SQLite never gives
+                // twice. A slower retry can't take this erase for an earlier one.
                 for place in ErasedText.allCases where place.kind.map(kinds.contains) != false {
                     try db.execute(sql: """
-                        INSERT INTO personal_revisions (kind, revision) VALUES (?, 1)
-                        ON CONFLICT(kind) DO UPDATE SET revision = revision + 1
+                        INSERT INTO personal_revisions (kind, revision)
+                        SELECT ?, MAX(id) FROM pending_erasure WHERE true
+                        ON CONFLICT(kind) DO UPDATE SET revision = excluded.revision
                         """, arguments: [place.rawValue])
                 }
                 // A rollback can't bring a file back, so these go last.
@@ -8083,7 +8089,6 @@ public actor LampLibrary {
             }
             return erased
         }
-        if kinds.contains(.highlights) { highlightRedirects.removeAll() }
         var result = LampPersonalErasure()
         for var change in erased {
             if let item = change.collection {
@@ -8111,6 +8116,7 @@ public actor LampLibrary {
     /// Where erased words can outlast their rows. Each is a row of
     /// personal_revisions, whose keys are open, from the erase's own commit
     /// until it has been cleared, so a failure or a quit leaves it to retry.
+    /// Its number says which erase left it.
     private enum ErasedText: String, CaseIterable {
         case noteIndex = "erased_note_index"
         case writingIndex = "erased_writing_index"
@@ -8126,7 +8132,7 @@ public actor LampLibrary {
         }
     }
 
-    private static func uncleared(_ db: Database) throws -> [(place: ErasedText, count: Int64)] {
+    private static func uncleared(_ db: Database) throws -> [(place: ErasedText, erase: Int64)] {
         try ErasedText.allCases.compactMap { place in
             try Int64.fetchOne(db, sql: "SELECT revision FROM personal_revisions WHERE kind = ?",
                                arguments: [place.rawValue]).map { (place, $0) }
@@ -8149,7 +8155,7 @@ public actor LampLibrary {
             var configuration = Self.sharedFileConfiguration
             if !waiting { configuration.busyMode = .immediateError }
             let queue = try DatabaseQueue(path: userDatabaseURL.path, configuration: configuration)
-            for (place, count) in try queue.read(Self.uncleared) {
+            for (place, erase) in try queue.read(Self.uncleared) {
                 attempt(place.rawValue) {
                     switch place {
                     case .noteIndex: if let error = discardPersonalIndex(Self.noteIndex) { throw error }
@@ -8159,7 +8165,7 @@ public actor LampLibrary {
                     // Another library's later erase still has its own to clear.
                     try queue.write { db in
                         try db.execute(sql: "DELETE FROM personal_revisions WHERE kind = ? AND revision = ?",
-                                       arguments: [place.rawValue, count])
+                                       arguments: [place.rawValue, erase])
                     }
                 }
             }
@@ -8173,6 +8179,10 @@ public actor LampLibrary {
         try queue.writeWithoutTransaction { db in
             let schema = try Int.fetchOne(db, sql: "PRAGMA schema_version")
             try Self.compact(db)
+            // In WAL mode the old pages stay in one file or the other until
+            // the log is written back and emptied. A reader can prevent it,
+            // which throws. In any other mode this does nothing.
+            _ = try db.checkpoint(.truncate)
             // It moves the schema version on by one and changes no row, so
             // what this library has cached still answers.
             if let schema, preparedUserDatabase?.schema == schema,
@@ -8214,6 +8224,8 @@ public actor LampLibrary {
             try db.execute(sql: "DELETE FROM highlight_sets")
             change.counts.rows += db.changesCount
             try db.execute(sql: "DELETE FROM highlight_set_folds")
+            try db.execute(sql: "UPDATE personal_revisions SET revision = random() WHERE kind = ?",
+                           arguments: [HighlightHistory.key])
             ledgerKinds = [.highlightSet, .highlight, .highlightTheme]
         case .notes, .writing:
             let notes = kind == .notes
@@ -9144,6 +9156,28 @@ public actor LampLibrary {
         }
     }
 
+    /// Which run of highlight changes a file holds, and how far along it is.
+    /// An erase, in any library, starts another run. A copy from before a
+    /// fold is in the same run but has counted fewer changes.
+    private struct HighlightHistory {
+        static let key = "highlight_history"
+        let run: Int64
+        let changes: Int64
+
+        init?(_ db: Database) throws {
+            guard let row = try Row.fetchOne(db, sql: """
+                SELECT run.revision AS run, highlight.revision AS changes
+                FROM personal_revisions run, personal_revisions highlight
+                WHERE run.kind = ? AND highlight.kind = 'highlight'
+                """, arguments: [Self.key]) else { return nil }
+            (run, changes) = (row["run"], row["changes"])
+        }
+
+        func includes(_ earlier: HighlightHistory) -> Bool {
+            run == earlier.run && changes >= earlier.changes
+        }
+    }
+
     /// Resolve only reader operations. A sync file or ledger entry still
     /// belongs to its exact set, which an older device can publish again.
     private func readerSetID(_ db: Database, _ id: String) throws -> String {
@@ -9157,8 +9191,9 @@ public actor LampLibrary {
                                  arguments: [current.string]) == true {
                 return current.string
             }
-            if let next = highlightRedirects[current] {
-                current = next
+            if let redirect = highlightRedirects[current],
+               try HighlightHistory(db)?.includes(redirect.fold) == true {
+                current = redirect.into
             } else if let next = try String.fetchOne(
                 db, sql: "SELECT into_id FROM highlight_set_folds WHERE folded_id = ?", arguments: [current.string]
             ) {
@@ -9358,7 +9393,7 @@ public actor LampLibrary {
         _ from: String, into: String, keepingSurvivorName: Bool = false
     ) throws -> HighlightSetFold? {
         guard from != into, !from.utf8.contains(0), !into.utf8.contains(0) else { return nil }
-        let fold: HighlightSetFold? = try openUserDatabase().write { db in
+        let folded: (HighlightSetFold, HighlightHistory?)? = try openUserDatabase().write { db in
             func row(_ id: String) throws -> Row? {
                 try Row.fetchOne(db, sql: "SELECT * FROM highlight_sets WHERE id = ?", arguments: [id])
             }
@@ -9439,12 +9474,12 @@ public actor LampLibrary {
             }
             try Self.sweepFoldedHighlights(db, setID: into)
             try db.execute(sql: "DELETE FROM highlight_sets WHERE id = ?", arguments: [from])
-            return HighlightSetFold(from: from, into: into, moved: moved, joined: marks.count - moved)
+            return (HighlightSetFold(from: from, into: into, moved: moved, joined: marks.count - moved),
+                    try HighlightHistory(db))
         }
-        if let fold {
-            highlightRedirects[LampExactID(fold.from)] = LampExactID(fold.into)
-            highlightSetFoldCount &+= 1
-        }
+        guard let (fold, history) = folded else { return nil }
+        highlightRedirects[LampExactID(fold.from)] = history.map { (LampExactID(fold.into), $0) }
+        highlightSetFoldCount &+= 1
         return fold
     }
 
@@ -11841,28 +11876,53 @@ public actor LampLibrary {
         return configuration
     }
 
+    /// Set by a test to act between opening a file and asking which it was.
+    @TaskLocal static var afterOpeningSharedFile: (@Sendable (URL) -> Void)?
+
+    /// Opens a file that another library can put a different one in place of,
+    /// and says which file the connection has. A path that names the same file
+    /// before and after the open named it during. A new file is opened twice.
+    /// Nil where the path never settles, so nothing may be kept for the file.
+    private static func openSharedFile(at url: URL) throws -> (file: LampDatabaseFileIdentity?, queue: DatabaseQueue) {
+        func identity() -> LampDatabaseFileIdentity? {
+            (try? LampDatabaseFileRevision.identity(of: url)).map(LampDatabaseFileIdentity.init)
+        }
+        var before = identity()
+        var attempts = 0
+        while true {
+            let queue = try DatabaseQueue(path: url.path, configuration: sharedFileConfiguration)
+            afterOpeningSharedFile?(url)
+            let after = identity()
+            if let after, after == before { return (after, queue) }
+            attempts += 1
+            if attempts == 5 { return (nil, queue) }
+            before = after
+        }
+    }
+
     private func openUserDatabase() throws -> DatabaseQueue {
         try prepareDirectories()
-        let queue = try DatabaseQueue(path: userDatabaseURL.path, configuration: Self.sharedFileConfiguration)
-        if let preparedUserDatabase,
-           let file = try? LampDatabaseFileRevision.identity(of: userDatabaseURL),
-           file == (preparedUserDatabase.device, preparedUserDatabase.inode),
-           try queue.read({ try Int.fetchOne($0, sql: "PRAGMA schema_version") }) == preparedUserDatabase.schema
-        {
+        let (file, queue) = try Self.openSharedFile(at: userDatabaseURL)
+        let found = try queue.read { try Int.fetchOne($0, sql: "PRAGMA schema_version") ?? 0 }
+        if let preparedUserDatabase, file == preparedUserDatabase.file, found == preparedUserDatabase.schema {
             return queue
         }
-        // Not the file this library last prepared, so it may hold other rows
+        // Not as this library last prepared it, so it may hold other rows
         // altogether — a restore, or a copy put there from outside — and
-        // nothing read from the one before it answers for this one.
+        // nothing read from the one before it answers for this one. Another
+        // library's compaction looks the same, and costs a compile.
         personalArchives.removeAll()
-        highlightRedirects.removeAll()
+        // A redirect can't be read again, so it goes only with its file. A
+        // file's schema version never falls, and each redirect checks the rest.
+        if file != preparedUserDatabase?.file || found < preparedUserDatabase?.schema ?? 0 {
+            highlightRedirects.removeAll()
+        }
         personalDatabaseGeneration += 1
         personalArchiveGeneration += 1
         try queue.writeWithoutTransaction(Self.prepareUserTables)
         if try !queue.read({ try Self.uncleared($0).isEmpty }) { clearErasedText(waiting: false) }
         let schema = try queue.read { try Int.fetchOne($0, sql: "PRAGMA schema_version") ?? 0 }
-        preparedUserDatabase = (try? LampDatabaseFileRevision.identity(of: userDatabaseURL))
-            .map { ($0.device, $0.inode, schema) }
+        preparedUserDatabase = file.map { ($0, schema) }
         return queue
     }
 
@@ -12197,6 +12257,7 @@ public actor LampLibrary {
             WHERE kind = CASE OLD.kind WHEN 'notes' THEN 'note' ELSE 'devotional' END;
         END;
         INSERT OR IGNORE INTO personal_revisions (kind, revision) VALUES ('highlight', 0);
+        INSERT OR IGNORE INTO personal_revisions (kind, revision) VALUES ('\(HighlightHistory.key)', random());
         CREATE TRIGGER IF NOT EXISTS highlights_stamp_insert
         AFTER INSERT ON highlights BEGIN
             UPDATE personal_revisions SET revision = revision + 1 WHERE kind = 'highlight';
