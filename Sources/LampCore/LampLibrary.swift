@@ -3,6 +3,9 @@ import CryptoKit
 #else
 import Crypto
 #endif
+#if canImport(Darwin)
+import Darwin
+#endif
 import Foundation
 import GRDB
 import LampModuleKit
@@ -4846,10 +4849,35 @@ public actor LampLibrary {
 
     private static func unlockAttachment(_ url: URL, using fm: FileManager) {
         #if canImport(Darwin)
-        if let attributes = try? fm.attributesOfItem(atPath: url.path),
-           attributes[.type] as? FileAttributeType == .typeRegular, attributes[.immutable] as? Bool == true {
+        guard let attributes = try? fm.attributesOfItem(atPath: url.path),
+              attributes[.type] as? FileAttributeType == .typeRegular else { return }
+        // First, since a locked file's access list can't be changed.
+        if attributes[.immutable] as? Bool == true {
             try? fm.setAttributes([.immutable: false], ofItemAtPath: url.path)
         }
+        // Take away only what denies deletion. Another entry may be all that
+        // lets the file be read.
+        guard let list = acl_get_file(url.path, ACL_TYPE_EXTENDED) else { return }
+        defer { acl_free(UnsafeMutableRawPointer(list)) }
+        var denying: [acl_entry_t] = []
+        var entry: acl_entry_t?
+        var next = ACL_FIRST_ENTRY.rawValue
+        while acl_get_entry(list, Int32(next), &entry) == 0, let found = entry {
+            next = ACL_NEXT_ENTRY.rawValue
+            var tag = ACL_UNDEFINED_TAG
+            var permissions: acl_permset_t?
+            guard acl_get_tag_type(found, &tag) == 0, tag == ACL_EXTENDED_DENY,
+                  acl_get_permset(found, &permissions) == 0, let permissions,
+                  acl_get_perm_np(permissions, ACL_DELETE) == 1 else { continue }
+            denying.append(found)
+        }
+        guard !denying.isEmpty else { return }
+        for found in denying {
+            var permissions: acl_permset_t?
+            guard acl_get_permset(found, &permissions) == 0, let permissions else { continue }
+            acl_delete_perm(permissions, ACL_DELETE)
+        }
+        acl_set_file(url.path, ACL_TYPE_EXTENDED, list)
         #endif
     }
 
@@ -4868,7 +4896,8 @@ public actor LampLibrary {
         let staged = staging.appendingPathComponent("file")
         defer { try? fileManager.removeItem(at: staging) }
         try stage(staged)
-        // Finder's Locked flag travels with the copy and prevents rename.
+        // Finder's Locked flag, and an access list that denies deletion,
+        // travel with the copy and prevent rename.
         unlockAttachment(staged, using: fileManager)
         try Task.checkCancellation()
         let lock = try lockModuleIDs(at: root, using: fileManager)

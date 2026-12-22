@@ -488,6 +488,43 @@ struct LampSyncDocumentPassTests {
         }
     }
 
+    #if os(macOS)
+    @Test(arguments: [false, true])
+    func aPictureWhoseAccessListDeniesDeletionCanBeAttached(locked: Bool) async throws {
+        func chmod(_ arguments: [String]) throws {
+            let process = Process()
+            process.executableURL = URL(fileURLWithPath: "/bin/chmod")
+            process.arguments = arguments
+            try process.run()
+            process.waitUntilExit()
+            try #require(process.terminationStatus == 0)
+        }
+        try await withClients { a, _, _ in
+            let fm = FileManager.default
+            let source = a.root.appendingPathComponent("kept.png")
+            let parent = a.library.rootURL.appendingPathComponent("Media/\(LampMediaScope.note.folder)")
+            try draft.write(to: source)
+            defer {
+                // A broken copy can leave its lock and access list behind too.
+                let left = fm.enumerator(at: parent, includingPropertiesForKeys: nil)?.allObjects as? [URL] ?? []
+                for file in [source] + left {
+                    try? fm.setAttributes([.immutable: false], ofItemAtPath: file.path)
+                    try? chmod(["-N", file.path])
+                }
+            }
+            // Only its access list lets this file be read.
+            try chmod(["000", source.path])
+            try chmod(["+a", "everyone allow read,readattr,readextattr,readsecurity", source.path])
+            try chmod(["+a", "everyone deny delete", source.path])
+            if locked { try fm.setAttributes([.immutable: true], ofItemAtPath: source.path) }
+            let stored = try await a.library.storePersonalMedia(from: source, scope: .note, ownerID: String(verse))
+            #expect(try Data(contentsOf: stored) == draft)
+            #expect(try fm.contentsOfDirectory(atPath: parent.path) == [String(verse)])
+            try fm.removeItem(at: stored)
+        }
+    }
+    #endif
+
     @Test(arguments: [true, false])
     func aFailedPersonalStoreLeavesNoFileOrLock(duringCopy: Bool) async throws {
         final class Interrupted: FileManager {
