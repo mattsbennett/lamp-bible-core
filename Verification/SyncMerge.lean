@@ -4569,6 +4569,22 @@ A held row uses the same bound on every gather, even after a failed pass. -/
 
 def writingFilesSwept (deleted held isOpen : Bool) : Bool := deleted && !held && !isOpen
 
+-- Classification is only a report. The file plan never consults it.
+inductive WorkspaceStatus where
+  | owned | leftover | unrecorded | unknown
+  deriving DecidableEq
+
+def workspaceStatus (readable deleted held isOpen moving : Bool) : WorkspaceStatus :=
+  if !readable then .unknown
+  else if held || isOpen || moving then .owned
+  else if deleted then .leftover else .unrecorded
+
+theorem leftoverNeedsDeletion (r d h o m : Bool)
+    (found : workspaceStatus r d h o m = .leftover) :
+    r = true ∧ d = true ∧ h = false ∧ o = false ∧ m = false := by
+  revert found
+  cases r <;> cases d <;> cases h <;> cases o <;> cases m <;> decide
+
 def documentDeletionStamp (memberWrite : Option Nat) (now : Nat) : Nat :=
   match memberWrite with
   | none => now
@@ -8380,6 +8396,19 @@ def documentDecisionName : DocumentDecision → String
       IO.println <| conformanceLine "documentMerge"
         [held.map toString |>.getD "none", agreed.map toString |>.getD "none",
          documentDecisionName (documentMerge held 1 agreed)]
+
+#eval show IO Unit from do
+  for readable in [false, true] do
+    for deleted in [false, true] do
+      for held in [false, true] do
+        for isOpen in [false, true] do
+          for moving in [false, true] do
+            let status := workspaceStatus readable deleted held isOpen moving
+            let name := match status with
+              | .owned => "owned" | .leftover => "leftover"
+              | .unrecorded => "unrecorded" | .unknown => "unknown"
+            IO.println <| conformanceLine "workspaceStatus"
+              [toString readable, toString deleted, toString held, toString isOpen, toString moving, name]
 
 #eval show IO Unit from do
   for deleted in [false, true] do

@@ -181,7 +181,7 @@ publishes the first copies.
   - a stale manifest module that held every picture back for good;
   - a picture sent and not named.
 - **No revision probe for a commentary's pictures.** The gather leaves
-  `CommentaryMedia` out of `revisionsOfUnlistedMembers`. The plan decides a
+  `CommentaryMedia` out of `unlistedMembers`. The plan decides a
   picture by whether this Mac holds it, never by its revision
   (`LampSyncFilePlan.change` for media), and `asksForRevision` asks nothing
   of media. On a folder provider, the probe read and hashed every picture the

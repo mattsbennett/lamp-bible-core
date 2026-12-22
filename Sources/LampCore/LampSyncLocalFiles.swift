@@ -438,9 +438,13 @@ extension LampSyncLocalFiles {
     ///
     /// A folder that cannot be listed falls back to asking after each of its
     /// members, so a server that refuses a listing behaves as it did.
-    public static func revisionsOfUnlistedMembers(
-        _ paths: [String], from store: any LampSyncRemoteStore
-    ) async -> [String: String] {
+    ///
+    /// The manifest has no lengths. The ones the same listings already give
+    /// are kept when asked for, so a report never has to request a file.
+    static func unlistedMembers(
+        _ paths: [String], from store: any LampSyncRemoteStore, reportingWorkspaceSizes: Bool = false
+    ) async -> (revisions: [String: String], sizes: [String: (bytes: Int64, revision: String?)]) {
+        var sizes: [String: (bytes: Int64, revision: String?)] = [:]
         var byDirectory: [String: [String]] = [:]
         for path in paths {
             let scalars = path.unicodeScalars
@@ -480,8 +484,17 @@ extension LampSyncLocalFiles {
                     revisions[path] = revision
                 }
             }
+            // A sibling can be offloaded. Keep its size without adding it
+            // to the revisions the plan uses or asking the server about it.
+            if reportingWorkspaceSizes, directory.hasPrefix(LampSyncFolderLayout.writingWorkspacesDirectory + "/") {
+                for (name, entry) in entries where !entry.isDirectory && LampPath.isComponent(name) {
+                    guard let size = entry.size, size >= 0 else { continue }
+                    let path = directory + "/" + name
+                    sizes[path] = (size, entry.revision ?? revisions[path])
+                }
+            }
         }
-        return revisions
+        return (revisions, sizes)
     }
 
     /// Regular files directly inside a directory, links and subdirectories

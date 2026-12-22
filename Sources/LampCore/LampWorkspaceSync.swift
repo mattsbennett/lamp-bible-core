@@ -202,7 +202,9 @@ public enum LampWorkspaceSync {
             try LampWorkspaceFileLedger.documentInventories.holding(workspace) {
                 let deleted = try fileLedger.noteChanges(in: workspace, fileManager: fileManager)
                 try recordDocumentDeletions(deleted, inWorkspace: workspace, libraryRoot: libraryRoot, fileManager: fileManager)
-                if readable != nil { try fileLedger.save(in: workspace) }
+                if readable != nil {
+                    try fileLedger.save(in: workspace, onlyIfChanged: includingWorkspaceFiles && record != nil)
+                }
             }
             if includingWorkspaceFiles, !fileLedger.isEmpty {
                 // Possibly all that's left of the workspace to send. Written,

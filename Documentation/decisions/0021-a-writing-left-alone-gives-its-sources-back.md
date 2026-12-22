@@ -77,7 +77,7 @@ sweep trusting the record deletes the last copy in existence.
 
 The observation already exists and was being thrown away. The Mac's own
 gather lists each workspace's `Context/` folder once per pass
-(`revisionsOfUnlistedMembers`) to give those members a revision at all. The
+(`unlistedMembers`) to give those members a revision at all. The
 controller now keeps that result, and a source may be offloaded only where
 the listing showed it **at the revision recorded for it**. Zero extra
 requests.

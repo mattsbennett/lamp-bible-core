@@ -399,18 +399,17 @@ public struct LampWorkspaceFileLedger: Codable, Equatable {
 
     @LampWritingWorkspaceFiles
     public func save(in workspace: URL) throws {
+        try save(in: workspace, onlyIfChanged: false)
+    }
+
+    @LampWritingWorkspaceFiles
+    func save(in workspace: URL, onlyIfChanged: Bool) throws {
         let destination = Self.url(in: workspace)
         // Never over one that is there and will not read: it may hold the
         // last offload, and the lock on where sync points depends on it
         // reading as unknown. Every mutation goes through here, so the button
         // that would have written a fresh ledger over it now fails instead.
-        guard Self.loadIfReadable(in: workspace) != nil else { throw UnreadableLedger() }
-        try FileManager.default.createDirectory(
-            at: destination.deletingLastPathComponent(),
-            withIntermediateDirectories: true
-        )
-        let encoder = JSONEncoder()
-        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+        guard let previous = Self.loadIfReadable(in: workspace) else { throw UnreadableLedger() }
         // A binding outlives nothing but its request. What is kept about a
         // source that left goes when a copy is checked (`checkReturns`), or
         // with the source (`forgetAct`, `recordDeletion`) — not with the act,
@@ -419,6 +418,15 @@ public struct LampWorkspaceFileLedger: Codable, Equatable {
         var saved = self
         saved.leavingFile = leavingFile.filter { acts[$0.key] == .leaving }
         saved.unaccounted = unaccounted.filter { acts[$0] == .offloaded || acts[$0] == .wanted }
+        // Replacing an unchanged ledger invalidates the workspace inventory.
+        // Sets can encode in a different order even when nothing changed.
+        if onlyIfChanged && saved == previous { return }
+        try FileManager.default.createDirectory(
+            at: destination.deletingLastPathComponent(),
+            withIntermediateDirectories: true
+        )
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
         try encoder.encode(saved).write(to: destination, options: .atomic)
     }
 

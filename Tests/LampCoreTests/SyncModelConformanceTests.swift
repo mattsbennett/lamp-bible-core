@@ -121,6 +121,7 @@ struct SyncModelConformanceTests {
         "reviewMerge", "reviewFollow", "documentMerge", "documentDeletion", "openedDocumentSave",
         "mergedRecord", "asksRevision",
         "probeWorkHolds", "probeStartsAPass",
+        "workspaceStatus",
         "writingFilesSwept", "documentDeletionStamp", "queuedDeletionStamp", "defersDeletion",
         "setForModule", "foldSurvivor", "foldsIntoDefault", "pathDeletion",
     ]
@@ -1451,6 +1452,14 @@ struct SyncModelConformanceTests {
                 let target = LampSyncLocalDeletion.target(of: path)
                 return name(target, at: path) == f[1] && String(target.isAllowed) == f[2]
             }
+        }
+    }
+
+    @Test func workspaceStatus() throws {
+        try conform("workspaceStatus") { f in
+            LampSyncWorkspaceInventory.classify(
+                readable: f[0] == "true", deleted: f[1] == "true", held: f[2] == "true",
+                open: f[3] == "true", moving: f[4] == "true").rawValue == f[5]
         }
     }
 

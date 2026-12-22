@@ -135,7 +135,7 @@ Ordered by what it costs the person, worst first.
    this plan had landed.
 
    **Fixed**: their folders are listed instead — one request a folder rather
-   than one a file (`LampSyncLocalFiles.revisionsOfUnlistedMembers`). On
+   than one a file (`LampSyncLocalFiles.unlistedMembers`). On
    WebDAV a listing carries the same ETag a request for the file would have
    returned, so what the plan is given does not change at all; where a
    listing carries no revision, as the folder provider's does not, the file

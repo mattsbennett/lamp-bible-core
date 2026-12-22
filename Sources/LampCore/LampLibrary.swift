@@ -86,6 +86,7 @@ public enum LampInstallDating: Sendable {
 /// immediately without recomputing a database on every launch.
 public actor LampLibrary {
     public nonisolated let rootURL: URL
+    nonisolated let workspaceInventory = LampSyncWorkspaceInventory.Walk()
 
     private let fileManager: FileManager
     private let movesWritingFiles: Bool
@@ -195,7 +196,11 @@ public actor LampLibrary {
     }
 
     public func installedModules() throws -> [LampInstalledModule] {
-        let localModules = try installedDatabases().map(\.module)
+        try installedModules(onUnreadable: { _ in })
+    }
+
+    private func installedModules(onUnreadable: (String) -> Void) throws -> [LampInstalledModule] {
+        let localModules = try installedDatabases(onUnreadable: onUnreadable).map(\.module)
         // Keep the first module in our bundle for each kind and ID. Local copies still override it.
         var modulesByKey = Dictionary(
             try bundledModules().map { ("\($0.kind.rawValue):\($0.id)", $0) },
@@ -261,6 +266,8 @@ public actor LampLibrary {
             }
     }
 
+    typealias InstalledDatabase = (module: LampInstalledModule, moduleFileURL: URL, hasModuleFile: Bool)
+
     /// The installed databases the library reads, each with its module.
     ///
     /// A module is read from the file its storage key names and from no
@@ -272,11 +279,16 @@ public actor LampLibrary {
     /// removing NIC would have left it listed, from a copy nothing opens.
     func installedDatabases(
         visitDictionary: ((LampInstalledModule, DatabaseQueue) throws -> Void)? = nil
-    ) throws -> [(
-        module: LampInstalledModule,
-        moduleFileURL: URL,
-        hasModuleFile: Bool
-    )] {
+    ) throws -> [InstalledDatabase] {
+        try installedDatabases(onUnreadable: { _ in }, visitDictionary: visitDictionary)
+    }
+
+    /// `onUnreadable` is given the file name of each database left out
+    /// because it can't be read.
+    private func installedDatabases(
+        onUnreadable: (String) -> Void,
+        visitDictionary: ((LampInstalledModule, DatabaseQueue) throws -> Void)? = nil
+    ) throws -> [InstalledDatabase] {
         try prepareDirectories()
         let databaseURLs = try fileManager.contentsOfDirectory(
             at: databasesURL,
@@ -324,7 +336,10 @@ public actor LampLibrary {
                     .appendingPathComponent(name)
                     .appendingPathExtension("lamp")
                 let byteCount = try? moduleFileURL.resourceValues(forKeys: [.fileSizeKey]).fileSize
-                guard let revision = try? LampDatabaseFileRevision(url: databaseURL) else { return nil }
+                guard let revision = try? LampDatabaseFileRevision(url: databaseURL) else {
+                    onUnreadable(databaseURL.lastPathComponent)
+                    return nil
+                }
                 var inspection: DatabaseQueue?
                 let module: LampInstalledModule
                 if let cached = installedMetadata[databaseURL.path],
@@ -336,7 +351,10 @@ public actor LampLibrary {
                           let inspected = try? Self.inspectDatabase(
                         queue: queue, fallbackID: nil,
                         compressedByteCount: byteCount ?? 0, verifyIntegrity: false
-                    ) else { return nil }
+                    ) else {
+                        onUnreadable(databaseURL.lastPathComponent)
+                        return nil
+                    }
                     inspection = queue
                     module = inspected
                     installedMetadata[databaseURL.path] = (revision, byteCount ?? 0, module)
@@ -1127,11 +1145,33 @@ public actor LampLibrary {
         for (directory, suffix) in [(databasesURL, ".sqlite"), (modulesURL, ".lamp")] {
             for name in try fileManager.contentsOfDirectory(atPath: directory.path) where name.hasSuffix(suffix) {
                 let key = name.dropLast(suffix.count)
-                guard key.utf8.count == 64, key.allSatisfy(\.isHexDigit) else { continue }
+                guard Self.isStorageKey(key) else { continue }
                 if !known.contains(String(key)) { return nil }
             }
         }
         return try local.map(\.module.id) + bundledModules().map(\.id)
+    }
+
+    private static func isStorageKey(_ name: Substring) -> Bool {
+        name.utf8.count == 64 && name.allSatisfy(\.isHexDigit)
+    }
+
+    /// The file names of installed archives with no database to read them
+    /// from. An install puts the database in before the archive, and nothing
+    /// takes a database out alone, so this is a removal that stopped halfway
+    /// or a database lost since. A file under any other name isn't an install.
+    private func archivesWithoutDatabases() throws -> [String] {
+        // The archives come first, so an install that another process
+        // finishes between the two listings doesn't look like a broken one.
+        let archives = try fileManager.contentsOfDirectory(atPath: modulesURL.path)
+        let databases = Set(try fileManager.contentsOfDirectory(
+            at: databasesURL, includingPropertiesForKeys: nil, options: [.skipsHiddenFiles]
+        ).map(\.lastPathComponent))
+        return archives.filter { name in
+            guard name.hasSuffix(".lamp") else { return false }
+            let key = name.dropLast(".lamp".count)
+            return Self.isStorageKey(key) && !databases.contains(key + ".sqlite")
+        }
     }
 
     /// A removal during a download must not leave a new folder behind.
@@ -6996,6 +7036,62 @@ public actor LampLibrary {
     private static func recordWritingMove(_ db: Database, from old: String, to new: String) throws {
         try db.execute(sql: "INSERT OR REPLACE INTO writing_file_moves (old_id, new_id) VALUES (?, ?)",
                        arguments: [old, new])
+    }
+
+    /// Read the rows together because a recovery can change both the owner
+    /// and the move journal. The portable ledger's String keys can coalesce
+    /// two SQLite IDs that have different workspace hashes.
+    func workspaceOwners() throws -> LampSyncWorkspaceInventory.Owners {
+        var owners = try openUserDatabase().read { db in
+            var owners = LampSyncWorkspaceInventory.Owners()
+            for id in try String.fetchAll(db, sql: "SELECT id FROM personal_devotionals") {
+                owners.held.insert(LampExactID(id))
+            }
+            for row in try Row.fetchAll(db, sql: "SELECT old_id, new_id FROM writing_file_moves") {
+                owners.moving.insert(LampExactID(row["old_id"]))
+                owners.moving.insert(LampExactID(row["new_id"]))
+            }
+            let rows = try Row.fetchCursor(db, sql: """
+                SELECT item_key, present_since, deleted_at FROM personal_sync_ledger WHERE kind = ?
+                """, arguments: [LampPersonalItemKind.devotional.rawValue])
+            while let row = try rows.next() {
+                owners.ledger[LampExactID(row["item_key"])] = .init(
+                    presentSince: row["present_since"], deletedAt: row["deleted_at"])
+            }
+            return owners
+        }
+        // The ordinary listing leaves out a module it can't read. Any one of
+        // them could hold a writing the ledger would otherwise mark as deleted.
+        let modules: [LampInstalledModule]
+        do {
+            modules = try installedModules(onUnreadable: { owners.unreadableInstalls.insert($0) })
+            owners.unreadableInstalls.formUnion(try archivesWithoutDatabases())
+        } catch {
+            owners.unreadableModuleList = true
+            return owners
+        }
+        for module in modules where module.kind == .devotional {
+            do {
+                try openDatabase(moduleID: module.id).read { db in
+                    let rows = try String.fetchCursor(db, sql: "SELECT id FROM devotional_entries")
+                    while let id = try rows.next() { owners.held.insert(LampExactID(id)) }
+                }
+            } catch {
+                let file = (try? databaseURL(moduleID: module.id)) ?? installedFileURLs(for: module.id).database
+                owners.unreadableInstalls.insert(file.lastPathComponent)
+            }
+        }
+        return owners
+    }
+
+    // Hashing the ledger can take much longer than reading it. Only the
+    // read runs on this actor, and the hashing holds up neither the library
+    // nor the actor that saves drafts and chats.
+    nonisolated func workspaceOwnerIndex(
+        open: Set<LampExactID>,
+        directoryName: @Sendable (String) -> String = { LampWritingWorkspaceLayout.directoryName(for: $0) }
+    ) async throws -> LampSyncWorkspaceInventory.OwnerIndex {
+        try await workspaceOwners().index(open: open, directoryName: directoryName)
     }
 
     func pendingWritingMoveSourceIDs() throws -> [String] {
