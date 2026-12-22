@@ -143,9 +143,8 @@ public actor LampLibrary {
     /// open on the same folder, changes them.
     private var installedTranslationIDs: (files: Set<String>, ids: Set<String>)?
     private var strongsIndexQueue: DatabaseQueue?
-    /// The personal indexes opened, by path, each with the file it opened.
-    private var personalIndexes: [String: (file: LampDatabaseFileIdentity, queue: DatabaseQueue)] = [:]
-    var personalIndexQueues: [String: DatabaseQueue] { personalIndexes.mapValues(\.queue) }
+    /// The personal indexes opened, by path.
+    private(set) var personalIndexQueues: [String: DatabaseQueue] = [:]
     /// The module databases whose words are being listed, by path, and the
     /// revision each was last looked at in, so it is looked at again only
     /// once it changes.
@@ -1984,6 +1983,8 @@ public actor LampLibrary {
         /// Its shape: a file stamped with another is made again.
         let version: Int
         let collection: LampPersonalModule
+        /// Set from an erase of its kind until it has been cleared.
+        let mark: ErasedText
         /// IDs and change times in one module or the default collection.
         let changeQuery: String
         /// Its rows, by `id` and stamped with the `last_modified` they were
@@ -1999,7 +2000,7 @@ public actor LampLibrary {
     /// author and tags are in its search text too, as the in-memory search
     /// matched them; accents fold as that search folded them.
     private static let writingIndex = PersonalIndex(
-        file: "PersonalDevotionals.sqlite", version: 3, collection: .writing,
+        file: "PersonalDevotionals.sqlite", version: 3, collection: .writing, mark: .writingIndex,
         changeQuery: "SELECT id, last_modified FROM personal_devotionals WHERE module_id = ?",
         entries: "devotional_entries", fts: "devotional_entries_fts", schema: """
             CREATE TABLE devotional_entries (
@@ -2016,7 +2017,7 @@ public actor LampLibrary {
     /// My Notes and editable notes, as the phone keeps them: searched by title and by
     /// search text, which holds a note's text and footnotes.
     private static let noteIndex = PersonalIndex(
-        file: "PersonalNotes.sqlite", version: 2, collection: .notes,
+        file: "PersonalNotes.sqlite", version: 2, collection: .notes, mark: .noteIndex,
         changeQuery: """
             SELECT id, last_modified FROM personal_notes WHERE module_id = ?
               AND (module_id = 'personal-notes' OR id = module_id || ':' || verse_id)
@@ -2121,38 +2122,60 @@ public actor LampLibrary {
         {
             // Damaged or unreadable: it's built again from nothing, once. A
             // file another process is still writing is waited for, not this.
-            _ = discardPersonalIndex(index)
+            try? discardPersonalIndex(index)
             return try updatedPersonalIndex(index, reading: read, inserting: insert)
         }
     }
 
-    /// The next search builds it again. Another process with the index open
-    /// keeps the removed file until it closes it or searches. A search there
-    /// finds the path empty or holding another file, and opens that instead.
-    private func discardPersonalIndex(_ index: PersonalIndex) -> Error? {
+    /// For an index too damaged to use. The file itself goes last, so what
+    /// another library builds in its place never loses a journal to this.
+    private func discardPersonalIndex(_ index: PersonalIndex) throws {
         let url = personalIndexURL(index)
-        personalIndexes[url.path] = nil
-        var failure: Error?
-        for suffix in ["", "-journal", "-wal", "-shm"] {
+        personalIndexQueues[url.path] = nil
+        for suffix in ["-journal", "-wal", "-shm", ""] {
             do {
                 try fileManager.removeItem(atPath: url.path + suffix)
             } catch CocoaError.fileNoSuchFile, CocoaError.fileReadNoSuchFile {
                 // Most of these exist only while the index is being written.
-            } catch { failure = error }
+            }
         }
-        return failure
     }
 
-    /// The index already open at `url`, if its file is still the one there.
-    /// Another library can remove the file and build it again. The removed
-    /// one still reads, and nothing in it says that it's out of date.
-    private func openPersonalIndex(at url: URL) -> DatabaseQueue? {
-        guard let held = personalIndexes[url.path] else { return nil }
-        if let file = try? LampDatabaseFileRevision.identity(of: url), LampDatabaseFileIdentity(file) == held.file {
-            return held.queue
+    /// Empties the index where it is, under SQLite's own lock, and leaves no
+    /// erased word in its file. A library with it open, even one between
+    /// refreshing it and searching it, finds an index with nothing in it.
+    private func clearPersonalIndex(_ index: PersonalIndex, configuration: Configuration) throws {
+        let url = personalIndexURL(index)
+        guard fileManager.fileExists(atPath: url.path) else { return }
+        do {
+            try DatabaseQueue(path: url.path, configuration: configuration).writeWithoutTransaction { db in
+                try db.execute(sql: "PRAGMA secure_delete = ON")
+                try db.inTransaction(.immediate) {
+                    try Self.makeTables(of: index, in: db)
+                    return .commit
+                }
+                try Self.compact(db)
+            }
+        } catch let error as DatabaseError
+            where [.SQLITE_CORRUPT, .SQLITE_NOTADB, .SQLITE_ERROR].contains(error.resultCode)
+        {
+            try discardPersonalIndex(index)
         }
-        personalIndexes[url.path] = nil
-        return nil
+    }
+
+    /// Makes the index's tables, empty, in place of any it has.
+    private static func makeTables(of index: PersonalIndex, in db: Database) throws {
+        try db.execute(sql: """
+            DROP TABLE IF EXISTS \(index.entries);
+            DROP TABLE IF EXISTS \(index.fts);
+            DROP TABLE IF EXISTS indexed_modules;
+            DROP TABLE IF EXISTS search_words;
+            DROP TABLE IF EXISTS search_word_lists;
+            \(index.schema)
+            CREATE INDEX by_module ON \(index.entries)(module_id);
+            CREATE TABLE indexed_modules (id TEXT PRIMARY KEY, stamp TEXT NOT NULL);
+            PRAGMA user_version = \(index.version);
+            """)
     }
 
     private struct PersonalIndexChanges {
@@ -2170,37 +2193,29 @@ public actor LampLibrary {
         // Opening the library can clear an index that an erase left behind.
         let source = try openUserDatabase()
         let url = personalIndexURL(index)
+        if personalIndexQueues[url.path] != nil, !fileManager.fileExists(atPath: url.path) {
+            personalIndexQueues[url.path] = nil
+        }
         let queue: DatabaseQueue
-        if let cached = openPersonalIndex(at: url) {
+        if let cached = personalIndexQueues[url.path] {
             queue = cached
         } else {
             try fileManager.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
-            let opened = try Self.openSharedFile(at: url)
-            queue = opened.queue
-            func needsSchema(_ db: Database) throws -> Bool {
-                try Int.fetchOne(db, sql: "PRAGMA user_version") != index.version
-            }
-            if try queue.read(needsSchema) {
-                try queue.inTransaction(.immediate) { db in
-                    guard try needsSchema(db) else { return .commit }
-                    try db.execute(sql: """
-                        DROP TABLE IF EXISTS \(index.entries);
-                        DROP TABLE IF EXISTS \(index.fts);
-                        DROP TABLE IF EXISTS indexed_modules;
-                        \(index.schema)
-                        CREATE INDEX by_module ON \(index.entries)(module_id);
-                        CREATE TABLE indexed_modules (id TEXT PRIMARY KEY, stamp TEXT NOT NULL);
-                        PRAGMA user_version = \(index.version);
-                        """)
-                    return .commit
-                }
-            }
-            personalIndexes[url.path] = opened.file.map { ($0, queue) }
+            queue = try DatabaseQueue(path: url.path, configuration: Self.sharedFileConfiguration)
+            personalIndexQueues[url.path] = queue
+        }
+        // Asked at each use: another library, or another version of it, can
+        // change an index that is open here.
+        func isMade(_ db: Database) throws -> Bool {
+            try Int.fetchOne(db, sql: "PRAGMA user_version") == index.version
+        }
+        // A writing can come back under its ID and second after an erase, so
+        // nothing in an index still waiting to be cleared is known to be current.
+        func isErased(_ user: Database) throws -> Bool {
+            try Self.uncleared(user).contains { $0.place == index.mark }
         }
 
-        // The file `source` is open on, whatever is at its path by now.
-        let file = try preparedUserDatabase?.file
-            ?? LampDatabaseFileIdentity(LampDatabaseFileRevision.identity(of: userDatabaseURL))
+        let file = try LampDatabaseFileRevision.identity(of: userDatabaseURL)
         let collection = index.collection.id
         func dates(_ user: Database, in moduleID: String) throws -> [(id: String, modified: Int64)] {
             try Row.fetchAll(user, sql: index.changeQuery, arguments: [moduleID]).map {
@@ -2242,10 +2257,14 @@ public actor LampLibrary {
         // An unchanged search can read alongside another process's writer.
         // Recheck after taking the write lock so an older snapshot cannot
         // replace a newer one published between the two transactions.
-        let stale = try queue.read { db in try source.read { try changes(db, $0) != nil } }
+        let stale = try queue.read { db in
+            guard try isMade(db) else { return true }
+            return try source.read { try isErased($0) || changes(db, $0) != nil }
+        }
         guard stale else { return queue }
         try queue.inTransaction(.immediate) { db in
             try source.read { user in
+                if try !isMade(db) || isErased(user) { try Self.makeTables(of: index, in: db) }
                 guard let pending = try changes(db, user) else { return }
                 let now = Int64(Date().timeIntervalSince1970)
                 func add(_ rows: [(id: String, modified: Int64)], to moduleID: String) throws {
@@ -2294,7 +2313,7 @@ public actor LampLibrary {
     private func removeFromIndex(_ id: String, index: PersonalIndex) throws {
         let url = personalIndexURL(index)
         guard fileManager.fileExists(atPath: url.path) else { return }
-        let queue = try openPersonalIndex(at: url) ?? DatabaseQueue(path: url.path, configuration: Self.sharedFileConfiguration)
+        let queue = try personalIndexQueues[url.path] ?? DatabaseQueue(path: url.path, configuration: Self.sharedFileConfiguration)
         try queue.write { db in
             guard try Int.fetchOne(db, sql: "PRAGMA user_version") == index.version else { return }
             try Self.dropIndexedModule(id, from: index, in: db)
@@ -8027,7 +8046,7 @@ public actor LampLibrary {
     /// The erased words are overwritten in the library's database file as
     /// their rows go. After the commit the file is compacted, which clears
     /// what earlier edits left in it, and the search index of each erased
-    /// kind is removed for the next search to build again. If either can't
+    /// kind is emptied where it is, for the next search to fill. If either can't
     /// be done yet, it's logged and tried again when a library next opens
     /// the file, at the next pass and at the next erase.
     ///
@@ -8139,7 +8158,17 @@ public actor LampLibrary {
         }
     }
 
-    @TaskLocal static var compact: @Sendable (Database) throws -> Void = { try $0.execute(sql: "VACUUM") }
+    @TaskLocal static var compact: @Sendable (Database) throws -> Void = { try rewrite($0) }
+
+    /// Rewrites the file without its free pages. In WAL mode the old pages
+    /// stay in one file or the other until the log is written back and
+    /// emptied. A reader can prevent that, which throws: here before the log
+    /// grows by a copy of the file. In any other mode a checkpoint does nothing.
+    static func rewrite(_ db: Database) throws {
+        _ = try db.checkpoint(.truncate)
+        try db.execute(sql: "VACUUM")
+        _ = try db.checkpoint(.truncate)
+    }
 
     /// The erase waits for another connection's read or write to end, as
     /// any write does. A retry doesn't: opening the library or starting a
@@ -8158,8 +8187,8 @@ public actor LampLibrary {
             for (place, erase) in try queue.read(Self.uncleared) {
                 attempt(place.rawValue) {
                     switch place {
-                    case .noteIndex: if let error = discardPersonalIndex(Self.noteIndex) { throw error }
-                    case .writingIndex: if let error = discardPersonalIndex(Self.writingIndex) { throw error }
+                    case .noteIndex: try clearPersonalIndex(Self.noteIndex, configuration: configuration)
+                    case .writingIndex: try clearPersonalIndex(Self.writingIndex, configuration: configuration)
                     case .freePages: try compactUserDatabase(queue)
                     }
                     // Another library's later erase still has its own to clear.
@@ -8179,10 +8208,6 @@ public actor LampLibrary {
         try queue.writeWithoutTransaction { db in
             let schema = try Int.fetchOne(db, sql: "PRAGMA schema_version")
             try Self.compact(db)
-            // In WAL mode the old pages stay in one file or the other until
-            // the log is written back and emptied. A reader can prevent it,
-            // which throws. In any other mode this does nothing.
-            _ = try db.checkpoint(.truncate)
             // It moves the schema version on by one and changes no row, so
             // what this library has cached still answers.
             if let schema, preparedUserDatabase?.schema == schema,
@@ -9191,16 +9216,18 @@ public actor LampLibrary {
                                  arguments: [current.string]) == true {
                 return current.string
             }
-            if let redirect = highlightRedirects[current],
-               try HighlightHistory(db)?.includes(redirect.fold) == true {
-                current = redirect.into
-            } else if let next = try String.fetchOne(
-                db, sql: "SELECT into_id FROM highlight_set_folds WHERE folded_id = ?", arguments: [current.string]
-            ) {
-                current = LampExactID(next)
-            } else {
-                return current.string
+            if let redirect = highlightRedirects[current] {
+                if try HighlightHistory(db)?.includes(redirect.fold) == true {
+                    current = redirect.into
+                    continue
+                }
+                // For good: this file's count can pass the fold's later.
+                highlightRedirects[current] = nil
             }
+            guard let next = try String.fetchOne(
+                db, sql: "SELECT into_id FROM highlight_set_folds WHERE folded_id = ?", arguments: [current.string]
+            ) else { return current.string }
+            current = LampExactID(next)
         }
         return id
     }
@@ -11876,33 +11903,10 @@ public actor LampLibrary {
         return configuration
     }
 
-    /// Set by a test to act between opening a file and asking which it was.
-    @TaskLocal static var afterOpeningSharedFile: (@Sendable (URL) -> Void)?
-
-    /// Opens a file that another library can put a different one in place of,
-    /// and says which file the connection has. A path that names the same file
-    /// before and after the open named it during. A new file is opened twice.
-    /// Nil where the path never settles, so nothing may be kept for the file.
-    private static func openSharedFile(at url: URL) throws -> (file: LampDatabaseFileIdentity?, queue: DatabaseQueue) {
-        func identity() -> LampDatabaseFileIdentity? {
-            (try? LampDatabaseFileRevision.identity(of: url)).map(LampDatabaseFileIdentity.init)
-        }
-        var before = identity()
-        var attempts = 0
-        while true {
-            let queue = try DatabaseQueue(path: url.path, configuration: sharedFileConfiguration)
-            afterOpeningSharedFile?(url)
-            let after = identity()
-            if let after, after == before { return (after, queue) }
-            attempts += 1
-            if attempts == 5 { return (nil, queue) }
-            before = after
-        }
-    }
-
     private func openUserDatabase() throws -> DatabaseQueue {
         try prepareDirectories()
-        let (file, queue) = try Self.openSharedFile(at: userDatabaseURL)
+        let queue = try DatabaseQueue(path: userDatabaseURL.path, configuration: Self.sharedFileConfiguration)
+        let file = (try? LampDatabaseFileRevision.identity(of: userDatabaseURL)).map(LampDatabaseFileIdentity.init)
         let found = try queue.read { try Int.fetchOne($0, sql: "PRAGMA schema_version") ?? 0 }
         if let preparedUserDatabase, file == preparedUserDatabase.file, found == preparedUserDatabase.schema {
             return queue
