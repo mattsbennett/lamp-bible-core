@@ -959,7 +959,9 @@ public struct LampSyncLibrarySide: LampSyncSourceLibrary {
             rootURL: library.rootURL, scope: scope, ownerID: components[2]
         )?.appendingPathComponent(components[3])
         else { throw PassError.unsupported(remotePath) }
-        try place(url, at: destination)
+        try LampLibrary.placePersonalMedia(at: destination, in: library.rootURL, fileManager: fileManager, replacing: true) {
+            try fileManager.copyItem(at: url, to: $0)
+        }
     }
 
     private func installNoteModuleMedia(from url: URL, remotePath: String) async throws {

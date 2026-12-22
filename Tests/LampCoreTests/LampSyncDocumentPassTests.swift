@@ -94,6 +94,240 @@ struct LampSyncDocumentPassTests {
         _ = try await client.pass(openWritings: { [] })
     }
 
+    // Never block the main actor to ask whether a sweep has the lock.
+    private nonisolated static func locked(_ root: URL) throws -> Bool {
+        let url = root.appendingPathComponent(".module-ids.lock")
+        let fd = open(url.path, O_CREAT | O_RDWR, 0o644)
+        guard fd >= 0 else { throw POSIXError(.EIO) }
+        defer { close(fd) }
+        if flock(fd, LOCK_EX | LOCK_NB) == 0 { return false }
+        guard errno == EWOULDBLOCK else { throw POSIXError(.EIO) }
+        return true
+    }
+
+    private func deletedFiles(_ a: Client) async throws -> [String: Data] {
+        let reviews = LampWritingReviewStore(rootURL: a.library.rootURL)
+        let marks = try LampSyncFolderLayout.writingReviewPath(writingID: "w")
+        try reviews.save(.init(writingID: "w"))
+        try write(a, draft, at: deletion - 20_000)
+        try await publishPictures(a)
+        try #require(try await a.library.deletePersonalDevotional(id: "w") != nil)
+        return try Dictionary(uniqueKeysWithValues: [picture, secondPicture, path, marks].map {
+            ($0, try #require(a.store.body(at: $0)))
+        })
+    }
+
+    @Test func anImportBetweenPicturesAndItsRowSurvivesTheSweep() async throws {
+        try await withClients { a, _, store in
+            let server = try await deletedFiles(a)
+            let source = a.root.appendingPathComponent("new.png")
+            let png = Data(base64Encoded:
+                "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==")!
+            try png.write(to: source)
+            let plan = try await a.library.planWritingImport([.init(
+                path: "w.md", markdown: "---\nid: w\ntitle: Dawn\n---\n\n![Sun](new.png)",
+                attachments: ["new.png": source]
+            )])
+            let item = try #require(plan.items.first)
+            try #require(item.canImport && item.writingID == "w")
+            let start = AsyncStream<Void>.makeStream()
+            let copied = AsyncStream<Void>.makeStream()
+            let finish = AsyncStream<Void>.makeStream()
+            let importing = Task {
+                defer { copied.continuation.finish() }
+                for await _ in start.stream { break }
+                return try await LampWritingImportHolds.$afterCopy.withValue({
+                    copied.continuation.yield(())
+                    for await _ in finish.stream { break }
+                }) {
+                    try await a.library.applyWritingImport(plan, selecting: [item.id])
+                }
+            }
+            defer { start.continuation.finish(); finish.continuation.finish() }
+            try await LampLibrary.$beforeWritingSweep.withValue({
+                start.continuation.yield(())
+                for await _ in copied.stream { break }
+            }) {
+                _ = try await a.pass(openWritings: { [] })
+            }
+            start.continuation.finish()
+            finish.continuation.finish()
+            let result = try await importing.value
+            try #require(result.imported.count == 1)
+            let saved = try #require(try await a.library.heldWriting(id: "w"))
+            try #require(saved.mediaReferences.count == 1)
+            for media in saved.mediaReferences {
+                #expect((try? Data(contentsOf: pictureFolder(a).appendingPathComponent(media.filename))) == png)
+            }
+            for (path, bytes) in server { #expect(store.body(at: path) == bytes) }
+            #expect(LampWritingImportHolds.open(in: a.library.rootURL).isEmpty)
+        }
+    }
+
+    private final class Editor {
+        var open = false
+        var asked = false
+        var stored: URL?
+    }
+
+    @Test func aHoldTakenDuringGatherProtectsPicturesDocumentsAndMarks() async throws {
+        try await withClients { a, _, store in
+            let server = try await deletedFiles(a)
+            let editor = Editor()
+            let reviews = LampWritingReviewStore(rootURL: a.library.rootURL)
+            let marks = try reviews.url(writingID: "w")
+            let source = a.root.appendingPathComponent("new.png")
+            try edit.write(to: source)
+            try await LampLibrary.$beforeWritingSweep.withValue({ @MainActor in
+                try #require(editor.asked)
+                editor.open = true
+                editor.stored = try await a.library.storePersonalDevotionalMedia(from: source, devotionalID: "w")
+                try write(a, edit, replacing: draft, at: deletion + 1)
+                try reviews.save(LampWritingReview(writingID: "w").markingAssistantChange(from: "old", to: "new"))
+            }) {
+                _ = try await a.pass(openWritings: {
+                    editor.asked = true
+                    guard editor.open else { return [] }
+                    do { #expect(try Self.locked(a.library.rootURL)) } catch { Issue.record(error) }
+                    return ["w"]
+                })
+            }
+            let stored = try #require(editor.stored)
+            #expect((try? Data(contentsOf: stored)) == edit)
+            #expect(try documents(a).documents(writingID: "w").map(\.data) == [edit])
+            #expect(FileManager.default.fileExists(atPath: marks.path))
+            for (path, bytes) in server { #expect(store.body(at: path) == bytes) }
+        }
+    }
+
+    @Test func synchronousSavesAfterTheEditorAnswerSurviveTheSweep() async throws {
+        try await withClients { a, _, store in
+            let server = try await deletedFiles(a)
+            let reviews = LampWritingReviewStore(rootURL: a.library.rootURL)
+            let editor = Editor()
+            _ = try await a.pass(openWritings: {
+                let answer: Set<String> = editor.open ? ["w"] : []
+                do {
+                    if !editor.open, try Self.locked(a.library.rootURL) {
+                        editor.open = true
+                        try write(a, edit, replacing: draft, at: deletion + 1)
+                        try reviews.save(LampWritingReview(writingID: "w").markingAssistantChange(from: "a", to: "b"))
+                    }
+                } catch { Issue.record(error) }
+                return answer
+            })
+            try #require(editor.open)
+            #expect(try documents(a).documents(writingID: "w").map(\.data) == [edit])
+            #expect(try FileManager.default.fileExists(atPath: reviews.url(writingID: "w").path))
+            for (path, bytes) in server { #expect(store.body(at: path) == bytes) }
+        }
+    }
+
+    @Test func anUnheldDeletionStillSweepsAllWritingFiles() async throws {
+        try await withClients { a, _, store in
+            let server = try await deletedFiles(a)
+            _ = try await a.pass(openWritings: { [] })
+            #expect(!FileManager.default.fileExists(atPath: pictureFolder(a).path))
+            #expect(try documents(a).documents(writingID: "w").isEmpty)
+            #expect(try LampWritingReviewStore(rootURL: a.library.rootURL).reviewed().isEmpty)
+            for path in server.keys { #expect(store.body(at: path) == nil) }
+        }
+    }
+
+    enum NoteWriter: CaseIterable { case editor, individual, referenced }
+
+    @Test(arguments: NoteWriter.allCases)
+    func aStoreAfterThePaneAnswerWaitsForTheSweep(_ writer: NoteWriter) async throws {
+        try await withClients { a, _, _ in
+            try await deleteNote(a)
+            try attach(noteFolder(a))
+            let source = a.root.appendingPathComponent("new.png")
+            try edit.write(to: source)
+            let editor = Editor()
+            let start = AsyncStream<Void>.makeStream()
+            let reached = AsyncStream<Bool>.makeStream()
+            let storing = Task {
+                for await _ in start.stream { break }
+                editor.open = true
+                defer { reached.continuation.yield(false) }
+                return try await LampFileLock.$onContention.withValue({ lock in
+                    reached.continuation.yield(lock.lastPathComponent == ".module-ids.lock")
+                }) {
+                    switch writer {
+                    case .editor:
+                        return try await a.library.storePersonalMedia(from: source, scope: .note, ownerID: String(verse))
+                    case .individual:
+                        let side = LampSyncLibrarySide(library: a.library, workspace: a.root) { _ in edit }
+                        _ = try await side.install("NoteMedia/notes/1001001/new.png", from: source)
+                    case .referenced:
+                        let json = #"[{"id":"n","type":"image","filename":"new.png"}]"#
+                        try await LampSyncDevotionalMedia.downloadToLibrary(
+                            scope: .note, owners: [.init(id: String(verse), mediaJSON: json)],
+                            from: "notes", into: a.library.rootURL
+                        ) { _ in edit }
+                    }
+                    return noteFolder(a).appendingPathComponent("new.png")
+                }
+            }
+            defer { start.continuation.finish() }
+            try await LampLibrary.$afterNotePanes.withValue({
+                start.continuation.yield(())
+                for await blocked in reached.stream { #expect(blocked); break }
+            }) {
+                _ = try await a.pass(openNotes: {
+                    editor.asked = true
+                    return .init(verses: editor.open ? [verse] : [])
+                })
+            }
+            start.continuation.finish()
+            try #require(editor.asked)
+            let url = try await storing.value
+            #expect((try? Data(contentsOf: url)) == edit)
+            #expect(!FileManager.default.fileExists(atPath: noteFolder(a).appendingPathComponent("sun.png").path))
+        }
+    }
+
+    #if canImport(Darwin)
+    @Test(arguments: [true, false])
+    func aFailedPersonalStoreLeavesNoFileOrLock(duringCopy: Bool) async throws {
+        final class Interrupted: FileManager {
+            let copying: Bool
+            let root: URL
+            init(_ copying: Bool, _ root: URL) { self.copying = copying; self.root = root }
+
+            override func copyItem(at source: URL, to destination: URL) throws {
+                #expect(try !LampSyncDocumentPassTests.locked(root))
+                if copying {
+                    try Data("part".utf8).write(to: destination)
+                    throw POSIXError(.ENOSPC)
+                }
+                try super.copyItem(at: source, to: destination)
+            }
+
+            override func moveItem(at source: URL, to destination: URL) throws {
+                #expect(try LampSyncDocumentPassTests.locked(root))
+                throw POSIXError(.ENOSPC)
+            }
+        }
+        try await withClients { a, _, _ in
+            let root = a.library.rootURL
+            try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+            let library = LampLibrary(rootURL: root, fileManager: Interrupted(duringCopy, root))
+            let source = a.root.appendingPathComponent("new.png")
+            try edit.write(to: source)
+            await #expect(throws: POSIXError(.ENOSPC)) {
+                try await library.storePersonalMedia(from: source, scope: .note, ownerID: String(verse))
+            }
+            #expect(try !Self.locked(root))
+            let files = FileManager.default.enumerator(atPath: root.path)?.allObjects as? [String] ?? []
+            let leftovers = files.filter {
+                $0 != ".module-ids.lock" && !LampWorkspaceSources.isSafeDirectory(root.appendingPathComponent($0))
+            }
+            #expect(leftovers.isEmpty)
+        }
+    }
+    #endif
+
     @Test func deletingAWritingRemovesItsPicturesEverywhere() async throws {
         try await withClients { a, b, store in
             let c = try Client(sharing: store)
@@ -459,12 +693,12 @@ struct LampSyncDocumentPassTests {
             let sun = folder.appendingPathComponent("sun.png")
             try draft.write(to: sun)
             // The row can arrive after the gather has already read its owners.
-            let owners = LampSyncWritingFiles.Sweep(held: [], open: [])
             try await a.library.savePersonalDevotional(.init(
                 id: "W", moduleID: LampPersonalModule.writing.id, moduleName: "Writing", title: "Dawn", content: "Text"
             ))
-            let result = try await a.library.sweepWritingPictures(
-                deletedAt: ["w": deletion], owners: owners, members: [picture: 1]
+            let result = try await a.library.sweepWritingFiles(
+                .init(libraryRoot: a.library.rootURL), deletedAt: ["w": deletion], held: [], openAtMove: [],
+                openWritings: { [] }, members: [picture: 1], sweepPictures: true, recordedPictures: [], log: { _, _, _ in }
             )
             #expect(result.deletions.isEmpty)
             #expect(FileManager.default.fileExists(atPath: sun.path))

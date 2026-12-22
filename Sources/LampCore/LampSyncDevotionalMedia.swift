@@ -319,6 +319,10 @@ public enum LampSyncDevotionalMedia {
                 ))
             }
         }
-        try await LampSyncReferencedMedia.downloadMissing(items, readRemote: readRemote)
+        try await LampSyncReferencedMedia.downloadMissing(items, readRemote: readRemote) { data, destination in
+            try LampLibrary.placePersonalMedia(at: destination, in: libraryRootURL, replacing: true) {
+                try data.write(to: $0, options: .withoutOverwriting)
+            }
+        }
     }
 }

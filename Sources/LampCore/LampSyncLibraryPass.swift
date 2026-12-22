@@ -1008,10 +1008,9 @@ public struct LampSyncLibraryPass {
         // A move deferred for an editor that closed during gather must
         // still get its turn before the next sweep.
         // An unreadable ledger can hide a new owner of either picture folder.
-        var combined = try await writingFiles.sweepWorkspaces(
-            deletedAt: deletedAt,
-            held: held, open: openAtMove.union(openWritings?() ?? []),
-            members: manifestTimes, pictureLibrary: openWritings == nil || unreadableLedger ? nil : library,
+        var combined = try await library.sweepWritingFiles(
+            writingFiles, deletedAt: deletedAt, held: held, openAtMove: openAtMove, openWritings: openWritings,
+            members: manifestTimes, sweepPictures: openWritings != nil && !unreadableLedger,
             recordedPictures: recordedPictures, log: log
         )
 

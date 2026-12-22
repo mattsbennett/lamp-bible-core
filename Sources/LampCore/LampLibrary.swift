@@ -3304,7 +3304,11 @@ public actor LampLibrary {
     /// Include editable modules in cleanup decisions. Keep byte-distinct IDs
     /// for workspace lookup, even when Swift would coalesce them in a Set.
     public func heldWritingIDs() throws -> [String] {
-        try openUserDatabase().read { db in
+        try Self.heldWritingIDs(in: openUserDatabase())
+    }
+
+    private static func heldWritingIDs(in database: DatabaseQueue) throws -> [String] {
+        try database.read { db in
             try String.fetchAll(db, sql: "SELECT id FROM personal_devotionals")
         }
     }
@@ -4795,15 +4799,40 @@ public actor LampLibrary {
         ) else {
             throw LampLibraryError.unsafeModuleIdentifier(ownerID)
         }
-        try fileManager.createDirectory(at: destinationDirectory, withIntermediateDirectories: true)
         let sourceName = sourceURL.deletingPathExtension().lastPathComponent
         let safeName = sourceName
             .replacingOccurrences(of: "[^A-Za-z0-9._-]", with: "-", options: .regularExpression)
         let filename = "\(safeName.isEmpty ? "attachment" : safeName)-\(UUID().uuidString.prefix(8))"
             + (sourceURL.pathExtension.isEmpty ? "" : ".\(sourceURL.pathExtension.lowercased())")
         let destinationURL = destinationDirectory.appendingPathComponent(filename)
-        try fileManager.copyItem(at: sourceURL, to: destinationURL)
+        try Self.placePersonalMedia(at: destinationURL, in: rootURL, fileManager: fileManager, replacing: false) {
+            try fileManager.copyItem(at: sourceURL, to: $0)
+        }
         return destinationURL
+    }
+
+    // Never wait for a provider under the module lock. Stage outside every
+    // owner folder, even when a sweep is about to remove the entire folder.
+    static func placePersonalMedia(
+        at destination: URL, in root: URL, fileManager: FileManager = .default,
+        replacing: Bool, stage: (URL) throws -> Void
+    ) throws {
+        let folder = destination.deletingLastPathComponent()
+        let staging = folder.deletingLastPathComponent()
+        try fileManager.createDirectory(at: staging, withIntermediateDirectories: true)
+        let staged = staging.appendingPathComponent(".attachment-\(UUID().uuidString)")
+        defer { try? fileManager.removeItem(at: staged) }
+        try stage(staged)
+        try Task.checkCancellation()
+        let lock = try lockModuleIDs(at: root, using: fileManager)
+        defer { lock.unlock() }
+        try Task.checkCancellation()
+        try fileManager.createDirectory(at: folder, withIntermediateDirectories: true)
+        if replacing {
+            try Self.replace(destination, withFileAt: staged)
+        } else {
+            try fileManager.moveItem(at: staged, to: destination)
+        }
     }
 
     public func quizModules(planID: String? = nil) throws -> [LampQuizModule] {
@@ -5646,10 +5675,10 @@ public actor LampLibrary {
     /// Keep the ID check and publication together across library instances. Installed
     /// files and editable rows cannot share a SQLite uniqueness constraint.
     private func lockModuleIDs() throws -> LampFileLock {
-        try lockModuleIDs(using: fileManager)
+        try Self.lockModuleIDs(at: rootURL, using: fileManager)
     }
 
-    private nonisolated func lockModuleIDs(using fileManager: FileManager) throws -> LampFileLock {
+    private static func lockModuleIDs(at rootURL: URL, using fileManager: FileManager) throws -> LampFileLock {
         try fileManager.createDirectory(at: rootURL, withIntermediateDirectories: true)
         return try LampFileLock(url: rootURL.appendingPathComponent(".module-ids.lock"))
     }
@@ -6874,6 +6903,10 @@ public actor LampLibrary {
     ) throws -> (note: LampVerseNote, appended: Bool, droppedPictures: Bool)? {
         let edit = VerseNoteEdit(title: draft.title, content: draft.content, footnotes: draft.footnotes)
         guard !edit.isEmpty else { return nil }
+        // The verse may still be in the deletion ledger. Keep the
+        // pictures we check until the new row owns them.
+        let lock = try lockModuleIDs()
+        defer { lock.unlock() }
         let files = LampRescueFiles(root: rootURL, staging: importStagingURL)
         var dropped = false
         // The module folder has been swept. Keep pictures already held by the verse.
@@ -7346,17 +7379,22 @@ public actor LampLibrary {
         }
     }
 
-    // A new row or an installed archive can claim a folder between the
-    // ledger read and the sweep. Hold the same lock as those insertions.
-    func sweepWritingPictures(
+    private struct WritingPictures: Sendable {
+        var folders: [String: [URL]]?
+        var candidates: Set<String> = []
+        var paths: [(path: String, module: LampExactID, key: String, stamp: Int64?)] = []
+        var modules: Set<LampExactID> = []
+        var installed: Set<String> = []
+    }
+
+    private func writingPictures(
         deletedAt: [String: Int64], owners: LampSyncWritingFiles.Sweep, members: [String: Int64],
-        recordedPictures: Set<String> = []
-    ) throws -> LampSyncWritingFiles.Pictures {
-        var result = LampSyncWritingFiles.Pictures()
+        recordedPictures: Set<String>
+    ) throws -> WritingPictures {
         let deleted = Dictionary(deletedAt.filter { owners.sweeps($0.key) }.map {
             (LampBookMediaFiles.fileSystemKey($0.key), $0.value)
         }, uniquingKeysWith: max)
-        guard !deleted.isEmpty else { return result }
+        guard !deleted.isEmpty else { return .init() }
 
         // Old deletions stay in the ledger. Find any work before blocking
         // new rows or reading the entries of installed archives.
@@ -7373,29 +7411,73 @@ public actor LampLibrary {
             let stamp = members[path].map { LampWritingDocumentStore.deletionStamp(written: $0, deletion: deletion) }
             pictures.append((path, LampExactID(parts[1]), key, stamp))
         }
-        guard !gone.isEmpty else { return result }
+        return WritingPictures(folders: folders, candidates: gone, paths: pictures)
+    }
 
+    @TaskLocal static var beforeWritingSweep: (@MainActor @Sendable () async throws -> Void)?
+
+    func sweepWritingFiles(
+        _ files: LampSyncWritingFiles, deletedAt: [String: Int64], held: Set<String>, openAtMove: Set<String>,
+        openWritings: (@MainActor @Sendable () -> Set<String>)?, members: [String: Int64],
+        sweepPictures: Bool, recordedPictures: Set<String>, log: LampSyncLog
+    ) async throws -> LampSyncWritingFiles.Sweep {
+        guard !deletedAt.isEmpty else {
+            return .init(held: held, open: openAtMove.union(await openWritings?() ?? []))
+        }
+        try await Self.beforeWritingSweep?()
+        var pictures = try sweepPictures ? writingPictures(
+            deletedAt: deletedAt, owners: .init(held: held, open: openAtMove),
+            members: members, recordedPictures: recordedPictures
+        ) : WritingPictures()
+        let database = try openUserDatabase()
         let lock = try lockModuleIDs()
-        defer { lock.unlock() }
-        for id in try heldWritingIDs() { gone.remove(LampBookMediaFiles.fileSystemKey(id)) }
-        guard !gone.isEmpty else { return result }
+        // Finish all actor-isolated reads before handing off the lock.
+        if !pictures.candidates.isEmpty {
+            pictures.modules = Set(try editableModules(kind: .devotional).map { LampExactID($0.id) })
+            pictures.modules.insert(LampExactID(LampSyncLocalDeletion.writingCollectionID))
+            if let folders = pictures.folders {
+                pictures.installed = installedWritingFolders(matching: Set(folders.keys))
+            }
+        }
+        return try await sweepWritingFiles(
+            files, deletedAt: deletedAt, held: held, openAtMove: openAtMove, openWritings: openWritings,
+            members: members, pictures: pictures, database: database, fileManager: fileManager, lock: lock, log: log
+        )
+    }
 
-        // A removed module leaves its server pictures for a reinstall.
-        var modules = Set(try editableModules(kind: .devotional).map { LampExactID($0.id) })
-        modules.insert(LampExactID(LampSyncLocalDeletion.writingCollectionID))
-        for picture in pictures where modules.contains(picture.module) && gone.contains(picture.key) {
+    // A writer may already be blocking the library actor on this lock.
+    // Neither the workspace operation nor unlock may need that actor.
+    private nonisolated func sweepWritingFiles(
+        _ files: LampSyncWritingFiles, deletedAt: [String: Int64], held: Set<String>, openAtMove: Set<String>,
+        openWritings: (@MainActor @Sendable () -> Set<String>)?, members: [String: Int64],
+        pictures: WritingPictures, database: DatabaseQueue, fileManager: FileManager, lock: sending LampFileLock,
+        log: LampSyncLog
+    ) async throws -> LampSyncWritingFiles.Sweep {
+        defer { lock.unlock() }
+        let writes = LampSyncWritingFiles.Writes()
+        defer { writes.finish() }
+        var open = openAtMove.union(await openWritings?() ?? [])
+        open.formUnion(LampWritingImportHolds.open(in: rootURL))
+        try Task.checkCancellation()
+        let rows = held.union(try Self.heldWritingIDs(in: database))
+        var sweep = try await files.sweepWorkspaces(
+            deletedAt: deletedAt, held: rows, open: open, members: members, writes: writes, log: log
+        )
+        let gone = sweep.unheldPictureKeys(in: pictures.candidates)
+        guard !gone.isEmpty else { return sweep }
+        var result = LampSyncWritingFiles.Pictures()
+        // Installed entries share local bytes but have their own server paths.
+        for picture in pictures.paths where pictures.modules.contains(picture.module) && gone.contains(picture.key) {
             result.deletions[picture.path] = picture.stamp
         }
-
-        // Installed entries share local bytes but have their own server paths.
-        guard let folders else { return result }
-        let local = gone.intersection(folders.keys)
-        let installed = installedWritingFolders(matching: local)
-        result.cleared = try clearPictureFolders(
-            folders, removing: gone.subtracting(installed), paths: pictures.map { ($0.path, $0.key) },
-            removed: &result.folders, fileManager: fileManager
-        )
-        return result
+        if let folders = pictures.folders {
+            result.cleared = try clearPictureFolders(
+                folders, removing: gone.subtracting(pictures.installed), paths: pictures.paths.map { ($0.path, $0.key) },
+                removed: &result.folders, fileManager: fileManager
+            )
+        }
+        sweep.includePictures(result, writing: true)
+        return sweep
     }
 
     // A retry after a failed pass can find the folder already gone. A link
@@ -8303,6 +8385,8 @@ public actor LampLibrary {
         }
     }
 
+    @TaskLocal static var afterNotePanes: (@Sendable () async -> Void)?
+
     func sweepNotePictures(
         deletedAt: [Int: Int64], open: @MainActor @Sendable () -> LampSyncOpenNotes,
         members: [String: Int64], recordedPictures: Set<String>
@@ -8333,11 +8417,12 @@ public actor LampLibrary {
         }
         guard !candidates.isEmpty else { return result }
 
-        let lock = try lockModuleIDs(using: fileManager)
+        let lock = try Self.lockModuleIDs(at: rootURL, using: fileManager)
         defer { lock.unlock() }
         // A pane can save and close while we await it. Check rows after
         // the callback so that save still protects the folder.
         let panes = await open()
+        await Self.afterNotePanes?()
         try Task.checkCancellation()
         let held = try Self.heldNoteVerses(in: database)
         let gone = candidates.filter {

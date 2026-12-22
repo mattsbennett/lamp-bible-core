@@ -218,9 +218,11 @@ public struct LampWritingDocumentStore: Sendable {
         }
     }
 
-    private func remove(at url: URL, source: LampDocumentPublication.Source = .localRemoval) throws {
+    private func remove(
+        at url: URL, source: LampDocumentPublication.Source = .localRemoval, ifAllowed: () -> Bool = { true }
+    ) throws {
         try Self.locks.holding(url) {
-            guard let data = try Self.contents(of: url) else { return }
+            guard ifAllowed(), let data = try Self.contents(of: url) else { return }
             let before = LampDocumentPublication.Observation(at: url, data: data)
             try FileManager.default.removeItem(at: url)
             LampDocumentPublication.record(at: url, from: before, to: nil, source: source)
@@ -401,14 +403,16 @@ public struct LampWritingDocumentStore: Sendable {
     }
 
     func removeFiles(
-        of times: [String: Int64], members: [String: Int64]
+        of times: [String: Int64], members: [String: Int64],
+        mayRemove: (URL, String) -> Bool = { _, _ in true }
     ) throws -> [String: Int64] {
         var result: [String: Int64] = [:]
         for (id, deletion) in times {
             let folder = LampWritingWorkspaceLayout.directoryName(for: id)
             for name in try documentNames(inFolder: folderURL(writingID: id)) {
                 let path = try LampWritingWorkspaceLayout.documentPath(folder: folder, name: name)
-                try remove(at: url(folder: folder, name: name), source: .remoteRemoval)
+                let file = try url(folder: folder, name: name)
+                try remove(at: file, source: .remoteRemoval) { mayRemove(file, id) }
                 result[path] = Self.deletionTime(of: path, members: members, now: deletion)
             }
             for path in members.keys where LampWritingWorkspaceLayout.document(ofPath: path)?.folder == folder {

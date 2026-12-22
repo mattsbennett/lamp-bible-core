@@ -12,6 +12,30 @@ import LampModuleKit
 import UniformTypeIdentifiers
 #endif
 
+// The store can be a client adapter. Carry the lifetime of this item
+// through it, and learn the library root where the first copy lands.
+enum LampWritingImportHolds {
+    @TaskLocal static var item: UUID?
+    @TaskLocal static var afterCopy: (@Sendable () async -> Void)?
+    private static let lock = NSLock()
+    private static var active: [UUID: (root: URL, id: String)] = [:]
+
+    static func hold(_ id: String, in root: URL) {
+        guard let item else { return }
+        let key = root.resolvingSymlinksInPath()
+        lock.withLock { active[item] = (key, id) }
+    }
+
+    static func release(_ token: UUID) {
+        lock.withLock { active[token] = nil }
+    }
+
+    static func open(in root: URL) -> Set<String> {
+        let key = root.resolvingSymlinksInPath()
+        return lock.withLock { Set(active.values.compactMap { $0.root == key ? $0.id : nil }) }
+    }
+}
+
 /// An import reads, applies and undoes through the same store. The library
 /// offers My Writing alone or all editable writing collections. A client
 /// can supply its own store, as the phone does.
@@ -977,6 +1001,8 @@ public extension LampWritingImport {
                 decided[item.id] = (.refused, "Changed in Lamp after this import was planned, so Lamp\u{2019}s copy was kept. Import again to compare it with the file.")
                 continue
             }
+            let hold = UUID()
+            defer { LampWritingImportHolds.release(hold) }
             var added: [String] = []
             do {
                 var writing = planned
@@ -1027,8 +1053,11 @@ public extension LampWritingImport {
                 for file in plan.media[item.id] ?? [] where !listed.contains(LampExactID(file.id)) {
                     let staged = try stage(file.url, fingerprint: file.fingerprint)
                     defer { try? FileManager.default.removeItem(at: staged.deletingLastPathComponent()) }
-                    let filename = try await store.storeImportedMedia(from: staged, writingID: writing.id)
+                    let filename = try await LampWritingImportHolds.$item.withValue(hold) {
+                        try await store.storeImportedMedia(from: staged, writingID: writing.id)
+                    }
                     added.append(filename)
+                    await LampWritingImportHolds.afterCopy?()
                     mediaJSON = try LampPortableDevotionalMedia.appending(
                         file.reference(storedAs: filename), to: mediaJSON
                     )
@@ -1618,7 +1647,8 @@ extension LampLibrary: LampWritingImportStore {
     }
 
     public func storeImportedMedia(from url: URL, writingID: String) throws -> String {
-        try storePersonalDevotionalMedia(from: url, devotionalID: writingID).lastPathComponent
+        LampWritingImportHolds.hold(writingID, in: rootURL)
+        return try storePersonalDevotionalMedia(from: url, devotionalID: writingID).lastPathComponent
     }
 
     public func removeImportedMedia(writingID: String, filename: String) throws {

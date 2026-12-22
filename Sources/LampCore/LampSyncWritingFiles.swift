@@ -57,7 +57,8 @@ public struct LampSyncWritingFiles: Sendable {
                 .map(LampWritingWorkspaceLayout.directoryName))
         }
 
-        mutating func includePictures(_ pictures: Pictures) {
+        mutating func includePictures(_ pictures: Pictures, writing: Bool = false) {
+            if writing { sweptPictureFolders = pictures.folders }
             clearedPictures.formUnion(pictures.cleared)
             deletions.merge(pictures.deletions, uniquingKeysWith: max)
         }
@@ -122,13 +123,40 @@ public struct LampSyncWritingFiles: Sendable {
                   held: held, open: open, members: members)
     }
 
+    // Editors can save synchronously on the main actor. They cannot take
+    // the module lock while its holder is asking that actor for open IDs.
+    // Remember only writes overlapping a sweep. Record and check under
+    // the same per-file lock, so a save either survives or goes in last.
+    struct Writes: Sendable {
+        private static let lock = NSLock()
+        private static var active: [UUID: Set<String>] = [:]
+        private let token = UUID()
+
+        init() { Self.lock.withLock { Self.active[token] = [] } }
+        func finish() { Self.lock.withLock { Self.active[token] = nil } }
+
+        static func record(_ url: URL) {
+            guard lock.withLock({ !active.isEmpty }) else { return }
+            let key = LampCommentaryMediaPlacement.volumeKey(LampDocumentPublication.path(url))
+            lock.withLock {
+                for token in active.keys { active[token]?.insert(key) }
+            }
+        }
+
+        func contains(_ url: URL) -> Bool {
+            guard Self.lock.withLock({ Self.active[token]?.isEmpty == false }) else { return false }
+            let key = LampCommentaryMediaPlacement.volumeKey(LampDocumentPublication.path(url))
+            return Self.lock.withLock { Self.active[token]?.contains(key) == true }
+        }
+    }
+
     /// Settle the baseline before unlinking anything. Even a partial sweep
     /// must not look like a fresh local deletion at the next export.
     @LampWritingWorkspaceFiles
     func sweepWorkspaces(
         deletedAt: [String: Int64], held: Set<String>, open: Set<String>, members: [String: Int64],
-        pictureLibrary: LampLibrary? = nil, recordedPictures: Set<String> = [], log: LampSyncLog
-    ) async throws -> Sweep {
+        writes: Writes? = nil, log: LampSyncLog
+    ) throws -> Sweep {
         let owners = Sweep(held: held, open: open)
         var deferred = open
         for id in deletedAt.keys where owners.sweeps(id) {
@@ -147,14 +175,19 @@ public struct LampSyncWritingFiles: Sendable {
             }
             if ledger.synced != before { try ledger.save(in: workspace) }
         }
-        var sweep = try sweep(deletedAt: deletedAt, held: held, open: deferred, members: members)
-        if let pictureLibrary, !deletedAt.isEmpty {
-            let pictures = try await pictureLibrary.sweepWritingPictures(
-                deletedAt: deletedAt, owners: sweep, members: members, recordedPictures: recordedPictures
-            )
-            sweep.includePictures(pictures)
-            sweep.sweptPictureFolders = pictures.folders
+        let candidates = Sweep(held: held, open: deferred)
+        let gone = deletedAt.filter { candidates.sweeps($0.key) }
+        guard !gone.isEmpty else { return candidates }
+        func mayRemove(_ url: URL, _ id: String) -> Bool {
+            guard writes?.contains(url) == true else { return true }
+            deferred.insert(id)
+            return false
         }
+        var deletions = try reviews.removeFiles(of: gone, members: members, mayRemove: mayRemove)
+        let removed = try documents.removeFiles(of: gone, members: members, mayRemove: mayRemove)
+        deletions.merge(removed, uniquingKeysWith: max)
+        var sweep = Sweep(held: held, open: deferred)
+        sweep.deletions = deletions.filter { !sweep.withholds($0.key) }
         return sweep
     }
 

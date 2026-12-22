@@ -31,6 +31,16 @@ public enum LampSyncReferencedMedia {
         fileManager: FileManager = .default,
         readRemote: (String) async throws -> Data
     ) async throws {
+        try await downloadMissing(items, fileManager: fileManager, readRemote: readRemote) { data, url in
+            try fileManager.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try data.write(to: url, options: .atomic)
+        }
+    }
+
+    package static func downloadMissing(
+        _ items: [Item], fileManager: FileManager = .default, readRemote: (String) async throws -> Data,
+        place: (Data, URL) throws -> Void
+    ) async throws {
         var firstFailure: Error?
         // Thrown only where nothing else failed: a caller may read a folder
         // in the way as "not there yet", and a read that failed beside it
@@ -50,11 +60,7 @@ public enum LampSyncReferencedMedia {
             }
             do {
                 let data = try await readRemote(item.remotePath)
-                try fileManager.createDirectory(
-                    at: item.localURL.deletingLastPathComponent(),
-                    withIntermediateDirectories: true
-                )
-                try data.write(to: item.localURL, options: .atomic)
+                try place(data, item.localURL)
             } catch {
                 if firstFailure == nil { firstFailure = error }
             }

@@ -183,6 +183,7 @@ public struct LampDocumentPublication: Equatable, Sendable {
         at url: URL, from before: Observation, to data: Data?, source: Source,
         beforeDelivery: () -> Void = {}, notify: ((Self) -> Void)? = nil
     ) -> Self {
+        if data != nil { LampSyncWritingFiles.Writes.record(url) }
         let key = before.route
         let modified = data == nil ? nil : LampFileModification.date(of: url)
         let (change, deliveries) = registry.lock.withLock {

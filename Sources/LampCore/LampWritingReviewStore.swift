@@ -99,6 +99,7 @@ public struct LampWritingReviewStore: Sendable {
             if (try? Data(contentsOf: url)) == data { return false }
             try FileManager.default.createDirectory(at: directoryURL, withIntermediateDirectories: true)
             try data.write(to: url, options: .atomic)
+            LampSyncWritingFiles.Writes.record(url)
             return true
         }
     }
@@ -221,9 +222,9 @@ public struct LampWritingReviewStore: Sendable {
         }
     }
 
-    private func removeFile(at url: URL) throws {
+    private func removeFile(at url: URL, ifAllowed: () -> Bool = { true }) throws {
         try Self.locks.holding(url) {
-            guard FileManager.default.fileExists(atPath: url.path) else { return }
+            guard ifAllowed(), FileManager.default.fileExists(atPath: url.path) else { return }
             try FileManager.default.removeItem(at: url)
         }
     }
@@ -249,7 +250,10 @@ public struct LampWritingReviewStore: Sendable {
                       held: held, members: members)
     }
 
-    func removeFiles(of times: [String: Int64], members: [String: Int64]) throws -> [String: Int64] {
+    func removeFiles(
+        of times: [String: Int64], members: [String: Int64],
+        mayRemove: (URL, String) -> Bool = { _, _ in true }
+    ) throws -> [String: Int64] {
         guard !times.isEmpty else { return [:] }
         let gone = Dictionary(times.map { (LampBookMediaFiles.fileSystemKey($0.key), $0.value) },
                               uniquingKeysWith: max)
@@ -262,7 +266,8 @@ public struct LampWritingReviewStore: Sendable {
             let path = try LampSyncFolderLayout.writingReviewPath(
                 writingID: kept.writingID, documentKey: kept.documentKey
             )
-            try removeFile(at: rootURL.appendingPathComponent(path))
+            let url = rootURL.appendingPathComponent(path)
+            try removeFile(at: url) { mayRemove(url, kept.writingID) }
             result[path] = LampWritingDocumentStore.deletionTime(of: path, members: members, now: deletion)
         }
         for path in members.keys {
