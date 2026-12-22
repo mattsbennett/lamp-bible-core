@@ -14,10 +14,15 @@ test's, or a choice core still dates itself) is recorded present at that
 time, or now if later.
 
 Unlike a writing's edit, a note's is not checked against a copy it holds:
-it is saved over whatever is stored (`saveHeld` holding nothing). Nothing
-on either app holds a note by its second, and a verse holds one note, so an
-edit refused over a newer copy would have nowhere to go: a writing keeps its
-edits beside the newer copy as a copy of their own, which a note can't.
+it is saved over whatever is stored (`saveHeld` holding nothing). When this
+was decided nothing on either app held a note's unsaved edit, and a verse
+holds one note, so an edit refused over a newer copy would have had nowhere
+to go: a writing keeps its edits beside the newer copy as a copy of their
+own, which a note can't.
+
+The Mac now keeps a note's draft, so the save it makes by itself when a tab
+or window closes is checked ([0204](0204-an-automatic-note-save-is-checked.md)).
+Every other save of a note still works as described here.
 
 ## Considered options
 

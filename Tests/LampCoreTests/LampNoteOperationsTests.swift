@@ -317,4 +317,266 @@ struct LampNoteOperationsTests {
         try await library.deleteEditableModule(id: "study")
         #expect(!FileManager.default.fileExists(atPath: folder.path))
     }
+
+    // MARK: - Checked saves
+
+    private static let modules = [LampPersonalModule.notes.id, "study"]
+    private static let picture = #"[{"filename":"lamp.png","id":"a"}]"#
+
+    /// What a refused save must leave as it was.
+    private struct Stored: Equatable {
+        let notes: [LampVerseNote]
+        let ledger: LampPersonalDeletionLedger
+        let changes: Int64
+    }
+
+    private func stored(_ library: LampLibrary, _ module: String) async throws -> Stored {
+        Stored(notes: try await library.verseNotes(moduleID: module),
+               ledger: try await library.personalDeletionLedger(),
+               changes: Int64(try await library.personalRevision(of: .note).changes))
+    }
+
+    private func shown(_ library: LampLibrary, _ module: String) async throws -> LampVerseNote? {
+        try await library.verseNotes(reference: second, moduleID: module).first
+    }
+
+    /// The library an app holds, and another process's on the same files.
+    private func libraries() async throws -> (LampLibrary, elsewhere: LampLibrary) {
+        let library = LampLibrary(rootURL: root)
+        try await library.createEditableModule(kind: .notes, name: "Study")
+        return (library, LampLibrary(rootURL: root))
+    }
+
+    private func note(
+        _ content: String, in module: String, title: String? = "Title", references: [Int] = [1_001_001],
+        footnotes: [LampVerseFootnote] = [.init(id: "1", kind: "note", content: "Footnote")],
+        media: String? = picture, second: Int = 4_000_000_000
+    ) -> LampVerseNote {
+        LampVerseNote(
+            id: LampLibrary.noteID(moduleID: module, reference: self.second), moduleID: module,
+            reference: self.second, title: title, content: content, verseReferences: references,
+            footnotes: footnotes, mediaJSON: media, lastModified: Date(timeIntervalSince1970: Double(second))
+        )
+    }
+
+    @Test(arguments: modules) func aCheckedSaveOverTheHeldNoteIsAnOrdinarySave(module: String) async throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let (library, _) = try await libraries()
+        guard case .saved(let first) = try await library.savePersonalVerseNote(
+            .init(content: "First"), reference: second, moduleID: module, over: nil
+        ) else { Issue.record("a verse with no note was refused"); return }
+        #expect(try await shown(library, module) == first)
+
+        // A copy from a fast clock, so the save's date is known.
+        try await library.saveVerseNote(note("Held", in: module), preserveLastModified: true)
+        let held = try #require(try await shown(library, module))
+        let before = try await stored(library, module)
+        let outcome = try await library.savePersonalVerseNote(
+            .init(title: "Title", content: "Edited"), reference: second, moduleID: module, over: held
+        )
+        #expect(outcome == .saved(note("Edited", in: module, second: 4_000_000_001)))
+        let after = try await stored(library, module)
+        #expect(after.notes == [note("Edited", in: module, second: 4_000_000_001)])
+        #expect(after.changes == before.changes + 1)
+        #expect(after.ledger.entry(.note, held.id)?.presentSince == 4_000_000_001_001)
+    }
+
+    @Test(arguments: modules) func aCheckedSaveLeavesANoteChangedElsewhere(module: String) async throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let (library, elsewhere) = try await libraries()
+        let changes: [(String, LampVerseNote)] = [
+            ("title", note("Held", in: module, title: "Theirs")),
+            ("text", note("Theirs", in: module)),
+            ("references", note("Held", in: module, references: [1_001_001, 1_001_002])),
+            ("footnotes", note("Held", in: module, footnotes: [.init(id: "1", kind: "note", content: "Theirs")])),
+            ("media", note("Held", in: module, media: #"[{"filename":"theirs.png","id":"a"}]"#))
+        ]
+        for (field, theirs) in changes {
+            try await library.saveVerseNote(note("Held", in: module), preserveLastModified: true)
+            let held = try #require(try await shown(library, module))
+            // Dated as the held copy was, so only what it says can tell them apart.
+            try await elsewhere.saveVerseNote(theirs, preserveLastModified: true)
+            let before = try await stored(library, module)
+            let outcome = try await library.savePersonalVerseNote(
+                .init(title: "Title", content: "Mine"), reference: second, moduleID: module, over: held
+            )
+            #expect(outcome == .changed(theirs), "\(field)")
+            #expect(try await stored(library, module) == before, "\(field)")
+        }
+    }
+
+    @Test(arguments: modules) func aCheckedSaveLeavesANoteMadeOrDeletedElsewhere(module: String) async throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let (library, elsewhere) = try await libraries()
+        let theirs = try #require(try await elsewhere.setPersonalVerseNote(
+            reference: second, moduleID: module, content: "Theirs"
+        ))
+        var before = try await stored(library, module)
+        #expect(try await library.savePersonalVerseNote(
+            .init(content: "Mine"), reference: second, moduleID: module, over: nil
+        ) == .changed(theirs))
+        #expect(try await stored(library, module) == before)
+
+        try await elsewhere.deleteVerseNote(id: theirs.id)
+        before = try await stored(library, module)
+        #expect(try await library.savePersonalVerseNote(
+            .init(content: "Mine"), reference: second, moduleID: module, over: theirs
+        ) == .changed(nil))
+        #expect(try await stored(library, module) == before)
+    }
+
+    @Test(arguments: modules) func aNoteOnlyDatedAgainIsStillTheHeldOne(module: String) async throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let (library, elsewhere) = try await libraries()
+        try await library.saveVerseNote(note("Held", in: module), preserveLastModified: true)
+        let held = try #require(try await shown(library, module))
+        // The phone writes the same media with its keys in another order.
+        let respelled = #"[{"id":"a","filename":"lamp.png"}]"#
+        try await elsewhere.saveVerseNote(
+            note("Held", in: module, media: respelled, second: 4_000_000_060), preserveLastModified: true
+        )
+        #expect(try await library.savePersonalVerseNote(
+            .init(title: "Title", content: "Mine"), reference: second, moduleID: module, over: held
+        ) == .saved(note("Mine", in: module, media: respelled, second: 4_000_000_061)))
+    }
+
+    @Test(arguments: modules) func anEditAlreadyStoredIsSavedWithoutAWrite(module: String) async throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let (library, elsewhere) = try await libraries()
+        let theirs = try #require(try await elsewhere.setPersonalVerseNote(
+            reference: second, moduleID: module, title: "Title", content: "Same"
+        ))
+        let before = try await stored(library, module)
+        for held in [nil, note("Held", in: module), theirs] {
+            #expect(try await library.savePersonalVerseNote(
+                .init(title: "Title", content: "Same"), reference: second, moduleID: module, over: held
+            ) == .saved(theirs))
+        }
+        #expect(try await stored(library, module) == before)
+    }
+
+    @Test(arguments: modules) func aBlankCheckedSaveChangesNothing(module: String) async throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let (library, _) = try await libraries()
+        let blank = LampLibrary.VerseNoteEdit(title: " ", content: "\n", footnotes: [], mediaJSON: "[]")
+        var before = try await stored(library, module)
+        #expect(try await library.savePersonalVerseNote(
+            blank, reference: second, moduleID: module, over: nil
+        ) == .blank)
+        #expect(try await stored(library, module) == before)
+
+        try await library.saveVerseNote(note("Held", in: module), preserveLastModified: true)
+        let owner = module == LampPersonalModule.notes.id
+            ? LampLibrary.noteMediaOwnerID(second) : LampLibrary.noteModuleMediaOwnerID(module)
+        let folder = try #require(LampPortableDevotionalMedia.folderURL(rootURL: root, scope: .note, ownerID: owner))
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        try Data([1]).write(to: folder.appendingPathComponent("lamp.png"))
+        let held = try #require(try await shown(library, module))
+        before = try await stored(library, module)
+        #expect(try await library.savePersonalVerseNote(
+            blank, reference: second, moduleID: module, over: held
+        ) == .blank)
+        #expect(try await stored(library, module) == before)
+        #expect(FileManager.default.fileExists(atPath: folder.appendingPathComponent("lamp.png").path))
+    }
+
+    /// The Mac takes this error as its cue to keep the words in My Notes, so
+    /// neither refusal may come before it.
+    @Test func aCheckedSaveIntoADeletedModuleThrowsBeforeItCompares() async throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let (library, elsewhere) = try await libraries()
+        let held = try await library.setPersonalVerseNote(reference: second, moduleID: "study", content: "Held")
+        try await elsewhere.deleteEditableModule(id: "study")
+        for (content, held) in [("Mine", held), ("Mine", nil), (" ", held)] {
+            await #expect(throws: LampLibraryError.moduleNotFound("study"), "\(content), \(held == nil)") {
+                try await library.savePersonalVerseNote(
+                    .init(content: content), reference: second, moduleID: "study", over: held
+                )
+            }
+        }
+    }
+
+    @Test func aCheckedSaveComparesWithTheRowMyNotesShows() async throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let (library, _) = try await libraries()
+        let module = LampPersonalModule.notes.id
+        let hidden = note("Hidden", in: module, second: 100)
+        let stray = LampVerseNote(
+            id: "study:1001001", reference: second, content: "Shown",
+            lastModified: Date(timeIntervalSince1970: 4_000_000_000)
+        )
+        try await library.saveVerseNote(hidden, preserveLastModified: true)
+        try await library.plantVerseNote(stray, preserveLastModified: true)
+        let before = try await stored(library, module)
+        #expect(try await library.savePersonalVerseNote(
+            .init(content: "Mine"), reference: second, over: hidden
+        ) == .changed(stray))
+        #expect(try await stored(library, module) == before)
+
+        let saved = LampVerseNote(
+            id: "personal-notes:1001001", reference: second, content: "Mine",
+            lastModified: Date(timeIntervalSince1970: 4_000_000_001)
+        )
+        #expect(try await library.savePersonalVerseNote(
+            .init(content: "Mine"), reference: second, over: stray
+        ) == .saved(saved))
+        #expect(try await library.verseNotes(reference: second) == [saved])
+    }
+
+    @Test func aNoteHeldForAnotherVerseOrModuleIsNotTheStoredOne() async throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let (library, _) = try await libraries()
+        let stored = note("Held", in: "study")
+        try await library.saveVerseNote(stored, preserveLastModified: true)
+        let otherVerse = LampVerseNote(
+            id: "study:1001002", moduleID: "study", reference: third, title: stored.title, content: stored.content,
+            verseReferences: stored.verseReferences, footnotes: stored.footnotes, mediaJSON: stored.mediaJSON
+        )
+        for held in [otherVerse, note("Held", in: LampPersonalModule.notes.id)] {
+            #expect(try await library.savePersonalVerseNote(
+                .init(content: "Mine"), reference: second, moduleID: "study", over: held
+            ) == .changed(stored), "\(held.id)")
+        }
+        #expect(try await shown(library, "study") == stored)
+    }
+
+    /// A stored footnote is read back trimmed. A caller holding the note a
+    /// save returned must not have its next save refused for that.
+    @Test(arguments: modules) func aNoteASaveReturnedIsHeldAsALoadedOneIs(module: String) async throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let (library, _) = try await libraries()
+        let footnotes = [LampVerseFootnote(id: "1", kind: "note", content: " Footnote\n")]
+        let ordinary = try await library.setPersonalVerseNote(
+            reference: second, moduleID: module, content: "One", footnotes: footnotes
+        )
+        let outcome = try await library.savePersonalVerseNote(
+            .init(content: "Two", footnotes: footnotes), reference: second, moduleID: module, over: ordinary
+        )
+        let shown = try #require(try await shown(library, module))
+        #expect(shown.content == "Two")
+        #expect(outcome == .saved(shown))
+    }
+
+    /// Another process that writes between the comparison and the save would
+    /// be written over, so it must find the file already claimed.
+    @Test func nothingLandsBetweenTheComparisonAndTheSave() async throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let (library, _) = try await libraries()
+        let held = try await library.setPersonalVerseNote(reference: second, content: "Held")
+        let path = root.appendingPathComponent("UserData.sqlite").path
+        let intruder = try DatabaseQueue(path: path)
+        let refusals = LockedValue<[ResultCode]>([])
+        let outcome = try await LampLibrary.$beforeCheckedNoteWrite.withValue({
+            do {
+                try intruder.write { try $0.execute(sql: "UPDATE personal_notes SET content = 'Theirs'") }
+                Issue.record("another connection wrote between the comparison and the save")
+            } catch let error as DatabaseError {
+                refusals.withLock { $0.append(error.resultCode) }
+            }
+        }) {
+            try await library.savePersonalVerseNote(.init(content: "Mine"), reference: second, over: held)
+        }
+        #expect(refusals.withLock { $0 } == [.SQLITE_BUSY])
+        #expect(outcome == .saved(try #require(try await library.verseNotes(reference: second).first)))
+    }
 }

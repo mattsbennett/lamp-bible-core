@@ -463,3 +463,5 @@ to a pair shared by every place, and why the keys all move in one release.
 
 0203 (the KJV is a checked download) covers why it left the bundle, why the
 app pins the file, and what happens to work on it while none is held.
+0204 (an automatic note save is checked) covers what the Mac may write when
+a tab or window closes, or Lamp quits, with an unsaved note.

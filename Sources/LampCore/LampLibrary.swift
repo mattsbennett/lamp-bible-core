@@ -67,6 +67,20 @@ public enum LampHeldWritingSave: Equatable, Sendable {
     case notStored
 }
 
+/// What an edit of a verse's note the caller holds came to
+/// (`LampLibrary.savePersonalVerseNote(_:reference:moduleID:over:)`).
+public enum LampHeldNoteSave: Equatable, Sendable {
+    /// Stored, and read back as the next load gives it. A stored note that
+    /// already said what the edit says is this too, and keeps its own time.
+    case saved(LampVerseNote)
+    /// The stored note isn't the one the caller held, and was left as it is.
+    /// Nil when there is none: it was deleted while it was held.
+    case changed(LampVerseNote?)
+    /// The edit has no words (`LampLibrary.VerseNoteEdit.isEmpty`). Whatever
+    /// is stored was left as it is.
+    case blank
+}
+
 /// How to date the installed archive. Sync uses `LampSyncSavedAt.installedChoice`
 /// for both cases. A queued local removal lets a non-epoch date count again.
 /// Otherwise sync needs readable records showing a new path or changed bytes.
@@ -8591,9 +8605,10 @@ public actor LampLibrary {
 
     /// Saves a note made here, over whatever is stored: dated after the
     /// stored copy and any deletion of it, and recorded present at that very
-    /// time (`saveStamp`), as a writing is. No copy is held and checked, as a
-    /// writing's editor holds one: a verse holds one note, so an edit refused
-    /// over a newer one would have nowhere to go. Returns the note as stored.
+    /// time (`saveStamp`), as a writing is. No copy is held and checked. A
+    /// caller that can keep a refused edit has
+    /// `savePersonalVerseNote(_:reference:moduleID:over:)`. Returns the note
+    /// as stored.
     ///
     /// Refuses a My Notes ID other than the verse's own key. Tests can
     /// use `plantVerseNote` to store a row under another ID.
@@ -8631,13 +8646,7 @@ public actor LampLibrary {
     ) throws -> LampVerseNote {
         let referencesData = try JSONEncoder().encode(note.verseReferences)
         let referencesJSON = String(decoding: referencesData, as: UTF8.self)
-        let footnotes = note.footnotes.map { footnote -> [String: String] in
-            var value = ["id": footnote.id, "content": footnote.content]
-            if let kind = footnote.kind { value["type"] = kind }
-            return value
-        }
-        let footnotesData = try JSONSerialization.data(withJSONObject: footnotes, options: [.sortedKeys])
-        let footnotesJSON = String(decoding: footnotesData, as: UTF8.self)
+        let footnotesJSON = try Self.footnotesJSON(note.footnotes)
         try Self.requireNotesModule(db, id: note.moduleID)
         if note.moduleID != LampPersonalModule.notes.id,
            !LampExactID.same(note.id, Self.noteID(moduleID: note.moduleID, reference: note.reference)) {
@@ -8689,8 +8698,9 @@ public actor LampLibrary {
     }
 
     @discardableResult
-    /// Writes the reader's note on a verse, or deletes it when nothing is
-    /// left in it.
+    /// Writes the reader's note on a verse over whatever is stored, or
+    /// deletes it when nothing is left in it.
+    /// `savePersonalVerseNote(_:reference:moduleID:over:)` does neither.
     ///
     /// `verseReferences`, `footnotes` and `mediaJSON` are nil to leave what
     /// is already there — a caller editing the text does not have to carry
@@ -8708,6 +8718,83 @@ public actor LampLibrary {
         let edit = VerseNoteEdit(title: title, content: content, verseReferences: verseReferences,
                                  footnotes: footnotes, mediaJSON: mediaJSON)
         return try writeVerseNotes([.save(reference: reference, edit: edit)], moduleID: moduleID)
+    }
+
+    /// Runs between a checked save's comparison and its write.
+    @TaskLocal static var beforeCheckedNoteWrite: (@Sendable () throws -> Void)?
+
+    /// Saves an edit of a verse's note only if the stored note is still the
+    /// one the caller holds, for a save the reader didn't ask for, such as
+    /// one made as a window closes. `held` is the note last loaded or
+    /// returned by a save, or nil when there was none. The caller keeps an
+    /// edit that is refused.
+    ///
+    /// The note is read, compared and written in one transaction, so no other
+    /// writer to the file, in this process or another, can land between them.
+    /// The stored note is the one the reader shows for the verse. It is still
+    /// the held one when its title, text, verse references, footnotes and
+    /// media say the same. Its modified time doesn't count, because sync can
+    /// date the same words again, and neither does its ID, because a My Notes
+    /// row under another ID moves to the verse's own key when it is saved.
+    ///
+    /// A stored note that already says what the edit says is `.saved` and
+    /// stays as it is, whatever the caller held. Dated again, it could
+    /// outrank an edit made on another device.
+    ///
+    /// A blank edit is refused before the comparison. It deletes nothing,
+    /// records nothing and leaves the pictures alone. Any other edit is
+    /// written, dated and recorded as `setPersonalVerseNote` does it. A notes
+    /// module that has been deleted throws `moduleNotFound` before either
+    /// check, as it does there.
+    public func savePersonalVerseNote(
+        _ edit: VerseNoteEdit,
+        reference: Int,
+        moduleID: String = LampPersonalModule.notes.id,
+        over held: LampVerseNote?
+    ) throws -> LampHeldNoteSave {
+        try openUserDatabase().write { db in
+            try Self.requireNotesModule(db, id: moduleID)
+            guard !edit.isEmpty else { return .blank }
+            let row = try Self.shownNoteRow(db, reference: reference, moduleID: moduleID)
+            let stored = row.map(makeVerseNote)
+            if let stored {
+                let edited = edit.note(id: stored.id, moduleID: moduleID, reference: reference, existing: stored)
+                if try Self.saysTheSame(stored, edited) { return .saved(stored) }
+            }
+            let unchanged = switch (stored, held) {
+            case (nil, nil): true
+            case let (stored?, held?): try Self.saysTheSame(stored, held)
+            default: false
+            }
+            guard unchanged else { return .changed(stored) }
+            try Self.beforeCheckedNoteWrite?()
+            let written = try saveNote(db, edit, reference: reference, moduleID: moduleID, over: row)
+            // The next save compares with what this returns, so it must be what a load gives.
+            return .saved(try Self.shownNoteRow(db, reference: reference, moduleID: moduleID)
+                .map(makeVerseNote) ?? written)
+        }
+    }
+
+    /// Whether a stored note says what another does, apart from its ID and
+    /// time. The other can be a load, or the note a save was given: reading a
+    /// footnote back trims it and drops styles the column doesn't keep.
+    private static func saysTheSame(_ stored: LampVerseNote, _ other: LampVerseNote) throws -> Bool {
+        func title(_ note: LampVerseNote) -> String? { note.title?.nilIfBlank == nil ? nil : note.title }
+        return try stored.reference == other.reference && LampExactID.same(stored.moduleID, other.moduleID)
+            && title(stored) == title(other) && stored.content == other.content
+            && stored.verseReferences == other.verseReferences
+            && LampSyncJSONComparison.sameValue(stored.mediaJSON, other.mediaJSON)
+            && (stored.footnotes == other.footnotes
+                || stored.footnotes == verseFootnotes(from: footnotesJSON(other.footnotes)))
+    }
+
+    private static func footnotesJSON(_ footnotes: [LampVerseFootnote]) throws -> String {
+        let values = footnotes.map { footnote -> [String: String] in
+            var value = ["id": footnote.id, "content": footnote.content]
+            if let kind = footnote.kind { value["type"] = kind }
+            return value
+        }
+        return String(decoding: try JSONSerialization.data(withJSONObject: values, options: [.sortedKeys]), as: UTF8.self)
     }
 
     /// A note's new text, keeping the stored references, footnotes and media wherever the caller leaves them nil.
@@ -8788,10 +8875,7 @@ public actor LampLibrary {
                 case .delete(let verse): (reference, edit) = (verse, nil)
                 }
                 let id = Self.noteID(moduleID: moduleID, reference: reference)
-                let rows = personal ? try Row.fetchAll(db, sql: """
-                    SELECT * FROM personal_notes WHERE module_id = ? AND verse_id = ?
-                    ORDER BY \(Self.verseNoteOrder)
-                    """, arguments: [moduleID, reference]) : []
+                let rows = personal ? try Self.myNoteRows(db, reference: reference) : []
                 // Other devices hold My Notes by verse. Record nothing under a
                 // stray's ID because a module's note can share it elsewhere.
                 guard let edit, !edit.isEmpty else {
@@ -8825,16 +8909,9 @@ public actor LampLibrary {
                     saved = nil
                     continue
                 }
-                let shown = personal ? rows.first : try Row.fetchOne(db, sql: """
-                    SELECT * FROM personal_notes WHERE id = ? AND module_id = ? AND verse_id = ?
-                    """, arguments: [id, moduleID, reference])
-                let note = edit.note(id: id, moduleID: moduleID, reference: reference, existing: shown.map(makeVerseNote))
-                if let shown, !LampExactID.same(shown["id"], id) {
-                    saved = try writeVerseNote(db, note, preserveLastModified: false, datedAfter: shown["last_modified"])
-                    try Self.deleteNoteRow(db, id: shown["id"])
-                } else {
-                    saved = try writeVerseNote(db, note, preserveLastModified: false)
-                }
+                let shown = try personal ? rows.first : Self.shownNoteRow(db, reference: reference, moduleID: moduleID)
+                let note = try saveNote(db, edit, reference: reference, moduleID: moduleID, over: shown)
+                saved = note
                 // Keep a deleted note's folder only if a later save names a file in it.
                 if !emptyFolders.isEmpty,
                    let files = try? LampPortableDevotionalMedia.filenames(in: note.mediaJSON), !files.isEmpty {
@@ -8852,6 +8929,37 @@ public actor LampLibrary {
         }
         for owner in emptyFolders { removeNoteMedia(owner: owner) }
         return last
+    }
+
+    /// Every My Notes row on a verse, the one the reader shows first.
+    private static func myNoteRows(_ db: Database, reference: Int) throws -> [Row] {
+        try Row.fetchAll(db, sql: """
+            SELECT * FROM personal_notes WHERE module_id = ? AND verse_id = ?
+            ORDER BY \(verseNoteOrder)
+            """, arguments: [LampPersonalModule.notes.id, reference])
+    }
+
+    /// The row the reader shows as a verse's note in My Notes or an editable module.
+    private static func shownNoteRow(_ db: Database, reference: Int, moduleID: String) throws -> Row? {
+        if moduleID == LampPersonalModule.notes.id { return try myNoteRows(db, reference: reference).first }
+        return try Row.fetchOne(db, sql: """
+            SELECT * FROM personal_notes WHERE id = ? AND module_id = ? AND verse_id = ?
+            """, arguments: [noteID(moduleID: moduleID, reference: reference), moduleID, reference])
+    }
+
+    /// Writes an edit at the verse's own key. A row shown under another ID is
+    /// removed, and the save is dated after it.
+    private func saveNote(
+        _ db: Database, _ edit: VerseNoteEdit, reference: Int, moduleID: String, over shown: Row?
+    ) throws -> LampVerseNote {
+        let id = Self.noteID(moduleID: moduleID, reference: reference)
+        let note = edit.note(id: id, moduleID: moduleID, reference: reference, existing: shown.map(makeVerseNote))
+        guard let shown, !LampExactID.same(shown["id"], id) else {
+            return try writeVerseNote(db, note, preserveLastModified: false)
+        }
+        let saved = try writeVerseNote(db, note, preserveLastModified: false, datedAfter: shown["last_modified"])
+        try Self.deleteNoteRow(db, id: shown["id"])
+        return saved
     }
 
     private static func recordNoteDeletion(_ db: Database, id: String, now: Int64) throws {
@@ -10756,16 +10864,7 @@ public actor LampLibrary {
     private static func compareNote(_ existing: Row?, _ incoming: LampVerseNote) throws -> ImportedNote {
         let referencesData = try JSONEncoder().encode(incoming.verseReferences)
         let referencesJSON = String(decoding: referencesData, as: UTF8.self)
-        let footnotes = incoming.footnotes.map { footnote -> [String: String] in
-            var value = ["id": footnote.id, "content": footnote.content]
-            if let kind = footnote.kind { value["type"] = kind }
-            return value
-        }
-        let footnotesData = try JSONSerialization.data(
-            withJSONObject: footnotes,
-            options: [.sortedKeys]
-        )
-        let footnotesJSON = String(decoding: footnotesData, as: UTF8.self)
+        let footnotesJSON = try Self.footnotesJSON(incoming.footnotes)
         let sameContent = (existing?["title"] as String?) == incoming.title
             && (existing?["content"] as String?) == incoming.content
             && LampSyncJSONComparison.sameValue(existing?["verse_refs_json"], referencesJSON)
