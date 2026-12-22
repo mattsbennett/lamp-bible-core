@@ -335,7 +335,8 @@ theorem equalCompletionDifferentRowsConflict (time deviceRow remoteRow : Nat)
   simp [chooseReading, h]
 
 -- Settings with no membership base use the timestamp rule, refusing an
--- equal-time disagreement.
+-- equal-time disagreement. The phone merges setting by setting first and
+-- keeps both sides' followed plans, so it reaches this rule only for the rest.
 def chooseWithoutBase (deviceTime remoteTime : Nat) (sameSettings : Bool) : ThreeWayChoice :=
   if deviceTime = remoteTime && !sameSettings then .conflict
   else if remoteTime > deviceTime then .remote

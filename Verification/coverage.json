@@ -1487,7 +1487,7 @@
         "chooseWithoutBase",
         "baselessReading"
       ],
-      "boundary": "Serialising settings syncs (one in flight, later requests wait) is Swift concurrency, not modelled. On the sync-claimed path the phone joins preference versions at receive. At commit it checks each field against the prepared settings inside the database write. A later local edit survives and stays out of the agreed preference base. The phone keeps the server revision for that field by source so the next pass can send the edit if that revision still stands. A new remote revision goes through the usual conflict check."
+      "boundary": "Serialising settings syncs (one in flight, later requests wait) is Swift concurrency, not modelled. With no agreed base, each setting is first merged against its installed value, and one changed on both sides goes to the later row. The timestamp rule is left for when the installed values can't be read. Followed plans never go by the row's time then: both sides' plans are kept, and only the plan ledger can show that one was dropped. On the sync-claimed path the phone joins preference versions at receive. At commit it checks each field against the prepared settings inside the database write. A later local edit survives and stays out of the agreed preference base. The phone keeps the server revision for that field by source so the next pass can send the edit if that revision still stands. A new remote revision goes through the usual conflict check."
     },
     "../lamp-bible-ios/Lamp Bible/Data/Sync/WebDAVClient.swift": {
       "rules": [
