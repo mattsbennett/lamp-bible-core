@@ -456,3 +456,6 @@ writing keeps its documents, marks and decks across sync retries.
 
 0201 (a writing's pictures go with its words) covers folder ownership,
 server deletion and why a named picture survives any tombstone.
+
+0202 (Lamp's keys follow the Mac's own) covers why the chapter step moved
+to a pair shared by every place, and why the keys all move in one release.
