@@ -2119,13 +2119,27 @@ public actor LampLibrary {
         {
             // Damaged or unreadable: it's built again from nothing, once. A
             // file another process is still writing is waited for, not this.
-            let url = personalIndexURL(index)
-            personalIndexQueues[url.path] = nil
-            for suffix in ["", "-journal", "-wal", "-shm"] {
-                try? fileManager.removeItem(atPath: url.path + suffix)
-            }
+            _ = discardPersonalIndex(index)
             return try updatedPersonalIndex(index, reading: read, inserting: insert)
         }
+    }
+
+    /// The next search builds it again. Another process with the index open
+    /// keeps the removed file until it closes it or searches. A search there
+    /// finds the path empty, or finds that SQLite won't write to the removed
+    /// file, and builds it again too.
+    private func discardPersonalIndex(_ index: PersonalIndex) -> Error? {
+        let url = personalIndexURL(index)
+        personalIndexQueues[url.path] = nil
+        var failure: Error?
+        for suffix in ["", "-journal", "-wal", "-shm"] {
+            do {
+                try fileManager.removeItem(atPath: url.path + suffix)
+            } catch CocoaError.fileNoSuchFile, CocoaError.fileReadNoSuchFile {
+                // Most of these exist only while the index is being written.
+            } catch { failure = error }
+        }
+        return failure
     }
 
     private struct PersonalIndexChanges {
@@ -3806,7 +3820,7 @@ public actor LampLibrary {
         let lock = try lockModuleIDs()
         defer { lock.unlock() }
         guard try matchingInstalledFolders([LampBookMediaFiles.fileSystemKey(writing.id)]).isEmpty else { return nil }
-        return try openUserDatabase().write { db in
+        let stored = try openUserDatabase().write { db -> LampDevotional? in
             guard try !Self.collidesWithHeldWriting(db, id: writing.id),
                   case .written(_, let stored) = try writePersonalDevotional(
                     writing, preserveLastModified: true, condition: .some(current),
@@ -3814,6 +3828,8 @@ public actor LampLibrary {
                   ) else { return nil }
             return stored
         }
+        if stored != nil { LampWritingImportHolds.rowSaved() }
+        return stored
     }
 
     /// Delete just this module's writing. The ledger key is the writing
@@ -4811,6 +4827,7 @@ public actor LampLibrary {
         let filename = "\(safeName.isEmpty ? "attachment" : safeName)-\(UUID().uuidString.prefix(8))"
             + (sourceURL.pathExtension.isEmpty ? "" : ".\(sourceURL.pathExtension.lowercased())")
         let destinationURL = destinationDirectory.appendingPathComponent(filename)
+        if scope == .devotional { LampWritingImportHolds.hold(ownerID, file: filename, in: rootURL) }
         try Self.placePersonalMedia(at: destinationURL, in: rootURL, fileManager: fileManager, replacing: false) {
             try fileManager.copyItem(at: sourceURL, to: $0)
         }
@@ -7281,15 +7298,20 @@ public actor LampLibrary {
     private struct WritingCleanup {
         let fileManager: FileManager
         let installed: Set<String>
+        /// Folders an installed module that can't be read might own.
+        let unsure: Set<String>
         let imports: Set<String>
         let importingKeys: Set<String>
     }
 
     private func writingCleanup(for ids: [String], imports: Set<String>? = nil) -> WritingCleanup {
         let imports = imports ?? LampWritingImportHolds.open(in: rootURL)
+        let keys = Set(ids.map(LampBookMediaFiles.fileSystemKey))
+        let owners = installedFolderOwners(among: keys)
         return WritingCleanup(
-            fileManager: fileManager, installed: installedWritingFolders(among: ids),
-            imports: imports, importingKeys: Set(imports.map(LampBookMediaFiles.fileSystemKey))
+            fileManager: fileManager, installed: installedWritingFolders(owners, among: keys),
+            unsure: unsureFolders(owners, among: keys), imports: imports,
+            importingKeys: Set(imports.map(LampBookMediaFiles.fileSystemKey))
         )
     }
 
@@ -7381,6 +7403,10 @@ public actor LampLibrary {
                         }
                     }
                     guard finished else { continue }
+                    // Only this row still names pictures that a module we
+                    // can't read might own. Ask again at the next retry.
+                    if cleanup.unsure.contains(LampBookMediaFiles.fileSystemKey(old)),
+                       hasWritingPictures(old, fileManager: cleanup.fileManager) { continue }
                 }
                 try queue.write { db in
                     try db.execute(sql: "DELETE FROM writing_file_moves WHERE old_id = ? AND new_id = ?",
@@ -7729,19 +7755,37 @@ public actor LampLibrary {
     // An installed writing uses the same folder as a stored writing.
     // Only pictures already published on this source can be fetched again.
     // Check just IDs, once per sweep, and keep the folders on a read error.
-    private func installedWritingFolders(among ids: [String]) -> Set<String> {
-        installedWritingFolders(matching: Set(ids.map(LampBookMediaFiles.fileSystemKey)))
+    func installedWritingFolders(matching keys: Set<String>) -> Set<String> {
+        installedWritingFolders(installedFolderOwners(among: keys), among: keys)
     }
 
-    func installedWritingFolders(matching keys: Set<String>) -> Set<String> {
+    private func installedWritingFolders(_ owners: InstalledFolderOwners, among keys: Set<String>) -> Set<String> {
+        guard let error = owners.failure else { return owners.owned }
+        // Every key then counts as installed, which keeps files and zeroes the
+        // unrecorded count, so the log is the only sign the read failed.
+        Self.logWritingCleanupFailure("Installed writings could not be read, so \(keys.count) picture folders were kept: \(error)")
+        return keys
+    }
+
+    // The ordinary listing passes over a module it can't read. A folder
+    // that only a waiting move still names can't afford that guess.
+    private func unsureFolders(_ owners: InstalledFolderOwners, among keys: Set<String>) -> Set<String> {
+        let rest = keys.subtracting(owners.owned)
+        guard !rest.isEmpty else { return [] }
+        if owners.failure == nil, !owners.skipped,
+           let missing = try? archivesWithoutDatabases(), missing.isEmpty { return [] }
+        return rest
+    }
+
+    private nonisolated func hasWritingPictures(_ id: String, fileManager: FileManager) -> Bool {
+        guard let folder = LampPortableDevotionalMedia.folderURL(rootURL: rootURL, scope: .devotional, ownerID: id)
+        else { return false }
         do {
-            return try matchingInstalledFolders(keys)
-        } catch {
-            // Every key then counts as installed, which keeps files and zeroes the
-            // unrecorded count, so the log is the only sign the read failed.
-            Self.logWritingCleanupFailure("Installed writings could not be read, so \(keys.count) picture folders were kept: \(error)")
-            return keys
-        }
+            _ = try fileManager.attributesOfItem(atPath: folder.path)
+            return true
+        } catch CocoaError.fileNoSuchFile, CocoaError.fileReadNoSuchFile {
+            return false
+        } catch { return true }
     }
 
     @TaskLocal static var beforeScanningInstalledWritingIDs: (@Sendable () -> Void)?
@@ -7749,21 +7793,38 @@ public actor LampLibrary {
     // A sweep conservatively keeps files on a read error. An import needs
     // the error itself so it does not report an owner it never found.
     private func matchingInstalledFolders(_ keys: Set<String>) throws -> Set<String> {
-        guard !keys.isEmpty else { return [] }
-        var needed = Set<String>()
-        for module in try installedModules() where module.kind == .devotional {
-            Self.beforeScanningInstalledWritingIDs?()
-            try openDatabase(moduleID: module.id).read { db in
-                let rows = try String.fetchCursor(db, sql: "SELECT id FROM devotional_entries")
-                while let id = try rows.next() {
-                    let key = LampBookMediaFiles.fileSystemKey(id)
-                    if keys.contains(key) { needed.insert(key) }
-                    if needed.count == keys.count { return }
+        let owners = installedFolderOwners(among: keys)
+        if let error = owners.failure { throw error }
+        return owners.owned
+    }
+
+    private struct InstalledFolderOwners {
+        var owned: Set<String> = []
+        /// The listing left out a module it couldn't read.
+        var skipped = false
+        /// The scan stopped here, so `owned` may be short.
+        var failure: Error?
+    }
+
+    private func installedFolderOwners(among keys: Set<String>) -> InstalledFolderOwners {
+        var found = InstalledFolderOwners()
+        guard !keys.isEmpty else { return found }
+        do {
+            let modules = try installedModules(onUnreadable: { _ in found.skipped = true })
+            for module in modules where module.kind == .devotional {
+                Self.beforeScanningInstalledWritingIDs?()
+                try openDatabase(moduleID: module.id).read { db in
+                    let rows = try String.fetchCursor(db, sql: "SELECT id FROM devotional_entries")
+                    while let id = try rows.next() {
+                        let key = LampBookMediaFiles.fileSystemKey(id)
+                        if keys.contains(key) { found.owned.insert(key) }
+                        if found.owned.count == keys.count { return }
+                    }
                 }
+                if found.owned.count == keys.count { break }
             }
-            if needed.count == keys.count { break }
-        }
-        return needed
+        } catch { found.failure = error }
+        return found
     }
 
     @TaskLocal static var logWritingCleanupFailure: @Sendable (String) -> Void = { NSLog("%@", $0) }
@@ -7902,9 +7963,21 @@ public actor LampLibrary {
     /// module between erase and that pass therefore leaves no agreement
     /// to delete against. The removal is dropped and the module comes back.
     ///
-    /// Media removal follows commit and is best effort. Writing workspaces
-    /// (documents, Context sources and chats under AgentWorkspaces) and
-    /// review marks in WritingReview stay. The caller decides their fate.
+    /// Media removal follows commit and is best effort, and takes the
+    /// pictures of a writing open in an editor. Pictures an import has
+    /// added to a writing it hasn't saved yet stay for it to save or roll
+    /// back. The search index of each erased kind goes too, and the next
+    /// search builds it again.
+    ///
+    /// A recovered writing whose files still wait to move has pictures under
+    /// its old ID, which only the waiting move names. They go with the rest
+    /// and the move with them. If they can't be removed, or an installed
+    /// module that can't be read might own them, the move keeps waiting as
+    /// before, for the next retry or erase to settle.
+    ///
+    /// Writing workspaces (documents, Context sources and chats under
+    /// AgentWorkspaces) and review marks in WritingReview stay. The caller
+    /// decides their fate.
     @discardableResult
     public func erasePersonalData(
         kinds: Set<LampPersonalDataKind>, includingLedger: Bool = false, keepingModules: Bool = false
@@ -7928,10 +8001,17 @@ public actor LampLibrary {
                 let prefix = (item.rawValue + ":").utf8
                 personalArchives = personalArchives.filter { !$0.key.utf8.starts(with: prefix) }
                 for id in change.modules { personalArchives["editable:\(id)"] = nil }
-                let scope: LampMediaScope = item == .note ? .note : .devotional
-                let installed = scope == .devotional ? installedWritingFolders(among: change.owners) : []
-                for owner in change.owners where !installed.contains(LampBookMediaFiles.fileSystemKey(owner)) {
-                    removeErasedMedia(scope: scope, owner: owner, counts: &change.counts)
+                if let error = discardPersonalIndex(item == .note ? Self.noteIndex : Self.writingIndex) {
+                    let failure = error as NSError
+                    Self.logErasureFailure("Could not remove the \(item.rawValue) search index (\(failure.domain) \(failure.code))")
+                }
+                if item == .note {
+                    var stuck = Set<String>()
+                    for owner in change.owners {
+                        removeErasedMedia(scope: .note, owner: owner, stuck: &stuck, counts: &change.counts)
+                    }
+                } else {
+                    removeErasedWritingMedia(&change)
                 }
             }
             result[change.kind] = change.counts
@@ -7947,6 +8027,7 @@ public actor LampLibrary {
         var collection: LampPersonalItemKind?
         var modules: [String] = []
         var owners: [String] = []
+        var moveSources: [String] = []
     }
 
     private func erasePersonalRows(
@@ -7978,7 +8059,8 @@ public actor LampLibrary {
             let item: LampPersonalItemKind = notes ? .note : .devotional
             try db.execute(sql: "DELETE FROM items_held_elsewhere WHERE kind = ?", arguments: [item.rawValue])
             try db.execute(sql: "DELETE FROM rescued_items WHERE kind = ?", arguments: [module.rawValue])
-            if !notes { try db.execute(sql: "DELETE FROM writing_file_moves") }
+            // Each row goes once its pictures have.
+            if !notes { change.moveSources = try Self.pendingWritingMoveSourceIDs(db) }
             try db.execute(sql: """
                 DELETE FROM rescue_notices
                 WHERE CASE WHEN json_valid(CAST(notice AS TEXT))
@@ -8038,22 +8120,83 @@ public actor LampLibrary {
 
     @TaskLocal static var logErasureFailure: @Sendable (String) -> Void = { NSLog("%@", $0) }
 
-    private func removeErasedMedia(scope: LampMediaScope, owner: String, counts: inout LampPersonalErasure.Counts) {
+    private func removeErasedWritingMedia(_ change: inout PersonalErasure) {
+        let imports = LampWritingImportHolds.files(in: rootURL)
+        let sources = Set(change.moveSources.map(LampBookMediaFiles.fileSystemKey))
+        let keys = sources.union(change.owners.map(LampBookMediaFiles.fileSystemKey))
+        let owners = installedFolderOwners(among: keys)
+        let unsure = unsureFolders(owners, among: sources)
+        let kept = installedWritingFolders(owners, among: keys).union(unsure)
+        var stuck = Set<String>()
+        for id in change.owners {
+            let key = LampBookMediaFiles.fileSystemKey(id)
+            guard !kept.contains(key) else { continue }
+            removeErasedMedia(scope: .devotional, owner: id, sparing: imports[key] ?? [],
+                              stuck: &stuck, counts: &change.counts)
+        }
+        var finished: [String] = []
+        for id in change.moveSources {
+            let key = LampBookMediaFiles.fileSystemKey(id)
+            if unsure.contains(key) {
+                if hasWritingPictures(id, fileManager: fileManager) { continue }
+            } else if !kept.contains(key) {
+                guard removeErasedMedia(scope: .devotional, owner: id, sparing: imports[key] ?? [],
+                                        stuck: &stuck, counts: &change.counts) else { continue }
+            }
+            finished.append(id)
+        }
+        guard !finished.isEmpty else { return }
+        do {
+            try openUserDatabase().write { db in
+                for id in finished {
+                    try db.execute(sql: "DELETE FROM writing_file_moves WHERE old_id = ?", arguments: [id])
+                }
+            }
+        } catch {
+            let failure = error as NSError
+            Self.logErasureFailure("Could not clear finished writing moves (\(failure.domain) \(failure.code))")
+        }
+    }
+
+    /// Whether nothing erased is left in the folder. Two spellings of an ID
+    /// can name one folder, and only the volume can say whether they do, so
+    /// `stuck` remembers a folder that failed by its place on disk.
+    @discardableResult
+    private func removeErasedMedia(
+        scope: LampMediaScope, owner: String, sparing files: Set<String> = [],
+        stuck: inout Set<String>, counts: inout LampPersonalErasure.Counts
+    ) -> Bool {
         guard let folder = LampPortableDevotionalMedia.folderURL(rootURL: rootURL, scope: scope, ownerID: owner)
-        else { return }
+        else { return true }
+        var place = folder.path
         do {
             let attributes = try fileManager.attributesOfItem(atPath: folder.path)
+            if let device = attributes[.systemNumber], let inode = attributes[.systemFileNumber] {
+                place = "\(device):\(inode)"
+            }
+            if stuck.contains(place) { return false }
             guard attributes[.type] as? FileAttributeType == .typeDirectory,
                   LampSyncLocalWork.isReachedWithoutALink(folder, from: rootURL.standardizedFileURL, fileManager: fileManager)
             else { throw CocoaError(.fileWriteNoPermission) }
-            try fileManager.removeItem(at: folder)
-            counts.foldersRemoved += 1
+            let names = files.isEmpty ? [] : try fileManager.contentsOfDirectory(atPath: folder.path)
+            if names.contains(where: files.contains) {
+                for name in names where !files.contains(name) {
+                    try fileManager.removeItem(at: folder.appendingPathComponent(name))
+                }
+            } else {
+                try fileManager.removeItem(at: folder)
+                counts.foldersRemoved += 1
+            }
+            return true
         } catch CocoaError.fileNoSuchFile, CocoaError.fileReadNoSuchFile {
             // Most items have no pictures.
+            return true
         } catch {
+            stuck.insert(place)
             counts.folderRemovalFailures += 1
             let failure = error as NSError
             Self.logErasureFailure("Could not remove \(scope.folder) media (\(failure.domain) \(failure.code))")
+            return false
         }
     }
 

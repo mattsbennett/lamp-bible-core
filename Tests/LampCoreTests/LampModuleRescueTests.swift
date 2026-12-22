@@ -855,6 +855,38 @@ struct LampModuleRescueTests {
         }
     }
 
+    /// The move an erase left waiting is an ordinary one. The pass moves
+    /// what it can, the sweep leaves the pictures and the inventory owns
+    /// both folders, until every install can be read.
+    @Test func aMoveKeptByAnEraseWaitsForThePass() async throws {
+        try await withClients(.devotional) { a, _ in
+            let (files, new) = try await rescueOpenWriting(a)
+            let root = a.library.rootURL
+            let folder = root.appendingPathComponent("Media/Devotionals/original")
+            var ledger = LampPersonalDeletionLedger()
+            ledger.recordDeletion(.devotional, "original", at: deletion - 5_000)
+            try await a.library.mergePersonalDeletionLedger(ledger)
+            let broken = root.appendingPathComponent("Databases/broken.sqlite")
+            try Data("not a database".utf8).write(to: broken)
+            try await a.library.erasePersonalData(kinds: [.writing])
+            try expectDraftFiles(files, under: "original")
+            #expect(try await moves(a) == [new])
+            for _ in 1...2 {
+                _ = try await a.pass(syncsWorkspaceFiles: true, openWritings: { [] })
+                #expect(try Data(contentsOf: folder.appendingPathComponent("sun.png")) == Data([1]))
+                #expect(try await moves(a) == [new])
+                #expect(try files.documents.documents(writingID: "original").isEmpty)
+                #expect(try files.documents.documents(writingID: new).map(\.data) == [Data([3])])
+                let owned = a.lastResult?.workspaceInventory?.folders.filter { $0.kind == .owned }.map(\.name) ?? []
+                #expect(Set(owned).isSuperset(of: ["original", new].map(LampWritingWorkspaceLayout.directoryName)))
+            }
+            try FileManager.default.removeItem(at: broken)
+            _ = try await a.pass(openWritings: { [] })
+            #expect(!FileManager.default.fileExists(atPath: folder.path))
+            #expect(try await moves(a).isEmpty)
+        }
+    }
+
     @Test func marksWithoutADocumentMoveUnderTheirOwnName() async throws {
         try await withClients(.devotional) { a, _ in
             let files = LampSyncWritingFiles(libraryRoot: a.library.rootURL)

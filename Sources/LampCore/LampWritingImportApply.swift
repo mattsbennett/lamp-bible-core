@@ -18,12 +18,23 @@ enum LampWritingImportHolds {
     @TaskLocal static var item: UUID?
     @TaskLocal static var afterCopy: (@Sendable () async -> Void)?
     private static let lock = NSLock()
-    private static var active: [UUID: (root: String, id: String)] = [:]
+    private static var active: [UUID: (root: String, id: String, files: Set<String>)] = [:]
 
-    static func hold(_ id: String, in root: URL) {
+    /// Name each file before it lands, so an erase that finds it knows it
+    /// from the pictures the folder already had.
+    static func hold(_ id: String, file: String? = nil, in root: URL) {
         guard let item else { return }
         let key = root.resolvingSymlinksInPath().path
-        lock.withLock { active[item] = (key, id) }
+        lock.withLock {
+            var files = active[item]?.files ?? []
+            if let file { files.insert(file) }
+            active[item] = (key, id, files)
+        }
+    }
+
+    /// The row now owns the files, and an erase that takes it takes them.
+    static func rowSaved() {
+        if let item { release(item) }
     }
 
     static func release(_ token: UUID) {
@@ -33,6 +44,16 @@ enum LampWritingImportHolds {
     static func open(in root: URL) -> Set<String> {
         let key = root.resolvingSymlinksInPath().path
         return lock.withLock { Set(active.values.compactMap { $0.root == key ? $0.id : nil }) }
+    }
+
+    /// The files waiting for a row, by the filesystem key of their folder.
+    static func files(in root: URL) -> [String: Set<String>] {
+        let key = root.resolvingSymlinksInPath().path
+        return lock.withLock {
+            Dictionary(active.values.filter { $0.root == key }.map {
+                (LampBookMediaFiles.fileSystemKey($0.id), $0.files)
+            }, uniquingKeysWith: { $0.union($1) })
+        }
     }
 }
 
@@ -1063,7 +1084,10 @@ public extension LampWritingImport {
                     )
                 }
                 writing.mediaJSON = mediaJSON
-                guard let stored = try await store.saveImportedWriting(writing, expecting: local) else {
+                let stored = try await LampWritingImportHolds.$item.withValue(hold) {
+                    try await store.saveImportedWriting(writing, expecting: local)
+                }
+                guard let stored else {
                     // Changed while this ran: the copy stays, and so must
                     // not the files brought for it.
                     for filename in added {
@@ -1636,7 +1660,9 @@ extension LampLibrary: LampWritingImportStore {
     public func saveImportedWriting(
         _ writing: LampDevotional, expecting current: LampDevotional?
     ) throws -> LampDevotional? {
-        try savePersonalDevotional(writing, preserveLastModified: true, onlyOver: current)
+        let stored = try savePersonalDevotional(writing, preserveLastModified: true, onlyOver: current)
+        if stored != nil { LampWritingImportHolds.rowSaved() }
+        return stored
     }
 
     /// Each save records its writing as present already, at its own time.
@@ -1647,8 +1673,7 @@ extension LampLibrary: LampWritingImportStore {
     }
 
     public func storeImportedMedia(from url: URL, writingID: String) throws -> String {
-        LampWritingImportHolds.hold(writingID, in: rootURL)
-        return try storePersonalDevotionalMedia(from: url, devotionalID: writingID).lastPathComponent
+        try storePersonalDevotionalMedia(from: url, devotionalID: writingID).lastPathComponent
     }
 
     public func removeImportedMedia(writingID: String, filename: String) throws {

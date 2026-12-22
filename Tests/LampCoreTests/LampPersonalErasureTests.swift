@@ -357,6 +357,267 @@ struct LampPersonalErasureTests {
         #expect(!FileManager.default.fileExists(atPath: picture("Notes/module-empty").path))
     }
 
+    /// A recovered writing whose files still wait to move from "old", with
+    /// pictures under both IDs.
+    private func waitingMove(_ library: LampLibrary) async throws -> String {
+        try await save(library, id: "old", module: LampPersonalModule.writing.id, body: "Before")
+        try await library.deletePersonalDevotional(id: "old")
+        let draft = LampDevotional(id: "old", moduleID: LampPersonalModule.writing.id, moduleName: "Writing",
+                                   title: "old", content: "After", isEditable: true)
+        let saved = try #require(try await library.recoverWriting(draft, savedAt: nil)).writing.id
+        try #require(saved != "old")
+        try #require(try await library.pendingWritingMoveSourceIDs() == ["old"])
+        try put(picture("Devotionals/old"))
+        try put(picture("Devotionals/\(saved)"))
+        return saved
+    }
+
+    @Test(arguments: [false, true])
+    func erasureTakesThePicturesOfAWaitingMove(notesOnly: Bool) async throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let library = LampLibrary(rootURL: root, movesWritingFiles: false)
+        let saved = try await waitingMove(library)
+        let result = try await library.erasePersonalData(kinds: [notesOnly ? .notes : .writing])
+        #expect(FileManager.default.fileExists(atPath: picture("Devotionals/old").path) == notesOnly)
+        #expect(FileManager.default.fileExists(atPath: picture("Devotionals/\(saved)").path) == notesOnly)
+        #expect(try await library.pendingWritingMoveSourceIDs() == (notesOnly ? ["old"] : []))
+        #expect(result[.writing].foldersRemoved == (notesOnly ? 0 : 2))
+    }
+
+    enum Unreadable: CaseIterable { case database, entries, archive }
+
+    /// Nothing can say whether the module holds a writing with the move's
+    /// old ID, so its folder stays and the move stays to name it.
+    @Test(arguments: Unreadable.allCases, [false, true])
+    func erasureKeepsTheMoveWhileAnInstallCannotBeRead(_ unreadable: Unreadable, owned: Bool) async throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let maker = LampLibrary(rootURL: root.appendingPathComponent("Maker"))
+        try await maker.createEditableModule(kind: .devotional, name: "Talks", id: "talks")
+        try await save(maker, id: owned ? "OLD" : "other", module: "talks", body: "Installed")
+        let archive = root.appendingPathComponent("talks.lamp")
+        try await maker.editableModuleArchive(id: "talks").write(to: archive)
+        let library = LampLibrary(rootURL: root, movesWritingFiles: false)
+        let saved = try await waitingMove(library)
+        try await library.install(from: archive)
+        let key = try #require(try await library.installedModuleFiles().first).fileURL
+            .deletingPathExtension().lastPathComponent
+        let installed = root.appendingPathComponent("Databases/\(key).sqlite")
+        let whole = try Data(contentsOf: installed)
+        switch unreadable {
+        case .database: try Data("not a database".utf8).write(to: installed)
+        case .archive: try FileManager.default.removeItem(at: installed)
+        case .entries:
+            let db = try DatabaseQueue(path: installed.path)
+            try await db.write { try $0.execute(sql: "ALTER TABLE devotional_entries RENAME COLUMN id TO missing_id") }
+            try db.close()
+        }
+
+        for _ in 1...2 {
+            _ = try await library.erasePersonalData(kinds: [.writing])
+            #expect(FileManager.default.fileExists(atPath: picture("Devotionals/old").path))
+            #expect(try await library.pendingWritingMoveSourceIDs() == ["old"])
+        }
+        // An unreadable entry list has always kept every folder it might own.
+        #expect(FileManager.default.fileExists(atPath: picture("Devotionals/\(saved)").path) == (unreadable == .entries))
+        // The retry a pass makes can't tell either.
+        let mover = LampLibrary(rootURL: root, movesWritingFiles: true)
+        try await mover.moveRescuedWritingFiles(device: "Mac")
+        #expect(FileManager.default.fileExists(atPath: picture("Devotionals/old").path))
+        #expect(try await library.pendingWritingMoveSourceIDs() == ["old"])
+
+        try whole.write(to: installed)
+        _ = try await library.erasePersonalData(kinds: [.writing])
+        #expect(FileManager.default.fileExists(atPath: picture("Devotionals/old").path) == owned)
+        #expect(try await library.pendingWritingMoveSourceIDs().isEmpty)
+    }
+
+    @Test func aMoveWithNoPicturesGoesEvenIfAnInstallCannotBeRead() async throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let library = LampLibrary(rootURL: root, movesWritingFiles: false)
+        _ = try await waitingMove(library)
+        try FileManager.default.removeItem(at: picture("Devotionals/old").deletingLastPathComponent())
+        try Data("not a database".utf8).write(to: root.appendingPathComponent("Databases/broken.sqlite"))
+        _ = try await library.erasePersonalData(kinds: [.writing])
+        #expect(try await library.pendingWritingMoveSourceIDs().isEmpty)
+    }
+
+    /// The library, but it is erased as soon as a writing is saved.
+    private struct ErasingStore: LampWritingImportStore {
+        let library: LampLibrary
+        func importableWritings() async throws -> [LampDevotional] { try await library.importableWritings() }
+        func writingDeletion(id: String) async throws -> LampPersonalDeletionLedger.Entry? {
+            try await library.writingDeletion(id: id)
+        }
+        func writingRefusal(id: String) async throws -> String? { try await library.writingRefusal(id: id) }
+        func saveImportedWriting(_ writing: LampDevotional, expecting current: LampDevotional?) async throws -> LampDevotional? {
+            let saved = try await library.saveImportedWriting(writing, expecting: current)
+            try await library.erasePersonalData(kinds: [.writing])
+            return saved
+        }
+        func recordWritingsPresent(_ ids: [String]) async throws {}
+        func deleteImportedWriting(id: String, expecting current: LampDevotional) async throws -> Bool { false }
+        func storeImportedMedia(from url: URL, writingID: String) async throws -> String {
+            try await library.storeImportedMedia(from: url, writingID: writingID)
+        }
+        func removeImportedMedia(writingID: String, filename: String) async throws {
+            try await library.removeImportedMedia(writingID: writingID, filename: filename)
+        }
+        var supportsDecks: Bool { false }
+        func importableDecks() async throws -> [LampPresentationDeck] { [] }
+        func saveImportedDeck(
+            _ deck: LampPresentationDeck, assets: [String: URL], expecting current: LampPresentationDeck?
+        ) async throws -> Bool { false }
+        func deleteImportedDeck(id: String, expecting current: LampPresentationDeck) async throws -> Bool { false }
+    }
+
+    enum Arrival: CaseIterable { case new, update, saved }
+
+    /// An import copies its pictures before it saves its row. One that will
+    /// still arrive keeps them, and the erased writing's own go regardless.
+    @Test(arguments: Arrival.allCases, [false, true])
+    func erasureDuringAnImportTakesOnlyTheErasedPictures(_ arrival: Arrival, collections: Bool) async throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let library = LampLibrary(rootURL: root, movesWritingFiles: false)
+        let fm = FileManager.default
+        let original = picture("Devotionals/old")
+        if arrival == .update {
+            try await save(library, id: "old", module: LampPersonalModule.writing.id, body: "Before")
+            try put(original)
+        } else {
+            _ = try await waitingMove(library)
+        }
+        let png = Data(base64Encoded:
+            "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==")!
+        let source = root.appendingPathComponent("new.png")
+        try png.write(to: source)
+        let files = [LampWritingImportFile(
+            path: "old.md", markdown: "---\nid: old\ntitle: Dawn\n---\n\nNew ![Sun](new.png)",
+            attachments: ["new.png": source]
+        )]
+        let store = library.writingImportStore(newWritingsInto: LampPersonalModule.writing.id)
+        func apply(to store: some LampWritingImportStore) async throws -> LampWritingImportResult {
+            let plan = try await LampWritingImport.plan(files, in: store, workspace: LampWritingImportNoWorkspace())
+            let item = try #require(plan.items.first)
+            try #require(item.canImport && item.writingID == "old")
+            return try await LampWritingImport.apply(
+                plan, selecting: [item.id], to: store, workspace: LampWritingImportNoWorkspace())
+        }
+        let result: LampWritingImportResult
+        if arrival == .saved {
+            result = try await apply(to: ErasingStore(library: library))
+        } else {
+            result = try await LampWritingImportHolds.$afterCopy.withValue({
+                do { try await library.erasePersonalData(kinds: [.writing]) } catch { Issue.record(error) }
+                #expect(!fm.fileExists(atPath: original.path))
+            }) {
+                collections ? try await apply(to: store) : try await apply(to: library)
+            }
+        }
+
+        let left = (try? fm.contentsOfDirectory(atPath: original.deletingLastPathComponent().path)) ?? []
+        #expect(try await library.pendingWritingMoveSourceIDs().isEmpty)
+        #expect(LampWritingImportHolds.open(in: root).isEmpty)
+        if arrival == .new {
+            try #require(result.imported.count == 1)
+            let media = try #require(try await library.personalDevotional(id: "old")).mediaReferences
+            #expect(media.count == 1 && media.map(\.filename) == left)
+        } else {
+            #expect(result.refused.count == (arrival == .update ? 1 : 0))
+            #expect(try await library.heldWritingIDs().isEmpty)
+            #expect(left == [])
+        }
+    }
+
+    /// Two IDs that differ by case name one folder or two, as the volume
+    /// has it. Each folder goes, and is counted, once.
+    @Test func erasureCountsEachFolderOnce() async throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let library = LampLibrary(rootURL: root, movesWritingFiles: false)
+        try await save(library, id: "old", module: LampPersonalModule.writing.id, body: "Body")
+        try await database().write { db in
+            try db.execute(sql: "INSERT INTO writing_file_moves (old_id, new_id) VALUES ('OLD', 'new'), ('old', 'new')")
+        }
+        let parent = root.appendingPathComponent("Media/Devotionals")
+        for id in ["old", "OLD"] { try put(picture("Devotionals/\(id)")) }
+        let folders = try FileManager.default.contentsOfDirectory(atPath: parent.path).count
+        let result = try await library.erasePersonalData(kinds: [.writing])
+        #expect(result[.writing] == .init(rows: 1, foldersRemoved: folders))
+        #expect(try FileManager.default.contentsOfDirectory(atPath: parent.path).isEmpty)
+        #expect(try await library.pendingWritingMoveSourceIDs().isEmpty)
+    }
+
+    /// A folder that can't be removed is reported once, and the moves that
+    /// name it wait for the next erase.
+    @Test func aFolderThatStaysIsReportedOnceAndStillNamed() async throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let library = LampLibrary(rootURL: root, movesWritingFiles: false)
+        try await save(library, id: "old", module: LampPersonalModule.writing.id, body: "Body")
+        try await database().write { db in
+            try db.execute(sql: "INSERT INTO writing_file_moves (old_id, new_id) VALUES ('old', 'new'), ('OLD', 'new')")
+        }
+        let elsewhere = root.appendingPathComponent("Elsewhere/picture.png")
+        try put(elsewhere)
+        let folder = picture("Devotionals/old").deletingLastPathComponent()
+        try FileManager.default.createDirectory(at: folder.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try FileManager.default.createSymbolicLink(at: folder, withDestinationURL: elsewhere.deletingLastPathComponent())
+        let shared = FileManager.default.fileExists(atPath: picture("Devotionals/OLD").path)
+        try await confirmation { logged in
+            let result = try await LampLibrary.$logErasureFailure.withValue({ _ in logged() }) {
+                try await library.erasePersonalData(kinds: [.writing])
+            }
+            #expect(result[.writing] == .init(rows: 1, folderRemovalFailures: 1))
+        }
+        #expect(FileManager.default.fileExists(atPath: elsewhere.path))
+        #expect(Set(try await library.pendingWritingMoveSourceIDs()) == (shared ? ["old", "OLD"] : ["old"]))
+        try FileManager.default.removeItem(at: folder)
+        try put(picture("Devotionals/old"))
+        #expect(try await library.erasePersonalData(kinds: [.writing])[.writing] == .init(foldersRemoved: 1))
+        #expect(try await library.pendingWritingMoveSourceIDs().isEmpty)
+    }
+
+    /// `other` stands for another process with its own connection to the
+    /// index. It works whether or not the index has been built again since.
+    @Test(arguments: [LampPersonalDataKind.notes, .writing], [false, true])
+    func erasureTakesTheSearchIndex(kind: LampPersonalDataKind, rebuilt: Bool) async throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let library = LampLibrary(rootURL: root)
+        let other = LampLibrary(rootURL: root)
+        func write(_ text: String) async throws {
+            try await library.setPersonalVerseNote(reference: verse, content: text)
+            try await save(library, id: "mine", module: LampPersonalModule.writing.id, body: text)
+        }
+        func count(_ word: String, _ kind: LampPersonalDataKind, in library: LampLibrary) async throws -> Int {
+            try await library.searchModules(query: word, kinds: [kind == .notes ? .notes : .devotional]).count
+        }
+        try await write("Secretword")
+        for library in [library, other] {
+            for kind in [LampPersonalDataKind.notes, .writing] {
+                try #require(try await count("secretword", kind, in: library) == 1)
+            }
+        }
+        let indexes = root.appendingPathComponent("Indexes")
+        let names = [LampPersonalDataKind.notes: "PersonalNotes.sqlite", .writing: "PersonalDevotionals.sqlite"]
+        let name = try #require(names[kind])
+        for suffix in ["-journal", "-wal", "-shm"] {
+            try Data("Secretword".utf8).write(to: indexes.appendingPathComponent(name + suffix))
+        }
+
+        _ = try await library.erasePersonalData(kinds: [kind])
+
+        let files = try FileManager.default.contentsOfDirectory(atPath: indexes.path)
+        #expect(!files.contains { $0.hasPrefix(name) })
+        #expect(await library.personalIndexQueues[indexes.appendingPathComponent(name).path] == nil)
+        let kept: LampPersonalDataKind = kind == .notes ? .writing : .notes
+        #expect(files.contains(try #require(names[kept])))
+        #expect(try await count("secretword", kept, in: library) == 1)
+        try await write("Fresh")
+        for library in rebuilt ? [library, other, library] : [other, library] {
+            #expect(try await count("secretword", kind, in: library) == 0)
+            #expect(try await count("fresh", kind, in: library) == 1)
+        }
+        #expect(try Data(contentsOf: indexes.appendingPathComponent(name)).range(of: Data("Secretword".utf8)) == nil)
+    }
+
     @Test func erasureRequiresTheModuleIDLock() async throws {
         defer { try? FileManager.default.removeItem(at: root) }
         let library = LampLibrary(rootURL: root)
