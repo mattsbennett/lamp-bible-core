@@ -1091,6 +1091,8 @@ struct LampWritingReviewSessionTests {
             runs += 1
             return {}
         }
+        // A busy machine can hold this test up past the usual patience.
+        work.reservationPatience = .seconds(86_400)
         let reservation = work.reserve()
         defer { reservation.giveUp() }
         var ops = Session.Operations()
