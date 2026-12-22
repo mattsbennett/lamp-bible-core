@@ -264,9 +264,9 @@ drops by the two tests that went.
 - A tie on a set's second keeps each device's own name, with no conflict.
 - A theme's name has no time: core's import always takes the incoming name;
   the phone only when the incoming set is newer.
-- `deleteVerseNote` records a deletion when no row is stored, so a blank
-  save of a note never stored here can delete another device's unsynced
-  copy. The phone records only when a row was deleted.
+- An explicit deletion is recorded even when no row is stored, so deleting
+  a note never stored here can delete another device's unsynced copy. A
+  blank save with no note there records nothing.
 
 ## Fit with `CoreExtractionPlan.md`
 
