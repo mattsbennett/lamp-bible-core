@@ -981,16 +981,18 @@ public struct LampSyncLibraryPass {
             $0.kind == .devotionalMedia || LampSyncNotePictures.verse(of: $0.path) != nil
         }.map(\.path))
         let recordedPictures = tombstones.filter { agreed.record($0, in: source) != nil }
-        // A move deferred for an editor that closed during gather must
-        // still get its turn before the next sweep.
-        // An unreadable ledger can hide a new owner of either picture folder.
         if syncsWorkspaceFiles && (workspaceAccount != nil || workspaceHolds != nil) {
-            let open = openAtMove.union(openWritings?() ?? [])
+            // Counting samples holds before waiting for the lock. Removal
+            // would need to check them again under the lock before acting.
+            let open = openWritings.map { openAtMove.union($0()) }
             result.workspaceGate = try await library.countWorkspaceDays(
                 source: source, account: workspaceAccount, holds: workspaceHolds?(), open: open,
                 ledgerMerged: ledgerMerged, manifest: manifest, records: recordsReadable ? agreed : nil)
             result.workspaceGate?.logTotals(log)
         }
+        // A move deferred for an editor that closed during gather must
+        // still get its turn before the next sweep.
+        // An unreadable ledger can hide a new owner of either picture folder.
         var combined = try await writingFiles.sweepWorkspaces(
             deletedAt: deletedAt,
             held: held, open: openAtMove.union(openWritings?() ?? []),

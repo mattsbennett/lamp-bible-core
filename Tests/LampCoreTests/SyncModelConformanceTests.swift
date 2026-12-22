@@ -1460,10 +1460,10 @@ struct SyncModelConformanceTests {
         try conform("workspaceDue") { f in
             let mask = Int(f[0])!
             func bit(_ n: Int) -> Bool { mask & (1 << n) != 0 }
-            let proof = Gate.Proof(merged: bit(0), supplied: bit(1), databases: bit(2), archives: bit(3),
-                                   agreed: bit(4), clock: bit(5), unique: bit(6), deleted: bit(7),
-                                   free: bit(8), readable: bit(9))
-            return String(proof.due(days: Int64(f[1])!, matches: bit(10))) == f[2]
+            let proof = Gate.Proof(merged: bit(0), supplied: bit(1), editors: bit(2), databases: bit(3),
+                                   archives: bit(4), agreed: bit(5), localCopy: bit(6), clock: bit(7),
+                                   unique: bit(8), deleted: bit(9), free: bit(10), readable: bit(11))
+            return String(proof.due(days: Int64(f[1])!, matches: bit(12))) == f[2]
         }
         try conform("workspaceStep") { f in
             let mask = Int(f[0])!

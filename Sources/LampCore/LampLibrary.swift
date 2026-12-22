@@ -7040,15 +7040,20 @@ public actor LampLibrary {
                        arguments: [old, new])
     }
 
-    /// A save can insert a row and an adoption can trade an install for a row.
-    /// Keep both locks from the first lookup through the commit of the count.
+    private var workspaceAttempt: LampSyncWorkspaceGate.Attempt?
+
+    /// Installs, adoption and new writing rows all need this lock. Reading
+    /// modules first lets existing rows be saved during the walk. The write
+    /// transaction then sees those saves and keeps the rows stable to commit.
     func countWorkspaceDays(
-        source: String, account: String?, holds: Set<String>?, open: Set<String>,
+        source: String, account: String?, holds: Set<String>?, open: Set<String>?,
         ledgerMerged: Bool, manifest: LampSyncLibraryManifest, records: LampSyncFileRecords?
     ) throws -> LampSyncWorkspaceGate.Result {
         typealias Gate = LampSyncWorkspaceGate
         guard let account else { return .init(gaps: [.account]) }
-        guard let lock = try? lockModuleIDs(), lock.acquired else { return .init(gaps: [.lock]) }
+        guard let lock = try? lockModuleIDs() else { return .init(gaps: [.lock]) }
+        Gate.didLock?(lock)
+        guard lock.acquired else { return .init(gaps: [.lock]) }
         defer { lock.unlock() }
         try Task.checkCancellation()
         do {
@@ -7056,10 +7061,8 @@ public actor LampLibrary {
             Gate.beforeReading?()
             let gate = Gate(source: source, account: account, holds: holds, open: open,
                             ledgerMerged: ledgerMerged, manifest: manifest, records: records,
-                            root: rootURL, files: fileManager)
-            return try queue.write { db in
-                try gate.count(db, now: Self.nowMilliseconds())
-            }
+                            root: rootURL, files: fileManager, storageKey: storageKey(for:))
+            return try gate.count(queue, now: Self.nowMilliseconds(), attempt: &workspaceAttempt)
         } catch is CancellationError {
             throw CancellationError()
         } catch {

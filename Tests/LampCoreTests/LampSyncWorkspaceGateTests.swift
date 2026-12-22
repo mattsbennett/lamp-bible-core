@@ -38,7 +38,7 @@ struct LampSyncWorkspaceGateTests {
     @discardableResult
     private func count(
         _ c: Client, _ t: Int64, account: String? = "user:a", source: String? = nil,
-        holds: Set<String>? = [], open: Set<String> = [], merged: Bool = true,
+        holds: Set<String>? = [], open: Set<String>? = [], merged: Bool = true,
         manifest: LampSyncLibraryManifest = .init(), records: LampSyncFileRecords? = .init(),
         library: LampLibrary? = nil
     ) async throws -> Gate.Result {
@@ -273,7 +273,7 @@ struct LampSyncWorkspaceGateTests {
                 reached.wait()
             }
             let result = try await Gate.$beforeReading.withValue(adoption ? nil : attempt) {
-                try await Gate.$afterRows.withValue(adoption ? attempt : nil) {
+                try await Gate.$afterModules.withValue(adoption ? attempt : nil) {
                     try await count(c, 0)
                 }
             }
@@ -302,12 +302,13 @@ struct LampSyncWorkspaceGateTests {
 
     private func pass(
         _ c: Client, enabled: Bool = true, account: String? = "user:a",
+        open: (@MainActor @Sendable () -> Set<String>)? = { [] },
         holds: (@MainActor @Sendable () -> Set<String>)? = { [] }
     ) async throws -> LampSyncLibraryPass.Result {
         try await LampSyncLibraryPass(
             library: c.library, store: c.store, source: c.source, preferenceSource: c.source,
             workspace: c.root, defaults: c.defaults, defaultsDomain: c.suiteName,
-            deviceName: "Test", syncsWorkspaceFiles: enabled, workspaceAccount: account,
+            deviceName: "Test", syncsWorkspaceFiles: enabled, openWritings: open, workspaceAccount: account,
             workspaceHolds: holds).run()
     }
 
@@ -333,14 +334,375 @@ struct LampSyncWorkspaceGateTests {
         }
     }
 
+    @Test func lostInstallCannotEarnThirtyOneDays() async throws {
+        try await fixture { c in
+            let publisher = try Client(sharing: c.store)
+            defer { publisher.remove() }
+            try await publisher.library.createEditableModule(kind: .devotional, name: "Study", id: "study", renamedAt: 1)
+            try await publisher.library.savePersonalDevotional(writing("GONE", module: "study"))
+            _ = try await publisher.pass()
+            let path = "Writing/study.lamp"
+            #expect(try await c.pass().contains(path))
+            let installed = try #require(try await pass(c).workspaceGate)
+            #expect(installed.gaps.isEmpty && installed.owned == [name("gone")])
+            #expect(try await c.library.editableModule(id: "study") == nil)
+            let db = try #require(c.library.installedDatabaseURL(moduleID: "study"))
+            let archive = db.deletingPathExtension().lastPathComponent + ".lamp"
+            try fm.removeItem(at: db)
+            try fm.removeItem(at: c.library.rootURL.appendingPathComponent("Modules/" + archive))
+            let revision = try #require(c.record(path)?.effectiveRevision)
+            for t: Int64 in 101...132 {
+                c.store.beforeDownload(path) { throw CocoaError(.fileReadUnknown) }
+                let run = try await LampLibrary.$fixedMilliseconds.withValue(t * day) { try await pass(c) }
+                let gate = try #require(run.workspaceGate)
+                #expect(run.outcome.failures.contains { $0.contains(path) })
+                #expect(c.record(path)?.effectiveRevision == revision)
+                #expect(gate.gaps == [.missingModule(path)] && gate.days.isEmpty && gate.due.isEmpty)
+            }
+            #expect(try await waitCount(c) == 0)
+        }
+    }
+
+    @Test func exactPathsForAllThreeCopies() async throws {
+        let composed = "caf\u{e9}"
+        let other = "cafe\u{301}"
+        try await fixture { c in
+            try await install(c, module: composed, id: "other")
+            try await c.library.createEditableModule(kind: .devotional, name: "Book", id: "book-" + composed, renamedAt: 1)
+            var t: Int64 = 0
+            for (id, present) in [(composed, true), (other, false), ("book-" + composed, true),
+                                   ("book-" + other, false), ("writing", true), ("Writing", false)] {
+                let path = "Writing/\(id).lamp"
+                let manifest = try LampSyncLibraryManifest().recordingWrite(path, revision: "v", replacing: nil, at: 1)
+                var records = LampSyncFileRecords()
+                records.recordInstall(path, in: c.source, revision: "v", digest: "d")
+                let gate = try await count(c, t, manifest: manifest, records: records)
+                #expect(gate.gaps == (present ? [] : [.missingModule(path)]))
+                #expect(gate.days[name("gone")] == (present ? t / 2 : (t - 1) / 2))
+                t += 1
+            }
+        }
+    }
+
+    private func waitCount(_ c: Client) async throws -> Int {
+        try await database(c).read { try Int.fetchOne($0, sql: "SELECT count(*) FROM workspace_waits")! }
+    }
+
+    @Test func passNeedsEditorSnapshot() async throws {
+        try await fixture { c in
+            _ = try await c.pass()
+            let missing = try #require(try await pass(c, open: nil).workspaceGate)
+            #expect(missing.gaps == [.openWritings] && missing.days.isEmpty)
+            #expect(try await waitCount(c) == 0)
+            let retry = try #require(try await pass(c).workspaceGate)
+            #expect(retry.gaps.isEmpty && retry.days[name("gone")] == 0)
+        }
+    }
+
+    @Test func passForwardsBusy() async throws {
+        try await fixture { c in
+            _ = try await c.pass()
+            let gate = try #require(try await pass(c, open: { ["other"] }, holds: { ["gone"] }).workspaceGate)
+            #expect(gate.gaps.isEmpty && gate.owned == [name("gone")] && gate.days.isEmpty)
+            #expect(try await waitCount(c) == 0)
+        }
+    }
+
+    @Test func passForwardsOpen() async throws {
+        try await fixture { c in
+            _ = try await c.pass()
+            let gate = try #require(try await pass(c, open: { ["gone"] }, holds: { ["other"] }).workspaceGate)
+            #expect(gate.gaps.isEmpty && gate.owned == [name("gone")] && gate.days.isEmpty)
+            #expect(try await waitCount(c) == 0)
+        }
+    }
+
+    @Test func passNeedsAppliedDeletions() async throws {
+        try await fixture { c in
+            try LampSyncFileRecords().save(toLibraryAt: c.library.rootURL)
+            try await c.store.seed(.init())
+            let gate = try #require(try await pass(c).workspaceGate)
+            #expect(gate.gaps == [.deletions] && gate.days.isEmpty)
+            #expect(try await waitCount(c) == 0)
+        }
+    }
+
+    @Test func unreadableRecordsClose() async throws {
+        try await fixture { c in
+            let gate = try await count(c, 1, records: nil)
+            #expect(gate.gaps == [.records] && gate.days.isEmpty)
+            #expect(try await waitCount(c) == 0)
+        }
+    }
+
+    @Test func proofNeedsMerge() async throws {
+        try await fixture { c in
+            let gate = try await count(c, 1, merged: false)
+            #expect(gate.gaps == [.deletions] && gate.days.isEmpty)
+            #expect(try await waitCount(c) == 0)
+        }
+    }
+
+    @Test func preEpochCannotStartAWait() async throws {
+        try await fixture { c in
+            let gate = try await count(c, -1)
+            #expect(gate.gaps == [.clock] && gate.days.isEmpty)
+            #expect(try await waitCount(c) == 0)
+        }
+    }
+
+    @Test func unreadableDatabaseCloses() async throws {
+        try await fixture { c in
+            try Data("bad".utf8).write(to: c.library.rootURL.appendingPathComponent("Databases/bad.sqlite"))
+            let gate = try await count(c, 1)
+            #expect(gate.gaps == [.database("bad.sqlite")] && gate.days.isEmpty)
+            #expect(try await waitCount(c) == 0)
+        }
+    }
+
+    @Test func missingEntriesTableCloses() async throws {
+        try await fixture { c in
+            try await install(c, id: "other")
+            let url = try #require(c.library.installedDatabaseURL(moduleID: "study"))
+            let db = try DatabaseQueue(path: url.path)
+            try await db.write { try $0.execute(sql: "DROP TABLE devotional_entries") }
+            try db.close()
+            let gate = try await count(c, 1)
+            #expect(gate.gaps == [.database(url.lastPathComponent)] && gate.days.isEmpty)
+            #expect(try await waitCount(c) == 0)
+        }
+    }
+
+    private func unreadableRows(_ c: Client, table: String, gap: Gate.Gap) async throws {
+        let queue = try database(c)
+        let gate = try await Gate.$beforeReading.withValue({
+            do {
+                try queue.write { try $0.execute(sql: "DROP TABLE " + table) }
+            } catch { Issue.record(error) }
+        }) {
+            try await count(c, 1)
+        }
+        #expect(gate.gaps == [gap] && gate.days.isEmpty)
+        #expect(try await waitCount(c) == 0)
+    }
+
+    @Test func unreadableLocalLedgerCloses() async throws {
+        try await fixture { try await unreadableRows($0, table: "personal_sync_ledger", gap: .localLedger) }
+    }
+
+    @Test func unreadableWritingRowsClose() async throws {
+        try await fixture { try await unreadableRows($0, table: "personal_devotionals", gap: .writings) }
+    }
+
+    @Test func unreadableMovesClose() async throws {
+        try await fixture { try await unreadableRows($0, table: "writing_file_moves", gap: .moves) }
+    }
+
+    @Test func unreadableWorkspacesClose() async throws {
+        try await fixture { c in
+            let path = "Workspaces/Writing/\(name("gone"))/Context/a.pdf"
+            let manifest = try LampSyncLibraryManifest().recordingWrite(path, revision: "v", replacing: nil, at: 1)
+            let elsewhere = c.root.appendingPathComponent("elsewhere")
+            try fm.moveItem(at: c.documentsRoot, to: elsewhere)
+            try fm.createSymbolicLink(at: c.documentsRoot, withDestinationURL: elsewhere)
+            let gate = try await count(c, 1, manifest: manifest)
+            #expect(gate.gaps.contains(.workspaces) && gate.days.isEmpty)
+            #expect(try await waitCount(c) == 0)
+        }
+    }
+
+    @Test func unsupportedLockCloses() async throws {
+        try await fixture { c in
+            let gate = try await Gate.$didLock.withValue({ $0.unlock() }) { try await count(c, 1) }
+            #expect(gate.gaps == [.lock] && gate.days.isEmpty)
+            #expect(try await waitCount(c) == 0)
+        }
+    }
+
+    @Test func changedPairUnderAnotherAccountClears() async throws {
+        try await fixture { c in
+            try await count(c, 0)
+            try await count(c, 1)
+            let queue = try database(c)
+            try await queue.write { try $0.execute(sql: "UPDATE personal_sync_ledger SET deleted_at = 91") }
+            try await count(c, 2, account: "user:b")
+            // Restore the old pair so the next run cannot discover the change on its own.
+            try await queue.write { try $0.execute(sql: "UPDATE personal_sync_ledger SET deleted_at = 90000") }
+            #expect(try await count(c, 3).days[name("gone")] == 0)
+        }
+    }
+
+    @Test func closedAttemptRechecksOwnersAndInPlaceRepair() async throws {
+        try await fixture { c in
+            try await install(c, id: "other")
+            try await count(c, 0)
+            let url = c.library.rootURL.appendingPathComponent("Databases/bad.sqlite")
+            try Data("bad".utf8).write(to: url)
+            let closed = try await count(c, 1)
+            #expect(closed.gaps == [.database("bad.sqlite")] && closed.days[name("gone")] == 0)
+            let trusted = LampSyncIdentityTrust.trustsIdentity(ofVolumeAt: url)
+            try await Gate.$openingModule.withValue({ _ in
+                if trusted { Issue.record("Repeated the failed walk") }
+            }) {
+                let again = try await count(c, 1)
+                #expect(again.gaps == closed.gaps && again.days == closed.days)
+                let owned = try await count(c, 1, holds: ["gone"])
+                #expect(owned.owned == [name("gone")] && owned.days.isEmpty)
+                #expect(try await waitCount(c) == 0)
+            }
+            let good = try #require(c.library.installedDatabaseURL(moduleID: "study"))
+            try Data(contentsOf: good).write(to: url)
+            let repaired = try await count(c, 1)
+            #expect(repaired.gaps.isEmpty && repaired.days[name("gone")] == 0)
+        }
+    }
+
+    @Test func closedDayRetriesNewInstallsAndArchives() async throws {
+        try await fixture { c in
+            try await count(c, 0)
+            let bad = c.library.rootURL.appendingPathComponent("Databases/bad.sqlite")
+            try Data("bad".utf8).write(to: bad)
+            try await count(c, 1)
+            try await install(c)
+            let owner = try await count(c, 1)
+            #expect(owner.owned == [name("gone")] && owner.days.isEmpty)
+            #expect(try await waitCount(c) == 0)
+            try fm.removeItem(at: bad)
+            let name = String(repeating: "a", count: 64) + ".lamp"
+            let archive = c.library.rootURL.appendingPathComponent("Modules/" + name)
+            try Data().write(to: archive)
+            #expect(try await count(c, 1).gaps == [.archive(name)])
+            try fm.removeItem(at: archive)
+            #expect(try await count(c, 1).gaps.isEmpty)
+        }
+    }
+
+    @Test func closedDayExpiresAndInputRepairWalksAgain() async throws {
+        try await fixture { c in
+            try await install(c, id: "other")
+            try await count(c, 1, merged: false)
+            try await confirmation(expectedCount: 2) { opened in
+                try await Gate.$openingModule.withValue({ _ in opened() }) {
+                    let next = try await count(c, 2, merged: false)
+                    #expect(next.gaps == [.deletions] && next.days.isEmpty)
+                    let retry = try await count(c, 2)
+                    #expect(retry.gaps.isEmpty && retry.days[name("gone")] == 0)
+                }
+            }
+        }
+    }
+
+    @Test func moduleWalkLeavesUserWriterFree() async throws {
+        try await fixture { c in
+            try await install(c, id: "other")
+            let queue = try database(c)
+            try await confirmation { opened in
+                try await Gate.$openingModule.withValue({ _ in
+                    opened()
+                    do {
+                        try queue.write { db in
+                            try db.execute(sql: "INSERT INTO writing_file_moves (old_id, new_id) VALUES ('gone', 'new')")
+                        }
+                    } catch { Issue.record(error) }
+                }) {
+                    let result = try await count(c, 0)
+                    #expect(result.owned == [name("gone")] && result.days.isEmpty)
+                }
+            }
+        }
+    }
+
+    @Test func installedOnlyOwnerNeedsNoDeletionRow() async throws {
+        try await fixture([]) { c in
+            try await install(c)
+            try fm.createDirectory(at: c.documentsRoot.appendingPathComponent(name("gone")), withIntermediateDirectories: true)
+            let result = try await count(c, 0)
+            #expect(result.gaps.isEmpty && result.owned == [name("gone")] && result.days.isEmpty)
+        }
+    }
+
+    @Test func waitEndsOnlyAfterBothFoldersDisappear() async throws {
+        try await fixture { c in
+            try await count(c, 0)
+            try fm.removeItem(at: c.documentsRoot.appendingPathComponent(name("gone")))
+            let path = "Workspaces/Writing/\(name("gone"))/Context/a.pdf"
+            let manifest = try LampSyncLibraryManifest().recordingWrite(path, revision: "v", replacing: nil, at: 1)
+            #expect(try await count(c, 1, manifest: manifest).days[name("gone")] == 1)
+            // Another account's manifest cannot establish absence here.
+            try await count(c, 2, account: "user:b")
+            #expect(try await waitCount(c) == 1)
+            try await count(c, 2, merged: false)
+            #expect(try await waitCount(c) == 1)
+            let result = try await count(c, 2)
+            #expect(result.days.isEmpty && result.gaps.isEmpty)
+            #expect(try await waitCount(c) == 0)
+        }
+    }
+
+    @Test func sameDayRestoresOnlyThisScope() async throws {
+        try await fixture { c in
+            try await install(c, id: "other")
+            for t: Int64 in 0...31 { try await count(c, t) }
+            try await count(c, 31, account: "user:b")
+            try await count(c, 31, source: "other")
+            let db = try database(c)
+            let before = try await db.read { try Int.fetchOne($0, sql: "PRAGMA data_version") }
+            try await Gate.$openingModule.withValue({ _ in Issue.record("Repeated a completed walk") }) {
+                let due = try await count(c, 31, library: LampLibrary(rootURL: c.library.rootURL))
+                #expect(due.alreadyChecked && due.days == [name("gone"): 31] && due.due == [name("gone")])
+                let other = try await count(c, 31, account: "user:b")
+                #expect(other.alreadyChecked && other.days == [name("gone"): 0] && other.due.isEmpty)
+            }
+            let after = try await db.read { try Int.fetchOne($0, sql: "PRAGMA data_version") }
+            #expect(before == after)
+        }
+    }
+
+    @Test func cancellationRollsBackAndRetriesToday() async throws {
+        try await fixture { c in
+            let task = Task {
+                try await Gate.$beforeCommit.withValue({
+                    withUnsafeCurrentTask { $0?.cancel() }
+                }) { try await count(c, 1) }
+            }
+            await #expect(throws: CancellationError.self) { try await task.value }
+            #expect(try await waitCount(c) == 0)
+            let retry = try await count(c, 1)
+            #expect(!retry.alreadyChecked && retry.days[name("gone")] == 0)
+        }
+    }
+
+    @Test func absentMetadataIsEmptyButLinksAndFilesClose() async throws {
+        try await fixture { c in
+            let folder = c.documentsRoot.appendingPathComponent(name("gone"))
+            let metadata = folder.appendingPathComponent(".lamp")
+            let ledger = metadata.appendingPathComponent("sync-files.json")
+            let elsewhere = c.root.appendingPathComponent("elsewhere")
+            try fm.moveItem(at: ledger, to: elsewhere)
+            #expect(try await count(c, 0).days[name("gone")] == 0)
+            try fm.createSymbolicLink(at: ledger, withDestinationURL: elsewhere)
+            let linked = try await count(c, 1)
+            #expect(linked.gaps == [.folder(name("gone"))] && linked.days[name("gone")] == 0)
+            try fm.removeItem(at: metadata)
+            #expect(try await count(c, 1).days[name("gone")] == 1)
+            try Data().write(to: metadata)
+            let file = try await count(c, 2)
+            #expect(file.gaps == [.folder(name("gone"))] && file.days[name("gone")] == 1)
+            try fm.removeItem(at: metadata)
+            try fm.createSymbolicLink(at: metadata, withDestinationURL: c.root)
+            let directory = try await count(c, 2)
+            #expect(directory.gaps == [.folder(name("gone"))] && directory.days[name("gone")] == 1)
+        }
+    }
+
     @Test func disabledPassDoesNoWork() async throws {
         try await fixture { c in
             _ = try await c.pass(syncsWorkspaceFiles: true)
             #expect(c.lastResult?.workspaceGate == nil)
-            let phone = try await pass(c, enabled: false) {
+            let phone = try await pass(c, enabled: false, holds: {
                 Issue.record("Asked a documents-only client for holds")
                 return []
-            }
+            })
             #expect(phone.workspaceGate == nil)
             let rows = try await database(c).read {
                 try Int.fetchOne($0, sql: "SELECT (SELECT count(*) FROM workspace_waits) + (SELECT count(*) FROM workspace_gate_runs)")
@@ -355,8 +717,6 @@ struct LampSyncWorkspaceGateTests {
 
     @Test func missingEvidenceAndLinksClose() async throws {
         try await fixture { c in
-            let failed = try await count(c, -1, merged: false, records: nil)
-            #expect(failed.gaps == [.clock, .deletions, .records] && failed.days.isEmpty)
             let folder = c.documentsRoot.appendingPathComponent(name("gone"))
             let moved = c.root.appendingPathComponent("elsewhere")
             try fm.moveItem(at: folder, to: moved)
@@ -367,9 +727,10 @@ struct LampSyncWorkspaceGateTests {
             try fm.moveItem(at: moved, to: folder)
             let ledger = folder.appendingPathComponent(".lamp/sync-files.json")
             try Data("bad".utf8).write(to: ledger)
-            #expect(try await count(c, 1).gaps == [.folder(name("gone"))])
+            let unreadable = try await count(c, 1)
+            #expect(unreadable.gaps == [.folder(name("gone"))] && unreadable.days.isEmpty)
             try fm.removeItem(at: ledger)
-            #expect(try await count(c, 2).gaps == [.folder(name("gone"))])
+            #expect(try await count(c, 2).days[name("gone")] == 0)
         }
     }
 
@@ -378,6 +739,7 @@ struct LampSyncWorkspaceGateTests {
             var ledger = LampPersonalDeletionLedger()
             ledger.recordDeletion(.devotional, "gone", at: 1)
             try await c.library.mergePersonalDeletionLedger(ledger)
+            try await install(c, id: "other")
             let module = "Writing/study.lamp"
             let path = "Workspaces/Writing/\(name("gone"))/Context/a.pdf"
             let manifest = try LampSyncLibraryManifest()
@@ -432,7 +794,7 @@ struct LampSyncWorkspaceGateTests {
                 return try await LampSyncLibraryPass(
                     library: c.library, store: c.store, source: c.source, preferenceSource: c.source,
                     workspace: c.root, defaults: c.defaults, defaultsDomain: c.suiteName,
-                    deviceName: "Test", syncsWorkspaceFiles: true, workspaceAccount: enabled ? "user:a" : nil,
+                    deviceName: "Test", syncsWorkspaceFiles: true, openWritings: { [] }, workspaceAccount: enabled ? "user:a" : nil,
                     workspaceHolds: enabled ? holds : nil, digests: cache).run()
             }
             _ = try await gather(false)
