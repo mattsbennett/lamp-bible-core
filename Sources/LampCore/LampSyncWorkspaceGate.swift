@@ -7,6 +7,8 @@ import LampModuleKit
 public struct LampSyncWorkspaceGate {
     public enum Gap: Equatable, Sendable {
         case account, lock, userDatabase, deletions, holds, openWritings, clock, records
+        /// A first pass can publish the missing evidence. It cannot earn a day.
+        case noDeletionsYet, noRecordsYet
         case workspaces, databases, archives, writings, moves, localLedger
         case database(String), archive(String), revision(String), missingModule(String)
         case ambiguous(String), unrecorded(String), folder(String)

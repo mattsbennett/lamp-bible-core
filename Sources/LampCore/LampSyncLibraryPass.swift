@@ -374,8 +374,13 @@ public struct LampSyncLibraryPass {
         // (`saveRecords`).
         let recordsRoot = library.rootURL
         let recordsFiles = fileManager
-        let loaded = await Task.detached {
-            LampSyncFileRecords.readIfAvailable(fromLibraryAt: recordsRoot, fileManager: recordsFiles)
+        let (loaded, recordsAbsent) = await Task.detached {
+            do {
+                let records = try LampSyncFileRecords.readIfPresent(fromLibraryAt: recordsRoot, fileManager: recordsFiles)
+                return (records, records == nil)
+            } catch {
+                return (nil, false)
+            }
         }.value
         var records = loaded ?? LampSyncFileRecords()
         var refusals = LampSyncModuleRefusals(root: recordsRoot, fileManager: recordsFiles, log: log)
@@ -546,7 +551,7 @@ public struct LampSyncLibraryPass {
                     exports: exports, staging: staging,
                     highlightModuleIDs: highlightModuleIDs, manifest: manifest,
                     unreadableLedger: unreadableLedger, ledgerMerged: ledgerMerged, sweptDecks: sweptDecks,
-                    agreed: agreedAtStart, recordsReadable: loaded != nil,
+                    agreed: agreedAtStart, recordsReadable: loaded != nil, recordsAbsent: recordsAbsent,
                     passLibrary: passLibrary, learned: learned
                 )
                 migratedInstalledDates = gathered.migratedInstalledDates
@@ -820,7 +825,7 @@ public struct LampSyncLibraryPass {
         staging: URL,
         highlightModuleIDs: [LampExactID: String],
         manifest: LampSyncLibraryManifest, unreadableLedger: Bool, ledgerMerged: Bool, sweptDecks: [String: Int64],
-        agreed: LampSyncFileRecords, recordsReadable: Bool,
+        agreed: LampSyncFileRecords, recordsReadable: Bool, recordsAbsent: Bool,
         passLibrary: LampSyncLibrarySide,
         learned: LampSyncLibrarySide.Learned
     ) async throws -> GatheredLibrary {
@@ -985,10 +990,20 @@ public struct LampSyncLibraryPass {
             // Counting samples holds before waiting for the lock. Removal
             // would need to check them again under the lock before acting.
             let open = openWritings.map { openAtMove.union($0()) }
-            result.workspaceGate = try await library.countWorkspaceDays(
+            var gate = try await library.countWorkspaceDays(
                 source: source, account: workspaceAccount, holds: workspaceHolds?(), open: open,
                 ledgerMerged: ledgerMerged, manifest: manifest, records: recordsReadable ? agreed : nil)
-            result.workspaceGate?.logTotals(log)
+            // Both absence and a failed read close the proof. Only the pass
+            // knows which happened, from the same reads that fed the gate.
+            gate.gaps = gate.gaps.map { gap in
+                switch gap {
+                case .deletions where !unreadableLedger: .noDeletionsYet
+                case .records where recordsAbsent: .noRecordsYet
+                default: gap
+                }
+            }
+            result.workspaceGate = gate
+            gate.logTotals(log)
         }
         // A move deferred for an editor that closed during gather must
         // still get its turn before the next sweep.

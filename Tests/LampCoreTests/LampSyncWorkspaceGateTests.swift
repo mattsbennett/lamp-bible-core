@@ -497,7 +497,38 @@ struct LampSyncWorkspaceGateTests {
             try LampSyncFileRecords().save(toLibraryAt: c.library.rootURL)
             try await c.store.seed(.init())
             let gate = try #require(try await pass(c).workspaceGate)
-            #expect(gate.gaps == [.deletions] && gate.days.isEmpty)
+            #expect(gate.gaps == [.noDeletionsYet] && gate.days.isEmpty)
+            #expect(try await waitCount(c) == 0)
+        }
+    }
+
+    @Test func firstPassCanSupplyBothRecordsButCannotCount() async throws {
+        try await fixture { c in
+            let first = try #require(try await pass(c).workspaceGate)
+            #expect(first.gaps == [.noDeletionsYet, .noRecordsYet])
+            #expect(first.days.isEmpty && first.due.isEmpty)
+            #expect(try await waitCount(c) == 0)
+            let next = try #require(try await pass(c).workspaceGate)
+            #expect(next.gaps.isEmpty && !next.alreadyChecked && next.days[name("gone")] == 0)
+        }
+    }
+
+    @Test func missingFileRecordsAlonePreventCounting() async throws {
+        try await fixture { c in
+            try await c.store.seed(.init(personalDeletions: try LampPersonalDeletionLedger().encoded()))
+            let first = try #require(try await pass(c).workspaceGate)
+            #expect(first.gaps == [.noRecordsYet] && first.days.isEmpty)
+            #expect(try await waitCount(c) == 0)
+        }
+    }
+
+    @Test func damagedInputsAreNotFirstUse() async throws {
+        try await fixture { c in
+            let bad = Data("broken".utf8)
+            try bad.write(to: LampSyncFileRecords.url(inLibraryAt: c.library.rootURL))
+            try await c.store.seed(.init(personalDeletions: bad))
+            let first = try #require(try await pass(c).workspaceGate)
+            #expect(first.gaps == [.deletions, .records] && first.days.isEmpty)
             #expect(try await waitCount(c) == 0)
         }
     }
