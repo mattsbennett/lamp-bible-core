@@ -121,7 +121,7 @@ struct SyncModelConformanceTests {
         "reviewMerge", "reviewFollow", "documentMerge", "documentDeletion", "openedDocumentSave",
         "mergedRecord", "asksRevision",
         "probeWorkHolds", "probeStartsAPass",
-        "workspaceStatus",
+        "workspaceStatus", "workspaceDue", "workspaceStep",
         "writingFilesSwept", "documentDeletionStamp", "queuedDeletionStamp", "defersDeletion",
         "setForModule", "foldSurvivor", "foldsIntoDefault", "pathDeletion",
     ]
@@ -1452,6 +1452,26 @@ struct SyncModelConformanceTests {
                 let target = LampSyncLocalDeletion.target(of: path)
                 return name(target, at: path) == f[1] && String(target.isAllowed) == f[2]
             }
+        }
+    }
+
+    @Test func workspaceGate() throws {
+        typealias Gate = LampSyncWorkspaceGate
+        try conform("workspaceDue") { f in
+            let mask = Int(f[0])!
+            func bit(_ n: Int) -> Bool { mask & (1 << n) != 0 }
+            let proof = Gate.Proof(merged: bit(0), supplied: bit(1), databases: bit(2), archives: bit(3),
+                                   agreed: bit(4), clock: bit(5), unique: bit(6), deleted: bit(7),
+                                   free: bit(8), readable: bit(9))
+            return String(proof.due(days: Int64(f[1])!, matches: bit(10))) == f[2]
+        }
+        try conform("workspaceStep") { f in
+            let mask = Int(f[0])!
+            func bit(_ n: Int) -> Bool { mask & (1 << n) != 0 }
+            let counter = Gate.Counter.step(.init(last: 40, days: Int64(f[1])!), day: Int64(f[2])!,
+                                            proved: bit(0), owner: bit(1), samePair: bit(2), sameRule: bit(3))
+            return (counter.map { String($0.last) } ?? "none") == f[3]
+                && (counter.map { String($0.days) } ?? "none") == f[4]
         }
     }
 

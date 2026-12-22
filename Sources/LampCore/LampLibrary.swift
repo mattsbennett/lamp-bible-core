@@ -1152,7 +1152,7 @@ public actor LampLibrary {
         return try local.map(\.module.id) + bundledModules().map(\.id)
     }
 
-    private static func isStorageKey(_ name: Substring) -> Bool {
+    static func isStorageKey(_ name: Substring) -> Bool {
         name.utf8.count == 64 && name.allSatisfy(\.isHexDigit)
     }
 
@@ -7040,6 +7040,33 @@ public actor LampLibrary {
                        arguments: [old, new])
     }
 
+    /// A save can insert a row and an adoption can trade an install for a row.
+    /// Keep both locks from the first lookup through the commit of the count.
+    func countWorkspaceDays(
+        source: String, account: String?, holds: Set<String>?, open: Set<String>,
+        ledgerMerged: Bool, manifest: LampSyncLibraryManifest, records: LampSyncFileRecords?
+    ) throws -> LampSyncWorkspaceGate.Result {
+        typealias Gate = LampSyncWorkspaceGate
+        guard let account else { return .init(gaps: [.account]) }
+        guard let lock = try? lockModuleIDs(), lock.acquired else { return .init(gaps: [.lock]) }
+        defer { lock.unlock() }
+        try Task.checkCancellation()
+        do {
+            let queue = try openUserDatabase()
+            Gate.beforeReading?()
+            let gate = Gate(source: source, account: account, holds: holds, open: open,
+                            ledgerMerged: ledgerMerged, manifest: manifest, records: records,
+                            root: rootURL, files: fileManager)
+            return try queue.write { db in
+                try gate.count(db, now: Self.nowMilliseconds())
+            }
+        } catch is CancellationError {
+            throw CancellationError()
+        } catch {
+            return .init(gaps: [.userDatabase])
+        }
+    }
+
     /// Read the rows together because a recovery can change both the owner
     /// and the move journal. The portable ledger's String keys can coalesce
     /// two SQLite IDs that have different workspace hashes.
@@ -11382,6 +11409,11 @@ public actor LampLibrary {
                 PRIMARY KEY (set_id, color, style)
             );
             """)
+        #if !os(iOS)
+        // A schema change during gather would invalidate the revisions of
+        // the exports it just read. The phone never counts workspace days.
+        try db.execute(sql: LampSyncWorkspaceGate.schema)
+        #endif
         try db.execute(sql: Self.personalRevisionsSchema)
         let personalNoteColumns = try Row.fetchAll(db, sql: "PRAGMA table_info(personal_notes)")
             .compactMap { $0["name"] as String? }

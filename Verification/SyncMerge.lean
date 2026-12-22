@@ -4591,6 +4591,138 @@ theorem leftoverNeedsDeletion (r d h o m : Bool)
   revert found
   cases r <;> cases d <;> cases h <;> cases o <;> cases m <;> decide
 
+-- A daily proof describes this instant only. In particular, no theorem
+-- below turns a report into authority to act after releasing the lock.
+structure WorkspaceProof where
+  merged : Bool
+  supplied : Bool
+  databases : Bool
+  archives : Bool
+  agreed : Bool
+  clock : Bool
+  unique : Bool
+  deleted : Bool
+  free : Bool
+  readable : Bool
+  recordMatches : Bool
+
+def workspaceDue (p : WorkspaceProof) (days : Nat) : Bool :=
+  p.merged && p.supplied && p.databases && p.archives && p.agreed && p.clock &&
+  p.unique && p.deleted && p.free && p.readable && p.recordMatches && days == 31
+
+theorem workspaceDueNeedsMerged (p : WorkspaceProof) (d : Nat) :
+    workspaceDue p d = true → p.merged = true := by
+  cases h : p.merged <;> simp [workspaceDue, h]
+
+theorem workspaceDueNeedsSupplied (p : WorkspaceProof) (d : Nat) :
+    workspaceDue p d = true → p.supplied = true := by
+  cases h : p.supplied <;> simp [workspaceDue, h]
+
+theorem workspaceDueNeedsDatabases (p : WorkspaceProof) (d : Nat) :
+    workspaceDue p d = true → p.databases = true := by
+  cases h : p.databases <;> simp [workspaceDue, h]
+
+theorem workspaceDueNeedsArchives (p : WorkspaceProof) (d : Nat) :
+    workspaceDue p d = true → p.archives = true := by
+  cases h : p.archives <;> simp [workspaceDue, h]
+
+theorem workspaceDueNeedsAgreed (p : WorkspaceProof) (d : Nat) :
+    workspaceDue p d = true → p.agreed = true := by
+  cases h : p.agreed <;> simp [workspaceDue, h]
+
+theorem workspaceDueNeedsClock (p : WorkspaceProof) (d : Nat) :
+    workspaceDue p d = true → p.clock = true := by
+  cases h : p.clock <;> simp [workspaceDue, h]
+
+theorem workspaceDueNeedsUnique (p : WorkspaceProof) (d : Nat) :
+    workspaceDue p d = true → p.unique = true := by
+  cases h : p.unique <;> simp [workspaceDue, h]
+
+theorem workspaceDueNeedsDeleted (p : WorkspaceProof) (d : Nat) :
+    workspaceDue p d = true → p.deleted = true := by
+  cases h : p.deleted <;> simp [workspaceDue, h]
+
+theorem workspaceDueNeedsFree (p : WorkspaceProof) (d : Nat) :
+    workspaceDue p d = true → p.free = true := by
+  cases h : p.free <;> simp [workspaceDue, h]
+
+theorem workspaceDueNeedsReadable (p : WorkspaceProof) (d : Nat) :
+    workspaceDue p d = true → p.readable = true := by
+  cases h : p.readable <;> simp [workspaceDue, h]
+
+theorem workspaceDueNeedsMatchingRecord (p : WorkspaceProof) (d : Nat) :
+    workspaceDue p d = true → p.recordMatches = true := by
+  cases h : p.recordMatches <;> simp [workspaceDue, h]
+
+theorem workspaceDueNeedsThirtyOne (p : WorkspaceProof) (d : Nat) :
+    workspaceDue p d = true → d = 31 := by
+  simp only [workspaceDue, Bool.and_eq_true, beq_iff_eq]
+  exact fun h => h.2
+
+-- The pair is (last UTC day, counted increments). An absent row has no
+-- matching pair. Swift rejects negative stored fields before arithmetic.
+def workspaceStep (last days today : Nat) (proved owner samePair sameRule : Bool) :
+    Option (Nat × Nat) :=
+  let start := if proved then some (today, 0) else none
+  if owner then none
+  else if !samePair || !sameRule || days > 31 then start
+  else if !proved then some (last, days)
+  else if last > today + 31 then start
+  else if today > last then some (today, min 31 (days + 1))
+  else some (last, days)
+
+theorem workspaceStepBounds (l d t next count : Nat) (p o a v : Bool)
+    (step : workspaceStep l d t p o a v = some (next, count)) :
+    count ≤ 31 ∧ count ≤ d + 1 ∧ (d < count → l < t ∧ next = t) := by
+  unfold workspaceStep at step
+  dsimp only at step
+  (repeat' split at step) <;> simp_all <;> omega
+
+theorem workspaceClosedAddsNothing (l d t next count : Nat) (o a v : Bool)
+    (step : workspaceStep l d t false o a v = some (next, count)) :
+    next = l ∧ count = d := by
+  simp [workspaceStep] at step
+  (repeat' split at step) <;> simp_all <;> omega
+
+theorem workspaceOwnerClears (l d t : Nat) (p a v : Bool) :
+    workspaceStep l d t p true a v = none := by
+  simp [workspaceStep]
+
+theorem workspaceReset (l d t : Nat) (p a v : Bool)
+    (reset : a = false ∨ v = false) :
+    workspaceStep l d t p false a v = if p then some (t, 0) else none := by
+  rcases reset with h | h <;> simp [workspaceStep, h]
+
+-- Count actual increments since the last start. A non-increasing count
+-- cannot move the last day backwards except when the wait starts over.
+inductive WorkspaceRun (first : Nat) : Nat → Nat → Nat → Prop where
+  | start : WorkspaceRun first first 0 0
+  | step {l d n t next count : Nat} {p : Bool} :
+      WorkspaceRun first l d n →
+      l ≤ t + 31 →
+      workspaceStep l d t p false true true = some (next, count) →
+      WorkspaceRun first next count (if d < count then n + 1 else n)
+
+theorem workspaceRunBound (first last days increments : Nat)
+    (run : WorkspaceRun first last days increments) :
+    days ≤ last - first ∧ days ≤ increments ∧ days ≤ 31 ∧ first ≤ last := by
+  induction run with
+  | start => simp
+  | @step l d n t next count p _ near step ih =>
+    have bound := workspaceStepBounds _ _ _ _ _ _ _ _ _ step
+    have mono : l ≤ next := by
+      have sane := ih.2.2.1
+      simp [workspaceStep, Nat.not_lt.mpr near, Nat.not_lt.mpr sane] at step
+      (repeat' split at step) <;> simp_all <;> omega
+    split <;> omega
+
+theorem workspaceDueNeedsIncrements (first last days increments : Nat) (p : WorkspaceProof)
+    (run : WorkspaceRun first last days increments) (due : workspaceDue p days = true) :
+    31 ≤ increments := by
+  have bound := workspaceRunBound _ _ _ _ run
+  have full := workspaceDueNeedsThirtyOne p days due
+  omega
+
 def documentDeletionStamp (memberWrite : Option Nat) (now : Nat) : Nat :=
   match memberWrite with
   | none => now
@@ -8402,6 +8534,23 @@ def documentDecisionName : DocumentDecision → String
       IO.println <| conformanceLine "documentMerge"
         [held.map toString |>.getD "none", agreed.map toString |>.getD "none",
          documentDecisionName (documentMerge held 1 agreed)]
+
+#eval show IO Unit from do
+  for mask in [:2048] do
+    let bit := fun n => mask.testBit n
+    let p : WorkspaceProof := ⟨bit 0, bit 1, bit 2, bit 3, bit 4, bit 5,
+                                bit 6, bit 7, bit 8, bit 9, bit 10⟩
+    for days in [30, 31] do
+      IO.println <| conformanceLine "workspaceDue"
+        [toString mask, toString days, toString (workspaceDue p days)]
+  for mask in [:16] do
+    for days in [0, 1, 30, 31, 32] do
+      for today in [0, 9, 39, 40, 41, 3650] do
+        let next := workspaceStep 40 days today (mask.testBit 0) (mask.testBit 1)
+          (mask.testBit 2) (mask.testBit 3)
+        IO.println <| conformanceLine "workspaceStep"
+          [toString mask, toString days, toString today,
+           (next.map fun c => toString c.1).getD "none", (next.map fun c => toString c.2).getD "none"]
 
 #eval show IO Unit from do
   for readable in [false, true] do

@@ -16,6 +16,10 @@ import Android
 /// file, not a process, so two holders in one process exclude each other too.
 final class LampFileLock {
     private var descriptor: Int32
+    var acquired: Bool { descriptor >= 0 }
+
+    /// A competing writer can tell a test when it has reached the lock.
+    @TaskLocal static var onContention: (@Sendable (URL) -> Void)?
 
     /// Waits for the lock for as long as another holder keeps it. On a
     /// filesystem that has no such locks, as some network shares don't, it
@@ -27,6 +31,10 @@ final class LampFileLock {
         }
         guard opened >= 0 else { throw Self.error(errno, url) }
         var result: Int32
+        if let onContention = Self.onContention, flock(opened, LOCK_EX | LOCK_NB) != 0,
+           errno == EWOULDBLOCK {
+            onContention(url)
+        }
         repeat { result = flock(opened, LOCK_EX) } while result != 0 && errno == EINTR
         guard result == 0 else {
             let code = errno

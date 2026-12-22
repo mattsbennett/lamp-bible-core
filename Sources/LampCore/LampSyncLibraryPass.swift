@@ -43,6 +43,8 @@ public struct LampSyncLibraryPass {
         /// Uses closing membership. Nil on a documents-only pass, and on one
         /// cancelled after it committed, before the report was finished.
         public let workspaceInventory: LampSyncWorkspaceInventory.Report?
+        /// The gather's independent check, when the client requests one.
+        public let workspaceGate: LampSyncWorkspaceGate.Result?
         /// The Mac defaults' merge, so the disputed preferences can be shown.
         /// A client part handles its own preferences and leaves this nil.
         public let preferences: LampSharedPreferenceLedger.Merge?
@@ -188,6 +190,8 @@ public struct LampSyncLibraryPass {
     private let adoptsEditableModules: Bool
     private let openNotes: (@MainActor @Sendable () -> LampSyncOpenNotes)?
     private let openWritings: (@MainActor @Sendable () -> Set<String>)?
+    private let workspaceAccount: String?
+    private let workspaceHolds: (@MainActor @Sendable () -> Set<String>)?
     let receiver: (any LampDocumentPublicationReceiver)?
     /// Nil where the library's filesystem keeps no identity worth trusting.
     let digests: LampSyncDigestCache?
@@ -207,6 +211,9 @@ public struct LampSyncLibraryPass {
 
     /// Each picture sweep needs its own editor snapshot. Omit a callback
     /// when the client cannot tell which folders a pane may still save.
+    /// Pass LampSyncAccount.identity (empty for a folder) and a fresh set
+    /// of busy writing IDs to count workspace days. Missing inputs cannot
+    /// establish that a workspace is free.
     public init(
         library: LampLibrary,
         store: any LampSyncRemoteStore,
@@ -223,6 +230,8 @@ public struct LampSyncLibraryPass {
         adoptsEditableModules: Bool = false,
         openWritings: (@MainActor @Sendable () -> Set<String>)? = nil,
         openNotes: (@MainActor @Sendable () -> LampSyncOpenNotes)? = nil,
+        workspaceAccount: String? = nil,
+        workspaceHolds: (@MainActor @Sendable () -> Set<String>)? = nil,
         here: String = LampSyncLibraryPass.defaultHere,
         settings: Settings = .macDefaults,
         confirmByReading: @escaping (LampSyncFileKind) -> Bool = { _ in false },
@@ -255,6 +264,8 @@ public struct LampSyncLibraryPass {
         self.adoptsEditableModules = adoptsEditableModules
         self.openWritings = openWritings
         self.openNotes = openNotes
+        self.workspaceAccount = workspaceAccount
+        self.workspaceHolds = workspaceHolds
         self.receiver = receiver
         self.digests = digests
         self.seedHighlightModuleIDs = seedHighlightModuleIDs
@@ -456,6 +467,8 @@ public struct LampSyncLibraryPass {
         var ledgers: LampSyncBundleLedgers.Contribution?
         var manifest = LampSyncLibraryManifest()
         var unreadableLedger = false
+        var ledgerMerged = false
+        var workspaceGate: LampSyncWorkspaceGate.Result?
         var workspaceObservations = LampSyncWorkspaceInventory.Observed()
         var sweptDecks: [String: Int64] = [:]
         var gaps: [LampSyncLocalFiles.Unreadable] = []
@@ -532,7 +545,7 @@ public struct LampSyncLibraryPass {
                     library: library, store: store, source: source,
                     exports: exports, staging: staging,
                     highlightModuleIDs: highlightModuleIDs, manifest: manifest,
-                    unreadableLedger: unreadableLedger, sweptDecks: sweptDecks,
+                    unreadableLedger: unreadableLedger, ledgerMerged: ledgerMerged, sweptDecks: sweptDecks,
                     agreed: agreedAtStart, recordsReadable: loaded != nil,
                     passLibrary: passLibrary, learned: learned
                 )
@@ -541,6 +554,7 @@ public struct LampSyncLibraryPass {
                 skippedHighlightSets = gathered.skippedHighlightSets
                 observation = gathered.observation
                 workspaceObservations = gathered.workspaceObservations
+                workspaceGate = gathered.workspaceGate
                 carriedDeletions = gathered.gathered.deletedLocally
                 repicked = gathered.repicked
                 // A module can be deleted after preparation and before
@@ -620,6 +634,7 @@ public struct LampSyncLibraryPass {
                     log: log, afterRemovingDecks: afterRemovingDecks
                 )
                 sweptDecks = applied.sweptDecks
+                ledgerMerged = applied.personalDeletionsApplied
                 unreadableLedger = bundle.personalDeletions != nil && !applied.personalDeletionsApplied
                 passLibrary.gathered.appliedLedger(removing: applied.removedModuleWritings)
                 // Read after applying, so what goes back up includes what was
@@ -772,11 +787,12 @@ public struct LampSyncLibraryPass {
             foldedHighlightSets: learned.foldedHighlightSets,
             adoption: adoption.map { ($0.module.id, $0.module.kind, $0.verdict, $0.skipped) },
             skippedItems: learned.skippedItems, rescued: learned.rescued,
-            manifest: manifest, workspaceInventory: inventory, preferences: plannedSettings?.merge
+            manifest: manifest, workspaceInventory: inventory, workspaceGate: workspaceGate, preferences: plannedSettings?.merge
         )
     }
 
     private struct GatheredLibrary {
+        var workspaceGate: LampSyncWorkspaceGate.Result?
         var workspaceObservations = LampSyncWorkspaceInventory.Observed()
         var gathered = LampSyncBundlePass.Gathered()
         var editablePaths: [String] = []
@@ -803,7 +819,7 @@ public struct LampSyncLibraryPass {
         exports: URL,
         staging: URL,
         highlightModuleIDs: [LampExactID: String],
-        manifest: LampSyncLibraryManifest, unreadableLedger: Bool, sweptDecks: [String: Int64],
+        manifest: LampSyncLibraryManifest, unreadableLedger: Bool, ledgerMerged: Bool, sweptDecks: [String: Int64],
         agreed: LampSyncFileRecords, recordsReadable: Bool,
         passLibrary: LampSyncLibrarySide,
         learned: LampSyncLibrarySide.Learned
@@ -968,6 +984,13 @@ public struct LampSyncLibraryPass {
         // A move deferred for an editor that closed during gather must
         // still get its turn before the next sweep.
         // An unreadable ledger can hide a new owner of either picture folder.
+        if syncsWorkspaceFiles && (workspaceAccount != nil || workspaceHolds != nil) {
+            let open = openAtMove.union(openWritings?() ?? [])
+            result.workspaceGate = try await library.countWorkspaceDays(
+                source: source, account: workspaceAccount, holds: workspaceHolds?(), open: open,
+                ledgerMerged: ledgerMerged, manifest: manifest, records: recordsReadable ? agreed : nil)
+            result.workspaceGate?.logTotals(log)
+        }
         var combined = try await writingFiles.sweepWorkspaces(
             deletedAt: deletedAt,
             held: held, open: openAtMove.union(openWritings?() ?? []),

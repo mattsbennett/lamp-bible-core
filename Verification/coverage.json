@@ -490,6 +490,11 @@
       "conformance": ["sourceAttachment"],
       "boundary": "A workspace-enabled per-file export leaves an unchanged local ledger in place to preserve the inventory cache. An inventory dates a return past a known deletion. Only an explicit removal here establishes prior absence on a first listing. The model assumes a representable successor. Swift tests cover overflow, local grace, partial inventories and decoding older ledgers. A listing replaces the source baselines with what it found, so a context folder that could not be listed in part makes its unchanged sources read as returns once it can (a recorded limit). Explicit removal covers the attachment in both the ledger and the manifest queue. The local offload acts and quarantine notices are device bookkeeping. Ledger keys use Swift strings, so canonically equivalent spellings share a key. Swift tests check that only confirmed absence of a supported document infers deletion and unresolved keys retain their baseline through import."
     },
+    "Sources/LampCore/LampSyncWorkspaceGate.swift": {
+      "rules": ["workspaceDue", "workspaceStep", "workspaceStepBounds", "workspaceClosedAddsNothing", "workspaceOwnerClears", "workspaceReset", "workspaceRunBound", "workspaceDueNeedsIncrements"],
+      "conformance": ["workspaceDue", "workspaceStep"],
+      "boundary": "The daily decision takes evidence for the server ledger, holds, database and archive reads, revision agreement, clock, unique ledger ID, deletion, ownership, folder and matching record. Lean bounds increments and counted days between restarts. It does not establish elapsed real time, a new date on each deletion, lock exclusion or completeness of a listing. Swift checks the lock and transaction, exact IDs and millisecond pairs, filesystem keys, missing evidence, damaged counters and the device-local scope by address and account. The gather counts only. The display inventory supplies no evidence."
+    },
     "Sources/LampCore/LampSyncWorkspaceInventory.swift": {
       "rules": ["workspaceStatus", "leftoverNeedsDeletion"],
       "conformance": ["workspaceStatus"],
