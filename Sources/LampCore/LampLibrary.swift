@@ -6014,7 +6014,9 @@ public actor LampLibrary {
         var removals = removedHere
         return try installedModuleAdoption(kinds: kinds, preview: preview) { file in
             if removals == nil {
-                removals = try LampSyncRemovedModules.read(fromLibraryAt: rootURL, fileManager: fileManager).removedAt
+                removals = try LampSyncRemovedModules.read(
+                    fromLibraryAt: rootURL, settingAside: !preview, fileManager: fileManager
+                ).removedAt
             }
             let path = try file.syncPath()
             let identity = try LampFileIdentity(regularFileAt: file.fileURL)

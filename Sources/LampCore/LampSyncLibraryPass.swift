@@ -780,10 +780,14 @@ public struct LampSyncLibraryPass {
         // `settled` too: deletions the manifest already carried, from a pass
         // that stopped before forgetting them, with a copy written since put
         // back. Kept, each would plan its path as deleted here for good.
-        try LampSyncRemovedModules.forget(
-            outcome.tombstoned + outcome.settled, carried: carriedDeletions,
-            inLibraryAt: library.rootURL, fileManager: fileManager
-        )
+        // A queue that can't be read fails the pass, but only once what this
+        // committed pass owes besides is done.
+        let forgotten = Swift.Result {
+            try LampSyncRemovedModules.forget(
+                outcome.tombstoned + outcome.settled, carried: carriedDeletions,
+                inLibraryAt: library.rootURL, fileManager: fileManager
+            )
+        }
         if let macSettings, let plannedSettings {
             try macSettings.remember(plannedSettings)
         }
@@ -801,6 +805,7 @@ public struct LampSyncLibraryPass {
         // Retire only what this pass saw, after saving the records and
         // reporting the committed manifest. A failed clear can be retried.
         try await library.clearPendingErasure(erased)
+        _ = try forgotten.get()
         if !repicked.isEmpty {
             // A failed document merge is reported for the whole group.
             // Only a completed action on this path can retire its removal.

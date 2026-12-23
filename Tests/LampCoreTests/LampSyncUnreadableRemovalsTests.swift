@@ -314,6 +314,38 @@ struct LampSyncUnreadableRemovalsTests {
         #expect(store.body(at: study) == nil)
     }
 
+    /// The bundle is written before a removal is forgotten, so a queue that
+    /// can't be read by then leaves nothing else undone.
+    @Test(arguments: [true, false])
+    func aCommittedPassFinishesTheEraseWhateverTheQueue(removing: Bool) async throws {
+        let store = OnUpload()
+        let a = try Client(sharing: store)
+        defer { a.remove() }
+        try await removingABook(a)
+        let root = a.library.rootURL
+        if !removing {
+            _ = try await a.pass()
+            try LampSyncRemovedModules().save(toLibraryAt: root)
+        }
+        _ = try await a.library.erasePersonalData(kinds: [.notes])
+        try await a.library.setPersonalVerseNote(reference: 1_001_003, content: "After the erase")
+        try #require(try await !a.library.pendingErasure().paths.isEmpty)
+        store.path = LampSyncFolderLayout.bundlePath
+        store.act = { try Obstacle.folder.place(inLibraryAt: root) }
+
+        if removing {
+            await #expect(throws: CocoaError.self) { _ = try await a.pass() }
+        } else {
+            _ = try await a.pass()
+        }
+
+        #expect(store.act == nil)
+        #expect(try await a.library.pendingErasure().paths.isEmpty)
+        try Obstacle.folder.lift(inLibraryAt: root)
+        _ = try await a.pass()
+        #expect(store.body(at: book) == nil)
+    }
+
     /// A damaged queue costs the removals it held and nothing more: sync goes
     /// on, the book comes back, and the pass after it has nothing to do.
     @Test func aPassWithADamagedQueueGoesOnAndDeletesNothing() async throws {
@@ -359,6 +391,20 @@ struct LampSyncUnreadableRemovalsTests {
         #expect(try await library.installedModules().map(\.id) == ["study"])
         try obstacle.lift(inLibraryAt: root)
         #expect(try await library.makeInstalledModulesEditable().map(\.verdict) == [.adopted])
+    }
+
+    /// Asking which installs could be made editable changes nothing on disk.
+    @Test func askingAboutInstallsLeavesADamagedQueue() async throws {
+        let a = try Client()
+        defer { a.remove() }
+        let library = a.library, root = library.rootURL
+        _ = try await library.install(from: SyncModuleFixture.study.file(in: a.root, content: "Installed"))
+        try damage(root, "{ not json")
+        #expect(try await library.editableModuleAdoptionCandidates().map(\.verdict) == [.adopted])
+        #expect(try bytes(root) == Data("{ not json".utf8))
+        #expect(try setAside(root).isEmpty)
+        #expect(try await library.makeInstalledModulesEditable().map(\.verdict) == [.adopted])
+        #expect(try setAside(root).count == 1)
     }
 
     /// Making a module cancels a removal queued at its ID. Where the queue

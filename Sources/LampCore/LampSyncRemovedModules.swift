@@ -64,9 +64,20 @@ public struct LampSyncRemovedModules: Codable, Equatable, Sendable {
         fromLibraryAt libraryRoot: URL,
         fileManager: FileManager = .default
     ) throws -> LampSyncRemovedModules {
+        try read(fromLibraryAt: libraryRoot, settingAside: true, fileManager: fileManager)
+    }
+
+    /// Without `settingAside`, for a question that may change nothing on
+    /// disk, a damaged queue is empty and stays where it is.
+    static func read(
+        fromLibraryAt libraryRoot: URL, settingAside: Bool, fileManager: FileManager
+    ) throws -> LampSyncRemovedModules {
         queueLock.lock()
         defer { queueLock.unlock() }
-        return try readHoldingLock(fromLibraryAt: libraryRoot, fileManager: fileManager)
+        if settingAside { return try readHoldingLock(fromLibraryAt: libraryRoot, fileManager: fileManager) }
+        guard case .queue(let records) = try contents(of: url(inLibraryAt: libraryRoot), fileManager: fileManager)
+        else { return LampSyncRemovedModules() }
+        return records
     }
 
     private enum Contents {
@@ -206,6 +217,9 @@ public struct LampSyncRemovedModules: Codable, Equatable, Sendable {
     /// first line and this is the second: a file the local-work reading
     /// watches is written when its content moved, and never because something
     /// asked.
+    ///
+    /// With no path it could forget, the queue isn't opened, so one that
+    /// can't be read fails nothing.
     @discardableResult
     public static func forget(
         _ paths: some Sequence<String>,
@@ -213,7 +227,9 @@ public struct LampSyncRemovedModules: Codable, Equatable, Sendable {
         inLibraryAt libraryRoot: URL,
         fileManager: FileManager = .default
     ) throws -> Bool {
-        try update(inLibraryAt: libraryRoot, fileManager: fileManager) { records in
+        let paths = paths.filter { carried == nil || carried?[$0] != nil }
+        guard !paths.isEmpty else { return false }
+        return try update(inLibraryAt: libraryRoot, fileManager: fileManager) { records in
             let before = records
             records.forget(paths, carried: carried)
             return records != before
