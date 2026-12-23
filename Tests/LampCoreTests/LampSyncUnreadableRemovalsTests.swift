@@ -456,6 +456,8 @@ struct LampSyncUnreadableRemovalsTests {
         try #require(a.store.body(at: book) != nil)
         let folder = root.appendingPathComponent("Databases"), removing = LampLibrary(rootURL: root)
         let queued = DispatchSemaphore(value: 0), done = DispatchSemaphore(value: 0), reads = LockedCount()
+        // The pass waiting for the removal, or over without having.
+        let waiting = DispatchSemaphore(value: 0)
         try await LampLibrary.$beforeSettledRemovals.withValue({
             // The gather's last look at the queue.
             guard reads.next() == 2 else { return }
@@ -464,21 +466,69 @@ struct LampSyncUnreadableRemovalsTests {
                     try await LampLibrary.$whileRemovalIsQueued.withValue({
                         try? FileManager.default.setAttributes([.posixPermissions: 0o555], ofItemAtPath: folder.path)
                         queued.signal()
-                        // A read that waits for nothing is over by then.
-                        Thread.sleep(forTimeInterval: 0.3)
+                        waiting.wait()
                     }) { try await removing.removeQueuingForSync(module) }
                 }
                 try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: folder.path)
+                queued.signal()
                 done.signal()
             }
             queued.wait()
         }) {
-            _ = try await a.pass()
+            defer { waiting.signal() }
+            _ = try await LampFileLock.$onContention.withValue({ _ in waiting.signal() }) { try await a.pass() }
         }
-        #expect(reads.next() == 3)
+        try #require(reads.next() == 3)
         await Task.detached { done.wait() }.value
         #expect(a.store.body(at: book) != nil)
         #expect(try LampSyncRemovedModules.read(fromLibraryAt: root).removedAt.isEmpty)
+    }
+
+    /// The database went and the archive didn't: a removal, whatever the folder says next.
+    @Test(.enabled(if: geteuid() != 0, "root is not refused by permission bits"))
+    func aModuleHalfRemovedStaysQueued() async throws {
+        let a = try Client()
+        defer { a.remove() }
+        let root = a.library.rootURL, folder = root.appendingPathComponent("Databases")
+        let module = try await a.library.install(from: SyncModuleFixture.studyBook(in: a.root))
+        let archives = root.appendingPathComponent("Modules")
+        let library = LampLibrary(rootURL: root, fileManager: ClosingFiles(folder: folder))
+        try FileManager.default.setAttributes([.posixPermissions: 0o555], ofItemAtPath: archives.path)
+        defer {
+            for folder in [folder, archives] {
+                try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: folder.path)
+            }
+        }
+        await #expect(throws: CocoaError.self) {
+            try await library.removeQueuingForSync(module, at: Date(timeIntervalSince1970: 5))
+        }
+        #expect(try LampSyncRemovedModules.read(fromLibraryAt: root).removedAt == [book: 5_000])
+    }
+
+    /// Closes a folder as soon as a file in it is removed.
+    private final class ClosingFiles: FileManager, @unchecked Sendable {
+        let folder: URL
+        init(folder: URL) { self.folder = folder; super.init() }
+        override func removeItem(at url: URL) throws {
+            try super.removeItem(at: url)
+            if url.deletingLastPathComponent().lastPathComponent == folder.lastPathComponent {
+                try setAttributes([.posixPermissions: 0o000], ofItemAtPath: folder.path)
+            }
+        }
+    }
+
+    /// A book is never made editable, so the reader's own data has no say.
+    @Test func aBookIsRemovedWhateverStateTheReadersDataIsIn() async throws {
+        let a = try Client()
+        defer { a.remove() }
+        let root = a.library.rootURL
+        let module = try await a.library.install(from: SyncModuleFixture.studyBook(in: a.root))
+        for suffix in ["-wal", "-shm"] {
+            try? FileManager.default.removeItem(at: root.appendingPathComponent("UserData.sqlite" + suffix))
+        }
+        try Data("not a database".utf8).write(to: root.appendingPathComponent("UserData.sqlite"))
+        try await LampLibrary(rootURL: root).removeQueuingForSync(module, at: Date(timeIntervalSince1970: 5))
+        #expect(try LampSyncRemovedModules.read(fromLibraryAt: root).removedAt == [book: 5_000])
     }
 
     private final class LockedCount: @unchecked Sendable {

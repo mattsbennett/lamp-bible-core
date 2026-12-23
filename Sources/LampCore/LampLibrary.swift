@@ -1269,19 +1269,21 @@ public actor LampLibrary {
         defer { lock.unlock() }
         // Made editable since it was listed, it has the same path on the
         // server, and only `deleteEditableModule` may give that up.
-        guard try !editableModuleIDs().contains(where: { LampExactID.same($0, module.id) }) else {
+        // Only notes and writings are ever made editable.
+        guard try ![.notes, .devotional].contains(module.kind) || !editableModuleIDs().contains(where: { LampExactID.same($0, module.id) }) else {
             throw LampLibraryError.moduleNotFound(module.id)
         }
         let withdraw = try LampSyncRemovedModules.recordForRemoval(
             of: module, inLibraryAt: rootURL, at: date, fileManager: fileManager
         )
         Self.whileRemovalIsQueued?()
+        var hasGone = false
         do {
-            try removeInstalledFiles(moduleID: module.id, reason: .reader)
+            try removeInstalledFiles(moduleID: module.id, reason: .reader) { hasGone = true }
         } catch {
-            // The database goes first, so nothing has gone unless it has. One
-            // that can't be asked about couldn't be removed either.
-            if !Self.saysNoSuchFile(installedFileURLs(for: module.id).database, fileManager) {
+            // The database goes first, so nothing has gone unless it has, now
+            // or before. One that can't be asked about hasn't.
+            if !hasGone, !Self.saysNoSuchFile(installedFileURLs(for: module.id).database, fileManager) {
                 do { try withdraw() } catch {
                     NSLog("Lamp couldn't take back the removal of a module that is still installed: %@", String(describing: error))
                 }
@@ -1360,7 +1362,9 @@ public actor LampLibrary {
         return true
     }
 
-    private func removeInstalledFiles(moduleID: String, reason: Removal) throws {
+    private func removeInstalledFiles(
+        moduleID: String, reason: Removal, databaseGone: () -> Void = {}
+    ) throws {
         defer { forgetOpenDatabases() }
         let (databaseURL, moduleURL) = installedFileURLs(for: moduleID)
 
@@ -1380,6 +1384,7 @@ public actor LampLibrary {
             : nil
         if fileManager.fileExists(atPath: databaseURL.path) {
             try fileManager.removeItem(at: databaseURL)
+            databaseGone()
         }
         if fileManager.fileExists(atPath: moduleURL.path) {
             try fileManager.removeItem(at: moduleURL)
