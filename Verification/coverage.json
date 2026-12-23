@@ -1502,14 +1502,14 @@
       "rules": [
         "deckPull"
       ],
-      "boundary": "Local deck files; which copy wins is core's LampPresentationDeckPortablePull, held by the deckPull table."
+      "boundary": "Local deck files; which copy wins is core's LampPresentationDeckPortablePull, held by the deckPull table. A pull weighs only the deck in the file its ID names, so a copy made or renamed in Files has no say. Deleting a synced deck goes through core's `deleteDeck` for the server the decks mirror, and only while the copy here has the save date the person was shown. With sync off it removes the copies here and records nothing. A copy opened on this phone by then goes too. A deletion stopped partway is finished from the record later. Deletions, pulls and imports take one lock."
     },
     "../lamp-bible-ios/Lamp Bible/Presentation/PresentationDeckSync.swift": {
       "rules": [
         "deckPull",
         "tombstoneDeletes"
       ],
-      "boundary": "Mirrors decks from the library's deck folder through ModuleStorage on either provider, applies the bundle's deck deletions or failing that the ledger file, and merges images newest-wins; which copy wins is core's LampPresentationDeckPortablePull."
+      "boundary": "Mirrors decks from the library's deck folder through ModuleStorage on either provider, applies the bundle's deck deletions or failing that the ledger file, joined with those recorded here for that server and not yet published, and merges images newest-wins; which copy wins is core's LampPresentationDeckPortablePull."
     },
     "../lamp-bible-macos/Sources/LampBibleMac/App/LibrarySyncController.swift": {
       "rules": [
