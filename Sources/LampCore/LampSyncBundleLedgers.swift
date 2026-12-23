@@ -215,8 +215,8 @@ extension LampSyncBundleLedgers {
 
         guard syncsDecks else { return applied }
         let ledger = try await library.personalDeletionLedger()
-        let (held, moving) = try await library.deckSweepRows()
-        let sweep = LampSyncWritingFiles.Sweep(held: Set(held), open: openWritings, moving: moving)
+        let (held, moving, awaiting) = try await library.deckSweepRows()
+        let sweep = LampSyncWritingFiles.Sweep(held: Set(held), open: openWritings.union(awaiting), moving: moving)
         let keeps = LampSyncWritingFiles.Keeps(
             held: held, ledger: ledger, unreadable: bundle.personalDeletions != nil && !applied.personalDeletionsApplied
         )

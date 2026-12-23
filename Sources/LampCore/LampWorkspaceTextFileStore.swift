@@ -67,6 +67,29 @@ public enum LampWorkspaceTextFileStore {
         initialContents: String = "",
         fileManager: FileManager = .default
     ) throws -> LampWorkspaceTextFileSnapshot {
+        try createMarkdownDocument(
+            named: proposedName, in: workspaceURL, initialContents: initialContents, saver: nil, fileManager: fileManager
+        ).snapshot
+    }
+
+    /// `createMarkdownDocument`, by the person: a new document of theirs, or
+    /// recovered words they kept as one.
+    public static func createMarkdownDocument(
+        named proposedName: String,
+        in workspaceURL: URL,
+        initialContents: String = "",
+        savedBy saver: LampDocumentSaver,
+        fileManager: FileManager = .default
+    ) throws -> (snapshot: LampWorkspaceTextFileSnapshot, outcome: LampDocumentSaveOutcome) {
+        try createMarkdownDocument(
+            named: proposedName, in: workspaceURL, initialContents: initialContents, saver: saver, fileManager: fileManager
+        )
+    }
+
+    private static func createMarkdownDocument(
+        named proposedName: String, in workspaceURL: URL, initialContents: String,
+        saver: LampDocumentSaver?, fileManager: FileManager
+    ) throws -> (snapshot: LampWorkspaceTextFileSnapshot, outcome: LampDocumentSaveOutcome) {
         guard let filename = normalizedMarkdownFilename(proposedName) else {
             throw CocoaError(.fileWriteInvalidFileName, userInfo: [
                 NSLocalizedDescriptionKey: "Use a top-level .md or .markdown filename that is not reserved by Lamp.",
@@ -87,11 +110,16 @@ public enum LampWorkspaceTextFileStore {
         }
 
         let destination = workspaceURL.appendingPathComponent(filename)
+        var outcome = LampDocumentSaveOutcome.nothingToRecord
         let change = try LampWritingDocumentStore.placeExclusively(data, at: destination, source: .creation) {
             try requireAvailableName(filename, in: workspaceURL, fileManager: fileManager)
-            try data.write(to: destination, options: .withoutOverwriting)
+            outcome = try LampWritingDocumentStore.saving(to: destination, by: saver) {
+                try data.write(to: destination, options: .withoutOverwriting)
+            }
         }
-        return LampWorkspaceTextFileSnapshot(url: destination, contents: initialContents, generation: change.generation)
+        return (LampWorkspaceTextFileSnapshot(
+            url: destination, contents: initialContents, generation: change.generation
+        ), outcome)
     }
 
     static func requireAvailableName(
@@ -271,19 +299,25 @@ public enum LampWorkspaceTextFileStore {
         public let result: SaveResult
         public let observed: LampDocumentPublication.Observation
         public let publication: LampDocumentPublication?
+        /// What the library was told, for a save made with a saver.
+        public let outcome: LampDocumentSaveOutcome
     }
 
     /// Compare and save under the same lock as a download or removal.
     /// The workspace owner also serializes nested files with context intake.
+    /// `saver` names whose save it is. Left out, it is recorded as nobody's.
     @discardableResult
     @LampWritingWorkspaceFiles
     public static func writeOpened(
         _ contents: String,
         to fileURL: URL,
         in workspaceURL: URL,
-        expecting expectation: Expectation
+        expecting expectation: Expectation,
+        savedBy saver: LampDocumentSaver? = nil
     ) throws -> Save {
-        try LampWritingDocumentStore.writeOpened(contents, to: fileURL, in: workspaceURL, expecting: expectation)
+        try LampWritingDocumentStore.writeOpened(
+            contents, to: fileURL, in: workspaceURL, expecting: expectation, savedBy: saver
+        )
     }
 
     // MARK: - Deleting a document

@@ -469,5 +469,8 @@ that sends it.
 0206 (a note written beneath blocks is stored in the Footnotes field) covers
 why a footnote typed on the Mac's page is in the field when the writing is
 next opened, and why it can take another number.
+0207 (a document saved after its writing was deleted elsewhere brings the
+writing back) covers whose save counts, why it is recorded before the bytes
+land, and why each device keeps a list of the writings deleted on it.
 0209 (the iPhone's Library is a view beneath Lamp's own bar) covers why the
 phone has no system tab bar, and what Back leads to.

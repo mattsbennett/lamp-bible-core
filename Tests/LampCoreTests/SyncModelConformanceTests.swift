@@ -122,7 +122,7 @@ struct SyncModelConformanceTests {
         "mergedRecord", "asksRevision",
         "probeWorkHolds", "probeStartsAPass",
         "workspaceStatus", "workspaceDue", "workspaceStep",
-        "writingFilesSwept", "documentDeletionStamp", "queuedDeletionStamp", "defersDeletion",
+        "writingFilesSwept", "documentSaveFate", "joinDocumentSave", "documentDeletionStamp", "queuedDeletionStamp", "defersDeletion",
         "setForModule", "foldSurvivor", "foldsIntoDefault", "pathDeletion",
     ]
 
@@ -1480,6 +1480,39 @@ struct SyncModelConformanceTests {
             LampSyncWorkspaceInventory.classify(
                 readable: f[0] == "true", deleted: f[1] == "true", held: f[2] == "true",
                 open: f[3] == "true", moving: f[4] == "true").rawValue == f[5]
+        }
+    }
+
+    /// What a person's save of a document means for its writing, and how the
+    /// ledger takes the save in.
+    @Test func documentSaveFate() throws {
+        try conform("documentSaveFate") { f in
+            let fate = LampDocumentSaveFate.of(
+                held: f[0] == "true", deletedHere: Bool(f[1]), savedAt: Int64(f[2])!, deletedAt: Int64(f[3])
+            )
+            let names: [LampDocumentSaveFate: String] = [
+                .kept: "kept", .before: "before", .awaitsItsWriting: "awaiting", .deletedHere: "deletedHere",
+            ]
+            return names[fate] == f[4]
+        }
+        let queue = try DatabaseQueue()
+        try queue.write { db in
+            try db.execute(sql: """
+                CREATE TABLE personal_sync_ledger (
+                    kind TEXT, item_key TEXT, present_since INTEGER, deleted_at INTEGER,
+                    PRIMARY KEY (kind, item_key)
+                );
+                CREATE TABLE personal_devotionals (id TEXT PRIMARY KEY, last_modified INTEGER NOT NULL)
+                """)
+            try conform("joinDocumentSave") { f in
+                try db.execute(sql: "INSERT OR REPLACE INTO personal_devotionals VALUES ('a', ?)", arguments: [Int(f[1])!])
+                try db.execute(sql: "INSERT OR REPLACE INTO personal_sync_ledger VALUES ('devotional', 'a', ?, ?)",
+                               arguments: [Int64(f[2]), Int64(f[3])])
+                try LampPersonalLedgerStore.joinDocumentSave(db, beside: "a", at: Int64(f[0])!)
+                let after = try LampPersonalLedgerStore.entry(db, .devotional, "a")
+                return after == .init(presentSince: Int64(f[4]), deletedAt: Int64(f[5]))
+                    && String(after?.isDeleted(itemModified: Int(f[1])!) == true) == f[6]
+            }
         }
     }
 

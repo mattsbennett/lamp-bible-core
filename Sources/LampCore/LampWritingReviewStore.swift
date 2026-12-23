@@ -225,10 +225,10 @@ public struct LampWritingReviewStore: Sendable {
         }
     }
 
-    private func removeFile(at url: URL, ifAllowed: () -> Bool = { true }) throws {
+    private func removeFile(at url: URL, removing: (@escaping () throws -> Void) throws -> Void = { try $0() }) throws {
         try Self.locks.holding(url) {
-            guard ifAllowed(), FileManager.default.fileExists(atPath: url.path) else { return }
-            try FileManager.default.removeItem(at: url)
+            guard FileManager.default.fileExists(atPath: url.path) else { return }
+            try removing { try FileManager.default.removeItem(at: url) }
         }
     }
 
@@ -255,7 +255,7 @@ public struct LampWritingReviewStore: Sendable {
 
     func removeFiles(
         of times: [String: Int64], members: [String: Int64],
-        mayRemove: (URL, String) -> Bool = { _, _ in true }
+        removing: (URL, String, @escaping () throws -> Void) throws -> Void = { _, _, remove in try remove() }
     ) throws -> [String: Int64] {
         guard !times.isEmpty else { return [:] }
         let gone = Dictionary(times.map { (LampBookMediaFiles.fileSystemKey($0.key), $0.value) },
@@ -270,7 +270,7 @@ public struct LampWritingReviewStore: Sendable {
                 writingID: kept.writingID, documentKey: kept.documentKey
             )
             let url = rootURL.appendingPathComponent(path)
-            try removeFile(at: url) { mayRemove(url, kept.writingID) }
+            try removeFile(at: url) { try removing(url, kept.writingID, $0) }
             result[path] = LampWritingDocumentStore.deletionTime(of: path, members: members, now: deletion)
         }
         for path in members.keys {

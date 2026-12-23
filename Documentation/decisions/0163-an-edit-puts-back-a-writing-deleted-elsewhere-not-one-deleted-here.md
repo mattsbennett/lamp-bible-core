@@ -19,10 +19,15 @@ On the Mac, a Delete closes the writing's editors first, and a save from work
 that outlived its editor (a chat turn finishing later) never puts one back.
 On the phone, the one save that outlives the editor is the person's own last
 typing, written as the screen goes, so it puts a writing deleted elsewhere
-back too. Which writings were deleted here is kept in memory, beside the
-writes that delete them, since no such save outlives the app, each with the
-copy the Delete removed: an editor holding a later copy (the writing brought
-back since, by an import) is not refused for it.
+back too. Which writings were deleted here is kept in memory for these text
+saves, beside the writes that delete them, since no such save outlives the
+app, each with the copy the Delete removed: an editor holding a later copy
+(the writing brought back since, by an import) is not refused for it.
+
+A save of a document beside the writing follows the same rule, but its files
+do outlive the app. For those core keeps which writings were deleted here in
+the user database, and refuses the put-back itself
+(`LampLibrary.putBackWriting`; 0207).
 
 ## Considered options
 

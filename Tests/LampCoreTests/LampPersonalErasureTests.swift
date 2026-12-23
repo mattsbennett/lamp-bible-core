@@ -95,7 +95,8 @@ struct LampPersonalErasureTests {
         try await database().read { db in
             var result: [String: [String]] = [:]
             for table in ["highlight_sets", "highlights", "highlight_themes", "personal_notes", "personal_devotionals",
-                          "editable_modules", "personal_revisions", "personal_sync_ledger", "sync_conflicts"] {
+                          "editable_modules", "personal_revisions", "personal_sync_ledger", "sync_conflicts",
+                          "absent_writings"] {
                 result[table] = try Row.fetchAll(db, sql: "SELECT rowid, * FROM \(table) ORDER BY rowid").map(\.description)
             }
             // Each erase of the highlights gives this row another number.
@@ -364,6 +365,9 @@ struct LampPersonalErasureTests {
     private func waitingMove(_ library: LampLibrary) async throws -> String {
         try await save(library, id: "old", module: LampPersonalModule.writing.id, body: "Before")
         try await library.deletePersonalDevotional(id: "old")
+        // As a deletion on another device leaves it. Nothing deleted here is
+        // recovered.
+        try await database().write { try $0.execute(sql: "UPDATE absent_writings SET deleted_here = 0") }
         let draft = LampDevotional(id: "old", moduleID: LampPersonalModule.writing.id, moduleName: "Writing",
                                    title: "old", content: "After", isEditable: true)
         let saved = try #require(try await library.recoverWriting(draft, savedAt: nil)).writing.id

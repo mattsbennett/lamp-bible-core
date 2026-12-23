@@ -36,6 +36,35 @@ public enum LampPersonalLedgerStore {
             """, arguments: [kind.rawValue, key, time])
     }
 
+    /// Takes in a person's save of a document beside a writing held here,
+    /// keeping the later of it and any save already recorded. Unlike
+    /// `recordSave` it is never moved past a deletion: a save that only says
+    /// the writing was still wanted must not undo one made after it.
+    ///
+    /// A row with no record of its own save is taken to be present until the
+    /// second it is stored as has passed (`Entry.isDeleted`). An earlier time
+    /// recorded in its place would be read as exact, and could delete a
+    /// writing that was kept. So that second's end is recorded instead.
+    /// `joinDocumentSave` in the model.
+    static func joinDocumentSave(_ db: Database, beside writingID: String, at time: Int64) throws {
+        try db.execute(sql: documentSaveJoin(id: "?1", savedAt: "?2"), arguments: [writingID, time])
+    }
+
+    /// One statement for a save made beside the row and, in a trigger, for one
+    /// that waited for it.
+    static func documentSaveJoin(id: String, savedAt: String) -> String {
+        """
+        INSERT INTO personal_sync_ledger (kind, item_key, present_since)
+        SELECT 'devotional', w.id, MAX(\(savedAt), CASE
+            WHEN l.present_since >= w.last_modified * 1000 THEN l.present_since
+            ELSE (w.last_modified + 1) * 1000 END)
+        FROM personal_devotionals w
+        LEFT JOIN personal_sync_ledger l ON l.kind = 'devotional' AND l.item_key = w.id
+        WHERE w.id = \(id) AND \(savedAt) IS NOT NULL
+        ON CONFLICT(kind, item_key) DO UPDATE SET present_since = excluded.present_since
+        """
+    }
+
     /// What a save of an item already on this device holds of it.
     public enum Held: Equatable, Sendable {
         /// The copy stored at this second, or, given nil, whatever copy is
@@ -106,8 +135,12 @@ public enum LampPersonalLedgerStore {
                 "One copy has a change time Lamp can\u{2019}t date a choice after, so nothing was changed."
             )
         }
-        try write(stamp)
+        // Before the row, which a trigger reads this beside: a document's save
+        // that waited for the row is joined to the time the row was saved at
+        // (`LampAbsentWritings.schema`). A write that throws ends the caller's
+        // transaction, and this with it.
         try recordSave(db, kind, key, at: stamp)
+        try write(stamp)
         return .saved(stamp: stamp)
     }
 

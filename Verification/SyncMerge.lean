@@ -4745,6 +4745,134 @@ theorem aWaitingMoveKeepsItsSourceFiles (deleted held isOpen : Bool) :
     writingFilesSwept deleted held isOpen true = false := by
   simp [writingFilesSwept]
 
+/-! ### A document saved after its writing was deleted elsewhere
+
+A person's save of a file beside a writing says the writing was still
+wanted. A device that holds the row takes the save into its ledger entry as
+a merge would. One whose row has gone can only keep the files and wait. A
+deletion made on the device itself is never undone by a save there. -/
+
+inductive DocumentSaveFate where
+  | kept | before | awaiting | deletedHere
+  deriving DecidableEq
+
+-- `goneHere` is none where no row is known to have gone, else whether it was
+-- deleted here. A row that went with its module can be in no ledger.
+def documentSaveFate (held : Bool) (goneHere : Option Bool) (saved : Nat)
+    (deleted : Option Nat) : DocumentSaveFate :=
+  if held then .kept
+  else match goneHere, deleted with
+    | some true, _ => .deletedHere
+    | none, none => .kept
+    | some false, none => .awaiting
+    | _, some d => if d < saved then .awaiting else .before
+
+-- `m` is the second the row is stored as. A row with no record of its own
+-- save is read as present to the end of that second. Any earlier time would
+-- be read as exact, so that end is recorded in its place.
+def presenceOfRow (m : Nat) (p : Option Nat) : Nat :=
+  match p with
+  | some p => if m * 1000 ≤ p then p else (m + 1) * 1000
+  | none => (m + 1) * 1000
+
+def joinDocumentSave (saved m : Nat) (t : Tombstone) : Tombstone :=
+  ⟨some (max saved (presenceOfRow m t.presentSince)), t.deletedAt⟩
+
+theorem aRowsPresenceIsInItsSecond (m : Nat) (p : Option Nat) : m * 1000 ≤ presenceOfRow m p := by
+  cases p with
+  | none => simp only [presenceOfRow]; omega
+  | some p => simp only [presenceOfRow]; split <;> omega
+
+theorem anExactPresenceIsItself (m x : Nat) (h : m * 1000 ≤ x) : presenceOfRow m (some x) = x := by
+  simp only [presenceOfRow, h, ite_true]
+
+theorem aRowIsJudgedByItsPresence (m d : Nat) (p : Option Nat) :
+    tombstoneDeletesSecondsCopy ⟨p, some d⟩ (some m) = Decidable.decide (presenceOfRow m p ≤ d) := by
+  cases p with
+  | none => rfl
+  | some p =>
+    by_cases h : m * 1000 ≤ p
+    · simp only [tombstoneDeletesSecondsCopy, presenceOfRow, h, ite_true, tombstoneDeletes, later, Option.getD]
+      rfl
+    · simp only [tombstoneDeletesSecondsCopy, presenceOfRow, h, ite_false, tombstoneDeletes, later, Option.getD]
+      exact decide_eq_decide.mpr (by omega)
+
+-- Everything a save does for a writing held here: it is deleted only where it
+-- already was, and by a deletion no earlier than the save. So a recorded save
+-- never deletes a held writing, and never undoes a deletion made after it.
+theorem aDocumentSaveOnlyEverKeepsAHeldWriting (s m d : Nat) (p : Option Nat) :
+    tombstoneDeletesSecondsCopy (joinDocumentSave s m ⟨p, some d⟩) (some m) =
+      (tombstoneDeletesSecondsCopy ⟨p, some d⟩ (some m) && Decidable.decide (s ≤ d)) := by
+  have h := aRowsPresenceIsInItsSecond m p
+  simp only [joinDocumentSave]
+  rw [aRowIsJudgedByItsPresence, aRowIsJudgedByItsPresence, anExactPresenceIsItself _ _ (by omega), ← Bool.decide_and]
+  exact decide_eq_decide.mpr (by omega)
+
+theorem aDocumentSavedAfterADeletionKeepsItsWriting (s m d : Nat) (p : Option Nat) (after : d < s) :
+    tombstoneDeletesSecondsCopy (joinDocumentSave s m ⟨p, some d⟩) (some m) = false := by
+  rw [aDocumentSaveOnlyEverKeepsAHeldWriting, decide_eq_false (by omega : ¬ s ≤ d), Bool.and_false]
+
+-- Taken in late, or by a device whose clock runs behind, it changes nothing.
+theorem aDocumentSavedBeforeADeletionChangesNothing (s m d : Nat) (p : Option Nat) (before : s ≤ d) :
+    tombstoneDeletesSecondsCopy (joinDocumentSave s m ⟨p, some d⟩) (some m) =
+      tombstoneDeletesSecondsCopy ⟨p, some d⟩ (some m) := by
+  rw [aDocumentSaveOnlyEverKeepsAHeldWriting, decide_eq_true before, Bool.and_true]
+
+theorem documentSavesCommute (a b m : Nat) (t : Tombstone) :
+    joinDocumentSave a m (joinDocumentSave b m t) = joinDocumentSave b m (joinDocumentSave a m t) := by
+  have h := aRowsPresenceIsInItsSecond m t.presentSince
+  simp only [joinDocumentSave]
+  rw [anExactPresenceIsItself _ _ (by omega), anExactPresenceIsItself _ _ (by omega), Nat.max_left_comm]
+
+theorem aRepeatedDocumentSaveAddsNothing (a m : Nat) (t : Tombstone) :
+    joinDocumentSave a m (joinDocumentSave a m t) = joinDocumentSave a m t := by
+  have h := aRowsPresenceIsInItsSecond m t.presentSince
+  simp only [joinDocumentSave]
+  rw [anExactPresenceIsItself _ _ (by omega), ← Nat.max_assoc, Nat.max_self]
+
+theorem aMergedPresenceIsNoLater (m : Nat) (p q : Option Nat) :
+    presenceOfRow m (later p q) ≤ max (presenceOfRow m p) (q.getD 0) := by
+  cases q with
+  | none => cases p <;> exact Nat.le_max_left _ _
+  | some q =>
+    cases p with
+    | none => simp only [later, presenceOfRow, Option.getD_some]; split <;> omega
+    | some p =>
+      show (if m * 1000 ≤ max p q then max p q else (m + 1) * 1000) ≤ max (if m * 1000 ≤ p then p else (m + 1) * 1000) q
+      by_cases h : m * 1000 ≤ p
+      · rw [ite_eq_left (by omega), ite_eq_left h]
+        exact Nat.le_refl _
+      · rw [ite_eq_right h]
+        split
+        · exact Nat.max_le.mpr ⟨by omega, Nat.le_max_right _ _⟩
+        · exact Nat.le_max_left _ _
+
+-- Another device's entry can arrive on either side of the save. Taken in
+-- after it, no writing goes that would have stayed.
+theorem aLedgerMergedAfterADocumentSaveKeepsNoLess (s m d : Nat) (p q : Option Nat)
+    (gone : tombstoneDeletesSecondsCopy (mergeTombstone (joinDocumentSave s m ⟨p, some d⟩) ⟨q, none⟩) (some m) = true) :
+    tombstoneDeletesSecondsCopy (joinDocumentSave s m (mergeTombstone ⟨p, some d⟩ ⟨q, none⟩)) (some m) = true := by
+  have own := aMergedPresenceIsNoLater m p q
+  have h := aRowsPresenceIsInItsSecond m p
+  have joined : later (some (max s (presenceOfRow m p))) q = some (max (max s (presenceOfRow m p)) (q.getD 0)) := by
+    cases q <;> simp only [later, Option.getD, Nat.max_zero]
+  simp only [joinDocumentSave, mergeTombstone, joined] at gone ⊢
+  simp only [later] at gone ⊢
+  rw [aRowIsJudgedByItsPresence, decide_eq_true_iff, anExactPresenceIsItself _ _ (by omega)] at gone
+  have k := aRowsPresenceIsInItsSecond m (later p q)
+  simp only [later] at k own
+  rw [aRowIsJudgedByItsPresence, decide_eq_true_iff, anExactPresenceIsItself _ _ (by omega)]
+  omega
+
+theorem aWritingDeletedHereWaitsForNothing (s : Nat) (d : Option Nat) :
+    documentSaveFate false (some true) s d = .deletedHere := by
+  cases d <;> rfl
+
+theorem onlyASaveAfterTheDeletionWaits (held : Bool) (here : Option Bool) (s : Nat) (d : Option Nat)
+    (waits : documentSaveFate held here s d = .awaiting) :
+    held = false ∧ here ≠ some true ∧ ∀ t, d = some t → t < s := by
+  rcases here with _ | _ | _ <;> cases held <;> cases d <;> simp_all [documentSaveFate]
+
 -- The sweep's tombstone removes the write it was dated after, whatever the
 -- clock here said.
 theorem aSweepRemovesTheWriteItIsDatedAfter (m now : Nat) (r : Option Nat) :
@@ -8538,6 +8666,24 @@ def documentDecisionName : DocumentDecision → String
           IO.println <| conformanceLine "writingFilesSwept"
             [toString deleted, toString held, toString isOpen, toString moving,
              toString (writingFilesSwept deleted held isOpen moving)]
+  for held in [false, true] do
+    for here in [none, some false, some true] do
+      for deleted in [none, some 4999, some 5000, some 5001] do
+        let gone := match here with | none => "-" | some h => toString h
+        let name := match documentSaveFate held here 5000 deleted with
+          | .kept => "kept" | .before => "before"
+          | .awaiting => "awaiting" | .deletedHere => "deletedHere"
+        IO.println <| conformanceLine "documentSaveFate"
+          [toString held, gone, "5000", optNat deleted, name]
+  -- Rows stored as second 3, 5 and 6, about a save at 5200.
+  for m in [3, 5, 6] do
+    for present in [none, some 3900, some 5100, some 6500] do
+      for deleted in [none, some 5199, some 5500, some 7000] do
+        let after := joinDocumentSave 5200 m ⟨present, deleted⟩
+        let gone := tombstoneDeletesSecondsCopy after (some m)
+        IO.println <| conformanceLine "joinDocumentSave"
+          ["5200", toString m, optNat present, optNat deleted, optNat after.presentSince,
+           optNat after.deletedAt, toString gone]
   for memberWrite in [none, some 4000, some 5000] do
     for now in [4000, 9000] do
       IO.println <| conformanceLine "documentDeletionStamp"

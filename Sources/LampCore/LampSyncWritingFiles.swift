@@ -1,4 +1,5 @@
 import Foundation
+import GRDB
 import LampModuleKit
 
 /// A sweep dates each deletion by the writing, advanced past the last
@@ -38,37 +39,55 @@ public struct LampSyncWritingFiles: Sendable {
 
     /// The ledger, the module commit and the gather can each see different
     /// rows. Ask who owns the files at the point that could remove them.
+    ///
+    /// Marks, pictures and decks are shared by IDs the file system reads
+    /// alike. A document's folder is named from the exact ID, so only that
+    /// writing's own row lets its documents sync.
     public struct Sweep: Sendable {
         private let held: Set<String>
-        private let open: Set<String>
+        private let heldIDs: Set<LampExactID>
+        private var open: Set<String>
         private let moving: Set<String>
         private let movingFolders: Set<String>
-        private let drafts: Set<String>
-        private let folders: Set<String>
+        private var drafts: Set<String>
+        private var folders: Set<String>
         fileprivate(set) var sweptPictureFolders = 0
         private(set) var clearedPictures: Set<String> = []
         public fileprivate(set) var deletions: [String: Int64] = [:]
 
         init(held: Set<String>, open: Set<String>, moving: [String] = []) {
             self.held = Set(held.map(LampBookMediaFiles.fileSystemKey))
+            heldIDs = Set(held.map(LampExactID.init))
             self.open = Set(open.map(LampBookMediaFiles.fileSystemKey))
             self.moving = Set(moving.map(LampBookMediaFiles.fileSystemKey))
-            let drafts = self.open.union(self.moving).subtracting(self.held)
-            self.drafts = drafts
-            // SQLite can hold two canonically equivalent source IDs. Hash each
-            // original spelling before putting the folder names in a set.
-            func folders(_ ids: some Sequence<String>) -> Set<String> {
-                Set(ids.filter { drafts.contains(LampBookMediaFiles.fileSystemKey($0)) }
-                    .map(LampWritingWorkspaceLayout.directoryName))
-            }
-            movingFolders = folders(moving)
-            self.folders = movingFolders.union(folders(open))
+            drafts = self.open.union(self.moving).subtracting(self.held)
+            movingFolders = Self.folders(of: moving, without: heldIDs)
+            folders = movingFolders.union(Self.folders(of: open, without: heldIDs))
+        }
+
+        // SQLite can hold two canonically equivalent source IDs. Hash each
+        // original spelling before putting the folder names in a set.
+        private static func folders(of ids: some Sequence<String>, without held: Set<LampExactID>) -> Set<String> {
+            Set(ids.filter { !held.contains(LampExactID($0)) }.map(LampWritingWorkspaceLayout.directoryName))
         }
 
         mutating func includePictures(_ pictures: Pictures, writing: Bool = false) {
             if writing { sweptPictureFolders = pictures.folders }
             clearedPictures.formUnion(pictures.cleared)
             deletions.merge(pictures.deletions, uniquingKeysWith: max)
+        }
+
+        /// Leaves these alone for the rest of the pass, as an open editor's:
+        /// the removals found for them so far are not published either.
+        mutating func keep(_ ids: some Collection<String>) {
+            let kept = Self.folders(of: ids, without: heldIDs)
+            guard !kept.isEmpty else { return }
+            let keys = Set(ids.map(LampBookMediaFiles.fileSystemKey)).subtracting(held)
+            open.formUnion(keys)
+            drafts.formUnion(keys)
+            folders.formUnion(kept)
+            deletions = deletions.filter { !withholds($0.key) }
+            clearedPictures = clearedPictures.filter { !withholds($0) }
         }
 
         /// An editor can still put the writing back or recover under a new ID
@@ -92,8 +111,11 @@ public struct LampSyncWritingFiles: Sendable {
             return moving.contains(LampBookMediaFiles.fileSystemKey(LampPath.components(path)[2]))
         }
 
-        var hasDrafts: Bool { !drafts.isEmpty }
+        /// Every draft has a folder of its own, even one whose shared files
+        /// belong to a row.
+        var hasDrafts: Bool { !folders.isEmpty }
 
+        /// Asks of the shared files. A document's folder is asked by `withholds`.
         func isDraft(_ id: String) -> Bool {
             drafts.contains(LampBookMediaFiles.fileSystemKey(id))
         }
@@ -197,7 +219,7 @@ public struct LampSyncWritingFiles: Sendable {
     @LampWritingWorkspaceFiles
     func sweepWorkspaces(
         _ work: WorkspaceSweep, held: Set<String>, open: Set<String>, moving: [String] = [],
-        writes: Writes? = nil, log: LampSyncLog
+        writes: Writes? = nil, database: DatabaseQueue? = nil, log: LampSyncLog
     ) throws -> Sweep {
         let deletedAt = work.times
         let owners = Sweep(held: held, open: open, moving: moving)
@@ -222,15 +244,21 @@ public struct LampSyncWritingFiles: Sendable {
         let candidates = Sweep(held: held, open: deferred, moving: moving)
         let gone = deletedAt.filter { candidates.sweeps($0.key) }
         guard !gone.isEmpty else { return candidates }
-        func mayRemove(_ url: URL, _ id: String) -> Bool {
-            guard writes?.contains(url) == true else { return true }
-            deferred.insert(id)
-            return false
+        func removing(_ url: URL, _ id: String, sharingFiles: Bool, _ remove: () throws -> Void) throws {
+            if writes?.contains(url) == true {
+                deferred.insert(id)
+            } else if let wanted = try LampAbsentWritings.removing(
+                id, at: url, sharingFiles: sharingFiles, in: database, remove
+            ) {
+                deferred.formUnion([id, wanted])
+            }
         }
-        var deletions = try reviews.removeFiles(of: gone, members: work.reviews, mayRemove: mayRemove)
-        let removed = try documents.removeFiles(
-            of: gone, members: work.members, byFolder: work.byFolder, mayRemove: mayRemove
-        )
+        var deletions = try reviews.removeFiles(of: gone, members: work.reviews) {
+            try removing($0, $1, sharingFiles: true, $2)
+        }
+        let removed = try documents.removeFiles(of: gone, members: work.members, byFolder: work.byFolder) {
+            try removing($0, $1, sharingFiles: false, $2)
+        }
         deletions.merge(removed, uniquingKeysWith: max)
         var sweep = Sweep(held: held, open: deferred, moving: moving)
         sweep.deletions = deletions.filter { !sweep.withholds($0.key) }
@@ -280,12 +308,18 @@ public struct LampSyncWritingFiles: Sendable {
 
     // A sweep plans from the opening ledger. A competing save can reach
     // the bundle before these paths do, even after the local files went.
-    static func cancelledSweep(_ paths: Set<String>, in ledger: LampPersonalDeletionLedger) -> Set<String> {
+    // Nor does a save waiting for its row reach the ledger, or a row its
+    // writing's own second keeps, so `wanted` names both.
+    static func cancelledSweep(
+        _ paths: Set<String>, in ledger: LampPersonalDeletionLedger, wanted: [String] = []
+    ) -> Set<String> {
         guard !paths.isEmpty else { return [] }
         let deleted = LampWritingReviewStore.deletedWritings(in: ledger)
         let verses = LampSyncNotePictures.deletedVerses(in: ledger)
         let folders = Set(deleted.map(LampWritingWorkspaceLayout.directoryName))
+            .subtracting(wanted.map(LampWritingWorkspaceLayout.directoryName))
         let owners = Set(deleted.map(LampBookMediaFiles.fileSystemKey))
+            .subtracting(wanted.map(LampBookMediaFiles.fileSystemKey))
         return paths.filter { path in
             if let document = LampWritingWorkspaceLayout.document(ofPath: path) {
                 return !folders.contains(document.folder)
@@ -394,6 +428,31 @@ public struct LampSyncWritingFiles: Sendable {
             for (path, date) in marks where files.deletedLocally[path] == nil {
                 files.savedAt[path] = max(files.savedAt[path] ?? .min, date)
             }
+        }
+    }
+
+    /// Whether anything is beside a writing that a move would still take.
+    func holdsFiles(of writingID: String) -> Bool {
+        holdsDocuments(of: writingID)
+            || (try? reviews.reviewed().contains { LampExactID.same($0.writingID, writingID) }) != false
+    }
+
+    /// Whether a writing's folder holds a document. One that can't be read
+    /// counts as holding some: only a look that saw everything may say none.
+    func holdsDocuments(of writingID: String) -> Bool {
+        do {
+            return try FileManager.default.contentsOfDirectory(
+                at: documents.folderURL(writingID: writingID), includingPropertiesForKeys: [], options: [.skipsHiddenFiles]
+            ).contains { url in
+                guard LampWorkspaceSources.isPortableDocument(url) else { return false }
+                var info = stat()
+                guard lstat(url.path, &info) == 0 else { return errno != ENOENT }
+                return info.st_mode & S_IFMT == S_IFREG
+            }
+        } catch CocoaError.fileReadNoSuchFile {
+            return false
+        } catch {
+            return true
         }
     }
 

@@ -130,6 +130,21 @@ public struct LampWritingDocumentStore: Sendable {
     /// one file, and the server as two.
     @discardableResult
     public func write(_ data: Data, writingID: String, name: String, replacing expected: Data?) throws -> Bool {
+        try write(data, writingID: writingID, name: name, replacing: expected, saver: nil) != nil
+    }
+
+    /// `write`, as the person's own save: recorded against a deletion of the
+    /// writing made earlier on another device (`LampDocumentSaver`). Nil,
+    /// writing and recording nothing, where the file changed meanwhile.
+    public func write(
+        _ data: Data, writingID: String, name: String, replacing expected: Data?, savedBy saver: LampDocumentSaver
+    ) throws -> LampDocumentSaveOutcome? {
+        try write(data, writingID: writingID, name: name, replacing: expected, saver: saver)
+    }
+
+    private func write(
+        _ data: Data, writingID: String, name: String, replacing expected: Data?, saver: LampDocumentSaver?
+    ) throws -> LampDocumentSaveOutcome? {
         let url = try url(writingID: writingID, name: name)
         let folded = name.precomposedStringWithCanonicalMapping.lowercased()
         let exact = name.precomposedStringWithCanonicalMapping
@@ -137,21 +152,32 @@ public struct LampWritingDocumentStore: Sendable {
             if expected == nil, FileManager.default.fileExists(atPath: url.deletingLastPathComponent().path),
                try FileManager.default.contentsOfDirectory(atPath: url.deletingLastPathComponent().path)
                 .contains(where: { $0.lowercased() == folded && $0 != exact }) {
-                return false
+                return nil
             }
-            guard try Self.contents(of: url) == expected else { return false }
+            guard try Self.contents(of: url) == expected else { return nil }
             if expected == data {
                 LampSyncWritingFiles.Writes.record(url)
-                return true
+                return .nothingToRecord
             }
             try FileManager.default.createDirectory(
                 at: url.deletingLastPathComponent(), withIntermediateDirectories: true
             )
             let before = LampDocumentPublication.Observation(at: url, data: expected)
-            try data.write(to: url, options: .atomic)
+            let outcome = try Self.saving(to: url, by: saver) { try data.write(to: url, options: .atomic) }
             LampDocumentPublication.record(at: url, from: before, to: data, source: .localSave)
-            return true
+            return outcome
         }
+    }
+
+    /// The one place a document's bytes and its saver's record meet.
+    static func saving(
+        to file: URL, by saver: LampDocumentSaver?, _ write: () throws -> Void
+    ) rethrows -> LampDocumentSaveOutcome {
+        guard let saver else {
+            try write()
+            return .nothingToRecord
+        }
+        return try saver.saving(to: file, write).1
     }
 
     /// Removes a document the writer deleted. The caller records the removal
@@ -222,12 +248,18 @@ public struct LampWritingDocumentStore: Sendable {
     }
 
     private func remove(
-        at url: URL, source: LampDocumentPublication.Source = .localRemoval, ifAllowed: () -> Bool = { true }
+        at url: URL, source: LampDocumentPublication.Source = .localRemoval,
+        removing: (@escaping () throws -> Void) throws -> Void = { try $0() }
     ) throws {
         try Self.locks.holding(url) {
-            guard ifAllowed(), let data = try Self.contents(of: url) else { return }
+            guard let data = try Self.contents(of: url) else { return }
             let before = LampDocumentPublication.Observation(at: url, data: data)
-            try FileManager.default.removeItem(at: url)
+            var removed = false
+            try removing {
+                try FileManager.default.removeItem(at: url)
+                removed = true
+            }
+            guard removed else { return }
             LampDocumentPublication.record(at: url, from: before, to: nil, source: source)
         }
     }
@@ -419,7 +451,7 @@ public struct LampWritingDocumentStore: Sendable {
 
     func removeFiles(
         of times: [String: Int64], members: [String: Int64], byFolder: [String: [String]]? = nil,
-        mayRemove: (URL, String) -> Bool = { _, _ in true }
+        removing: (URL, String, @escaping () throws -> Void) throws -> Void = { _, _, remove in try remove() }
     ) throws -> [String: Int64] {
         guard !times.isEmpty else { return [:] }
         let folders = byFolder ?? Self.membersByFolder(members)
@@ -429,7 +461,7 @@ public struct LampWritingDocumentStore: Sendable {
             for name in try documentNames(inFolder: folderURL(writingID: id)) {
                 let path = try LampWritingWorkspaceLayout.documentPath(folder: folder, name: name)
                 let file = try url(folder: folder, name: name)
-                try remove(at: file, source: .remoteRemoval) { mayRemove(file, id) }
+                try remove(at: file, source: .remoteRemoval) { try removing(file, id, $0) }
                 result[path] = Self.deletionTime(of: path, members: members, now: deletion)
             }
             for path in folders[folder] ?? [] {
@@ -499,12 +531,14 @@ public struct LampWritingDocumentStore: Sendable {
     static func writeOpened(
         _ contents: String, to url: URL, in workspace: URL,
         expecting expectation: LampWorkspaceTextFileStore.Expectation,
+        savedBy saver: LampDocumentSaver? = nil,
         beforePublishing: ((URL) throws -> Void)? = nil
     ) throws -> LampWorkspaceTextFileStore.Save {
         try locks.holding(url) {
             let observed = try LampWorkspaceTextFileStore.readOpened(at: url, in: workspace)
             let current = try observed.data.map { try LampWorkspaceTextFileStore.editableFile($0, at: url) }
             var publication: LampDocumentPublication?
+            var outcome = LampDocumentSaveOutcome.nothingToRecord
             let result = openedDocumentSave(contents, current: current?.text, expecting: expectation)
             if case .alreadyCurrent = result {
                 LampSyncWritingFiles.Writes.record(url)
@@ -523,14 +557,16 @@ public struct LampWritingDocumentStore: Sendable {
                        LampWritingWorkspaceLayout.isDocumentName(name) {
                         try LampWorkspaceTextFileStore.requireAvailableName(name, in: workspace)
                     }
-                    let failure = LampExclusivePlacement.Moves.system.moveExclusively(staged, to: url)
-                    guard failure == 0 else { throw POSIXError(POSIXErrorCode(rawValue: failure) ?? .EIO) }
+                    outcome = try saving(to: url, by: saver) {
+                        let failure = LampExclusivePlacement.Moves.system.moveExclusively(staged, to: url)
+                        guard failure == 0 else { throw POSIXError(POSIXErrorCode(rawValue: failure) ?? .EIO) }
+                    }
                 } else {
-                    try data.write(to: url, options: .atomic)
+                    outcome = try saving(to: url, by: saver) { try data.write(to: url, options: .atomic) }
                 }
                 publication = LampDocumentPublication.record(at: url, from: observed, to: data, source: .localSave)
             }
-            return .init(result: result, observed: observed, publication: publication)
+            return .init(result: result, observed: observed, publication: publication, outcome: outcome)
         }
     }
 

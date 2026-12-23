@@ -629,7 +629,15 @@ public struct LampSyncLibraryPass {
                 let swept = gathered.swept.subtracting(gathered.alsoQueued.keys)
                 if !queued.isEmpty || !swept.isEmpty {
                     files.cancelledRemovals = {
-                        let cancelled = ledgers.map { LampSyncWritingFiles.cancelledSweep(swept, in: $0.personal) } ?? []
+                        // Read as the removals are published: a document can
+                        // be saved any time until then. With no answer they
+                        // wait for the next pass, which finds them again.
+                        let cancelled: Set<String> = swept.isEmpty ? [] : {
+                            guard let wanted = try? LampAbsentWritings.wanted(inLibraryAt: library.rootURL) else { return swept }
+                            return ledgers.map {
+                                LampSyncWritingFiles.cancelledSweep(swept, in: $0.personal, wanted: wanted)
+                            } ?? []
+                        }()
                         guard !queued.isEmpty else { return cancelled }
                         // Thrown inside the bundle update, which then
                         // publishes no deletion and so deletes no file.

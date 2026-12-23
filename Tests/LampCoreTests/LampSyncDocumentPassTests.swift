@@ -97,7 +97,7 @@ struct LampSyncDocumentPassTests {
     // Never block the main actor to ask whether a sweep has the lock.
     private nonisolated static func locked(_ root: URL) throws -> Bool {
         let url = root.appendingPathComponent(".module-ids.lock")
-        let fd = open(url.path, O_CREAT | O_RDWR, 0o644)
+        let fd = open(url.path, O_CREAT | O_RDWR | O_CLOEXEC, 0o644)
         guard fd >= 0 else { throw POSIXError(.EIO) }
         defer { close(fd) }
         if flock(fd, LOCK_EX | LOCK_NB) == 0 { return false }
@@ -2348,7 +2348,9 @@ struct LampSyncDocumentPassTests {
         }
     }
 
-    @Test func aSweepAfterTheSurvivorsFailedPassIsOutlived() async throws {
+    /// The survivor's text arrived with no ledger entry to say so. This pass
+    /// brings it in after its sweep and before its removals are published.
+    @Test func aSweepTakesNothingTheSurvivorsFailedPassBroughtBack() async throws {
         try await withClients { a, b, store in
             let marks = try await editedOffline(a, deletedBy: b)
             _ = try await b.pass(openWritings: { ["w"] })
@@ -2356,9 +2358,10 @@ struct LampSyncDocumentPassTests {
             await #expect(throws: Store.BundleFailure.self) { try await a.pass() }
             store.rejectBundle = false
             _ = try await b.pass()
-            try #require(store.body(at: path) == nil)
-            _ = try await a.pass()
-            try expectRestored(a, draft)
+            #expect(try await b.library.heldWriting(id: "w")?.content == "Edited")
+            #expect(store.body(at: path) == draft && store.body(at: marks) != nil)
+            for client in [a, b] { _ = try await client.pass() }
+            for client in [a, b] { try expectRestored(client, draft) }
             #expect(store.body(at: marks) != nil)
         }
     }

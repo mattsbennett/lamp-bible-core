@@ -1504,6 +1504,14 @@ struct LampEditableModuleTests {
             "select * from personal_devotionals where id = ?",
             "delete from personal_devotionals where id = ?",
             "select id, module_id, last_modified from personal_devotionals where id in ( select item_key from personal_sync_ledger where kind = 'devotional' and deleted_at is not null )",
+            // Where a writing's row went, and a document saved since, are kept by its ID.
+            "select exists (select 1 from personal_devotionals where id = ?)",
+            "insert into absent_writings (id, module_id, deleted_here, saved_at) select id, module_id, ?, null from personal_devotionals where id = ? on conflict(id) do update set module_id = excluded.module_id, deleted_here = excluded.deleted_here, saved_at = null",
+            "insert into absent_writings (id, module_id, deleted_here, saved_at) select id, module_id, 1, null from personal_devotionals where true on conflict(id) do nothing",
+            "insert into absent_writings (id, module_id, deleted_here, saved_at) select :id, null, 1, null where not exists (select 1 from personal_devotionals where id = :id) and (exists (select 1 from absent_writings where id = :id) or exists (select 1 from personal_sync_ledger where kind = 'devotional' and item_key = :id and deleted_at is not null)) on conflict(id) do update set deleted_here = 1, saved_at = null where module_id is null or module_id = :module",
+            #"create trigger if not exists absent_writing_stored after insert on personal_devotionals when exists (select 1 from absent_writings where id = new.id) begin \(lamppersonalledgerstore.documentsavejoin( id: "new.id", savedat: "(select saved_at from absent_writings where id = new.id)" ))"#,
+            // A document's save says its writing is present.
+            #"insert into personal_sync_ledger (kind, item_key, present_since) select 'devotional', w.id, max(\(savedat), case when l.present_since >= w.last_modified * 1000 then l.present_since else (w.last_modified + 1) * 1000 end) from personal_devotionals w left join personal_sync_ledger l on l.kind = 'devotional' and l.item_key = w.id where w.id = \(id) and \(savedat) is not null on conflict(kind, item_key) do update set present_since = excluded.present_since"#,
             "select * from personal_notes where id = ?",
             "select last_modified from personal_notes where id = ?",
             "select module_id from personal_notes where id = ?",

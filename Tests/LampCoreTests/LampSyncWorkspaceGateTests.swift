@@ -60,6 +60,24 @@ struct LampSyncWorkspaceGateTests {
         _ = try await c.library.install(from: file)
     }
 
+    @Test func aDocumentSavedSinceTheDeletionEndsTheWait() async throws {
+        try await fixture { c in
+            #expect(try await count(c, 0).days == [name("gone"): 0])
+            let folder = c.documentsRoot.appendingPathComponent(name("gone"))
+            guard case .recorded(.awaitsItsWriting) = LampDocumentSaver.person(
+                writingID: "gone", inLibraryAt: c.library.rootURL).record(folder, at: 95_000)
+            else { Issue.record("waits for its writing"); return }
+            let result = try await count(c, 1)
+            #expect(result.days.isEmpty)
+            #expect(result.owned == [name("gone")])
+            // Someone put it back, and it was deleted again since.
+            var later = LampPersonalDeletionLedger()
+            later.recordDeletion(.devotional, "gone", at: 96_000)
+            try await c.library.mergePersonalDeletionLedger(later)
+            #expect(try await count(c, 2).days == [name("gone"): 0])
+        }
+    }
+
     @Test func laterDaysOnly() async throws {
         try await fixture { c in
             var days: [Int64?] = []

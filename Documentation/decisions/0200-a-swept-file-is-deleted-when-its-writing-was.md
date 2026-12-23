@@ -18,6 +18,9 @@ The deck ledger already dates a sweep no later than the writing's
 deletion. The deck plan needs the same protection as the file plan
 because it runs first.
 
+A writing whose row has gone, with a document the person saved after the
+deletion, keeps its files as one open in an editor does (0207).
+
 ## Considered options
 
 - A one-pass keep needed a durable record. Three reviews found that a

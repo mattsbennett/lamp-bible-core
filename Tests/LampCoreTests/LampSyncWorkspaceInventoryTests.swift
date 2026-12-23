@@ -79,11 +79,16 @@ struct LampSyncWorkspaceInventoryTests {
 
     @Test func heldOpenAndMoving() async throws {
         try await run { c in
-            let ids = ["row", "editor", "old", "new"]
+            let ids = ["row", "editor", "old", "new", "saved"]
             for id in ids { try put(c, id) }
             try await c.library.savePersonalDevotional(.init(
                 id: "row", moduleID: LampPersonalModule.writing.id, moduleName: "Writing", title: "Row", content: "Body"))
             try await deleted(c, ids)
+            // No row and no editor, but a document saved since.
+            let notes = try put(c, "saved", "notes.md")
+            guard case .recorded(.awaitsItsWriting) = LampDocumentSaver.person(
+                writingID: "saved", inLibraryAt: c.library.rootURL).record(notes, at: now + 1_000)
+            else { Issue.record("waits for its writing"); return }
             let db = try DatabaseQueue(path: c.library.rootURL.appendingPathComponent("UserData.sqlite").path)
             let stamp = now + 1
             try await db.write { db in

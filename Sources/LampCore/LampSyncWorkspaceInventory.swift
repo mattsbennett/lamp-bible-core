@@ -111,6 +111,8 @@ public enum LampSyncWorkspaceInventory {
     struct Owners: Sendable {
         var held = Set<LampExactID>()
         var moving = Set<LampExactID>()
+        /// No row, but a document saved since: held as an open writing's are.
+        var awaiting = Set<LampExactID>()
         var ledger: [LampExactID: LampPersonalDeletionLedger.Entry] = [:]
         /// File names, since a module that can't be read has no other name here.
         var unreadableInstalls = Set<String>()
@@ -119,6 +121,7 @@ public enum LampSyncWorkspaceInventory {
         func index(
             open: Set<LampExactID>, directoryName: (String) -> String
         ) -> OwnerIndex {
+            let open = open.union(awaiting)
             // Only protection follows filesystem equivalence. Each exact ID
             // still names its own folder and has its own deletion history.
             let heldKeys = Set(held.map { LampBookMediaFiles.fileSystemKey($0.string) })

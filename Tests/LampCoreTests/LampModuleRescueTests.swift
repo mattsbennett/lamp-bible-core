@@ -50,6 +50,11 @@ struct LampModuleRescueTests {
             let library = a.library
             try await saveWriting(a, "Before")
             try await library.deleteEditableModule(id: "study")
+            // As a deletion on another device leaves it. Nothing deleted here
+            // is recovered.
+            try await DatabaseQueue(path: LampLibrary.userDatabaseURL(inLibraryAt: library.rootURL).path).write {
+                try $0.execute(sql: "UPDATE absent_writings SET deleted_here = 0")
+            }
             try #require(try await library.heldWriting(id: "original") == nil)
             var expected = try await library.personalDeletionLedger()
             let draft = LampDevotional(id: "original", moduleID: "study", moduleName: "Study",
@@ -1367,11 +1372,30 @@ struct LampModuleRescueTests {
     }
 
     @Test func aHeldWritingSyncsWhenItsEditorUsesAnotherCase() throws {
-        let sweep = LampSyncWritingFiles.Sweep(held: ["abc"], open: ["Abc", "Draft"])
-        #expect(!sweep.isDraft("abc"))
+        func document(_ id: String) throws -> String {
+            try LampWritingWorkspaceLayout.documentPath(writingID: id, name: "A.md")
+        }
+        func toolOutput(_ id: String) throws -> String {
+            try LampWritingWorkspaceLayout.contextPath(
+                folder: LampWritingWorkspaceLayout.directoryName(for: id), relativePath: "node_modules/a.js")
+        }
+        var sweep = LampSyncWritingFiles.Sweep(held: ["abc"], open: ["Abc"])
+        #expect(!sweep.isDraft("abc") && !sweep.isDraft("Abc"))
         #expect(!sweep.withholds(try LampSyncFolderLayout.writingReviewPath(writingID: "abc")))
-        #expect(!sweep.withholds(try LampWritingWorkspaceLayout.documentPath(writingID: "Abc", name: "A.md")))
-        #expect(sweep.withholds(try LampWritingWorkspaceLayout.documentPath(writingID: "Draft", name: "A.md")))
+        #expect(!sweep.withholds(try document("abc")))
+        // Its documents are in a folder of their own, and it has no row.
+        #expect(sweep.hasDrafts)
+        #expect(sweep.withholds(try document("Abc")))
+        #expect(!sweep.withholds(try document("ABC")))
+        sweep.keep(["abc", "ABC", "Draft"])
+        #expect(!sweep.withholds(try document("abc")))
+        #expect(sweep.withholds(try document("ABC")))
+        #expect(sweep.withholds(try document("Draft")))
+        #expect(!sweep.isDraft("ABC") && sweep.isDraft("Draft"))
+        let moving = LampSyncWritingFiles.Sweep(held: ["abc"], open: [], moving: ["abc", "Abc"])
+        #expect(moving.withholds(try toolOutput("Abc")))
+        #expect(!moving.withholds(try toolOutput("abc")))
+        #expect(!LampSyncWritingFiles.Sweep(held: ["abc"], open: ["abc"]).hasDrafts)
     }
 
     @Test func aDraftRecoveredAfterTheLedgerDeletionKeepsItsFiles() async throws {

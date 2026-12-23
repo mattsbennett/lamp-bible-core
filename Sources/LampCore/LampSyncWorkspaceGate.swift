@@ -294,6 +294,15 @@ public struct LampSyncWorkspaceGate {
             ledgerReadable = false
             result.gaps.append(.localLedger)
         }
+        // Judged against the ledger, whose own failure is already a gap.
+        if ledgerReadable {
+            do {
+                for id in try LampAbsentWritings.awaiting(db) { owners.protect(id) }
+            } catch {
+                rowsReadable = false
+                result.gaps.append(.writings)
+            }
+        }
         var absent: [Wait] = []
         for name in targets.sorted() {
             try Task.checkCancellation()

@@ -241,7 +241,8 @@ public enum LampPresentationDeckSync {
     static func applyDeletions(
         _ incoming: LampPresentationDeckDeletionLedger,
         in libraryRoot: URL, fileManager: FileManager, keeping sweep: LampSyncWritingFiles.Sweep?,
-        keeps: LampSyncWritingFiles.Keeps? = nil, manifest: LampSyncLibraryManifest = .init(), log: LampSyncLog = { _, _, _ in }
+        keeps: LampSyncWritingFiles.Keeps? = nil, manifest: LampSyncLibraryManifest = .init(),
+        fromSweep: Bool = false, log: LampSyncLog = { _, _, _ in }
     ) throws -> [String] {
         let directory = decksDirectory(in: libraryRoot)
         let before = try loadDeletions(in: directory, fileManager: fileManager)
@@ -249,6 +250,7 @@ public enum LampPresentationDeckSync {
         deletions.merge(incoming)
 
         var localFiles: [String: URL] = [:]
+        var sweptWritings: [String: String] = [:]
         var local: [LampPresentationDeckRevision] = []
         for file in try deckFiles(in: directory, fileManager: fileManager) {
             guard let data = try? Data(contentsOf: file.url),
@@ -267,6 +269,7 @@ public enum LampPresentationDeckSync {
                 )
             }
             localFiles[deck.id] = file.url
+            if let id = deck.writingID, sweep?.sweeps(id) == true { sweptWritings[deck.id] = id }
             local.append(.init(deck: deck, data: data, modifiedAt: modified))
         }
 
@@ -274,9 +277,23 @@ public enum LampPresentationDeckSync {
             incoming: [], deletions: deletions, local: local
         )
         var removed: [String] = []
+        let database = sweptWritings.isEmpty ? nil : try LampDocumentSaveFate.connection(inLibraryAt: libraryRoot)
         for id in plan.deckIDsToDelete {
             guard let url = localFiles[id] else { continue }
-            try fileManager.removeItem(at: url)
+            if let writing = sweptWritings[id] {
+                guard try LampAbsentWritings.removing(writing, at: url, sharingFiles: true, in: database, {
+                    try fileManager.removeItem(at: url)
+                }) == nil else {
+                    // A deletion this sweep added isn't one anybody made. Saved,
+                    // it would be published and take the deck from every other
+                    // device. One another device published stands: the deck is
+                    // kept here, and dated past it once its writing is back.
+                    if fromSweep { deletions.deletedAt[id] = before.deletedAt[id] }
+                    continue
+                }
+            } else {
+                try fileManager.removeItem(at: url)
+            }
             removed.append(id)
         }
         // Only when the join moved it. Rewriting an unchanged ledger on
@@ -350,7 +367,7 @@ public enum LampPresentationDeckSync {
         let rows = try LampLibrary.deckSweepRows(at: libraryRoot, using: fileManager)
         let held = heldWritingIDs.union(rows.held)
         return try removeDecksOfDeletedWritings(
-            sweep: .init(held: held, open: openWritingIDs, moving: rows.moving), deletedWritings: deletedWritings,
+            sweep: .init(held: held, open: openWritingIDs.union(rows.awaiting), moving: rows.moving), deletedWritings: deletedWritings,
             in: libraryRoot, fileManager: fileManager, now: now,
             keeps: .init(held: Array(held), ledger: deletedWritings), log: { _, _, _ in },
             afterRemovingDecks: afterRemovingDecks
@@ -403,7 +420,7 @@ public enum LampPresentationDeckSync {
         // may only have survived in memory during the first plan.
         let removed = try applyDeletions(
             incoming, in: libraryRoot, fileManager: fileManager, keeping: sweep,
-            keeps: keeps, manifest: manifest, log: log
+            keeps: keeps, manifest: manifest, fromSweep: true, log: log
         )
         if !removed.isEmpty {
             try afterRemovingDecks()

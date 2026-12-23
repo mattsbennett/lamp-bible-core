@@ -81,6 +81,16 @@ public enum LampHeldNoteSave: Equatable, Sendable {
     case blank
 }
 
+/// How putting back a writing deleted while it was held came out.
+public enum LampWritingPutBack: Equatable, Sendable {
+    /// Written, as stored, and dated after the deletion.
+    case saved(LampDevotional)
+    /// A newer copy is stored, and was left as it is.
+    case newer
+    /// It was deleted on this device, so it stays deleted.
+    case deletedHere
+}
+
 /// How to date the installed archive. Sync uses `LampSyncSavedAt.installedChoice`
 /// for both cases. A queued local removal lets a non-epoch date count again.
 /// Otherwise sync needs readable records showing a new path or changed bytes.
@@ -3619,7 +3629,22 @@ public actor LampLibrary {
         ) {
         case .written(let saved, let stored): .saved(stored ?? saved)
         case .refused: .newer
-        case .notStored: .notStored
+        case .notStored, .deletedHere: .notStored
+        }
+    }
+
+    /// Puts back a writing an editor holds, from the copy saved at `revision`,
+    /// after another device deleted it. `.deletedHere`, writing nothing, when
+    /// this device deleted it, or deleted the module it was in, even if a
+    /// module has been made again under that ID. Checked in the transaction
+    /// that writes, so a deletion made here meanwhile is never undone.
+    public func putBackWriting(_ writing: LampDevotional, heldAt revision: Date) throws -> LampWritingPutBack {
+        switch try writePersonalDevotional(
+            writing, preserveLastModified: false, condition: nil, notNewerThan: revision, unlessDeletedHere: true
+        ) {
+        case .written(let saved, let stored): .saved(stored ?? saved)
+        case .refused, .notStored: .newer
+        case .deletedHere: .deletedHere
         }
     }
 
@@ -3648,6 +3673,8 @@ public actor LampLibrary {
         case refused
         /// There was no stored copy, and the write needed one.
         case notStored
+        /// There is no stored copy because it was deleted on this device.
+        case deletedHere
     }
 
     /// Whether a writing has enough authored content to save or recover.
@@ -3677,6 +3704,7 @@ public actor LampLibrary {
         datedAfter: Int? = nil,
         recordingPresence: Bool = false,
         presenceAt: Int64? = nil,
+        unlessDeletedHere: Bool = false,
         importingIn importDB: Database? = nil
     ) throws -> PersonalDevotionalWrite {
         guard Self.hasAuthoredContent(devotional) else {
@@ -3685,8 +3713,11 @@ public actor LampLibrary {
         let identifier = devotional.id.isEmpty ? UUID().uuidString : devotional.id
         try validateIdentifier(identifier)
         /// Writes the row, dated by `stamp` (milliseconds), or with the
-        /// writing's own time when there is none.
-        func writeRow(_ db: Database, moduleName: String, stamp: Int64?) throws -> (saved: LampDevotional, storedSecond: Int) {
+        /// writing's own time when there is none. `willWrite` is given the
+        /// second it is about to be stored as.
+        func writeRow(
+            _ db: Database, moduleName: String, stamp: Int64?, willWrite: (_ second: Int) throws -> Void = { _ in }
+        ) throws -> LampDevotional {
             let prior = try Row.fetchOne(
                 db, sql: "SELECT content, content_json, footnotes, media_json FROM personal_devotionals WHERE id = ?",
                 arguments: [identifier]
@@ -3747,6 +3778,7 @@ public actor LampLibrary {
             }
             let scripturesData = try JSONSerialization.data(withJSONObject: scriptures, options: [.sortedKeys])
             let scripturesJSON = String(decoding: scripturesData, as: UTF8.self)
+            try willWrite(storedSecond)
             try db.execute(sql: """
                 INSERT INTO personal_devotionals (
                     id, module_id, title, subtitle, author, devotional_date, tags_json,
@@ -3789,18 +3821,21 @@ public actor LampLibrary {
                     Int(created.timeIntervalSince1970),
                     storedSecond,
                 ])
-            return (saved, storedSecond)
+            return saved
         }
 
         /// The copy as stored, for a caller that is handed it.
         func readBack(_ db: Database, _ id: String, moduleName: String) throws -> LampDevotional? {
-            guard condition != nil || mustBeStored else { return nil }
+            guard condition != nil || mustBeStored || unlessDeletedHere else { return nil }
             return try Row.fetchOne(
                 db, sql: "SELECT * FROM personal_devotionals WHERE id = ?", arguments: [id]
             ).map { makePersonalDevotional($0, moduleName: moduleName) }
         }
 
         func save(_ db: Database, canInsert: Bool) throws -> PersonalDevotionalWrite? {
+            // Asked before the module: one deleted here and not made again
+            // is the same answer, not a missing module to recover from.
+            if unlessDeletedHere, try LampAbsentWritings.isDeletedHere(db, identifier) { return .deletedHere }
             guard let name = try Self.writingModuleName(db, id: devotional.moduleID) else {
                 throw LampLibraryError.moduleNotFound(devotional.moduleID)
             }
@@ -3825,14 +3860,15 @@ public actor LampLibrary {
             // time, and nothing held is checked.
             if preserveLastModified {
                 assert(notNewerThan == nil && !mustBeStored && datedAfter == nil, "a copy from sync is never held")
-                let (saved, storedSecond) = try writeRow(db, moduleName: name, stamp: nil)
-                if recordingPresence {
+                let saved = try writeRow(db, moduleName: name, stamp: nil) { second in
+                    guard recordingPresence else { return }
                     // At its own time, where that is ahead of the clock: a
                     // presence left behind the second it is stored as is not
-                    // read as the record of this save.
-                    let own = LampPersonalSaveStamp.stamp(of: Date(timeIntervalSince1970: Double(storedSecond)))
+                    // read as the record of this save. Before the row, as
+                    // `saveHeld` records it.
+                    let own = LampPersonalSaveStamp.stamp(of: Date(timeIntervalSince1970: Double(second)))
                     try LampPersonalLedgerStore.recordSave(
-                        db, .devotional, saved.id, at: max(presenceAt ?? Self.nowMilliseconds(), own)
+                        db, .devotional, identifier, at: max(presenceAt ?? Self.nowMilliseconds(), own)
                     )
                 }
                 return .written(saved: saved, stored: try readBack(db, saved.id, moduleName: name))
@@ -3855,7 +3891,7 @@ public actor LampLibrary {
             let outcome = try LampPersonalLedgerStore.saveHeld(
                 db, .devotional, identifier, storedSecondStatement: Self.heldWritingRevisionStatement,
                 held: held, datedAfter: datedAfter, now: Self.nowMilliseconds(),
-                write: { stamp in written = try writeRow(db, moduleName: name, stamp: stamp).saved }
+                write: { stamp in written = try writeRow(db, moduleName: name, stamp: stamp) }
             )
             switch outcome {
             case .newer: return .refused
@@ -3991,14 +4027,17 @@ public actor LampLibrary {
         let lock = try lockModuleIDs()
         defer { lock.unlock() }
         let queue = try openUserDatabase()
-        let (savedAt, shared) = try queue.write { db in
-            guard !moduleID.utf8.contains(0), !LampExactID.same(moduleID, LampPersonalModule.writing.id),
-                  try Self.writingModuleName(db, id: moduleID) != nil else {
-                throw LampLibraryError.moduleNotFound(moduleID)
-            }
+        var refusal = LampLibraryError.moduleNotFound(moduleID)
+        let removed = try queue.write { db -> (savedAt: Date, shared: Bool)? in
+            guard !moduleID.utf8.contains(0), !LampExactID.same(moduleID, LampPersonalModule.writing.id) else { return nil }
+            // Refused below, but committed first: this is still the person's
+            // last word on it, even if the module has gone too.
+            try LampAbsentWritings.noteDeletedHere(db, absent: id, from: moduleID)
+            guard try Self.writingModuleName(db, id: moduleID) != nil else { return nil }
             guard !id.utf8.contains(0), try LampExactID.same(Self.writingOwner(db, id: id), moduleID),
                   let savedAt = try Self.heldWritingSavedAt(db, id: id) else {
-                throw LampLibraryError.invalidPersonalContent("This writing is not in that module.")
+                refusal = .invalidPersonalContent("This writing is not in that module.")
+                return nil
             }
             try Self.recordWritingDeletion(db, id)
             try db.execute(sql: "DELETE FROM personal_devotionals WHERE module_id = ? AND id = ?", arguments: [moduleID, id])
@@ -4012,6 +4051,7 @@ public actor LampLibrary {
             }
             return (savedAt, false)
         }
+        guard let (savedAt, shared) = removed else { throw refusal }
         removeDeletedWritingFiles([id], in: queue, cleanup: writingCleanup(for: shared ? [] : [id]),
                                   keepingSharedFiles: shared)
         return savedAt
@@ -4022,7 +4062,10 @@ public actor LampLibrary {
     @discardableResult
     public func deletePersonalDevotional(id: String) throws -> Date? {
         try openUserDatabase().write { db in
-            guard let savedAt = try Self.heldWritingSavedAt(db, id: id) else { return nil }
+            guard let savedAt = try Self.heldWritingSavedAt(db, id: id) else {
+                try LampAbsentWritings.noteDeletedHere(db, absent: id, from: LampPersonalModule.writing.id)
+                return nil
+            }
             if try Self.heldOutsideMyWriting(db, id: id) {
                 throw LampLibraryError.invalidPersonalContent(Self.otherWritingModule)
             }
@@ -4039,7 +4082,11 @@ public actor LampLibrary {
             let stored = try Row.fetchOne(
                 db, sql: "SELECT * FROM personal_devotionals WHERE id = ?", arguments: [id]
             ).map { makePersonalDevotional($0, moduleName: current.moduleName) }
-            guard LampExactID.same(current.id, id), Self.sameWritingCopy(stored, current) else { return false }
+            guard LampExactID.same(current.id, id) else { return false }
+            guard Self.sameWritingCopy(stored, current) else {
+                if stored == nil { try LampAbsentWritings.noteDeletedHere(db, absent: id, from: current.moduleID) }
+                return false
+            }
             try Self.recordWritingDeletion(db, id)
             try db.execute(sql: "DELETE FROM personal_devotionals WHERE id = ?", arguments: [id])
             return true
@@ -4049,6 +4096,7 @@ public actor LampLibrary {
     /// Records a deletion of writing `id` made here, after the save it
     /// removes: read before the row goes.
     private static func recordWritingDeletion(_ db: Database, _ id: String, now: Int64 = nowMilliseconds()) throws {
+        try LampAbsentWritings.note(db, removing: id, deletedHere: true)
         try LampPersonalLedgerStore.recordDeletion(
             db, .devotional, id, storedSecondStatement: heldWritingRevisionStatement, now: now
         )
@@ -6424,7 +6472,7 @@ public actor LampLibrary {
     struct EditableModuleState: Sendable {
         let module: LampEditableModule
         let revision: PersonalRevision
-        let savedAt: Int64?
+        var savedAt: Int64? { [module.renamedAt, revision.savedAt].compactMap { $0 }.max() }
     }
 
     // Read the stamp and save time together before exporting. A later save
@@ -6433,21 +6481,32 @@ public actor LampLibrary {
         try openUserDatabase().read { db in
             try Row.fetchAll(db, sql: "SELECT * FROM editable_modules ORDER BY name COLLATE NOCASE, id").map { row in
                 let module = try Self.editableModule(row)
-                let latest = try Int64.fetchOne(db, sql: module.kind == .notes ? """
-                    SELECT MAX(l.present_since) FROM personal_notes n
-                    JOIN personal_sync_ledger l ON l.kind = 'note' AND l.item_key = n.id
-                    WHERE module_id = ? AND n.id = n.module_id || ':' || n.verse_id
-                    """ : """
-                    SELECT MAX(l.present_since) FROM personal_devotionals w
-                    JOIN personal_sync_ledger l ON l.kind = 'devotional' AND l.item_key = w.id
-                    WHERE module_id = ?
-                    """, arguments: [module.id])
                 return EditableModuleState(
-                    module: module, revision: try editableRevision(db, id: module.id, kind: module.kind),
-                    savedAt: [module.renamedAt, latest].compactMap { $0 }.max()
+                    module: module, revision: try removalRevision(db, id: module.id, kind: module.kind)
                 )
             }
         }
+    }
+
+    /// What a module's removal must find unchanged: its rows, and the last
+    /// save that removal was weighed against. A document saved beside a
+    /// writing changes no row and is in no export, so nothing else may count
+    /// it as an edit. It only moves the save time.
+    ///
+    /// That time only rises, to a save made or merged in, so each one puts a
+    /// removal off once. The next pass weighs it.
+    private func removalRevision(_ db: Database, id: String, kind: LampModuleKind) throws -> PersonalRevision {
+        var revision = try editableRevision(db, id: id, kind: kind)
+        revision.savedAt = try Int64.fetchOne(db, sql: kind == .notes ? """
+            SELECT MAX(l.present_since) FROM personal_notes n
+            JOIN personal_sync_ledger l ON l.kind = 'note' AND l.item_key = n.id
+            WHERE module_id = ? AND n.id = n.module_id || ':' || n.verse_id
+            """ : """
+            SELECT MAX(l.present_since) FROM personal_devotionals w
+            JOIN personal_sync_ledger l ON l.kind = 'devotional' AND l.item_key = w.id
+            WHERE module_id = ?
+            """, arguments: [id])
+        return revision
     }
 
     private func editableRevision(_ db: Database, id: String, kind: LampModuleKind) throws -> PersonalRevision {
@@ -7046,15 +7105,23 @@ public actor LampLibrary {
         let lock = try lockModuleIDs()
         defer { lock.unlock() }
         let queue = try openUserDatabase()
-        let (module, writings, time) = try queue.write { db in
+        let removed = try queue.write { db -> (LampEditableModule, [String]?, Int64)? in
             guard let row = try Row.fetchOne(db, sql: "SELECT * FROM editable_modules WHERE id = ?", arguments: [id])
-            else { throw LampLibraryError.moduleNotFound(id) }
+            else {
+                // Refused below, but committed first: this is still the
+                // person's last word on what the module held.
+                if !id.utf8.contains(0), !LampExactID.same(id, LampPersonalModule.writing.id) {
+                    try LampAbsentWritings.noteModuleDeletedHere(db, id)
+                }
+                return nil
+            }
             let module = try Self.editableModule(row)
             try removeInterruptedInstall(id: id, kind: module.kind)
             let time = Self.nowMilliseconds()
             let writings = try Self.deleteEditableRows(db, id: id, kind: module.kind, deletedHereAt: time)
             return (module, writings, time)
         }
+        guard let (module, writings, time) = removed else { throw LampLibraryError.moduleNotFound(id) }
         // A failed transaction must never queue a tombstone. Even a failed
         // queue write leaves the local removal committed and due for cleanup.
         defer {
@@ -7116,7 +7183,7 @@ public actor LampLibrary {
     private func rescueState(
         _ db: Database, id: String, kind: LampModuleKind, moduleExportAgreed: Bool
     ) throws -> RescueState {
-        try RescueState(revision: editableRevision(db, id: id, kind: kind),
+        try RescueState(revision: removalRevision(db, id: id, kind: kind),
                         moduleExportAgreed: moduleExportAgreed,
                         agreed: moduleExportAgreed ? nil : Self.agreedItems(db, moduleID: id),
                         pending: Self.pendingKeys(db, id: id, kind: kind))
@@ -7279,7 +7346,8 @@ public actor LampLibrary {
     /// the destination and any picture loss. An empty draft returns nil.
     /// Serialize saves with storing pictures and recordings, including registering
     /// their metadata. Recovery can move the writing and sweep its old folder.
-    /// No sync notice or old-key save is made.
+    /// No sync notice or old-key save is made. A writing deleted on this device,
+    /// alone or with its module, returns nil too: nothing may bring it back.
     public func recoverWriting(_ draft: LampDevotional, savedAt: Date?) throws -> LampWritingRecovery? {
         try recoverWriting(draft, savedAt: savedAt, mayFollow: { _ in true })
     }
@@ -7328,6 +7396,7 @@ public actor LampLibrary {
             var copy = try LampModuleRescue.copyWriting(draft, using: files, claimed: claimed,
                                                         rescuedID: link.id, follow: true)
             let result = try queue.write { db -> PersonalDevotionalWrite in
+                if try LampAbsentWritings.isDeletedHere(db, draft.id) { return .deletedHere }
                 // A sync can install even an earlier second during the file copy.
                 guard try Int.fetchOne(db, sql: Self.heldWritingRevisionStatement,
                                        arguments: [link.id]) == link.newSecond else { return .refused }
@@ -7344,14 +7413,18 @@ public actor LampLibrary {
                 copy.writing = stored
                 return committed(copy)
             }
+            if case .deletedHere = result { return nil }
             files.discardUncommittedCopies()
         }
         var copy = try LampModuleRescue.copyWriting(draft, using: files, claimed: claimed, rescuedID: link?.id)
-        copy.writing = try queue.write { db in
-            let stored = try saveRescuedWriting(db, copy.writing)
+        let saved = try queue.write { [writing = copy.writing] db -> LampDevotional? in
+            if try LampAbsentWritings.isDeletedHere(db, draft.id) { return nil }
+            let stored = try saveRescuedWriting(db, writing)
             if !claimed { try Self.recordWritingMove(db, from: draft.id, to: stored.id) }
             return stored
         }
+        guard let saved else { return nil }
+        copy.writing = saved
         return committed(copy)
     }
 
@@ -7427,6 +7500,7 @@ public actor LampLibrary {
                 owners.moving.insert(LampExactID(row["old_id"]))
                 owners.moving.insert(LampExactID(row["new_id"]))
             }
+            owners.awaiting = Set(try LampAbsentWritings.awaiting(db).map { LampExactID($0) })
             let rows = try Row.fetchCursor(db, sql: """
                 SELECT item_key, present_since, deleted_at FROM personal_sync_ledger WHERE kind = ?
                 """, arguments: [LampPersonalItemKind.devotional.rawValue])
@@ -7478,27 +7552,31 @@ public actor LampLibrary {
         try openUserDatabase().read(Self.pendingWritingMoveSourceIDs)
     }
 
+    typealias WritingSweepRows = (held: [String], moving: [String], awaiting: [String])
+
     // A recovery writes its new row and the move together. Read both in
     // one snapshot under the module lock, including moves left by a retry.
-    private static func writingSweepRows(in database: DatabaseQueue) throws -> (held: [String], moving: [String]) {
+    private static func writingSweepRows(in database: DatabaseQueue) throws -> WritingSweepRows {
         try database.read { db in
             (try String.fetchAll(db, sql: "SELECT id FROM personal_devotionals"),
-             try pendingWritingMoveSourceIDs(db))
+             try pendingWritingMoveSourceIDs(db),
+             // Read-only, a library no build with this table has opened.
+             try db.tableExists("absent_writings") ? LampAbsentWritings.awaiting(db) : [])
         }
     }
 
-    func deckSweepRows() throws -> (held: [String], moving: [String]) {
+    func deckSweepRows() throws -> WritingSweepRows {
         let lock = try lockModuleIDs()
         defer { lock.unlock() }
         return try Self.writingSweepRows(in: openUserDatabase())
     }
 
     // The Mac can sweep decks outside a pass, supplying only the library root.
-    static func deckSweepRows(at root: URL, using files: FileManager) throws -> (held: [String], moving: [String]) {
+    static func deckSweepRows(at root: URL, using files: FileManager) throws -> WritingSweepRows {
         let lock = try lockModuleIDs(at: root, using: files)
         defer { lock.unlock() }
-        let url = root.appendingPathComponent("UserData.sqlite")
-        guard files.fileExists(atPath: url.path) else { return ([], []) }
+        let url = userDatabaseURL(inLibraryAt: root)
+        guard files.fileExists(atPath: url.path) else { return ([], [], []) }
         var configuration = sharedFileConfiguration
         configuration.readonly = true
         return try writingSweepRows(in: DatabaseQueue(path: url.path, configuration: configuration))
@@ -7604,18 +7682,15 @@ public actor LampLibrary {
             return read
         }
         var failure: Error?
-        func retire(_ old: String, _ new: String) throws {
-            try queue.write { db in
-                try db.execute(sql: "DELETE FROM writing_file_moves WHERE old_id = ? AND new_id = ?",
-                               arguments: [old, new])
-            }
+        func retire(_ db: Database, _ old: String, _ new: String) throws {
+            try db.execute(sql: "DELETE FROM writing_file_moves WHERE old_id = ? AND new_id = ?", arguments: [old, new])
         }
         var finished = [(old: String, new: String)]()
         for (old, new) in moves where ids?.contains(LampExactID(old)) != false {
             do {
                 if cleanup.importingKeys.contains(LampBookMediaFiles.fileSystemKey(old)) || owners.isDraft(old) { continue }
                 guard owners.sweeps(old) else {
-                    try retire(old, new)
+                    try queue.write { try retire($0, old, new) }
                     continue
                 }
                 let done = try files.move(
@@ -7643,12 +7718,25 @@ public actor LampLibrary {
                 .filter { !done.contains(LampExactID($0)) }.map(LampBookMediaFiles.fileSystemKey))
             for (old, new) in finished {
                 let key = LampBookMediaFiles.fileSystemKey(old)
-                if waiting.contains(key) { continue }
-                let cleared = cleanup.unsure.contains(key)
-                    ? !hasWritingPictures(old, fileManager: cleanup.fileManager)
-                    : removeDeletedWritingMedia(old, cleanup: cleanup)
-                guard cleared else { continue }
-                do { try retire(old, new) } catch { failure = error }
+                do {
+                    // Looked for and retired in one transaction. A document
+                    // saved since the move listed the folder is seen here,
+                    // and the next move takes it, or its save is recorded
+                    // after this and waits again.
+                    try queue.write { db in
+                        guard !files.holdsFiles(of: old) else { return }
+                        Self.afterMoveLook?()
+                        try LampAbsentWritings.endWait(db, old)
+                        if waiting.contains(key) { return }
+                        // Another writing can want the shared folder by now.
+                        // It keeps the pictures, and this move is still done.
+                        let cleared = try cleanup.unsure.contains(key)
+                            ? !hasWritingPictures(old, fileManager: cleanup.fileManager)
+                            : LampAbsentWritings.wanted(db, old, sharingFiles: true) != nil
+                                || removeDeletedWritingMedia(old, cleanup: cleanup)
+                        if cleared { try retire(db, old, new) }
+                    }
+                } catch { failure = error }
             }
         }
         if let failure { throw failure }
@@ -7804,7 +7892,12 @@ public actor LampLibrary {
         defer { lock.unlock() }
         let editors = open.union(await openWritings?() ?? [])
         finishWritingMoves(queue, ids: rescued, open: editors, cleanup: cleanup)
-        let closed = ids.filter(LampSyncWritingFiles.Sweep(held: [], open: editors).sweeps)
+        // Unread, a document saved since the commit could go. A pass sweeps
+        // what is left of a writing whose own deletion the ledger holds. One
+        // that went only with a module deleted elsewhere can have none, and
+        // its files stay.
+        guard let awaiting = try? await queue.read({ try LampAbsentWritings.awaiting($0) }) else { return }
+        let closed = ids.filter(LampSyncWritingFiles.Sweep(held: [], open: editors.union(awaiting)).sweeps)
         removeDeletedWritingFiles(closed.filter { !rescued.contains(LampExactID($0)) }, in: queue, cleanup: cleanup)
     }
 
@@ -7827,9 +7920,11 @@ public actor LampLibrary {
         } else {
             let ids = try String.fetchAll(db, sql: "SELECT id FROM personal_devotionals WHERE module_id = ?",
                                           arguments: [id])
-            if let time {
-                for writingID in ids { try recordWritingDeletion(db, writingID, now: time) }
+            for writingID in ids {
+                if let time { try recordWritingDeletion(db, writingID, now: time) }
+                else { try LampAbsentWritings.note(db, removing: writingID, deletedHere: false) }
             }
+            if time != nil { try LampAbsentWritings.noteModuleDeletedHere(db, id) }
             try db.execute(sql: "DELETE FROM personal_devotionals WHERE module_id = ?", arguments: [id])
             writings = ids
         }
@@ -7882,6 +7977,8 @@ public actor LampLibrary {
         return WritingPictures(folders: folders, candidates: gone, paths: pictures)
     }
 
+    @TaskLocal static var beforeLastSweepLook: (@Sendable () async -> Void)?
+    @TaskLocal static var afterMoveLook: (@Sendable () -> Void)?
     @TaskLocal static var beforeWritingSweep: (@MainActor @Sendable () async throws -> Void)?
 
     func sweepWritingFiles(
@@ -7926,6 +8023,9 @@ public actor LampLibrary {
         open.formUnion(LampWritingImportHolds.open(in: rootURL))
         try Task.checkCancellation()
         let rows = try Self.writingSweepRows(in: database)
+        open.formUnion(rows.awaiting)
+        // This pass still keeps what a wait ended here was keeping.
+        if !rows.awaiting.isEmpty { LampAbsentWritings.endWaitsForNothing(inLibraryAt: rootURL, files: files) }
         // A source seen at gather may have been deleted again. Only a
         // current row can resume sync for a move still waiting here.
         let moving = Set(rows.moving.map(LampBookMediaFiles.fileSystemKey))
@@ -7936,23 +8036,37 @@ public actor LampLibrary {
         guard let work, !work.times.isEmpty || !pictures.candidates.isEmpty else {
             return .init(held: owners, open: open, moving: rows.moving)
         }
+        let asking = try LampDocumentSaveFate.connection(inLibraryAt: rootURL)
         var sweep = try await files.sweepWorkspaces(
-            work, held: owners, open: open, moving: rows.moving, writes: writes, log: log
+            work, held: owners, open: open, moving: rows.moving, writes: writes, database: asking, log: log
         )
         let gone = sweep.unheldPictureKeys(in: pictures.candidates)
-        guard !gone.isEmpty else { return sweep }
         var result = LampSyncWritingFiles.Pictures()
-        // Installed entries share local bytes but have their own server paths.
-        for picture in pictures.paths where pictures.modules.contains(picture.module) && gone.contains(picture.key) {
-            result.deletions[picture.path] = picture.stamp
-        }
-        if let folders = pictures.folders {
+        var kept = Set<String>()
+        if !gone.isEmpty, let folders = pictures.folders {
             result.cleared = try clearPictureFolders(
                 folders, removing: gone.subtracting(pictures.installed), paths: pictures.paths.map { ($0.path, $0.key) },
                 removed: &result.folders, fileManager: fileManager
-            )
+            ) { folder, key, remove in
+                guard try LampAbsentWritings.removing(
+                    key, at: folder, sharingFiles: true, in: asking, remove
+                ) != nil else { return true }
+                kept.insert(key)
+                return false
+            }
+        }
+        // Installed entries share local bytes but have their own server paths.
+        for picture in pictures.paths where pictures.modules.contains(picture.module)
+            && gone.contains(picture.key) {
+            result.deletions[picture.path] = picture.stamp
         }
         sweep.includePictures(result, writing: true)
+        // Each file here was asked about as it went. One only the server has
+        // has no such moment, so every kind is asked about once more, and what
+        // is wanted by now is left alone for the rest of the pass.
+        await Self.beforeLastSweepLook?()
+        let last = try Self.writingSweepRows(in: database)
+        sweep.keep(kept.union(last.awaiting).union(last.held))
         return sweep
     }
 
@@ -7960,7 +8074,11 @@ public actor LampLibrary {
     // or an unreadable entry cannot establish that its files are gone.
     private nonisolated func clearPictureFolders(
         _ folders: [String: [URL]], removing keys: Set<String>, paths: [(String, String)],
-        removed: inout Int, fileManager: FileManager
+        removed: inout Int, fileManager: FileManager,
+        removing: (_ folder: URL, _ key: String, () throws -> Void) throws -> Bool = { _, _, remove in
+            try remove()
+            return true
+        }
     ) throws -> Set<String> {
         var cleared = keys
         for key in keys.intersection(folders.keys) {
@@ -7974,7 +8092,10 @@ public actor LampLibrary {
                     cleared.remove(key)
                     continue
                 }
-                try fileManager.removeItem(at: folder)
+                guard try removing(folder, key, { try fileManager.removeItem(at: folder) }) else {
+                    cleared.remove(key)
+                    continue
+                }
                 removed += 1
             }
         }
@@ -8075,6 +8196,14 @@ public actor LampLibrary {
         let fileManager = cleanup.fileManager
         let now = Self.nowMilliseconds()
         let reviews = LampWritingReviewStore(rootURL: rootURL)
+        let asking: DatabaseQueue?
+        do { asking = try LampDocumentSaveFate.connection(inLibraryAt: rootURL) } catch {
+            Self.logWritingCleanupFailure("Could not check for later saves before removing writing files.")
+            return
+        }
+        func removing(_ url: URL, _ id: String, sharingFiles: Bool, _ remove: () throws -> Void) throws {
+            _ = try LampAbsentWritings.removing(id, at: url, sharingFiles: sharingFiles, in: asking, remove)
+        }
         func local(_ folder: URL) -> Bool {
             LampSyncLocalWork.isReachedWithoutALink(folder, from: rootURL.standardizedFileURL, fileManager: fileManager)
         }
@@ -8087,7 +8216,9 @@ public actor LampLibrary {
         }
         if !keepingSharedFiles, local(reviews.directoryURL) {
             sweep("review marks") {
-                _ = try reviews.removeFiles(of: Dictionary(ids.map { ($0, now) }, uniquingKeysWith: max), members: [:])
+                _ = try reviews.removeFiles(of: Dictionary(ids.map { ($0, now) }, uniquingKeysWith: max), members: [:]) {
+                    try removing($0, $1, sharingFiles: true, $2)
+                }
             }
         }
         let documents = LampWritingDocumentStore(rootURL: LampWritingWorkspace.root(libraryRootURL: rootURL))
@@ -8104,12 +8235,20 @@ public actor LampLibrary {
                         throw LampWorkspaceFileLedger.UnreadableLedger()
                     }
                     guard ledger.synced?.keys.contains(where: LampWorkspaceFileLedger.isDocumentKey) != true else { return }
-                    _ = try documents.removeFiles(of: [id: now], members: [:])
+                    _ = try documents.removeFiles(of: [id: now], members: [:]) {
+                        try removing($0, $1, sharingFiles: false, $2)
+                    }
                 }
             }
         }
         if !keepingSharedFiles {
-            for id in ids { removeDeletedWritingMedia(id, cleanup: cleanup) }
+            for id in ids {
+                guard let folder = LampPortableDevotionalMedia.folderURL(rootURL: rootURL, scope: .devotional, ownerID: id)
+                else { continue }
+                sweep("media") {
+                    try removing(folder, id, sharingFiles: true) { removeDeletedWritingMedia(id, cleanup: cleanup) }
+                }
+            }
         }
     }
 
@@ -8465,6 +8604,7 @@ public actor LampLibrary {
                 try db.execute(sql: "DELETE FROM personal_notes")
             } else {
                 change.owners = try String.fetchAll(db, sql: "SELECT id FROM personal_devotionals")
+                try LampAbsentWritings.erase(db, includingDeletions: includingLedger)
                 try db.execute(sql: "DELETE FROM personal_devotionals")
             }
             change.counts.rows = db.changesCount
@@ -10383,6 +10523,8 @@ public actor LampLibrary {
         let changes: Int64
         // A recreated module can reach the same count as its predecessor.
         var moduleRowID: Int64? = nil
+        // Set only where a module's removal is weighed (`removalRevision`).
+        var savedAt: Int64? = nil
     }
 
     /// The revision of the reader's notes, highlights or writings, counted by any
@@ -11436,8 +11578,12 @@ public actor LampLibrary {
         rootURL.appendingPathComponent("Bundled", isDirectory: true)
     }
 
+    static func userDatabaseURL(inLibraryAt root: URL) -> URL {
+        root.appendingPathComponent("UserData.sqlite")
+    }
+
     private var userDatabaseURL: URL {
-        rootURL.appendingPathComponent("UserData.sqlite")
+        Self.userDatabaseURL(inLibraryAt: rootURL)
     }
 
     private func prepareDirectories() throws {
@@ -11863,23 +12009,25 @@ public actor LampLibrary {
     /// Every recorded save and deletion of personal content on this device,
     /// merged with those synced from others.
     public func personalDeletionLedger() throws -> LampPersonalDeletionLedger {
-        try openUserDatabase().read { db in
-            var ledger = LampPersonalDeletionLedger()
-            for row in try Row.fetchAll(db, sql: """
-                SELECT kind, item_key, present_since, deleted_at FROM personal_sync_ledger
-                """) {
-                guard let kind = LampPersonalItemKind(rawValue: row["kind"]) else { continue }
-                ledger.set(
-                    LampPersonalDeletionLedger.Entry(
-                        presentSince: row["present_since"],
-                        deletedAt: row["deleted_at"]
-                    ),
-                    kind: kind,
-                    key: row["item_key"]
-                )
-            }
-            return ledger
+        try openUserDatabase().read(Self.personalDeletionLedger)
+    }
+
+    private static func personalDeletionLedger(_ db: Database) throws -> LampPersonalDeletionLedger {
+        var ledger = LampPersonalDeletionLedger()
+        for row in try Row.fetchAll(db, sql: """
+            SELECT kind, item_key, present_since, deleted_at FROM personal_sync_ledger
+            """) {
+            guard let kind = LampPersonalItemKind(rawValue: row["kind"]) else { continue }
+            ledger.set(
+                LampPersonalDeletionLedger.Entry(
+                    presentSince: row["present_since"],
+                    deletedAt: row["deleted_at"]
+                ),
+                kind: kind,
+                key: row["item_key"]
+            )
         }
+        return ledger
     }
 
     /// Takes in another device's record; for each item, the later save and the
@@ -11975,14 +12123,22 @@ public actor LampLibrary {
         _ = try applyLedgerReportingRemovals()
     }
 
+    @TaskLocal static var beforeApplyingDeletions: (@Sendable () -> Void)?
+
     /// The writings removed from each editable module, and every note,
     /// writing and highlight removed.
     func applyLedgerReportingRemovals() throws
         -> (moduleWritings: [LampExactID: [String]], items: [LampSyncPassRemovals.Item]) {
-        let ledger = try personalDeletionLedger()
-        guard ledger.hasDeletions else { return ([:], []) }
         let queue = try openUserDatabase()
+        guard try queue.read({ db in
+            try Bool.fetchOne(db, sql: "SELECT EXISTS (SELECT 1 FROM personal_sync_ledger WHERE deleted_at IS NOT NULL)")
+        }) == true else { return ([:], []) }
+        Self.beforeApplyingDeletions?()
         return try queue.write { db in
+            // Read where the rows go. A document save records itself on a
+            // connection of its own, and one landing between the two would
+            // lose its writing to the deletion it was made after.
+            let ledger = try Self.personalDeletionLedger(db)
             var removed: [LampExactID: [String]] = [:]
             var items: [LampSyncPassRemovals.Item] = []
             for row in try Row.fetchAll(db, sql: """
@@ -11994,6 +12150,7 @@ public actor LampLibrary {
                 if ledger.isDeleted(.devotional, id, itemModified: row["last_modified"]) {
                     let module: String = row["module_id"]
                     if module != LampPersonalModule.writing.id { removed[LampExactID(module), default: []].append(id) }
+                    try LampAbsentWritings.note(db, removing: id, deletedHere: false)
                     try db.execute(sql: "DELETE FROM personal_devotionals WHERE id = ?", arguments: [id])
                     items.append(.init(kind: .devotional, id: id, moduleID: module))
                 }
@@ -12464,6 +12621,7 @@ public actor LampLibrary {
             ON personal_devotionals(module_id, id, last_modified)
             """)
         try prepareWritingFileMoves(db)
+        try db.execute(sql: LampAbsentWritings.schema)
         // Forget the link even if the ID is reused before another removal.
         // All writers, including a pass applying the ledger, delete through SQLite.
         try db.execute(sql: """
