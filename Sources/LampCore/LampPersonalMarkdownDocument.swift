@@ -103,8 +103,10 @@ public enum LampPersonalMarkdownDocument {
         in body: String
     ) -> (body: String, definitions: [String: String]) {
         let lines = body.components(separatedBy: "\n")
+        // One indented as a definition's later lines are is part of that note.
         guard let separator = lines.indices.reversed().first(where: {
-            lines[$0].trimmingCharacters(in: .whitespaces) == "---"
+            !lines[$0].hasPrefix("    ") && !lines[$0].hasPrefix("\t")
+                && lines[$0].trimmingCharacters(in: .whitespaces) == "---"
         }) else { return (body, [:]) }
         let footnoteLines = Array(lines[(separator + 1)...])
         guard footnoteLines.contains(where: { $0.hasPrefix("[^") && $0.contains("]:") }) else {

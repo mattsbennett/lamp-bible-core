@@ -326,11 +326,17 @@ public enum LampDevotionalFootnotes {
             moved.append(definition.source(labelled: label))
         }
 
-        var fence = LampMarkdownCodeFence()
-        var prose = written.prose.map { line in
-            fence.contains(line) || renamed.isEmpty
-                ? line : rewritingMarkers(in: line) { label in renamed[label].map { "[^\($0)]" } }
+        func followingRenamed(_ lines: [String]) -> [String] {
+            guard !renamed.isEmpty else { return lines }
+            var fence = LampMarkdownCodeFence()
+            return lines.map { line in
+                fence.contains(line)
+                    ? line : rewritingMarkers(in: line) { label in renamed[label].map { "[^\($0)]" } }
+            }
         }
+        var prose = followingRenamed(written.prose)
+        // One note can name another. No note keeps a label that was renamed.
+        moved = moved.map { followingRenamed($0.components(separatedBy: "\n")).joined(separator: "\n") }
         // The blank lines that stood above the notes. Without them, prose the
         // notes were only added beneath is still the blocks' own.
         while let last = prose.last, last.allSatisfy(\.isWhitespace) { prose.removeLast() }

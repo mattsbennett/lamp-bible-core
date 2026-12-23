@@ -35,11 +35,18 @@ extension LampPortableDevotionalContent {
     private static func revised(
         _ originalJSON: String, to editedMarkdown: String, leavingOutDefinitions: Bool
     ) throws -> String {
-        if markdown(from: originalJSON) == editedMarkdown { return originalJSON }
+        let drawn = markdown(from: originalJSON)
+        if drawn == editedMarkdown { return originalJSON }
         guard let original = try? JSONSerialization.jsonObject(
             with: Data(originalJSON.utf8)
         ) else { throw EditError.invalidContentJSON }
         let edited = blocks(from: editedMarkdown, leavingOutDefinitions: leavingOutDefinitions)
+        // The same blocks spelled another way, a `*` list say, are no edit.
+        // Aligned afresh at every save, blocks nothing draws could move.
+        if !leavingOutDefinitions, let drawn,
+           try data(blocks(from: drawn, leavingOutDefinitions: false)) == data(edited) {
+            return originalJSON
+        }
         let revised: Any
         if let oldBlocks = original as? [[String: Any]] {
             revised = merge(oldBlocks, with: edited)
@@ -54,6 +61,10 @@ extension LampPortableDevotionalContent {
         return String(decoding: try JSONSerialization.data(
             withJSONObject: revised, options: [.sortedKeys]
         ), as: UTF8.self)
+    }
+
+    private static func data(_ blocks: [[String: Any]]) throws -> Data {
+        try JSONSerialization.data(withJSONObject: blocks, options: [.sortedKeys])
     }
 
     /// This is the searchable text paired with rich JSON in the portable library.

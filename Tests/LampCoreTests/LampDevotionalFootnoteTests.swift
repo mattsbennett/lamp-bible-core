@@ -413,7 +413,12 @@ struct LampDevotionalFootnoteTests {
             "Opening\n\n## First\n\nGrace alone.[^1]\n\n* One\n+ Two\n\n[^1]: New\n\nClosing",
             "![Map](lamp-media://w/map.png)\n\n![Sun](media/sun)\n\n```\n[^1]: Example\n\n```\n\n[^1]: New",
         ]
-        for json in [blocks, structured] {
+        // A conclusion can open with a block nothing draws.
+        let hidden = structured.replacingOccurrences(
+            of: #""conclusion":["#, with: #""conclusion":[{"type":"future","id":"kept"},{"type":"paragraph","content":{"text":""}},"#
+        )
+        #expect(hidden != structured)
+        for json in [blocks, structured, hidden] {
             for text in texts {
                 for field in [nil, "[^1]: Old", "Above.\n\n[^2]: Old\n    and more \n"] {
                     let first = try store(text, field: field, over: json)
@@ -439,6 +444,9 @@ struct LampDevotionalFootnoteTests {
         let next = try store("Grace.[^1][^2][^3]\n\n[^1]: New", field: "[^1]: Old")
         #expect(next.footnotes == "[^1]: Old\n\n[^4]: New")
         #expect(prose(next) == "Grace.[^4][^2][^3]")
+        // Another note that names it follows too, but not in its code.
+        let named = try store("One[^1] two[^2]\n\n[^1]: New\n[^2]: As [^1] says\n\n    `x`\n    ```\n    [^1]\n    ```", field: "[^1]: Old")
+        #expect(named.footnotes == "[^1]: Old\n\n[^3]: New\n\n[^2]: As [^3] says\n\n    `x`\n    ```\n    [^1]\n    ```")
         // Two spellings of one letter are one label, and two sets of words.
         let spelled = try store("Grace.[^1]\n\n[^1]: caf\u{E9}", field: "[^1]: cafe\u{301}")
         #expect(spelled.footnotes?.utf8.elementsEqual("[^1]: cafe\u{301}\n\n[^2]: caf\u{E9}".utf8) == true)
@@ -507,5 +515,14 @@ struct LampDevotionalFootnoteTests {
         #expect(refs.map { notes[$0.id] } == ["New\nin two", "Tight", "Kept"])
         #expect(notes["1"] == "First")
         #expect(decoded.map(\.content.text) == ["Grace alone.", "Faith."])
+    }
+
+    /// A line of three hyphens within a note is that note's, not the rule
+    /// the notes stand beneath.
+    @Test func theIPhoneReadsPastARuleInsideANote() throws {
+        let field = try #require(try store("One[^1] two[^2]\n\n[^1]: Said\n    ---\n    so\n\n[^2]: Next").footnotes)
+        let read = LampPersonalMarkdownDocument.extractFootnoteDefinitions(in: "---\n" + field)
+        #expect(read.definitions == ["1": "Said\n---\nso", "2": "Next"])
+        #expect(read.body.isEmpty)
     }
 }
