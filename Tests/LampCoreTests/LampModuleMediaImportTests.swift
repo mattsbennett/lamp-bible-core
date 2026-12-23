@@ -184,6 +184,37 @@ struct LampModuleMediaImportTests {
         #expect(try FileManager.default.contentsOfDirectory(atPath: staging.path).isEmpty)
     }
 
+    #if canImport(Darwin)
+    /// A URL keeps what it has answered. The free space is read here as the
+    /// library folder's creation date, which a test can move and a URL keeps
+    /// just as it keeps the volume's space.
+    @Test func theFreeSpaceIsAskedAfreshForEachInstall() async throws {
+        let fixture = try Fixture()
+        defer { fixture.remove() }
+        let plain = try fixture.compiled(Data(Self.book.utf8), id: "B", in: "plain")
+        let source = try fixture.carrying(plain, files: [("figures/one.png", Self.one)])
+        _ = try await fixture.library.installReporting(from: source)
+        func free(_ bytes: TimeInterval) throws {
+            try FileManager.default.setAttributes(
+                [.creationDate: Date(timeIntervalSince1970: bytes)], ofItemAtPath: fixture.libraryRoot.path
+            )
+        }
+        try await LampLibrary.$freeSpace.withValue({ folder in
+            let date = try? folder.resourceValues(forKeys: [.creationDateKey]).creationDate
+            return (nil, date.map { Int64($0.timeIntervalSince1970) })
+        }) {
+            try free(1_000_000_000)
+            _ = try await fixture.library.installReporting(from: source)
+            try free(1_000)
+            await #expect(throws: LampLibraryError.insufficientSpace) {
+                try await fixture.library.installReporting(from: source)
+            }
+            try free(1_000_000_000)
+            _ = try await fixture.library.installReporting(from: source)
+        }
+    }
+    #endif
+
     @Test func aCommentarysPicturesAndRecordingsGoInItsOwnFolder() async throws {
         let fixture = try Fixture()
         defer { fixture.remove() }

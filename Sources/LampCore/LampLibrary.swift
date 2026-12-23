@@ -828,22 +828,32 @@ public actor LampLibrary {
     /// volume says how much it has. The larger of what it has for important
     /// use and what it has at all: a volume that answers the first with 0,
     /// as some runners' do, is not full. Asked by the Mac's M1.
+    ///
+    /// Asked of a URL made for the question. A URL keeps the answers it has
+    /// given, so `rootURL`, held as long as the library is, can go on saying
+    /// how much was free some time ago.
     private func requireSpace(_ bytes: Int64) throws {
+        let free = Self.freeSpace(URL(fileURLWithPath: rootURL.path, isDirectory: true))
+        guard free.important != nil || free.plain != nil else { return }
+        if max(free.important ?? 0, free.plain ?? 0) < bytes + (64 << 20) {
+            throw LampLibraryError.insufficientSpace
+        }
+    }
+
+    /// What the volume a folder is on has free, for important use and at
+    /// all. A test puts its own reading here.
+    @TaskLocal static var freeSpace: @Sendable (URL) -> (important: Int64?, plain: Int64?) = { folder in
         #if canImport(Darwin)
-        let values = try? rootURL.resourceValues(
+        let values = try? folder.resourceValues(
             forKeys: [.volumeAvailableCapacityForImportantUsageKey, .volumeAvailableCapacityKey]
         )
         let important = values?.volumeAvailableCapacityForImportantUsage
         #else
         // Only Apple's platforms say what a volume has for important use.
-        let values = try? rootURL.resourceValues(forKeys: [.volumeAvailableCapacityKey])
+        let values = try? folder.resourceValues(forKeys: [.volumeAvailableCapacityKey])
         let important: Int64? = nil
         #endif
-        let plain = values?.volumeAvailableCapacity.map(Int64.init)
-        guard important != nil || plain != nil else { return }
-        if max(important ?? 0, plain ?? 0) < bytes + (64 << 20) {
-            throw LampLibraryError.insufficientSpace
-        }
+        return (important, values?.volumeAvailableCapacity.map(Int64.init))
     }
 
     private static func byteCount(of url: URL, _ fileManager: FileManager) throws -> Int {
