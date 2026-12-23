@@ -56,7 +56,8 @@ extension LampSyncSettingsBundle {
         }
     }
 
-    /// With decks off, carry forward only deletions that advance the ledger.
+    /// With decks off, carry forward only deletions that advance the ledger,
+    /// from the versions and from the client's own mirror of the decks.
     /// A covered deletion leaves even a noncanonical encoding untouched.
     mutating func mergeDeckDeletions(_ incoming: LampPresentationDeckDeletionLedger) throws {
         let current: LampPresentationDeckDeletionLedger
@@ -72,9 +73,7 @@ extension LampSyncSettingsBundle {
     }
 
     private static func deckLedger(_ data: Data) -> LampPresentationDeckDeletionLedger? {
-        guard let ledger = try? JSONDecoder().decode(LampPresentationDeckDeletionLedger.self, from: data),
-              ledger.formatVersion == LampPresentationDeckDeletionLedger.currentFormatVersion else { return nil }
-        return ledger
+        LampPresentationDeckDeletionLedger.readable(data)
     }
 
     /// One copy's ledger where only one has it, and both joined where both do.

@@ -209,6 +209,26 @@ struct LampSyncLocalWorkTests {
         #expect(marks(library) != before)
     }
 
+    /// Only the record of the mirror named counts, and only for a client
+    /// that names one.
+    @Test func aMirrorsDeletionRecordIsLocalWork() throws {
+        let library = try makeLibrary(), mirror = try makeLibrary()
+        defer { for root in [library, mirror] { try? fileManager.removeItem(at: root) } }
+        func mirrored(_ source: String) -> [String: Int64] {
+            LampSyncLocalWork.marks(
+                inLibraryAt: library, includingWorkspaceFiles: false, mirroredDecks: (mirror, source)
+            )
+        }
+        var deck = LampPresentationDeck.starter(title: "Psalm 23")
+        deck.id = "sunday"
+        try LampPresentationDeckStore(rootURL: mirror).save(deck)
+        let plain = marks(library), before = mirrored("server"), other = mirrored("another")
+        try #require(try LampPresentationDeckSync.deleteDeck("sunday", in: mirror, mirroring: "server", at: .distantFuture))
+        #expect(mirrored("server") != before)
+        #expect(mirrored("another") == other)
+        #expect(marks(library) == plain)
+    }
+
     /// The ledger of deleted decks is not read, because a pass writes it:
     /// applying another device's copy saves it here. Counting it would leave
     /// work behind for the next pass to find, and this Mac would sync every

@@ -336,6 +336,118 @@ struct LampSyncLibraryPassSettingsTests {
         if !macDefaults { #expect(part.commits == [written]) }
     }
 
+    private func mirror(_ client: Client) -> URL { client.root.appendingPathComponent("Mirror", isDirectory: true) }
+
+    /// Deletes a deck the mirror holds, as a person does.
+    private func deleteFromMirror(of client: Client, source: String? = nil, at seconds: TimeInterval) throws {
+        let deck = try LampPresentationDeckStore(rootURL: mirror(client)).save(LampPresentationDeck(
+            id: "sunday", title: "Sunday",
+            slides: [.init(layout: .title, blocks: [.init(kind: .title, text: "Sunday")])]
+        ))
+        try FileManager.default.setAttributes([.modificationDate: Date(timeIntervalSince1970: 1_000)], ofItemAtPath: deck.path)
+        try #require(try LampPresentationDeckSync.deleteDeck(
+            "sunday", in: mirror(client), mirroring: source ?? client.source, at: Date(timeIntervalSince1970: seconds)
+        ))
+    }
+
+    @Test(arguments: [false, true])
+    func decksOffContributesTheMirrorsOwnDeletions(macDefaults: Bool) async throws {
+        let client = try Client()
+        defer { client.remove() }
+        let held = LampPresentationDeckDeletionLedger(deletedAt: ["easter": Date(timeIntervalSince1970: 1_000)])
+        try await client.store.seed(LampSyncSettingsBundle(deckDeletions: try held.encoded()))
+        let date = Date(timeIntervalSince1970: 2_000)
+        try deleteFromMirror(of: client, at: 2_000)
+        _ = try await client.pass(
+            syncsDecks: false, mirroredDecksRoot: mirror(client), settings: macDefaults ? .macDefaults : .client(Part())
+        )
+        let written = try #require(try await LampSyncSettingsStore.read(from: client.store))
+        let ledger = try #require(LampSyncBundleLedgers.deckDeletions(in: written.bundle))
+        #expect(ledger.deletedAt == ["easter": Date(timeIntervalSince1970: 1_000), "sunday": date])
+        #expect(try LampPresentationDeckSync.deletions(in: client.library.rootURL).isEmpty)
+    }
+
+    @Test(arguments: [false, true])
+    func decksOffLeavesTheLedgersBytesWhenTheMirrorsDeletionsAreCovered(macDefaults: Bool) async throws {
+        let client = try Client()
+        defer { client.remove() }
+        let held = LampPresentationDeckDeletionLedger(deletedAt: ["sunday": Date(timeIntervalSince1970: 3_000)])
+        // Extra whitespace shows even a lossless re-encoding.
+        let original = try held.encoded() + Data("  ".utf8)
+        try await client.store.seed(LampSyncSettingsBundle(deckDeletions: original))
+        try deleteFromMirror(of: client, at: 2_000)
+        _ = try await client.pass(
+            syncsDecks: false, mirroredDecksRoot: mirror(client), settings: macDefaults ? .macDefaults : .client(Part())
+        )
+        let written = try #require(try await LampSyncSettingsStore.read(from: client.store))
+        #expect(written.bundle.deckDeletions == original)
+    }
+
+    @Test(arguments: [false, true])
+    func aMirrorsDeletionsForAnotherServerStayHome(macDefaults: Bool) async throws {
+        let client = try Client()
+        defer { client.remove() }
+        try deleteFromMirror(of: client, source: "another server", at: 2_000)
+        _ = try await client.pass(
+            syncsDecks: false, mirroredDecksRoot: mirror(client), settings: macDefaults ? .macDefaults : .client(Part())
+        )
+        let written = try #require(try await LampSyncSettingsStore.read(from: client.store))
+        #expect(written.bundle.deckDeletions == nil)
+    }
+
+    @Test(arguments: [false, true])
+    func aMacTakingAMirrorsDeletionRemovesTheDeckAndReapsItsFile(macDefaults: Bool) async throws {
+        let mac = try Client()
+        defer { mac.remove() }
+        let phone = try Client(sharing: mac.store)
+        defer { phone.remove() }
+        let decks = LampPresentationDeckStore(rootURL: mac.library.rootURL)
+        let deck = try decks.save(LampPresentationDeck(
+            id: "sunday", title: "Sunday",
+            slides: [.init(layout: .title, blocks: [.init(kind: .title, text: "Sunday")])]
+        ))
+        try FileManager.default.createDirectory(at: decks.assetsDirectoryURL, withIntermediateDirectories: true)
+        try Data("image".utf8).write(to: decks.assetsDirectoryURL.appendingPathComponent("sun.jpg"))
+        let saved = Date(timeIntervalSince1970: 1_000)
+        try FileManager.default.setAttributes([.modificationDate: saved], ofItemAtPath: deck.path)
+        _ = try await mac.pass()
+        let path = try LampSyncFolderLayout.deckPath(deckID: "sunday")
+        let asset = try LampSyncFolderLayout.deckAssetPath(filename: "sun.jpg")
+        let presentations = mac.store.paths.filter { $0.hasPrefix(LampSyncFolderLayout.decksDirectory) }
+        try #require(presentations.sorted() == [asset, path].sorted())
+
+        // After the Mac published the deck, as a person's deletion is.
+        try deleteFromMirror(of: phone, at: 2_000_000_000)
+        _ = try await phone.pass(
+            syncsDecks: false, mirroredDecksRoot: mirror(phone), settings: macDefaults ? .macDefaults : .client(Part())
+        )
+        try #require(mac.store.body(at: path) != nil)
+        _ = try await mac.pass()
+        #expect(!FileManager.default.fileExists(atPath: deck.path))
+        #expect(mac.store.body(at: path) == nil)
+        let written = try #require(try await LampSyncSettingsStore.read(from: mac.store))
+        #expect(written.bundle.manifest.entry(at: path)?.isMember != true)
+        #expect(written.bundle.manifest.entry(at: asset)?.isMember == true)
+    }
+
+    /// Nothing writes one there, but the server must not hear of it.
+    @Test(arguments: [false, true])
+    func aRecordedIDThatIsNotOrdinaryIsNotPublished(macDefaults: Bool) async throws {
+        let client = try Client()
+        defer { client.remove() }
+        try deleteFromMirror(of: client, at: 2_000)
+        let date = Date(timeIntervalSince1970: 2_000)
+        let record = LampPresentationDeckSync.decksDirectory(in: mirror(client))
+            .appendingPathComponent(LampPresentationDeckSync.deletionsFilename(mirroring: client.source))
+        try LampPresentationDeckDeletionLedger(deletedAt: ["a_b": date, "sunday": date]).encoded().write(to: record)
+        _ = try await client.pass(
+            syncsDecks: false, mirroredDecksRoot: mirror(client), settings: macDefaults ? .macDefaults : .client(Part())
+        )
+        let written = try #require(try await LampSyncSettingsStore.read(from: client.store))
+        let ledger = try #require(LampSyncBundleLedgers.deckDeletions(in: written.bundle))
+        #expect(ledger.deletedAt == ["sunday": date])
+    }
+
     @Test(arguments: [false, true])
     func decksOffPrunesASharedExpiredTombstoneAndFinishesTheNextPass(macDefaults: Bool) async throws {
         let store = VersionedStore()

@@ -227,6 +227,229 @@ struct LampPresentationDeckSyncTests {
         #expect(try LampPresentationDeckSync.deletions(in: library).deletedAt.keys.sorted() == ["christmas"])
     }
 
+    // MARK: - Deleting a deck from a mirror
+
+    private final class Refusing: FileManager {
+        override func removeItem(at url: URL) throws { throw CocoaError(.fileWriteNoPermission) }
+    }
+
+    /// Refuses the step that comes before writing a record.
+    private final class Unwritable: FileManager {
+        override func createDirectory(
+            at url: URL, withIntermediateDirectories createIntermediates: Bool,
+            attributes: [FileAttributeKey: Any]? = nil
+        ) throws { throw CocoaError(.fileWriteOutOfSpace) }
+    }
+
+    private typealias Refusal = LampPresentationDeckSync.MirrorDeletionRefusal
+
+    private let server = "webdav:https://dav.example.com/sync"
+    private var later: Date { base.addingTimeInterval(60) }
+
+    private func starter(id: String) -> LampPresentationDeck {
+        var deck = LampPresentationDeck.starter(title: "Psalm 23")
+        deck.id = id
+        return deck
+    }
+
+    private func place(_ contents: String, named name: String, in root: URL) throws -> URL {
+        let folder = LampPresentationDeckSync.decksDirectory(in: root)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let url = folder.appendingPathComponent("\(name).lampdeck")
+        try Data(contents.utf8).write(to: url)
+        try FileManager.default.setAttributes([.modificationDate: base], ofItemAtPath: url.path)
+        return url
+    }
+
+    private func stored(in root: URL) throws -> [String: Data] {
+        let folder = LampPresentationDeckSync.decksDirectory(in: root)
+        let names = try FileManager.default.contentsOfDirectory(atPath: folder.path)
+        return Dictionary(uniqueKeysWithValues: try names.map {
+            ($0, try Data(contentsOf: folder.appendingPathComponent($0)))
+        })
+    }
+
+    private func record(in root: URL) throws -> URL {
+        let name = try #require(try stored(in: root).keys.first { $0.hasSuffix(".json") })
+        return LampPresentationDeckSync.decksDirectory(in: root).appendingPathComponent(name)
+    }
+
+    @Test func deletingRecordsBeforeRemoving() throws {
+        let root = try makeRoot()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let file = try save(starter(id: "sunday"), in: root, at: 0)
+        #expect(throws: CocoaError.self) {
+            try LampPresentationDeckSync.deleteDeck(
+                "sunday", in: root, mirroring: server, at: later, fileManager: Refusing()
+            )
+        }
+        #expect(FileManager.default.fileExists(atPath: file.path))
+        let recorded = try LampPresentationDeckSync.deletions(in: root, mirroring: server)
+        #expect(recorded.deletedAt == ["sunday": later])
+
+        #expect(try LampPresentationDeckSync.finishDeletions(in: root, mirroring: server) == ["sunday"])
+        #expect(!FileManager.default.fileExists(atPath: file.path))
+        #expect(try LampPresentationDeckSync.deletions(in: root, mirroring: server) == recorded)
+        #expect(try LampPresentationDeckSync.finishDeletions(in: root, mirroring: server) == [])
+    }
+
+    @Test func aDeckStaysWhenItsDeletionCannotBeRecorded() throws {
+        let root = try makeRoot()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let file = try save(starter(id: "sunday"), in: root, at: 0)
+        #expect(throws: CocoaError.self) {
+            try LampPresentationDeckSync.deleteDeck(
+                "sunday", in: root, mirroring: server, at: later, fileManager: Unwritable()
+            )
+        }
+        #expect(FileManager.default.fileExists(atPath: file.path))
+    }
+
+    /// Damaged, and a later version's.
+    @Test(arguments: [#"{"formatVersion":1,"deletedAt":{"easter":"#, #"{"formatVersion":2,"deletedAt":{"easter":1}}"#])
+    func aRecordThatCannotBeReadIsNotReplaced(contents: String) throws {
+        let root = try makeRoot()
+        defer { try? FileManager.default.removeItem(at: root) }
+        try save(starter(id: "easter"), in: root, at: 0)
+        try #require(try LampPresentationDeckSync.deleteDeck("easter", in: root, mirroring: server, at: later))
+        try Data(contents.utf8).write(to: record(in: root))
+        try save(starter(id: "sunday"), in: root, at: 0)
+        let before = try stored(in: root)
+        #expect(throws: Refusal.unreadableRecord) {
+            try LampPresentationDeckSync.deleteDeck("sunday", in: root, mirroring: server, at: later)
+        }
+        #expect(try stored(in: root) == before)
+
+        let file = try record(in: root), elsewhere = root.appendingPathComponent("elsewhere.json")
+        try LampPresentationDeckDeletionLedger().encoded().write(to: elsewhere)
+        try FileManager.default.removeItem(at: file)
+        try FileManager.default.createSymbolicLink(at: file, withDestinationURL: elsewhere)
+        #expect(throws: Refusal.unreadableRecord) {
+            try LampPresentationDeckSync.deleteDeck("sunday", in: root, mirroring: server, at: later)
+        }
+    }
+
+    @Test(arguments: ["a/b", "a_b", "caf\u{E9}", "cafe\u{301}", String(repeating: "x", count: 96), "deck"])
+    func anIDThatIsNotOrdinaryIsRefused(id: String) throws {
+        let root = try makeRoot()
+        defer { try? FileManager.default.removeItem(at: root) }
+        try save(starter(id: id), in: root, at: 0)
+        let before = try stored(in: root)
+        #expect(!LampPresentationDeckSync.mirrorCanDelete(id))
+        #expect(throws: Refusal.unsupportedID) {
+            try LampPresentationDeckSync.deleteDeck(id, in: root, mirroring: server, at: later)
+        }
+        #expect(try stored(in: root) == before)
+    }
+
+    @Test func noOtherIDIsStoredUnderAnOrdinaryName() {
+        let store = LampPresentationDeckStore(rootURL: URL(fileURLWithPath: "/library"))
+        let long = (94...98).map { String(repeating: "x", count: $0) }
+        let ids = ["", "deck", "Deck", "a", "-", "a-b", "a_b", "a/b", "a.b", "a b", "a\u{301}b", "\u{E9}", "e", "\u{FF41}"]
+            + ["0FAF4E83-1C2D-4E5F-8A9B-0C1D2E3F4A5B"] + long + long.map { $0 + "/" }
+        let names = Dictionary(grouping: ids) { Data(store.deckFileURL(for: $0).lastPathComponent.utf8) }
+        for (name, ids) in names where ids.contains(where: LampPresentationDeckSync.mirrorCanDelete) {
+            #expect(ids.count == 1, "\(ids)")
+            #expect(name == Data("\(ids[0]).lampdeck".utf8))
+        }
+        #expect(ids.filter(LampPresentationDeckSync.mirrorCanDelete).count == 8)
+    }
+
+    @Test func aFileHoldingAnotherDeckIsLeft() throws {
+        let root = try makeRoot()
+        defer { try? FileManager.default.removeItem(at: root) }
+        for contents in [#"{"id":"Easter"}"#, #"{"title":"No ID"}"#, #"{"id":"east"#] {
+            let file = try place(contents, named: "easter", in: root)
+            #expect(throws: Refusal.unconfirmedFile) {
+                try LampPresentationDeckSync.deleteDeck("easter", in: root, mirroring: server, at: later)
+            }
+            #expect(try stored(in: root) == [file.lastPathComponent: Data(contents.utf8)])
+        }
+        // A link is not the deck, whatever it leads to.
+        let real = try place(#"{"id":"easter"}"#, named: "real", in: root)
+        let link = real.deletingLastPathComponent().appendingPathComponent("easter.lampdeck")
+        try FileManager.default.removeItem(at: link)
+        try FileManager.default.createSymbolicLink(at: link, withDestinationURL: real)
+        #expect(throws: Refusal.unconfirmedFile) {
+            try LampPresentationDeckSync.deleteDeck("easter", in: root, mirroring: server, at: later)
+        }
+        try FileManager.default.removeItem(at: link)
+        // Slides from a later version say nothing against its ID.
+        _ = try place(#"{"id":"easter","slides":[{"layout":"later"}]}"#, named: "easter", in: root)
+        #expect(try LampPresentationDeckSync.deleteDeck("easter", in: root, mirroring: server, at: later))
+        let other = try place(#"{"id":"Easter"}"#, named: "easter", in: root)
+        #expect(try LampPresentationDeckSync.finishDeletions(in: root, mirroring: server) == [])
+        #expect(FileManager.default.fileExists(atPath: other.path))
+    }
+
+    @Test func aDeckDatedAfterNowIsRefused() throws {
+        let root = try makeRoot()
+        defer { try? FileManager.default.removeItem(at: root) }
+        try save(starter(id: "sunday"), in: root, at: 3_600)
+        let before = try stored(in: root)
+        #expect(throws: Refusal.datedAhead) {
+            try LampPresentationDeckSync.deleteDeck("sunday", in: root, mirroring: server, at: later)
+        }
+        #expect(try stored(in: root) == before)
+    }
+
+    @Test func aDeckWithNoFileRecordsNothing() throws {
+        let root = try makeRoot()
+        defer { try? FileManager.default.removeItem(at: root) }
+        #expect(try !LampPresentationDeckSync.deleteDeck("sunday", in: root, mirroring: server, at: later))
+        #expect(try FileManager.default.contentsOfDirectory(atPath: root.path).isEmpty)
+    }
+
+    @Test func finishingTakesOnlyTheFileNamedForTheID() throws {
+        let root = try makeRoot()
+        defer { try? FileManager.default.removeItem(at: root) }
+        for id in ["sunday", "a_b"] { try save(starter(id: id), in: root, at: 0) }
+        _ = try place(#"{"id":"sunday"}"#, named: "renamed", in: root)
+        #expect(throws: CocoaError.self) {
+            try LampPresentationDeckSync.deleteDeck("sunday", in: root, mirroring: server, at: later, fileManager: Refusing())
+        }
+        try LampPresentationDeckDeletionLedger(deletedAt: ["sunday": later, "a_b": later]).encoded().write(to: record(in: root))
+        #expect(try LampPresentationDeckSync.finishDeletions(in: root, mirroring: server) == ["sunday"])
+        #expect(try stored(in: root).keys.filter { $0.hasSuffix(".lampdeck") }.sorted() == ["a_b.lampdeck", "renamed.lampdeck"])
+    }
+
+    @Test func aDeckSavedAgainAfterItsDeletionStays() throws {
+        let root = try makeRoot()
+        defer { try? FileManager.default.removeItem(at: root) }
+        try save(starter(id: "sunday"), in: root, at: 0)
+        try #require(try LampPresentationDeckSync.deleteDeck("sunday", in: root, mirroring: server, at: later))
+        let again = try save(starter(id: "sunday"), in: root, at: 61)
+        #expect(try LampPresentationDeckSync.finishDeletions(in: root, mirroring: server) == [])
+        #expect(FileManager.default.fileExists(atPath: again.path))
+    }
+
+    @Test func aMirrorsDeletionsAreKeptApartByServer() throws {
+        let root = try makeRoot()
+        defer { try? FileManager.default.removeItem(at: root) }
+        // Two sources that Swift strings would call one.
+        let composed = "\(server)/caf\u{E9}", decomposed = "\(server)/cafe\u{301}"
+        try save(starter(id: "sunday"), in: root, at: 0)
+        try #require(try LampPresentationDeckSync.deleteDeck("sunday", in: root, mirroring: composed, at: later))
+        #expect(try LampPresentationDeckSync.deletions(in: root, mirroring: composed).deletedAt.count == 1)
+        for other in [decomposed, server] {
+            #expect(try LampPresentationDeckSync.deletions(in: root, mirroring: other).isEmpty)
+        }
+        #expect(try LampPresentationDeckSync.deletions(in: root).isEmpty)
+    }
+
+    @Test func aBackupLeavesAMirrorsDeletionsBehind() throws {
+        let root = try makeRoot()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let mac = try library("Mac", in: root), backup = try library("Backup", in: root)
+        for id in ["sunday", "easter"] { try save(starter(id: id), in: mac, at: 0) }
+        try #require(try LampPresentationDeckSync.deleteDeck("easter", in: mac, mirroring: server, at: later))
+        try LampPresentationDeckSync.exportDecks(from: mac, to: backup)
+        let copied = try FileManager.default.contentsOfDirectory(
+            atPath: backup.appendingPathComponent(LampPresentationDeckPortableLayout.directoryPath).path
+        )
+        #expect(copied == ["sunday.lampdeck"])
+    }
+
 }
 
 struct LampPresentationAssetSyncTests {

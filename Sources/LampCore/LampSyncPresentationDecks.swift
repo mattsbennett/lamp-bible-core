@@ -50,6 +50,164 @@ public enum LampPresentationDeckSync {
         try loadDeletions(in: decksDirectory(in: libraryRoot), fileManager: fileManager)
     }
 
+    // MARK: - A mirror of a server's decks
+
+    /// The deletions made from a mirror of one server's decks, for a pull
+    /// from that server to respect until a pass has published them. An
+    /// unreadable record reads as empty, as the library's own does.
+    public static func deletions(
+        in root: URL,
+        mirroring source: String,
+        fileManager: FileManager = .default
+    ) throws -> LampPresentationDeckDeletionLedger {
+        try loadDeletions(
+            in: decksDirectory(in: root), named: deletionsFilename(mirroring: source), fileManager: fileManager
+        )
+    }
+
+    /// The file a mirror of `source` keeps its deletions in, beside the
+    /// decks. Deletions wait there for a pass over that server, so each
+    /// server has its own file, named by a digest of the source's exact
+    /// bytes.
+    static func deletionsFilename(mirroring source: String) -> String {
+        "deleted-decks-\(LampSyncContentRevision.digest(for: Data(source.utf8))).json"
+    }
+
+    /// Why a mirror would not delete a deck. Each says so to the person, and
+    /// can be read without trying the deletion.
+    public enum MirrorDeletionRefusal: LocalizedError, Equatable, Sendable {
+        /// The ID fails `mirrorCanDelete`.
+        case unsupportedID
+        /// The file kept for the ID is not known to be that deck's.
+        case unconfirmedFile
+        /// The copy here is dated after now, so a deletion made now would
+        /// not cover it.
+        case datedAhead
+        /// The record is damaged, or a later version of Lamp wrote it.
+        /// Replacing it would lose deletions that have yet to be published.
+        case unreadableRecord
+
+        public var errorDescription: String? {
+            switch self {
+            case .unsupportedID: "This presentation can\u{2019}t be deleted on this device."
+            case .unconfirmedFile:
+                "Lamp couldn\u{2019}t confirm which presentation is stored here, so nothing was deleted."
+            case .datedAhead:
+                "This presentation was saved with a date later than this device\u{2019}s clock, so it can\u{2019}t be deleted yet."
+            case .unreadableRecord:
+                "Lamp couldn\u{2019}t read its list of deleted presentations, so nothing was deleted."
+            }
+        }
+    }
+
+    /// Whether a mirror can delete the deck with this ID: 1 to 95 ASCII
+    /// letters, digits and hyphens, and not `deck`.
+    ///
+    /// A deck is published under the filename its store gives it. An
+    /// underscore, a name of 96 characters and `deck` are what the store
+    /// gives other IDs, so a deletion of one of those could reach another
+    /// deck's file.
+    public static func mirrorCanDelete(_ deckID: String) -> Bool {
+        (1...95).contains(deckID.utf8.count) && deckID != "deck" && deckID.utf8.allSatisfy { byte in
+            switch byte {
+            case UInt8(ascii: "a")...UInt8(ascii: "z"), UInt8(ascii: "A")...UInt8(ascii: "Z"),
+                 UInt8(ascii: "0")...UInt8(ascii: "9"), UInt8(ascii: "-"): true
+            default: false
+            }
+        }
+    }
+
+    /// Deletes a deck from a mirror of the decks on `source`: records the
+    /// deletion for a pass to publish, then removes the file.
+    ///
+    /// False means only that there is no file here for the deck, and nothing
+    /// was recorded. Anything else that stops it throws, most often a
+    /// `MirrorDeletionRefusal`, with the file still in place.
+    ///
+    /// The record comes first, so a stop in between leaves a copy that
+    /// `finishDeletions` removes, never a missing deck that the server's copy
+    /// brings back. It is dated `now` and never later, or it would take a
+    /// copy saved elsewhere afterwards.
+    ///
+    /// Callers must not run this beside a pull or another deletion in the
+    /// same folder.
+    @discardableResult
+    public static func deleteDeck(
+        _ deckID: String,
+        in root: URL,
+        mirroring source: String,
+        at now: Date = Date(),
+        fileManager: FileManager = .default
+    ) throws -> Bool {
+        guard mirrorCanDelete(deckID) else { throw MirrorDeletionRefusal.unsupportedID }
+        guard let file = try mirroredFile(of: deckID, in: root, fileManager: fileManager) else { return false }
+        guard holds(deckID, file) else { throw MirrorDeletionRefusal.unconfirmedFile }
+        guard file.modified <= now else { throw MirrorDeletionRefusal.datedAhead }
+
+        let directory = decksDirectory(in: root), name = deletionsFilename(mirroring: source)
+        let record = directory.appendingPathComponent(name)
+        var deletions = LampPresentationDeckDeletionLedger()
+        if let attributes = try attributes(of: record, fileManager: fileManager) {
+            guard attributes[.type] as? FileAttributeType == .typeRegular, let data = try? Data(contentsOf: record),
+                  let saved = LampPresentationDeckDeletionLedger.readable(data)
+            else { throw MirrorDeletionRefusal.unreadableRecord }
+            deletions = saved
+        }
+        deletions.record(deckID, at: now)
+        try saveDeletions(deletions, in: directory, named: name, fileManager: fileManager)
+        try fileManager.removeItem(at: file.url)
+        return true
+    }
+
+    /// Removes the decks a mirror has recorded as deleted and still holds,
+    /// after a stop between the record and the removal, and answers their
+    /// IDs. A deck saved since its deletion stays. The record is only read:
+    /// it still has to reach the server.
+    @discardableResult
+    public static func finishDeletions(
+        in root: URL,
+        mirroring source: String,
+        fileManager: FileManager = .default
+    ) throws -> [String] {
+        let deletions = try deletions(in: root, mirroring: source, fileManager: fileManager)
+        var removed: [String] = []
+        for deckID in deletions.deletedAt.keys.sorted() where mirrorCanDelete(deckID) {
+            guard let file = try mirroredFile(of: deckID, in: root, fileManager: fileManager),
+                  deletions.deletes(deckID, modifiedAt: file.modified),
+                  holds(deckID, file) else { continue }
+            try fileManager.removeItem(at: file.url)
+            removed.append(deckID)
+        }
+        return removed
+    }
+
+    /// The one file the store keeps this deck in, or nil if nothing is there.
+    private static func mirroredFile(of deckID: String, in root: URL, fileManager: FileManager) throws -> DeckFile? {
+        let url = LampPresentationDeckStore(rootURL: root).deckFileURL(for: deckID)
+        return try attributes(of: url, fileManager: fileManager).map {
+            DeckFile(url: url, modified: $0[.modificationDate] as? Date ?? .distantFuture)
+        }
+    }
+
+    /// What is at the path itself, a link not followed, or nil for nothing.
+    private static func attributes(of url: URL, fileManager: FileManager) throws -> [FileAttributeKey: Any]? {
+        do {
+            return try fileManager.attributesOfItem(atPath: url.path)
+        } catch let error as CocoaError where error.code == .fileReadNoSuchFile || error.code == .fileNoSuchFile {
+            return nil
+        }
+    }
+
+    /// Whether this is a plain file that says it is this deck. Read apart
+    /// from the slides, so a later version's deck is known too.
+    private static func holds(_ deckID: String, _ file: DeckFile) -> Bool {
+        struct Header: Decodable { let id: String }
+        guard (try? file.url.resourceValues(forKeys: [.isRegularFileKey]))?.isRegularFile == true,
+              let data = try? Data(contentsOf: file.url),
+              let header = try? JSONDecoder().decode(Header.self, from: data) else { return false }
+        return LampExactID.same(header.id, deckID)
+    }
+
     /// Folds another device's record into this library's and carries out
     /// whatever it says: a deck deleted elsewhere after this copy was saved
     /// goes, and one saved here since the deletion stays.
@@ -288,7 +446,13 @@ public enum LampPresentationDeckSync {
         in directory: URL,
         fileManager: FileManager
     ) throws -> LampPresentationDeckDeletionLedger {
-        let url = directory.appendingPathComponent(deletionsFilename)
+        try loadDeletions(in: directory, named: deletionsFilename, fileManager: fileManager)
+    }
+
+    private static func loadDeletions(
+        in directory: URL, named name: String, fileManager: FileManager
+    ) throws -> LampPresentationDeckDeletionLedger {
+        let url = directory.appendingPathComponent(name)
         guard fileManager.fileExists(atPath: url.path),
               (try? url.resourceValues(forKeys: [.isSymbolicLinkKey]))?.isSymbolicLink != true,
               let data = try? Data(contentsOf: url)
@@ -301,9 +465,15 @@ public enum LampPresentationDeckSync {
         in directory: URL,
         fileManager: FileManager
     ) throws {
+        try saveDeletions(deletions, in: directory, named: deletionsFilename, fileManager: fileManager)
+    }
+
+    private static func saveDeletions(
+        _ deletions: LampPresentationDeckDeletionLedger,
+        in directory: URL, named name: String, fileManager: FileManager
+    ) throws {
         try fileManager.createDirectory(at: directory, withIntermediateDirectories: true)
-        try deletions.encoded()
-            .write(to: directory.appendingPathComponent(deletionsFilename), options: .atomic)
+        try deletions.encoded().write(to: directory.appendingPathComponent(name), options: .atomic)
     }
 }
 

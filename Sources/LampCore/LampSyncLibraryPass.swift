@@ -196,6 +196,7 @@ public struct LampSyncLibraryPass {
     private let here: String
     let syncsWorkspaceFiles: Bool
     private let syncsDecks: Bool
+    private let mirroredDecksRoot: URL?
     private let adoptsEditableModules: Bool
     private let openNotes: (@MainActor @Sendable () -> LampSyncOpenNotes)?
     private let openWritings: (@MainActor @Sendable () -> Set<String>)?
@@ -236,6 +237,10 @@ public struct LampSyncLibraryPass {
         deviceName: String,
         syncsWorkspaceFiles: Bool,
         syncsDecks: Bool = true,
+        /// With `syncsDecks` false, the folder that holds the client's own
+        /// mirror of this server's decks. The pass publishes the deletions
+        /// recorded there for `source` and touches none of the mirror's files.
+        mirroredDecksRoot: URL? = nil,
         adoptsEditableModules: Bool = false,
         openWritings: (@MainActor @Sendable () -> Set<String>)? = nil,
         openNotes: (@MainActor @Sendable () -> LampSyncOpenNotes)? = nil,
@@ -270,6 +275,7 @@ public struct LampSyncLibraryPass {
         self.here = here
         self.syncsWorkspaceFiles = syncsWorkspaceFiles
         self.syncsDecks = syncsDecks
+        self.mirroredDecksRoot = syncsDecks ? nil : mirroredDecksRoot
         self.adoptsEditableModules = adoptsEditableModules
         self.openWritings = openWritings
         self.openNotes = openNotes
@@ -493,6 +499,7 @@ public struct LampSyncLibraryPass {
         var receivedVersions: Set<String> = []
         var resolvingVersions: Set<String> = []
         var versionDeckDeletions = LampPresentationDeckDeletionLedger()
+        var mirrorDeckDeletions = LampPresentationDeckDeletionLedger()
         var plannedSettings: LampSyncBundleSettings.Planned?
         var ledgers: LampSyncBundleLedgers.Contribution?
         var manifest = LampSyncLibraryManifest()
@@ -632,9 +639,9 @@ public struct LampSyncLibraryPass {
             records: &records,
             mergingVersion: { bundle, version in
                 var other = version.bundle
-                // With decks off, preparation never reads the deck ledger.
-                // Join these deletions after the check below, or the same
-                // version would invalidate every preparation.
+                // With decks off, preparation never applies the bundle's deck
+                // ledger. Join these deletions after the check below, or the
+                // same version would invalidate every preparation.
                 if !syncsDecks, let incoming = LampSyncBundleLedgers.deckDeletions(in: other) {
                     versionDeckDeletions.merge(incoming)
                     other.deckDeletions = nil
@@ -675,6 +682,11 @@ public struct LampSyncLibraryPass {
                     from: library, fileManager: self.fileManager, readingState: readingState,
                     syncsDecks: syncsDecks, syncsPlanProgress: libraryOwnsPlans
                 )
+                if let mirroredDecksRoot {
+                    mirrorDeckDeletions = try LampPresentationDeckSync.deletions(
+                        in: mirroredDecksRoot, mirroring: source, fileManager: self.fileManager
+                    )
+                }
             },
             contributing: { bundle in
                 // The store folds in versions afresh on each write attempt,
@@ -693,6 +705,9 @@ public struct LampSyncLibraryPass {
                 }
                 if let folded = learned.foldedLedger { ledgers?.personal = folded }
                 try ledgers?.apply(to: &bundle)
+                for (id, date) in mirrorDeckDeletions.deletedAt where LampPresentationDeckSync.mirrorCanDelete(id) {
+                    versionDeckDeletions.record(id, at: date)
+                }
                 if !versionDeckDeletions.isEmpty {
                     try bundle.mergeDeckDeletions(versionDeckDeletions)
                 }

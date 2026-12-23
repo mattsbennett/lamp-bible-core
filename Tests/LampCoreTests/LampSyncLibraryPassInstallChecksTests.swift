@@ -1992,7 +1992,7 @@ struct LampSyncLibraryPassInstallChecksTests {
         /// One whole pass, answering the paths it took in.
         func pass(
             syncsWorkspaceFiles: Bool = false, defaultsDomain: String?? = .none,
-            syncsDecks: Bool = true, adoptsEditableModules: Bool = false,
+            syncsDecks: Bool = true, mirroredDecksRoot: URL? = nil, adoptsEditableModules: Bool = false,
             log: @escaping LampSyncLog = { _, _, _ in },
             here: String = LampSyncLibraryPass.defaultHere,
             settings: LampSyncLibraryPass.Settings = .macDefaults,
@@ -2012,7 +2012,8 @@ struct LampSyncLibraryPassInstallChecksTests {
                     library: link.map { LampLibrary(rootURL: $0) } ?? library, store: store, source: source, preferenceSource: source,
                     workspace: workspace, defaults: defaults, defaultsDomain: defaultsDomain ?? suiteName,
                     deviceName: "Test device", syncsWorkspaceFiles: syncsWorkspaceFiles,
-                    syncsDecks: syncsDecks, adoptsEditableModules: adoptsEditableModules,
+                    syncsDecks: syncsDecks, mirroredDecksRoot: mirroredDecksRoot,
+                    adoptsEditableModules: adoptsEditableModules,
                     openWritings: openWritings, openNotes: openNotes, here: here, settings: settings, receiver: receiver,
                     seedHighlightModuleIDs: seedHighlightModuleIDs, setAside: setAside, log: log
                 ).run()

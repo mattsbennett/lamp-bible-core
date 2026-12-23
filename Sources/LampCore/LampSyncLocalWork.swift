@@ -43,8 +43,14 @@ public enum LampSyncLocalWork {
     /// by where it is. Each value is a modification time in milliseconds,
     /// and means nothing on its own: only the set, against the set taken when
     /// the last pass started.
+    ///
+    /// A client that mirrors a server's decks names the mirror and its source
+    /// in `mirroredDecks`, to publish the deletions recorded there
+    /// (`LampPresentationDeckSync.deleteDeck`). No pass writes that record, so
+    /// counting it leaves no work behind.
     public static func marks(
         inLibraryAt libraryRoot: URL,
+        mirroredDecks: (root: URL, source: String)? = nil,
         fileManager: FileManager = .default
     ) -> [String: Int64] {
         let root = libraryRoot.standardizedFileURL
@@ -92,6 +98,13 @@ public enum LampSyncLocalWork {
         for (path, time) in list(decks, from: root, fileManager: fileManager)
         where !LampPath.hasSuffix(LampPresentationDeckSync.deletionsFilename, in: path) {
             marks[path] = time
+        }
+        if let mirroredDecks, let time = mark(
+            of: LampPresentationDeckSync.decksDirectory(in: mirroredDecks.root).appendingPathComponent(
+                LampPresentationDeckSync.deletionsFilename(mirroring: mirroredDecks.source)
+            )
+        ) {
+            marks["Mirrored deck deletions"] = time
         }
         if let time = mark(of: decks.appendingPathComponent(
             LampPresentationDeckStore.assetsDirectoryName, isDirectory: true
@@ -270,9 +283,10 @@ extension LampSyncLocalWork {
     public static func marks(
         inLibraryAt libraryRoot: URL,
         includingWorkspaceFiles: Bool,
+        mirroredDecks: (root: URL, source: String)? = nil,
         fileManager: FileManager = .default
     ) -> [String: Int64] {
-        marks(inLibraryAt: libraryRoot, fileManager: fileManager).merging(
+        marks(inLibraryAt: libraryRoot, mirroredDecks: mirroredDecks, fileManager: fileManager).merging(
             workspaceMarks(
                 inLibraryAt: libraryRoot, includingWorkspaceFiles: includingWorkspaceFiles,
                 fileManager: fileManager

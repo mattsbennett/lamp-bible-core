@@ -6258,8 +6258,9 @@ theorem aSetFieldBeatsWhatItReplaced (now t r r' : Nat) :
       = (some (preferenceStamp now (some t)), some r') :=
   (aLaterEditSurvivesEitherWay _ _ (by unfold stampLE; simp [optKey, preferenceStamp]; omega)).2
 
--- With decks off, join the versions' deletion stamps per deck. Swift keeps
--- the current ledger's bytes (or its absence) if no deck advances.
+-- With decks off, join the versions' deletion stamps per deck, and those a
+-- client recorded in its own mirror of the decks. Swift keeps the current
+-- ledger's bytes (or its absence) if no deck advances.
 theorem deckDeletionAdvances (current incoming : Option Nat) :
     later current incoming ≠ current ↔ optKey current < optKey incoming := by
   cases current <;> cases incoming <;> simp [later, optKey] <;> omega

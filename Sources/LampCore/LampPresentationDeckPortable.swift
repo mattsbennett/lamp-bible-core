@@ -61,9 +61,14 @@ public struct LampPresentationDeckDeletionLedger: Codable, Equatable, Sendable {
     /// throwing: losing a deletion record is recoverable, refusing to sync is
     /// not.
     public static func decoded(from data: Data) -> LampPresentationDeckDeletionLedger {
+        readable(data) ?? LampPresentationDeckDeletionLedger()
+    }
+
+    /// Nil for a ledger this version cannot read, for a caller that is about
+    /// to replace it and would lose what it holds.
+    static func readable(_ data: Data) -> LampPresentationDeckDeletionLedger? {
         guard let ledger = try? JSONDecoder().decode(Self.self, from: data),
-              ledger.formatVersion == currentFormatVersion
-        else { return LampPresentationDeckDeletionLedger() }
+              ledger.formatVersion == currentFormatVersion else { return nil }
         return ledger
     }
 
