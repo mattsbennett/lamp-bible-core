@@ -176,6 +176,20 @@ extension LampSyncBundleLedgers {
         log: LampSyncLog = { _, _, _ in },
         afterRemovingDecks: () throws -> Void
     ) async throws -> Applied {
+        try await apply(
+            bundle, to: library, fileManager: fileManager, syncsDecks: syncsDecks,
+            syncsPlanProgress: syncsPlanProgress, openWritings: openWritings, removals: nil,
+            log: log, afterRemovingDecks: afterRemovingDecks
+        )
+    }
+
+    /// `removals` hears of the items as soon as they are removed, so they are
+    /// known even if a later step fails.
+    static func apply(
+        _ bundle: LampSyncSettingsBundle, to library: LampLibrary, fileManager: FileManager,
+        syncsDecks: Bool, syncsPlanProgress: Bool, openWritings: Set<String>, removals: LampSyncPassRemovals?,
+        log: LampSyncLog, afterRemovingDecks: () throws -> Void
+    ) async throws -> Applied {
         var applied = Applied()
 
         if let data = bundle.personalDeletions {
@@ -184,7 +198,9 @@ extension LampSyncBundleLedgers {
             let incoming = try? LampPersonalDeletionLedger.decode(data)
             if let incoming {
                 try await library.mergePersonalDeletionLedger(incoming)
-                applied.removedModuleWritings = try await library.applyLedgerReportingModuleWritings()
+                let removed = try await library.applyLedgerReportingRemovals()
+                applied.removedModuleWritings = removed.moduleWritings
+                removals?.note(removed.items)
                 applied.personalDeletionsApplied = true
             }
         }

@@ -39,6 +39,15 @@ public struct LampSyncLibraryPass {
         public let skippedItems: [LampSyncLibrarySide.Learned.SkippedItem]
         /// Notices created by this pass. Use the library's pending notices for presentation across launches.
         public let rescued: [LampRescueNotice]
+        /// The items this pass removed because another device deleted them,
+        /// beyond `outcome.deletedLocally`. A deletion applied again counts
+        /// nothing.
+        public let removed: Removals
+        /// The same, from passes over this library that threw since the last
+        /// one that returned a result. Those passes have no result of their
+        /// own, so theirs is told here once. It is held in memory, and a quit
+        /// leaves only the log's line. Nothing in `removed` is repeated.
+        public let removedByFailedPasses: Removals
         public let manifest: LampSyncLibraryManifest
         /// Uses closing membership. Nil on a documents-only pass, and on one
         /// cancelled after it committed, before the report was finished.
@@ -296,7 +305,20 @@ public struct LampSyncLibraryPass {
     /// names differ only in how a letter is written are two.
     private static var running: Set<Data> = []
 
+    /// What passes that threw had removed, by library as `running` names it.
+    private static var unreported: [Data: LampSyncPassRemovals] = [:]
+
     private static var lastAdoption: [LampExactID: LampLibrary.EditableModuleAdoption] = [:]
+
+    private func keepUnreported(_ removals: LampSyncPassRemovals, for key: Data) {
+        let removed = removals.report()
+        guard !removed.isEmpty else { return }
+        let kept = Self.unreported[key] ?? .init()
+        kept.absorb(removals)
+        Self.unreported[key] = kept
+        log(.notice, "Sync stopped after removing \(removed.items.count) item(s) deleted on another device",
+            removed.items.prefix(20).map(\.id.string).joined(separator: ", "))
+    }
 
     private func hasHighlightFile(_ moduleID: String, in records: LampSyncFileRecords) -> Bool {
         guard let path = try? LampSyncFolderLayout.modulePath(kind: .highlights, moduleID: moduleID),
@@ -342,6 +364,9 @@ public struct LampSyncLibraryPass {
         let key = Data(library.rootURL.resolvingSymlinksInPath().standardizedFileURL.path.utf8)
         guard Self.running.insert(key).inserted else { throw PassError.alreadyRunning }
         defer { Self.running.remove(key) }
+        let removals = LampSyncPassRemovals()
+        var returnsResult = false
+        defer { if !returnsResult { keepUnreported(removals, for: key) } }
         let macSettings: LampSyncBundleSettings?
         let libraryOwnsPlans: Bool
         switch settings {
@@ -636,7 +661,7 @@ public struct LampSyncLibraryPass {
                 let applied = try await LampSyncBundleLedgers.apply(
                     bundle, to: library, fileManager: self.fileManager, syncsDecks: syncsDecks,
                     syncsPlanProgress: libraryOwnsPlans, openWritings: openWritings?() ?? [],
-                    log: log, afterRemovingDecks: afterRemovingDecks
+                    removals: removals, log: log, afterRemovingDecks: afterRemovingDecks
                 )
                 sweptDecks = applied.sweptDecks
                 ledgerMerged = applied.personalDeletionsApplied
@@ -786,12 +811,18 @@ public struct LampSyncLibraryPass {
                 open: open, fileManager: fileManager)
             inventory?.logTotals(log)
         }
+        returnsResult = true
+        let removed = removals.report(besides: outcome.deletedLocally)
+        let earlier = Self.unreported.removeValue(forKey: key)?.report(
+            besides: outcome.deletedLocally, counted: removed
+        ) ?? .init()
         return Result(
             outcome: outcome, refusals: refused,
             gaps: gaps.filter { !outcome.withheld.contains($0.path) }, skippedHighlightSets: skippedHighlightSets,
             foldedHighlightSets: learned.foldedHighlightSets,
             adoption: adoption.map { ($0.module.id, $0.module.kind, $0.verdict, $0.skipped) },
             skippedItems: learned.skippedItems, rescued: learned.rescued,
+            removed: removed, removedByFailedPasses: earlier,
             manifest: manifest, workspaceInventory: inventory, workspaceGate: workspaceGate, preferences: plannedSettings?.merge
         )
     }

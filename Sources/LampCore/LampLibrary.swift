@@ -11691,15 +11691,19 @@ public actor LampLibrary {
     /// device's copy was last saved. Nothing new is recorded: the deletions
     /// are already in the ledger.
     public func applyPersonalDeletionLedger() throws {
-        _ = try applyLedgerReportingModuleWritings()
+        _ = try applyLedgerReportingRemovals()
     }
 
-    func applyLedgerReportingModuleWritings() throws -> [LampExactID: [String]] {
+    /// The writings removed from each editable module, and every note,
+    /// writing and highlight removed.
+    func applyLedgerReportingRemovals() throws
+        -> (moduleWritings: [LampExactID: [String]], items: [LampSyncPassRemovals.Item]) {
         let ledger = try personalDeletionLedger()
-        guard ledger.hasDeletions else { return [:] }
+        guard ledger.hasDeletions else { return ([:], []) }
         let queue = try openUserDatabase()
         return try queue.write { db in
             var removed: [LampExactID: [String]] = [:]
+            var items: [LampSyncPassRemovals.Item] = []
             for row in try Row.fetchAll(db, sql: """
                 SELECT id, module_id, last_modified FROM personal_devotionals WHERE id IN (
                     SELECT item_key FROM personal_sync_ledger WHERE kind = 'devotional' AND deleted_at IS NOT NULL
@@ -11710,21 +11714,28 @@ public actor LampLibrary {
                     let module: String = row["module_id"]
                     if module != LampPersonalModule.writing.id { removed[LampExactID(module), default: []].append(id) }
                     try db.execute(sql: "DELETE FROM personal_devotionals WHERE id = ?", arguments: [id])
+                    items.append(.init(kind: .devotional, id: id, moduleID: module))
                 }
             }
             for row in try Row.fetchAll(db, sql: """
-                SELECT id, last_modified FROM personal_notes WHERE id IN (
+                SELECT id, module_id, last_modified FROM personal_notes WHERE id IN (
                     SELECT item_key FROM personal_sync_ledger WHERE kind = 'note' AND deleted_at IS NOT NULL
                 )
                 """) {
                 let id: String = row["id"]
                 if ledger.isDeleted(.note, id, itemModified: row["last_modified"]) {
                     try Self.deleteNoteRow(db, id: id)
+                    items.append(.init(kind: .note, id: id, moduleID: row["module_id"]))
                 }
             }
             for row in try Row.fetchAll(db, sql: "SELECT id, last_modified FROM highlight_sets") {
                 let id: String = row["id"]
                 if ledger.isDeleted(.highlightSet, id, itemModified: row["last_modified"]) {
+                    items += try Row.fetchAll(db, sql: """
+                        SELECT set_id, ref, sc, ec, style, color FROM highlights WHERE set_id = ?
+                        """, arguments: [id]).map {
+                            .init(kind: .highlight, id: Self.highlightKey($0), moduleID: nil)
+                        }
                     try db.execute(sql: "DELETE FROM highlights WHERE set_id = ?", arguments: [id])
                     try db.execute(sql: "DELETE FROM highlight_themes WHERE set_id = ?", arguments: [id])
                     try db.execute(sql: "DELETE FROM highlight_sets WHERE id = ?", arguments: [id])
@@ -11734,6 +11745,7 @@ public actor LampLibrary {
                 SELECT id, set_id, ref, sc, ec, style, color FROM highlights
                 """) where ledger.isDeleted(.highlight, Self.highlightKey(row), itemModified: nil) {
                 try db.execute(sql: "DELETE FROM highlights WHERE id = ?", arguments: [row["id"] as Int64])
+                items.append(.init(kind: .highlight, id: Self.highlightKey(row), moduleID: nil))
             }
             for row in try Row.fetchAll(db, sql: "SELECT set_id, color, style FROM highlight_themes") {
                 let setID: String = row["set_id"], color: String = row["color"], style: Int = row["style"]
@@ -11745,7 +11757,7 @@ public actor LampLibrary {
                         """, arguments: [setID, color, style])
                 }
             }
-            return removed
+            return (removed, items)
         }
     }
 

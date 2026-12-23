@@ -473,7 +473,7 @@ public struct LampSyncLibrarySide: LampSyncSourceLibrary {
     /// and a later module deletion leaves their media folders behind.
     public func applyPersonalDeletionLedger(_ incoming: LampPersonalDeletionLedger) async throws {
         try await library.mergePersonalDeletionLedger(incoming)
-        gathered.appliedLedger(removing: try await library.applyLedgerReportingModuleWritings())
+        gathered.appliedLedger(removing: try await library.applyLedgerReportingRemovals().moduleWritings)
     }
 
     /// Describe every installed archive you put in `gathered.local` with
