@@ -8760,6 +8760,8 @@ public actor LampLibrary {
     /// written, dated and recorded as `setPersonalVerseNote` does it. A notes
     /// module that has been deleted throws `moduleNotFound` before either
     /// check, as it does there.
+    /// Words the database would cut short throw too, so that `.saved` always
+    /// means all of them.
     public func savePersonalVerseNote(
         _ edit: VerseNoteEdit,
         reference: Int,
@@ -8769,6 +8771,10 @@ public actor LampLibrary {
         try openUserDatabase().write { db in
             try Self.requireNotesModule(db, id: moduleID)
             guard !edit.isEmpty else { return .blank }
+            // GRDB binds text up to the first NUL. The rest would go, and the caller be told it was saved.
+            guard !edit.content.utf8.contains(0), edit.title?.utf8.contains(0) != true else {
+                throw LampLibraryError.invalidPersonalContent("This note has a hidden character (NUL) that Lamp can\u{2019}t save.")
+            }
             let row = try Self.shownNoteRow(db, reference: reference, moduleID: moduleID)
             let stored = row.map(makeVerseNote)
             if let stored {

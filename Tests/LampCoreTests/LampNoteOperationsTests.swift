@@ -425,6 +425,23 @@ struct LampNoteOperationsTests {
         #expect(try await stored(library, module) == before)
     }
 
+    /// The database keeps text only up to a NUL.
+    @Test(arguments: [("Title", "Before\0After"), ("Ti\0tle", "Edited")])
+    func aCheckedSaveNeverStoresPartOfTheWords(title: String, content: String) async throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let (library, _) = try await libraries()
+        let module = LampPersonalModule.notes.id
+        try await library.saveVerseNote(note("Held", in: module), preserveLastModified: true)
+        let held = try #require(try await shown(library, module))
+        let before = try await stored(library, module)
+        await #expect(throws: LampLibraryError.self) {
+            _ = try await library.savePersonalVerseNote(
+                .init(title: title, content: content), reference: second, moduleID: module, over: held
+            )
+        }
+        #expect(try await stored(library, module) == before)
+    }
+
     @Test(arguments: modules) func aNoteOnlyDatedAgainIsStillTheHeldOne(module: String) async throws {
         defer { try? FileManager.default.removeItem(at: root) }
         let (library, elsewhere) = try await libraries()
