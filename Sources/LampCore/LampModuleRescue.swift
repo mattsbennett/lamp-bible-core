@@ -129,7 +129,8 @@ struct LampModuleRescue {
     }
 
     /// `writtenAs` is what an earlier recovery wrote, to work out whether this
-    /// would write the same: a picture it gave a new ID keeps that one.
+    /// would write the same: a picture given a new ID there, in the same place
+    /// in the list, keeps that one.
     static func recoverNote(
         _ draft: LampVerseNote, under existing: LampVerseNote?, writtenAs written: LampVerseNote? = nil,
         dropped: inout Bool
@@ -145,14 +146,17 @@ struct LampModuleRescue {
         if let incoming = draft.mediaJSON {
             let entries = try Media.entries(incoming)
             if var combined = try? Media.entries(existing.mediaJSON) {
-                var earlier = (try? Media.entries(written?.mediaJSON))?.dropFirst(combined.count) ?? []
+                let earlier = (try? Media.entries(written?.mediaJSON)) ?? []
                 var renamed: [LampExactID: String] = [:]
                 for var entry in entries {
                     if let key = entry["id"] as? String,
                        let held = combined.first(where: { LampExactID.same($0["id"] as? String, key) }) {
                         if LampExactID.same(held["filename"] as? String, entry["filename"] as? String) { continue }
-                        let match = earlier.firstIndex { LampExactID.same($0["filename"] as? String, entry["filename"] as? String) }
-                        let fresh = match.flatMap { earlier.remove(at: $0)["id"] as? String } ?? UUID().uuidString
+                        let there = combined.count < earlier.count ? earlier[combined.count] : [:]
+                        let isSamePicture = LampExactID.same(there["filename"] as? String, entry["filename"] as? String)
+                        // Any other ID is another writer's, not one given here.
+                        let given = (there["id"] as? String).flatMap { UUID(uuidString: $0)?.uuidString == $0 ? $0 : nil }
+                        let fresh = isSamePicture ? given ?? UUID().uuidString : UUID().uuidString
                         renamed[LampExactID(key)] = fresh
                         entry["id"] = fresh
                     }

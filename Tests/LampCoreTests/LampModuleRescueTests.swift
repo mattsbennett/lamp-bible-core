@@ -578,6 +578,19 @@ struct LampModuleRescueTests {
         }
     }
 
+    /// Nothing was rescued, so no link says where the words came from.
+    @Test func aRecoveryOfWordsWrittenByHandWritesNothing() async throws {
+        try await withClients { a, _ in
+            try await a.library.setPersonalVerseNote(reference: first, content: "Same")
+            try await a.library.deleteEditableModule(id: "study")
+            let mine = try await a.library.verseNotes(reference: first)
+            let draft = LampVerseNote(moduleID: "study", reference: first, content: "Same")
+            let result = try #require(try await a.library.recoverNote(draft, over: nil))
+            #expect([result.note] == mine && !result.appended)
+            #expect(try await a.library.verseNotes(reference: first) == mine)
+        }
+    }
+
     /// The database keeps text only up to a NUL.
     @Test(arguments: ["title", "text", "pictures"], [true, false])
     func aRecoveryNeverStoresPartOfTheWords(cut part: String, namesTheVersion: Bool) async throws {
@@ -2668,6 +2681,43 @@ struct LampModuleRescueTests {
             #expect(edited.hasPrefix("![Old](media/p)\n\n---\n\nEdited ![New](media/"))
             #expect(edited.components(separatedBy: "---").count == 2)
         }
+    }
+
+    /// The module's note names a file twice, so only its place tells which entry was given a new ID.
+    @Test func aRenamedPictureIsKnownByItsPlace() async throws {
+        try await withClients { a, _ in
+            try await twoOfOnePicture(a, second: "p")
+            let held = try await studyNote(a)
+            try await remove(a)
+            let saved = try #require(try await a.library.verseNotes(reference: first).first)
+            let same = try #require(try await a.library.recoverNote(held, over: held))
+            #expect(same.note == saved && same.appended)
+        }
+    }
+
+    /// Another writer gave the picture an ID of its own, which rescuing the draft's version never would.
+    @Test func anotherWritersPictureIDIsNotARescues() async throws {
+        try await withClients { a, _ in
+            try await twoOfOnePicture(a, second: "p")
+            let held = try await studyNote(a)
+            try await twoOfOnePicture(a, second: "cover")
+            try await remove(a)
+            let draft = LampVerseNote(moduleID: "study", reference: first, content: "Mine")
+            let kept = try #require(try await a.library.recoverNote(draft, over: held)).note.content
+            #expect(kept.contains("![Two](media/cover)") && kept.hasSuffix("---\n\nMine"))
+        }
+    }
+
+    private func twoOfOnePicture(_ a: Client, second: String) async throws {
+        try await addPicture(a)
+        let folder = try #require(LampLibrary.noteMediaFolderURL(rootURL: a.library.rootURL, reference: first))
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        try Data([1]).write(to: folder.appendingPathComponent("old.png"))
+        try await a.library.setPersonalVerseNote(reference: first, content: "![Old](media/p)",
+            mediaJSON: #"[{"id":"p","filename":"old.png"}]"#)
+        try await a.library.setPersonalVerseNote(
+            reference: first, moduleID: "study", content: "![One](media/q) ![Two](media/\(second))", footnotes: [],
+            mediaJSON: #"[{"id":"q","filename":"new.png"},{"id":"\#(second)","filename":"new.png"}]"#)
     }
 
     @Test func unreadableMediaDoesNotBlockAppending() async throws {
