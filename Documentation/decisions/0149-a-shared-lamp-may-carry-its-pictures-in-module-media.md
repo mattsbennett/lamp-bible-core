@@ -62,9 +62,10 @@ not fit here. If the install fails before its database goes in,
 it removes only the files it placed and that are still those files. Once the
 database is in, its pictures stay with it.
 
-**Kinds.** A table on any kind but a book or commentary is dropped, nothing
-placed, and the import counts what it skipped (owner, 2026-12-02): an app
-from before notes or writings gain media must still take in their text.
+**Kinds.** A table on any kind but a book, commentary or dictionary (added
+2026-12-22) is dropped, nothing placed, and the import counts what it
+skipped (owner, 2026-12-02): an app from before notes or writings gain
+media must still take in their text.
 
 **Export** (`LampLibrary.exportModuleCarryingMedia(moduleID:to:)`, a method
 rather than an export format, since the formats are offered for every kind;

@@ -40,7 +40,7 @@ enum LampMapShapes {
     /// few frames a second.
     static let relief: CGImage? = {
         guard let url = LampResourceBundle.named("LampPresentationUI")?
-                .url(forResource: "relief", withExtension: "jpg", subdirectory: "Maps"),
+                .url(forResource: "relief", withExtension: "jxl", subdirectory: "Maps"),
               let source = CGImageSourceCreateWithURL(url as CFURL, nil),
               let read = CGImageSourceCreateImageAtIndex(source, 0, nil)
         else { return nil }

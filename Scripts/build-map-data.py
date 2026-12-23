@@ -20,8 +20,9 @@ Usage:
 
 where NATURAL_EARTH_DIR holds one folder per layer as Natural Earth unzips
 them (`ne_10m_land/ne_10m_land.shp`), and PYLIB is a folder with shapely and
-pyshp installed (`pip install --target PYLIB shapely pyshp`). It writes into
-the core package's resource folders, beside this script's.
+pyshp installed (`pip install --target PYLIB shapely pyshp`), and `cjxl`
+(libjxl). It writes into the core package's resource folders, beside this
+script's.
 
 The output is deterministic, so a rebuild from the same sources changes
 nothing.
@@ -253,18 +254,21 @@ def write_shapes():
 
 def write_relief():
     """The whole area's shaded relief, cut from SR_50M (30 pixels a degree,
-    from 180°W and 90°N), as a grey JPEG."""
+    from 180°W and 90°N), as a grey JPEG repacked without loss as JPEG XL."""
     pixels = 30
     x = round((WHOLE[0] + 180) * pixels)
     y = round((90 - WHOLE[3]) * pixels)
     width = round((WHOLE[2] - WHOLE[0]) * pixels)
     height = round((WHOLE[3] - WHOLE[1]) * pixels)
-    path = os.path.join(DRAWING_OUT, "relief.jpg")
+    path = os.path.join(DRAWING_OUT, "relief.jxl")
+    drawn = os.path.join(DRAWING_OUT, "relief.jpg")
     subprocess.run(
         ["sips", "--cropOffset", str(y), str(x), "-c", str(height), str(width),
-         "-s", "format", "jpeg", "-s", "formatOptions", "70", RELIEF, "--out", path],
+         "-s", "format", "jpeg", "-s", "formatOptions", "70", RELIEF, "--out", drawn],
         check=True, stdout=subprocess.DEVNULL,
     )
+    subprocess.run(["cjxl", "--quiet", "--lossless_jpeg=1", "-e", "10", drawn, path], check=True)
+    os.remove(drawn)
     print(f"relief: {width}x{height}, {os.path.getsize(path):,} bytes")
 
 

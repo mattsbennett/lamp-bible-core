@@ -142,7 +142,7 @@ struct LampModuleMediaExportTests {
         let named = try LampModuleMedia.carriablePaths(databaseAt: commentary, moduleID: "EXR_John", kind: .commentary)
         #expect(named.contains("prologue-map.png") && named.contains("talk.m4a"), "\(named)")
         #expect(Set(named).count == named.count)
-        #expect(try LampModuleMedia.carriablePaths(databaseAt: book, moduleID: "B", kind: .dictionary) == [])
+        #expect(try LampModuleMedia.carriablePaths(databaseAt: book, moduleID: "B", kind: .translation) == [])
     }
 
     // MARK: Never what the importer refuses
@@ -664,6 +664,16 @@ struct LampModuleMediaExportTests {
                 try db.execute(sql: object["sql"])
             }
         }
+    }
+
+    /// A dictionary's or commentary's pictures need an ID that is a plain
+    /// name, as an import does; a book's don't.
+    @Test func aPictureIsPlaceableOnlyWhereAnImportWouldPlaceIt() {
+        for (kind, plainOnly) in [(LampModuleKind.dictionary, true), (.commentary, true), (.book, false)] {
+            #expect(LampModuleMedia.isPlaceable("map.png", moduleID: "study-words", kind: kind))
+            #expect(LampModuleMedia.isPlaceable("map.png", moduleID: "Study Words", kind: kind) == !plainOnly)
+        }
+        #expect(!LampModuleMedia.isPlaceable("maps/map.png", moduleID: "study-words", kind: .dictionary))
     }
 
     /// A file that grows while it is read refuses the export: one being

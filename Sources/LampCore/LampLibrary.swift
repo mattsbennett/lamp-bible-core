@@ -767,6 +767,26 @@ public actor LampLibrary {
             destination = { path in
                 (try? LampSyncFolderLayout.commentaryMediaPath(moduleID: module.id, filename: path)).flatMap { byPath[$0] }
             }
+        } else if module.kind == .dictionary {
+            let dictionaries = try installedDatabases().map(\.module).filter { $0.kind == .dictionary }.map(\.id)
+            let ids = LampBookMediaFiles.DictionaryIDs(
+                dictionaries: dictionaries.contains { $0.utf8.elementsEqual(module.id.utf8) }
+                    ? dictionaries : dictionaries + [module.id],
+                remotePaths: [String]()
+            )
+            destination = { [fileManager] path in
+                guard let remotePath = try? LampSyncFolderLayout.dictionaryMediaPath(moduleID: module.id, filename: path)
+                else { return nil }
+                return LampBookMediaFiles.installURL(
+                    forDictionaryRemotePath: remotePath, ids: ids,
+                    folders: { id, others in
+                        LampBookMediaFiles.libraryFolders(
+                            libraryRootURL: root, moduleID: id, kind: .dictionary, otherModulesOfKind: others
+                        )
+                    },
+                    fileManager: fileManager
+                )
+            }
         } else {
             // A book whose ID is another installed book's in another case
             // has no folder of its own on a volume that ignores case, and
@@ -941,7 +961,7 @@ public actor LampLibrary {
         )
     }
 
-    /// Exports `moduleID`, a book or a commentary, as a `.lamp` carrying the
+    /// Exports `moduleID`, of a kind that places media, as a `.lamp` carrying the
     /// pictures and recordings it names that are here, for another library
     /// or a phone to import with them (`installReporting`). Those not here
     /// and a book's web addresses are left out and counted. A new method

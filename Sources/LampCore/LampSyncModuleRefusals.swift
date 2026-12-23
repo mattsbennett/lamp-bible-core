@@ -80,7 +80,7 @@ struct LampSyncModuleRefusals {
     typealias Member = LampSyncLibraryPass.SetAside
 
     // Bump when install rules change so an upgrade can accept old downloads.
-    static let rules = 1
+    static let rules = 2
 
     fileprivate enum Damage: String, Codable {
         case decompression, archive, integrity

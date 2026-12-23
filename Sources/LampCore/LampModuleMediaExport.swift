@@ -43,7 +43,7 @@ public struct LampModuleMediaExport: Equatable, Sendable {
 /// writes what it would refuse.
 extension LampModuleMedia {
     public enum ExportError: Error, Equatable, LocalizedError {
-        /// Only books and commentaries carry media.
+        /// Only books, commentaries and dictionaries carry media.
         case kindCarriesNoMedia(LampModuleKind)
         /// More files, or more bytes, than an import takes.
         case moreThanLampTakes(LampModuleMediaExport)
@@ -200,13 +200,18 @@ extension LampModuleMedia {
     }
 
     /// Whether an import would have a place for `path` at all: the server
-    /// path sync would give it, which a commentary whose ID is not a plain
-    /// name has none of. Found by Codex.
+    /// path sync would give it, which a commentary or dictionary whose ID is
+    /// not a plain name has none of. Found by Codex.
     static func isPlaceable(_ path: String, moduleID: String, kind: LampModuleKind) -> Bool {
         if kind == .commentary {
             guard let remote = try? LampSyncFolderLayout.commentaryMediaPath(moduleID: moduleID, filename: path)
             else { return false }
             return LampSyncFolderLayout.kind(of: remote) == .commentaryMedia
+        }
+        if kind == .dictionary {
+            guard let remote = try? LampSyncFolderLayout.dictionaryMediaPath(moduleID: moduleID, filename: path)
+            else { return false }
+            return LampSyncFolderLayout.kind(of: remote) == .dictionaryMedia
         }
         guard let remote = try? LampSyncFolderLayout.bookMediaPath(moduleID: moduleID, path: path) else { return false }
         return LampSyncFolderLayout.kind(of: remote) == .bookMedia

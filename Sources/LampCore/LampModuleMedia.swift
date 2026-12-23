@@ -17,9 +17,9 @@ import LampModuleKit
 /// it. A `.lamp` being shared may hold it. Compilers never write it.
 ///
 /// Every check here runs before anything is written, and a table that fails
-/// one refuses the whole file. Only books and commentaries place media. The
-/// table on any other kind is dropped with nothing placed, and the import
-/// says so: an older app must still take in the text of a kind that later
+/// one refuses the whole file. Only books, commentaries and dictionaries
+/// place media. The table on any other kind is dropped with nothing placed,
+/// and the import says so: an older app must still take in the text of a kind that later
 /// gains media.
 public enum LampModuleMedia {
     // Bump LampSyncModuleRefusals.rules if media checks change what sync refuses.
@@ -52,7 +52,7 @@ public enum LampModuleMedia {
 
     /// Whether `kind` places media this version.
     static func placesMedia(_ kind: LampModuleKind) -> Bool {
-        kind == .book || kind == .commentary
+        kind == .book || kind == .commentary || kind == .dictionary
     }
 
     // MARK: Reading and checking
@@ -160,12 +160,16 @@ public enum LampModuleMedia {
     }
 
     /// The media the module itself names: a book's in `book_modules`, a
-    /// commentary's in each volume's `media_json`, decoded as a reader
-    /// decodes them.
+    /// commentary's in each volume's `media_json`, a dictionary's in each
+    /// article's, decoded as a reader decodes them.
     static func namedMedia(in db: Database, moduleID: String, kind: LampModuleKind) throws -> [LampBookMedia] {
         switch kind {
         case .commentary:
             return try LampCommentaryReader.media(in: db, module: .init(id: moduleID, name: moduleID))
+        case .dictionary:
+            return try LampDictionaryReader.media(
+                in: db, module: .init(id: moduleID, name: moduleID, isHeadword: false)
+            )
         default:
             let json = try String.fetchOne(db, sql: """
                 SELECT CASE WHEN typeof(media_json) = 'text' THEN media_json END
@@ -176,7 +180,7 @@ public enum LampModuleMedia {
     }
 
     /// The folder rules a kind's media follows.
-    static func folderKind(_ kind: LampModuleKind) -> LampBookMediaFiles.Kind {
+    package static func folderKind(_ kind: LampModuleKind) -> LampBookMediaFiles.Kind {
         switch kind {
         case .dictionary: .dictionary
         case .commentary: .commentary

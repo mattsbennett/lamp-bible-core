@@ -14,8 +14,9 @@ item is done, and so is the follow-up, the library placing by `prepare` and
 What landed differs from the plan below in these, each found by review or a
 test:
 
-- A table on a kind other than a book or commentary is dropped and its files
-  counted, not refused (the owner's amendment at the end).
+- A table on a kind other than a book, commentary or dictionary (added
+  2026-12-22) is dropped and its files counted, not refused (the owner's
+  amendment at the end).
 - A book whose ID is an installed book's in another case takes no pictures,
   stricter than sync, which shares the folder (0149).
 - An install that fails after its database went in keeps the pictures it

@@ -352,7 +352,7 @@ enum LampModuleCLI {
         }
     }
 
-    /// Writes a book or commentary `.lamp` carrying the pictures and
+    /// Writes a book, commentary or dictionary `.lamp` carrying the pictures and
     /// recordings it names from `folderPath`, its media folder, as the Mac's
     /// export writes one from a library: for a module to share with its
     /// pictures, and for fixtures.
@@ -369,7 +369,7 @@ enum LampModuleCLI {
             let count = try LampModuleMedia.writeCarryingMedia(moduleAt: source, to: output) { _, kind in
                 LampBookMediaFiles.Folders(
                     read: [folder], install: folder, anchor: folder, kindOnly: [folder],
-                    kind: kind == .commentary ? .commentary : .book
+                    kind: LampModuleMedia.folderKind(kind)
                 )
             }
             print("Embedded media in \(output.path)")

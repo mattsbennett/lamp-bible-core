@@ -431,17 +431,53 @@ struct LampModuleMediaImportTests {
         #expect(chapter.verses.first?.text == "In the beginning")
     }
 
-    @Test func aSharedDictionaryKeepsReferencesButPlacesNoFiles() async throws {
+    /// A dictionary's pictures go where its reader and the passes look, and
+    /// the stored module carries none.
+    @Test func aDictionarysPicturesGoInItsOwnFolder() async throws {
         let fixture = try Fixture()
         defer { fixture.remove() }
         let plain = try DictionaryMediaFixture.lamp(id: "words", in: fixture.root)
         let source = try fixture.carrying(plain, files: [("one.png", Self.one)])
         let installation = try await fixture.library.installReporting(from: source)
-        #expect(LampModuleMedia.folderKind(.dictionary) == .dictionary)
-        #expect(installation.media.skippedForKind == 1)
-        #expect(!FileManager.default.fileExists(atPath: fixture.libraryRoot.appendingPathComponent("Media").path))
+        #expect(installation.media.files.map(\.outcome) == [.placed])
+        #expect(installation.media.skippedForKind == 0)
+        #expect(try !fixture.tables(in: fixture.stored("Databases", "sqlite")).contains("module_media"))
+        let folders = LampBookMediaFiles.libraryFolders(
+            libraryRootURL: fixture.libraryRoot, moduleID: "words", kind: .dictionary, otherModulesOfKind: ["words"]
+        )
+        let shown = try #require(LampBookMediaFiles.url(for: "one.png", in: folders))
+        #expect(shown.path.hasSuffix("Media/Dictionaries/words/one.png"))
+        #expect(try Data(contentsOf: shown) == Self.one)
+        let again = try await fixture.library.installReporting(from: source)
+        #expect(again.media.files.map(\.outcome) == [.alreadyHere])
         let article = try await fixture.library.dictionaryArticle(moduleID: "words", key: "map")
         #expect(article?.media.map(\.filename) == ["one.png"])
+    }
+
+    /// Two dictionaries whose IDs differ only in case share a folder on a
+    /// volume that ignores case, so the second one's pictures have no place.
+    @Test func aDictionarysPicturesNeverGoInAnothersFolder() async throws {
+        let fixture = try Fixture()
+        defer { fixture.remove() }
+        for (id, outcome) in [("Words", LampModuleMediaReport.Outcome.placed), ("words", .leftAlone(.noPlaceHere))] {
+            let folder = fixture.root.appendingPathComponent("from-\(outcome == .placed)", isDirectory: true)
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            let plain = try DictionaryMediaFixture.lamp(id: id, in: folder)
+            let source = try fixture.carrying(plain, files: [("one.png", id == "Words" ? Self.one : Self.two)])
+            let installation = try await fixture.library.installReporting(from: source)
+            #expect(installation.media.files.map(\.outcome) == [outcome])
+            // Only the other dictionary's ID stands in the way, not its folder.
+            try? FileManager.default.removeItem(at: fixture.libraryRoot.appendingPathComponent("Media"))
+        }
+    }
+
+    /// A picture no article names refuses the file, as for a book.
+    @Test func aDictionaryCarryingAPictureItNeverNamesIsRefused() async throws {
+        let fixture = try Fixture()
+        defer { fixture.remove() }
+        let plain = try DictionaryMediaFixture.lamp(id: "words", in: fixture.root)
+        let source = try fixture.carrying(plain, files: [("one.png", Self.one), ("other.png", Self.two)])
+        await #expect(throws: LampLibraryError.self) { try await fixture.library.installReporting(from: source) }
     }
 
     // MARK: Refused whole

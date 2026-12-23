@@ -1625,7 +1625,7 @@ and the matching entries are in `devotional_entries.media_json` and `note_entrie
 Those folders carry what the reader writes in Lamp. Nothing yet places a published notes
 module's files there, so its references reach the app without their images.
 
-**A `.lamp` being shared may carry its files.** A book's or commentary's `.lamp` exported with
+**A `.lamp` being shared may carry its files.** A book's, commentary's or dictionary's `.lamp` exported with
 its media (the Mac's export, or `lamp-module embed-media <module.lamp> <media folder> <output.lamp>`)
 holds a `module_media` table: one row per file, `path` (as sync names it, under the module's
 folder), `size`, `sha256` and `bytes`. An import checks the table whole, places each file where
