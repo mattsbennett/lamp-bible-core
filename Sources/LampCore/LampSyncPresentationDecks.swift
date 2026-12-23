@@ -140,6 +140,9 @@ public enum LampPresentationDeckSync {
         fileManager: FileManager = .default
     ) throws -> Bool {
         guard mirrorCanDelete(deckID) else { throw MirrorDeletionRefusal.unsupportedID }
+        // Through a link, the record and the removal would land in another folder.
+        guard let folder = try attributes(of: decksDirectory(in: root), fileManager: fileManager) else { return false }
+        guard folder[.type] as? FileAttributeType == .typeDirectory else { throw MirrorDeletionRefusal.unconfirmedFile }
         guard let file = try mirroredFile(of: deckID, in: root, fileManager: fileManager) else { return false }
         guard holds(deckID, file) else { throw MirrorDeletionRefusal.unconfirmedFile }
         guard file.modified <= now else { throw MirrorDeletionRefusal.datedAhead }
@@ -169,6 +172,7 @@ public enum LampPresentationDeckSync {
         mirroring source: String,
         fileManager: FileManager = .default
     ) throws -> [String] {
+        guard isPlainDirectory(decksDirectory(in: root), fileManager: fileManager) else { return [] }
         let deletions = try deletions(in: root, mirroring: source, fileManager: fileManager)
         var removed: [String] = []
         for deckID in deletions.deletedAt.keys.sorted() where mirrorCanDelete(deckID) {

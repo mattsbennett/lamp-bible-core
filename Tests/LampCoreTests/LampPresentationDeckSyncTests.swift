@@ -382,6 +382,29 @@ struct LampPresentationDeckSyncTests {
         #expect(FileManager.default.fileExists(atPath: other.path))
     }
 
+    @Test func aFolderThatIsALinkIsLeft() throws {
+        let root = try makeRoot()
+        defer { try? FileManager.default.removeItem(at: root) }
+        try save(starter(id: "easter"), in: root, at: 0)
+        let easter = try stored(in: root)
+        #expect(try LampPresentationDeckSync.deleteDeck("easter", in: root, mirroring: server, at: later))
+        // Back as a stop before its removal leaves it, with a deck nothing has deleted.
+        try save(starter(id: "easter"), in: root, at: 0)
+        try save(starter(id: "sunday"), in: root, at: 0)
+        let folder = LampPresentationDeckSync.decksDirectory(in: root)
+        let elsewhere = root.appendingPathComponent("Elsewhere", isDirectory: true)
+        try FileManager.default.moveItem(at: folder, to: elsewhere)
+        try FileManager.default.createSymbolicLink(at: folder, withDestinationURL: elsewhere)
+        let before = try FileManager.default.contentsOfDirectory(atPath: elsewhere.path).sorted()
+        try #require(before.count == easter.count + 2)
+
+        #expect(throws: Refusal.unconfirmedFile) {
+            try LampPresentationDeckSync.deleteDeck("sunday", in: root, mirroring: server, at: later)
+        }
+        #expect(try LampPresentationDeckSync.finishDeletions(in: root, mirroring: server) == [])
+        #expect(try FileManager.default.contentsOfDirectory(atPath: elsewhere.path).sorted() == before)
+    }
+
     @Test func aDeckDatedAfterNowIsRefused() throws {
         let root = try makeRoot()
         defer { try? FileManager.default.removeItem(at: root) }
