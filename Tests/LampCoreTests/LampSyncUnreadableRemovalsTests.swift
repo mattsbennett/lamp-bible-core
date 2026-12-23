@@ -393,6 +393,42 @@ struct LampSyncUnreadableRemovalsTests {
         #expect(try await library.makeInstalledModulesEditable().map(\.verdict) == [.adopted])
     }
 
+    @Test(.enabled(if: geteuid() != 0, "root is not refused by permission bits"), arguments: [nil, 100] as [Int64?])
+    func aModuleThatCannotBeRemovedIsNotQueued(earlier: Int64?) async throws {
+        let a = try Client()
+        defer { a.remove() }
+        let library = a.library, root = library.rootURL, manager = FileManager.default
+        let module = try await library.install(from: SyncModuleFixture.studyBook(in: a.root))
+        let queued = earlier.map { [book: $0] } ?? [:]
+        try LampSyncRemovedModules(removedAt: queued).save(toLibraryAt: root)
+        let folder = root.appendingPathComponent("Databases")
+        try manager.setAttributes([.posixPermissions: 0o555], ofItemAtPath: folder.path)
+        defer { try? manager.setAttributes([.posixPermissions: 0o755], ofItemAtPath: folder.path) }
+        await #expect(throws: CocoaError.self) { try await library.removeQueuingForSync(module) }
+        #expect(try LampSyncRemovedModules.read(fromLibraryAt: root).removedAt == queued)
+        #expect(try await library.installedModules().map(\.id) == ["study"])
+
+        try manager.setAttributes([.posixPermissions: 0o755], ofItemAtPath: folder.path)
+        try await library.removeQueuingForSync(module, at: Date(timeIntervalSince1970: 5))
+        #expect(try LampSyncRemovedModules.read(fromLibraryAt: root).removedAt == [book: 5_000])
+        #expect(try await library.installedModules().isEmpty)
+        // Gone already, so what was queued stands.
+        await #expect(throws: LampLibraryError.self) { try await library.removeQueuingForSync(module, at: Date(timeIntervalSince1970: 6)) }
+        #expect(try LampSyncRemovedModules.read(fromLibraryAt: root).removedAt == [book: 6_000])
+    }
+
+    @Test func aModuleWhoseRemovalCannotBeQueuedStays() async throws {
+        let a = try Client()
+        defer { a.remove() }
+        let library = a.library
+        let module = try await library.install(from: SyncModuleFixture.studyBook(in: a.root))
+        try FileManager.default.createDirectory(
+            at: LampSyncRemovedModules.url(inLibraryAt: library.rootURL), withIntermediateDirectories: false
+        )
+        await #expect(throws: CocoaError.self) { try await library.removeQueuingForSync(module) }
+        #expect(try await library.installedModules().map(\.id) == ["study"])
+    }
+
     /// Asking which installs could be made editable changes nothing on disk.
     @Test func askingAboutInstallsLeavesADamagedQueue() async throws {
         let a = try Client()

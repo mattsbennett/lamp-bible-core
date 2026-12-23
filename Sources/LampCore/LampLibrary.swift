@@ -1257,6 +1257,32 @@ public actor LampLibrary {
         try removeInstalledFiles(moduleID: moduleID, reason: .reader)
     }
 
+    /// As `remove(moduleID:)`, having first queued the removal for sync:
+    /// afterwards there is nothing left to say the module was ever here, and
+    /// sync would fetch it back. One whose removal can't be queued stays.
+    ///
+    /// If the module can't be removed either, the queue goes back to what it
+    /// held. Left there, the next pass would delete from every other device
+    /// a module this one still has.
+    public func removeQueuingForSync(_ module: LampInstalledModule, at date: Date = Date()) throws {
+        let lock = try lockModuleIDs()
+        defer { lock.unlock() }
+        let withdraw = try LampSyncRemovedModules.recordForRemoval(
+            of: module, inLibraryAt: rootURL, at: date, fileManager: fileManager
+        )
+        do {
+            try removeInstalledFiles(moduleID: module.id, reason: .reader)
+        } catch {
+            // The database goes first, so with it here nothing has gone.
+            if fileManager.fileExists(atPath: installedFileURLs(for: module.id).database.path) {
+                do { try withdraw() } catch {
+                    NSLog("Lamp couldn't take back the removal of a module that is still installed: %@", String(describing: error))
+                }
+            }
+            throw error
+        }
+    }
+
     // The gather already hashed this archive. Do not stamp a pick that
     // landed since, and give the deletion check the identity after stamping.
     func clearInstalledArrivalDate(

@@ -263,12 +263,36 @@ public struct LampSyncRemovedModules: Codable, Equatable, Sendable {
         LampSyncEditableModules.stampRecord(now: now, held: module.renamedAt) ?? .max
     }
 
-    static func record(
-        id: String, kind: LampModuleKind, inLibraryAt libraryRoot: URL, at time: Int64, fileManager: FileManager
-    ) throws -> String? {
+    /// Records a removal, and answers with what puts the queue back as it
+    /// was, for a module that then couldn't be removed.
+    static func recordForRemoval(
+        of module: LampInstalledModule, inLibraryAt libraryRoot: URL, at date: Date, fileManager: FileManager
+    ) throws -> () throws -> Void {
+        guard let path = queuedPath(id: module.id, kind: module.kind) else { return {} }
+        let (earlier, recorded) = try update(inLibraryAt: libraryRoot, fileManager: fileManager) { records in
+            let earlier = records.removedAt[path]
+            records.record(path, at: LampSyncSavedAt.milliseconds(date))
+            return (earlier, records.removedAt[path])
+        }
+        return {
+            try update(inLibraryAt: libraryRoot, fileManager: fileManager) { records in
+                // Another removal recorded since stays.
+                if records.removedAt[path] == recorded { records.removedAt[path] = earlier }
+            }
+        }
+    }
+
+    private static func queuedPath(id: String, kind: LampModuleKind) -> String? {
         guard let path = try? LampSyncFolderLayout.modulePath(
             kind: LampSyncContentKind(kind), moduleID: id
         ), LampSyncLocalDeletion.target(of: path).isAllowed else { return nil }
+        return path
+    }
+
+    static func record(
+        id: String, kind: LampModuleKind, inLibraryAt libraryRoot: URL, at time: Int64, fileManager: FileManager
+    ) throws -> String? {
+        guard let path = queuedPath(id: id, kind: kind) else { return nil }
         // Refused by core's rule, which is the same rule every client's
         // `deleteLocally` answers to. Recording a deletion no client carries
         // out is how an imported module whose ID is `notes` would tombstone
