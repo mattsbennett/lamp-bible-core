@@ -1314,9 +1314,7 @@ public struct LampSyncLibraryPass {
         let syncsWorkspaceFiles = self.syncsWorkspaceFiles
         // A removal queued during the workspace export may postdate
         // the copy it returns. Only the earlier queue can be cancelled.
-        let inspected = try LampSyncRemovedModules.read(
-            fromLibraryAt: library.rootURL, fileManager: fileManager
-        ).removedAt
+        let inspected = try await library.settledRemovals(fileManager: fileManager).removedAt
         await Self.beforeWorkspaceGather?()
         let (described, installedTimes, migrated, workspaceSizes) = try await Task.detached {
             let workspaces = try await LampSyncLocalFiles.workspaceFiles(
@@ -1520,7 +1518,7 @@ public struct LampSyncLibraryPass {
         }
         // Removed modules and individual documents share a queue because
         // neither deletion leaves a trace in the personal ledger.
-        var removals = try LampSyncRemovedModules.read(fromLibraryAt: library.rootURL, fileManager: fileManager).removedAt
+        var removals = try await library.settledRemovals(fileManager: fileManager).removedAt
         // A move queues its sources before copying. Until it finishes, keep
         // that evidence on disk and never count the original as made again.
         if sweep.hasDrafts {

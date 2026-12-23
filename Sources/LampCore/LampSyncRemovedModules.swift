@@ -123,6 +123,27 @@ public struct LampSyncRemovedModules: Codable, Equatable, Sendable {
         }
     }
 
+    /// Moves a link or folder standing where the queue belongs out of its
+    /// way, never following it, so that an erase can go on. Everywhere else
+    /// one stops a sync, since what the queue held may be behind it.
+    public static func setAsideWhatIsNoQueue(
+        inLibraryAt libraryRoot: URL, fileManager: FileManager = .default
+    ) throws {
+        queueLock.lock()
+        defer { queueLock.unlock() }
+        let url = url(inLibraryAt: libraryRoot)
+        let attributes: [FileAttributeKey: Any]
+        do {
+            attributes = try fileManager.attributesOfItem(atPath: url.path)
+        } catch CocoaError.fileNoSuchFile, CocoaError.fileReadNoSuchFile {
+            return
+        }
+        guard attributes[.type] as? FileAttributeType != .typeRegular else { return }
+        try fileManager.moveItem(
+            at: url, to: libraryRoot.appendingPathComponent("\(damagedPrefix)\(UUID().uuidString).json")
+        )
+    }
+
     static let damagedPrefix = ".lamp-sync-removed-modules-damaged-"
 
     @TaskLocal static var logDamagedQueue: @Sendable (String) -> Void = { NSLog("%@", $0) }

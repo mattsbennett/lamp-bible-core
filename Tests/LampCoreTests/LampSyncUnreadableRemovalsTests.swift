@@ -58,7 +58,7 @@ struct LampSyncUnreadableRemovalsTests {
             try manager.moveItem(at: Self.kept(root), to: queue)
         }
 
-        private static func kept(_ root: URL) -> URL {
+        static func kept(_ root: URL) -> URL {
             root.deletingLastPathComponent().appendingPathComponent("kept-\(root.lastPathComponent).json")
         }
     }
@@ -415,6 +415,93 @@ struct LampSyncUnreadableRemovalsTests {
         // Gone already, so what was queued stands.
         await #expect(throws: LampLibraryError.self) { try await library.removeQueuingForSync(module, at: Date(timeIntervalSince1970: 6)) }
         #expect(try LampSyncRemovedModules.read(fromLibraryAt: root).removedAt == [book: 6_000])
+    }
+
+    /// With its folder closed Lamp can't tell whether the module is there, and hasn't removed it.
+    @Test(.enabled(if: geteuid() != 0, "root is not refused by permission bits"))
+    func aModuleThatCannotBeLookedForIsNotQueued() async throws {
+        let a = try Client()
+        defer { a.remove() }
+        let library = a.library, root = library.rootURL, manager = FileManager.default
+        let module = try await library.install(from: SyncModuleFixture.studyBook(in: a.root))
+        let folders = ["Databases", "Modules"].map(root.appendingPathComponent).filter { manager.fileExists(atPath: $0.path) }
+        for folder in folders { try manager.setAttributes([.posixPermissions: 0o000], ofItemAtPath: folder.path) }
+        defer { for folder in folders { try? manager.setAttributes([.posixPermissions: 0o755], ofItemAtPath: folder.path) } }
+        await #expect(throws: (any Error).self) { try await library.removeQueuingForSync(module) }
+        #expect(try LampSyncRemovedModules.read(fromLibraryAt: root).removedAt.isEmpty)
+        for folder in folders { try manager.setAttributes([.posixPermissions: 0o755], ofItemAtPath: folder.path) }
+        #expect(try await library.installedModules().map(\.id) == ["study"])
+    }
+
+    /// The reader confirms the removal of an installed module that has been made editable meanwhile.
+    @Test func aModuleMadeEditableSinceIsNotQueued() async throws {
+        let a = try Client()
+        defer { a.remove() }
+        let library = a.library
+        let module = try await library.install(from: SyncModuleFixture.study.file(in: a.root, content: "Installed"))
+        try #require(try await library.makeInstalledModulesEditable().map(\.verdict) == [.adopted])
+        await #expect(throws: LampLibraryError.self) { try await library.removeQueuingForSync(module) }
+        #expect(try LampSyncRemovedModules.read(fromLibraryAt: library.rootURL).removedAt.isEmpty)
+        #expect(try await library.editableModules().map(\.id) == ["study"])
+    }
+
+    /// A pass reads the queue while another process is removing a book, whose removal then fails.
+    @Test(.enabled(if: geteuid() != 0, "root is not refused by permission bits"))
+    func aRemovalUnderWayIsNotPublishedBeforeItIsDone() async throws {
+        let a = try Client()
+        defer { a.remove() }
+        let root = a.library.rootURL
+        let module = try await a.library.install(from: SyncModuleFixture.studyBook(in: a.root))
+        _ = try await a.pass()
+        try #require(a.store.body(at: book) != nil)
+        let folder = root.appendingPathComponent("Databases"), removing = LampLibrary(rootURL: root)
+        let queued = DispatchSemaphore(value: 0), done = DispatchSemaphore(value: 0), reads = LockedCount()
+        try await LampLibrary.$beforeSettledRemovals.withValue({
+            // The gather's last look at the queue.
+            guard reads.next() == 2 else { return }
+            Task.detached {
+                await #expect(throws: CocoaError.self) {
+                    try await LampLibrary.$whileRemovalIsQueued.withValue({
+                        try? FileManager.default.setAttributes([.posixPermissions: 0o555], ofItemAtPath: folder.path)
+                        queued.signal()
+                        // A read that waits for nothing is over by then.
+                        Thread.sleep(forTimeInterval: 0.3)
+                    }) { try await removing.removeQueuingForSync(module) }
+                }
+                try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: folder.path)
+                done.signal()
+            }
+            queued.wait()
+        }) {
+            _ = try await a.pass()
+        }
+        #expect(reads.next() == 3)
+        await Task.detached { done.wait() }.value
+        #expect(a.store.body(at: book) != nil)
+        #expect(try LampSyncRemovedModules.read(fromLibraryAt: root).removedAt.isEmpty)
+    }
+
+    private final class LockedCount: @unchecked Sendable {
+        private let lock = NSLock()
+        private var count = 0
+        func next() -> Int { lock.withLock { count += 1; return count } }
+    }
+
+    /// An erase moves what stands in the queue's place aside, and never what a link leads to.
+    @Test(arguments: [Obstacle.link, .danglingLink, .folder])
+    func anEraseGoesOnPastWhatIsNoQueue(_ obstacle: Obstacle) throws {
+        try withLibraryRoot { root in
+            try LampSyncRemovedModules.update(inLibraryAt: root) { $0.record("Books/a.lamp", at: 100) }
+            let before = try bytes(root)
+            try LampSyncRemovedModules.setAsideWhatIsNoQueue(inLibraryAt: root)
+            #expect(try bytes(root) == before && setAside(root).isEmpty)
+            try obstacle.place(inLibraryAt: root)
+            try LampSyncRemovedModules.setAsideWhatIsNoQueue(inLibraryAt: root)
+            try LampSyncRemovedModules.update(inLibraryAt: root) { $0.record("Books/b.lamp", at: 200) }
+            #expect(try LampSyncRemovedModules.read(fromLibraryAt: root).removedAt == ["Books/b.lamp": 200])
+            #expect(try setAside(root).count == 1)
+            #expect(try Data(contentsOf: Obstacle.kept(root)) == before)
+        }
     }
 
     @Test func aModuleWhoseRemovalCannotBeQueuedStays() async throws {

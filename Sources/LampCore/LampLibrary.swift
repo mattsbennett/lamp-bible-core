@@ -1267,14 +1267,21 @@ public actor LampLibrary {
     public func removeQueuingForSync(_ module: LampInstalledModule, at date: Date = Date()) throws {
         let lock = try lockModuleIDs()
         defer { lock.unlock() }
+        // Made editable since it was listed, it has the same path on the
+        // server, and only `deleteEditableModule` may give that up.
+        guard try !editableModuleIDs().contains(where: { LampExactID.same($0, module.id) }) else {
+            throw LampLibraryError.moduleNotFound(module.id)
+        }
         let withdraw = try LampSyncRemovedModules.recordForRemoval(
             of: module, inLibraryAt: rootURL, at: date, fileManager: fileManager
         )
+        Self.whileRemovalIsQueued?()
         do {
             try removeInstalledFiles(moduleID: module.id, reason: .reader)
         } catch {
-            // The database goes first, so with it here nothing has gone.
-            if fileManager.fileExists(atPath: installedFileURLs(for: module.id).database.path) {
+            // The database goes first, so nothing has gone unless it has. One
+            // that can't be asked about couldn't be removed either.
+            if !Self.saysNoSuchFile(installedFileURLs(for: module.id).database, fileManager) {
                 do { try withdraw() } catch {
                     NSLog("Lamp couldn't take back the removal of a module that is still installed: %@", String(describing: error))
                 }
@@ -1282,6 +1289,29 @@ public actor LampLibrary {
             throw error
         }
     }
+
+    private static func saysNoSuchFile(_ url: URL, _ fileManager: FileManager) -> Bool {
+        do {
+            _ = try fileManager.attributesOfItem(atPath: url.path)
+            return false
+        } catch CocoaError.fileNoSuchFile, CocoaError.fileReadNoSuchFile {
+            return true
+        } catch {
+            return false
+        }
+    }
+
+    /// The removals waiting to sync, none of them for a module whose removal
+    /// is still under way and may yet be taken back.
+    func settledRemovals(fileManager: FileManager) throws -> LampSyncRemovedModules {
+        Self.beforeSettledRemovals?()
+        let lock = try lockModuleIDs()
+        defer { lock.unlock() }
+        return try LampSyncRemovedModules.read(fromLibraryAt: rootURL, fileManager: fileManager)
+    }
+
+    @TaskLocal static var whileRemovalIsQueued: (@Sendable () -> Void)?
+    @TaskLocal static var beforeSettledRemovals: (@Sendable () -> Void)?
 
     // The gather already hashed this archive. Do not stamp a pick that
     // landed since, and give the deletion check the identity after stamping.
