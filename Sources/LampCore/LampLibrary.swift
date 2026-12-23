@@ -8780,7 +8780,7 @@ public actor LampLibrary {
     }
 
     /// Whether a stored note says what another does, apart from its ID and
-    /// time. The other can be a load, or the note a save was given: reading a
+    /// time. Either can be a load, or the note a save was given: reading a
     /// footnote back trims it and drops styles the column doesn't keep.
     /// `savePersonalVerseNote(_:reference:moduleID:over:)` refuses an edit by
     /// this, so a caller telling the reader that a note changed asks it too.
@@ -8791,7 +8791,11 @@ public actor LampLibrary {
             && stored.verseReferences == other.verseReferences
             && LampSyncJSONComparison.sameValue(stored.mediaJSON, other.mediaJSON)
             && (sameFootnotes(stored.footnotes, other.footnotes)
-                || sameFootnotes(stored.footnotes, verseFootnotes(from: footnotesJSON(other.footnotes))))
+                || sameFootnotes(asReadBack(stored.footnotes), asReadBack(other.footnotes)))
+    }
+
+    private static func asReadBack(_ footnotes: [LampVerseFootnote]) throws -> [LampVerseFootnote] {
+        verseFootnotes(from: try footnotesJSON(footnotes))
     }
 
     private static func footnotesJSON(_ footnotes: [LampVerseFootnote]) throws -> String {

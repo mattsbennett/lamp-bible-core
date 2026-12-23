@@ -589,6 +589,28 @@ struct LampNoteOperationsTests {
         #expect(outcome == .saved(shown))
     }
 
+    /// Whichever of two notes was read back, they say the same, or don't.
+    @Test func twoNotesCompareAlikeInEitherOrder() async throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let (library, _) = try await libraries()
+        func footnoted(_ content: String) -> LampVerseNote {
+            LampVerseNote(reference: second, content: "One", footnotes: [.init(id: "1", kind: "note", content: content)])
+        }
+        let given = footnoted(" Footnote\n")
+        let saved = try await library.setPersonalVerseNote(
+            reference: second, content: given.content, footnotes: given.footnotes
+        )
+        let loaded = try #require(try await shown(library, LampPersonalModule.notes.id))
+        try #require(loaded.footnotes.first?.content == "Footnote")
+        for (one, other, areSame) in [
+            (try #require(saved), loaded, true), (given, footnoted("Footnote "), true),
+            (given, footnoted("Another"), false), (loaded, footnoted(" footnote"), false),
+        ] {
+            #expect(try LampLibrary.saysTheSame(one, other) == areSame)
+            #expect(try LampLibrary.saysTheSame(other, one) == areSame)
+        }
+    }
+
     /// Another process that writes between the comparison and the save would
     /// be written over, so it must find the file already claimed.
     @Test func nothingLandsBetweenTheComparisonAndTheSave() async throws {
