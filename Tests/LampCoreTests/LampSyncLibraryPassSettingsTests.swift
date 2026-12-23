@@ -430,6 +430,33 @@ struct LampSyncLibraryPassSettingsTests {
         #expect(written.bundle.manifest.entry(at: asset)?.isMember == true)
     }
 
+    /// Files renamed by hand: the deleted deck's name is on another deck.
+    @Test func aDeletionLeavesAnotherDeckStoredUnderItsName() async throws {
+        let mac = try Client()
+        defer { mac.remove() }
+        let phone = try Client(sharing: mac.store)
+        defer { phone.remove() }
+        let decks = LampPresentationDeckStore(rootURL: mac.library.rootURL)
+        let other = try decks.save(LampPresentationDeck(
+            id: "advent", title: "Advent",
+            slides: [.init(layout: .title, blocks: [.init(kind: .title, text: "Advent")])]
+        ))
+        let named = decks.deckFileURL(for: "sunday")
+        try FileManager.default.moveItem(at: other, to: named)
+        try FileManager.default.setAttributes([.modificationDate: Date(timeIntervalSince1970: 1_000)], ofItemAtPath: named.path)
+        _ = try await mac.pass()
+        let path = try LampSyncFolderLayout.deckPath(deckID: "sunday")
+        let body = try #require(mac.store.body(at: path))
+
+        try deleteFromMirror(of: phone, at: 2_000_000_000)
+        _ = try await phone.pass(syncsDecks: false, mirroredDecksRoot: mirror(phone), settings: .client(Part()))
+        for _ in 0..<2 { _ = try await mac.pass() }
+        #expect(LampPresentationDeckSync.statedID(at: named) == "advent")
+        #expect(mac.store.body(at: path) == body)
+        let written = try #require(try await LampSyncSettingsStore.read(from: mac.store))
+        #expect(written.bundle.manifest.entry(at: path)?.isMember == true)
+    }
+
     /// Nothing writes one there, but the server must not hear of it.
     @Test(arguments: [false, true])
     func aRecordedIDThatIsNotOrdinaryIsNotPublished(macDefaults: Bool) async throws {

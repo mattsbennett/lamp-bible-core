@@ -54,13 +54,15 @@ public enum LampPresentationDeckSync {
 
     /// The deletions made from a mirror of one server's decks, for a pull
     /// from that server to respect until a pass has published them. An
-    /// unreadable record reads as empty, as the library's own does.
+    /// unreadable record reads as empty, as the library's own does, and so
+    /// does one reached through a linked folder, which isn't this mirror's.
     public static func deletions(
         in root: URL,
         mirroring source: String,
         fileManager: FileManager = .default
     ) throws -> LampPresentationDeckDeletionLedger {
-        try loadDeletions(
+        guard isPlainDirectory(decksDirectory(in: root), fileManager: fileManager) else { return .init() }
+        return try loadDeletions(
             in: decksDirectory(in: root), named: deletionsFilename(mirroring: source), fileManager: fileManager
         )
     }
@@ -172,7 +174,6 @@ public enum LampPresentationDeckSync {
         mirroring source: String,
         fileManager: FileManager = .default
     ) throws -> [String] {
-        guard isPlainDirectory(decksDirectory(in: root), fileManager: fileManager) else { return [] }
         let deletions = try deletions(in: root, mirroring: source, fileManager: fileManager)
         var removed: [String] = []
         for deckID in deletions.deletedAt.keys.sorted() where mirrorCanDelete(deckID) {
@@ -202,14 +203,18 @@ public enum LampPresentationDeckSync {
         }
     }
 
-    /// Whether this is a plain file that says it is this deck. Read apart
-    /// from the slides, so a later version's deck is known too.
+    /// Whether this is a plain file that says it is this deck.
     private static func holds(_ deckID: String, _ file: DeckFile) -> Bool {
+        statedID(at: file.url).map { LampExactID.same($0, deckID) } ?? false
+    }
+
+    /// The ID a plain file gives itself. Read apart from the slides, so a
+    /// later version's deck is known too.
+    static func statedID(at url: URL) -> String? {
         struct Header: Decodable { let id: String }
-        guard (try? file.url.resourceValues(forKeys: [.isRegularFileKey]))?.isRegularFile == true,
-              let data = try? Data(contentsOf: file.url),
-              let header = try? JSONDecoder().decode(Header.self, from: data) else { return false }
-        return LampExactID.same(header.id, deckID)
+        guard (try? url.resourceValues(forKeys: [.isRegularFileKey]))?.isRegularFile == true,
+              let data = try? Data(contentsOf: url) else { return nil }
+        return try? JSONDecoder().decode(Header.self, from: data).id
     }
 
     /// Folds another device's record into this library's and carries out

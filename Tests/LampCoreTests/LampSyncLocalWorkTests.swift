@@ -212,8 +212,10 @@ struct LampSyncLocalWorkTests {
     /// Only the record of the mirror named counts, and only for a client
     /// that names one.
     @Test func aMirrorsDeletionRecordIsLocalWork() throws {
-        let library = try makeLibrary(), mirror = try makeLibrary()
-        defer { for root in [library, mirror] { try? fileManager.removeItem(at: root) } }
+        let library = try makeLibrary()
+        defer { try? fileManager.removeItem(at: library) }
+        let mirror = try makeLibrary()
+        defer { try? fileManager.removeItem(at: mirror) }
         func mirrored(_ source: String) -> [String: Int64] {
             LampSyncLocalWork.marks(
                 inLibraryAt: library, includingWorkspaceFiles: false, mirroredDecks: (mirror, source)

@@ -1468,6 +1468,9 @@ public struct LampSyncLibraryPass {
                     // A local deletion takes precedence over any save in the
                     // file plan. Only ask for one the ledger still upholds.
                     if !deckLedger.deletes(id, modifiedAt: date) { removals[id] = nil }
+                    // A file renamed by hand can have the deleted deck's name and hold another deck.
+                    if removals[id] != nil, let stated = LampPresentationDeckSync.statedID(at: file.url),
+                       !LampExactID.same(stated, id) { removals[id] = nil }
                 }
                 deckDates.append((file.path, date))
             }

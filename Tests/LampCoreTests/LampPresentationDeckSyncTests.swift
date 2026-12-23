@@ -397,6 +397,7 @@ struct LampPresentationDeckSyncTests {
         try FileManager.default.createSymbolicLink(at: folder, withDestinationURL: elsewhere)
         let before = try FileManager.default.contentsOfDirectory(atPath: elsewhere.path).sorted()
         try #require(before.count == easter.count + 2)
+        #expect(try LampPresentationDeckSync.deletions(in: root, mirroring: server).isEmpty)
 
         #expect(throws: Refusal.unconfirmedFile) {
             try LampPresentationDeckSync.deleteDeck("sunday", in: root, mirroring: server, at: later)
