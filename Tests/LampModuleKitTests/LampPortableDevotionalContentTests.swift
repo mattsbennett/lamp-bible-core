@@ -327,4 +327,28 @@ struct LampPortableDevotionalContentTests {
                 == "![The empty tomb](media/TOMB)"
         )
     }
+
+    /// The iPhone reads a writing's notes from its Markdown and stores them
+    /// itself, so a definition left in the blocks would be there twice.
+    @Test func theIPhonesEntriesLeaveDefinitionLinesOut() throws {
+        let markdown = "One.[^1]\n\n[^1]: Note\n    more\n\n[^a] see [Smith]: p. 4\n\nTwo."
+        let one = #"{"content":{"footnote_refs":[{"id":"1","offset":4}],"text":"One."},"type":"paragraph"}"#
+        let more = #"{"content":{"text":"more"},"type":"paragraph"}"#
+        let two = #"{"content":{"text":"Two."},"type":"paragraph"}"#
+        let parsed = try LampPortableDevotionalContent.blocksJSON(from: markdown)
+        #expect(String(decoding: parsed, as: UTF8.self) == "[\(one),\(more),\(two)]")
+
+        let kept = #"{"content":{"text":"Two."},"future":"keep","type":"paragraph"}"#
+        #expect(try LampPortableDevotionalContent.replacingMarkdown(markdown, in: "[\(kept)]")
+            == "[\(one),\(more),\(kept)]")
+    }
+
+    @Test func revisingBlocksKeepsEveryLine() throws {
+        let source = #"[{"type":"paragraph","content":{"text":"Two."},"future":"keep"}]"#
+        let markdown = "One.[^1]\n\n[^1]: Note\n\n[^a] see [Smith]: p. 4\n\nTwo."
+        let revised = try LampPortableDevotionalContent.revisingBlocks(source, to: markdown)
+        #expect(LampPortableDevotionalContent.markdown(from: revised) == markdown)
+        #expect(revised.contains(#""future":"keep""#))
+        #expect(try LampPortableDevotionalContent.revisingBlocks(source, to: "Two.") == source)
+    }
 }

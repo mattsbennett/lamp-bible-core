@@ -13,14 +13,33 @@ extension LampPortableDevotionalContent {
     /// blocks retain their original JSON, including fields from newer clients.
     /// Structured content retains its sections and available section metadata,
     /// including when the edited outline changes.
+    ///
+    /// Lines that look like footnote definitions are left out: the iPhone,
+    /// which calls this, reads the notes from the Markdown itself. A caller
+    /// that does not would lose them, and calls `revisingBlocks`.
     public static func replacingMarkdown(
         _ editedMarkdown: String, in originalJSON: String
+    ) throws -> String {
+        try revised(originalJSON, to: editedMarkdown, leavingOutDefinitions: true)
+    }
+
+    /// Update a rich devotional after editing its Markdown projection, with
+    /// every line of the Markdown in the blocks returned. The rest is as
+    /// `replacingMarkdown`: identical blocks retain their original JSON.
+    public static func revisingBlocks(
+        _ originalJSON: String, to editedMarkdown: String
+    ) throws -> String {
+        try revised(originalJSON, to: editedMarkdown, leavingOutDefinitions: false)
+    }
+
+    private static func revised(
+        _ originalJSON: String, to editedMarkdown: String, leavingOutDefinitions: Bool
     ) throws -> String {
         if markdown(from: originalJSON) == editedMarkdown { return originalJSON }
         guard let original = try? JSONSerialization.jsonObject(
             with: Data(originalJSON.utf8)
         ) else { throw EditError.invalidContentJSON }
-        let edited = blocks(from: editedMarkdown)
+        let edited = blocks(from: editedMarkdown, leavingOutDefinitions: leavingOutDefinitions)
         let revised: Any
         if let oldBlocks = original as? [[String: Any]] {
             revised = merge(oldBlocks, with: edited)
@@ -47,9 +66,11 @@ extension LampPortableDevotionalContent {
 
     /// Shared Markdown-to-block parser. The returned JSON uses the iOS block
     /// schema, so clients can decode it into their local devotional model.
+    /// Lines that look like footnote definitions are left out: the caller
+    /// reads the notes from the Markdown itself.
     public static func blocksJSON(from markdown: String) throws -> Data {
         try JSONSerialization.data(
-            withJSONObject: blocks(from: markdown), options: [.sortedKeys]
+            withJSONObject: blocks(from: markdown, leavingOutDefinitions: true), options: [.sortedKeys]
         )
     }
 
@@ -591,7 +612,9 @@ extension LampPortableDevotionalContent {
         return result
     }
 
-    private static func blocks(from markdown: String) -> [[String: Any]] {
+    private static func blocks(
+        from markdown: String, leavingOutDefinitions: Bool
+    ) -> [[String: Any]] {
         let lines = markdown.components(separatedBy: .newlines)
         var blocks: [[String: Any]] = []
         var paragraph: [String] = []
@@ -607,7 +630,7 @@ extension LampPortableDevotionalContent {
         while index < lines.count {
             let line = lines[index]
             let trimmed = line.trimmingCharacters(in: .whitespaces)
-            if trimmed.hasPrefix("[^"), trimmed.contains("]:") {
+            if leavingOutDefinitions, trimmed.hasPrefix("[^"), trimmed.contains("]:") {
                 index += 1
                 continue
             }

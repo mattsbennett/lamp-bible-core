@@ -251,6 +251,101 @@ public enum LampDevotionalFootnotes {
         return "\(numbered.preamble)\n\n\(definitions)"
     }
 
+    // MARK: - Stored with blocks
+
+    /// An edit of the Markdown of a writing kept as blocks, as it is stored.
+    public struct BlockEdit: Equatable, Sendable {
+        public let contentJSON: String
+        /// The Footnotes field to store with it.
+        public let footnotes: String?
+    }
+
+    /// Whether a note is written in the Markdown, outside its code.
+    public static func definesNote(in markdown: String) -> Bool {
+        !writtenDefinitions(in: markdown, keepingCode: true).definitions.isEmpty
+    }
+
+    /// Stores an edit of the Markdown of a writing kept as blocks.
+    ///
+    /// Blocks have no place for a definition, and the iPhone reads such a
+    /// writing's notes from the Footnotes field. So each definition written
+    /// in the Markdown goes to the field, after what it holds, and every
+    /// other line goes into the blocks. One inside a code fence stays in its
+    /// code.
+    ///
+    /// Both apps show one note for a label, and the iPhone writes back only
+    /// the notes it read. So a definition whose label already has other words
+    /// is kept under the lowest unused number, and the markers that showed it
+    /// follow. One the field already holds under its label in the same words
+    /// is not added again.
+    ///
+    /// The result depends only on the three arguments, and the blocks it
+    /// gives can stand for the original: storing the same text and field over
+    /// them gives the same bytes.
+    public static func storing(
+        markdown: String, footnotes field: String?, inBlocks originalJSON: String
+    ) throws -> BlockEdit {
+        let written = writtenDefinitions(in: markdown, keepingCode: true)
+        guard !written.definitions.isEmpty else {
+            return BlockEdit(
+                contentJSON: try LampPortableDevotionalContent.revisingBlocks(originalJSON, to: markdown),
+                footnotes: field
+            )
+        }
+        // The field's reader keeps no blank line within a note, so neither
+        // side is compared by its blank lines or its indents.
+        func words(_ content: String) -> String {
+            content.components(separatedBy: .newlines)
+                .map { $0.trimmingCharacters(in: .whitespaces) }
+                .filter { !$0.isEmpty }
+                .joined(separator: "\n")
+        }
+        // What each label shows, the first of a label winning as in numbering.
+        var shown: [String: String] = [:]
+        for held in definitions(in: field ?? "").definitions where shown[held.label] == nil {
+            shown[held.label] = words(held.content)
+        }
+        var taken = Set(markerLabels(in: markdown) + markerLabels(in: field ?? ""))
+        var inText = Set<String>()
+        var renamed: [String: String] = [:]
+        var moved: [String] = []
+        for definition in written.definitions {
+            let isFirstInText = inText.insert(definition.label).inserted
+            let said = words(definition.content)
+            var label = definition.label
+            if let there = shown[label] {
+                if LampExactID.same(there, said) { continue }
+                var number = 1
+                while taken.contains(String(number)) { number += 1 }
+                label = String(number)
+                taken.insert(label)
+                // The text's first of a label is the one its markers showed.
+                if isFirstInText { renamed[definition.label] = label }
+            }
+            shown[label] = said
+            moved.append(definition.source(labelled: label))
+        }
+
+        var fence = LampMarkdownCodeFence()
+        var prose = written.prose.map { line in
+            fence.contains(line) || renamed.isEmpty
+                ? line : rewritingMarkers(in: line) { label in renamed[label].map { "[^\($0)]" } }
+        }
+        // The blank lines that stood above the notes. Without them, prose the
+        // notes were only added beneath is still the blocks' own.
+        while let last = prose.last, last.allSatisfy(\.isWhitespace) { prose.removeLast() }
+        let contentJSON = try LampPortableDevotionalContent.revisingBlocks(
+            originalJSON, to: prose.joined(separator: "\n")
+        )
+        guard !moved.isEmpty else { return BlockEdit(contentJSON: contentJSON, footnotes: field) }
+        var kept = field ?? ""
+        while let last = kept.last, last.isWhitespace { kept.removeLast() }
+        return BlockEdit(
+            contentJSON: contentJSON,
+            footnotes: ([kept] + moved).filter { !$0.isEmpty }.joined(separator: "\n\n")
+        )
+    }
+
     // MARK: - Reading the source
 
     private static let markerPattern = try! NSRegularExpression(
@@ -320,11 +415,46 @@ public enum LampDevotionalFootnotes {
     static func definitionsBeneathProse(
         in content: String
     ) -> (prose: String, definitions: [(label: String, content: String)]) {
-        guard content.contains("[^") else { return (content, []) }
+        let written = writtenDefinitions(in: content, keepingCode: false)
+        guard !written.definitions.isEmpty else { return (content, []) }
+        return (
+            written.prose.joined(separator: "\n"),
+            written.definitions.map { ($0.label, $0.content) }
+        )
+    }
+
+    /// A definition as its lines were written.
+    struct WrittenDefinition {
+        var label: String
+        /// What follows `]:` on the line that opens it.
+        var opening: String
+        /// The lines it runs on through, indents and blank lines kept.
+        var later: [String] = []
+
+        var content: String {
+            ([opening] + later).joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+
+        /// The definition under `label`, opening in the first column, where
+        /// the iPhone's reader of the field looks for one.
+        func source(labelled label: String) -> String {
+            var lines = ["[^\(label)]:" + (opening.isEmpty ? "" : " " + opening)] + later
+            while lines.count > 1, lines[lines.count - 1].allSatisfy(\.isWhitespace) { lines.removeLast() }
+            return lines.joined(separator: "\n")
+        }
+    }
+
+    /// Which lines are a note's and which are prose. `keepingCode` leaves a
+    /// definition inside a code fence in the prose, where it is an example.
+    static func writtenDefinitions(
+        in content: String, keepingCode: Bool
+    ) -> (prose: [String], definitions: [WrittenDefinition]) {
         let lines = content.components(separatedBy: "\n")
+        guard content.contains("[^") else { return (lines, []) }
         var prose: [String] = []
-        var definitions: [(label: String, content: String)] = []
+        var definitions: [WrittenDefinition] = []
         var isOpen = false
+        var fence = LampMarkdownCodeFence()
         func runsOn(_ line: String) -> Bool {
             isOpen && (line.hasPrefix("    ") || line.hasPrefix("\t"))
         }
@@ -334,21 +464,24 @@ public enum LampDevotionalFootnotes {
         var index = 0
         while index < lines.count {
             let line = lines[index]
-            if let definition = definition(openedBy: line) {
-                definitions.append(definition)
+            // A fence indented under a note is the note's own.
+            if keepingCode, fence.isOpen || !runsOn(line), fence.contains(line) {
+                isOpen = false
+                prose.append(line)
+            } else if let opened = definition(openedBy: line) {
+                definitions.append(WrittenDefinition(label: opened.label, opening: opened.content))
                 isOpen = true
             } else if runsOn(line) {
-                definitions[definitions.count - 1].content += "\n" + line
+                definitions[definitions.count - 1].later.append(line)
             } else if isBlank(line) {
                 var end = index
                 while end < lines.count, isBlank(lines[end]), !runsOn(lines[end]) {
                     end += 1
                 }
-                let blanks = lines[index..<end]
                 if end < lines.count, runsOn(lines[end]) {
-                    definitions[definitions.count - 1].content += "\n" + blanks.joined(separator: "\n")
+                    definitions[definitions.count - 1].later.append(contentsOf: lines[index..<end])
                 } else {
-                    prose.append(contentsOf: blanks)
+                    prose.append(contentsOf: lines[index..<end])
                 }
                 index = end
                 continue
@@ -358,11 +491,7 @@ public enum LampDevotionalFootnotes {
             }
             index += 1
         }
-        guard !definitions.isEmpty else { return (content, []) }
-        return (
-            prose.joined(separator: "\n"),
-            definitions.map { ($0.label, $0.content.trimmingCharacters(in: .whitespacesAndNewlines)) }
-        )
+        return (prose, definitions)
     }
 
     /// Splits a definitions field into what was written above the first

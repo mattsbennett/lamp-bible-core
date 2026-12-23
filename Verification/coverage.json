@@ -1349,7 +1349,7 @@
         "reviseRichDevotionalSection",
         "reviseRichDevotionalOutline"
       ],
-      "boundary": "Revising a writing's rich blocks after an edit: block alignment and title matching are Swift's, tested in Swift; which fields survive is modelled."
+      "boundary": "Revising a writing's rich blocks after an edit: block alignment and title matching are Swift's, tested in Swift; which fields survive is modelled. `replacingMarkdown` and `blocksJSON` leave footnote definition lines out, for the iPhone, which reads them from the Markdown itself; `revisingBlocks` keeps every line, and `LampDevotionalFootnotes.storing` first takes the definitions to the Footnotes field."
     },
     "Sources/LampModuleKit/LampPortableDevotionalContent.swift": {
       "rules": [

@@ -466,3 +466,6 @@ app pins the file, and what happens to work on it while none is held.
 0204 (an automatic note save is checked) covers what the Mac may write when
 a tab or window closes, or Lamp quits, with an unsaved note, and which
 rescued copy a note whose module was deleted may replace.
+0206 (a note written beneath blocks is stored in the Footnotes field) covers
+why a footnote typed on the Mac's page is in the field when the writing is
+next opened, and why it can take another number.

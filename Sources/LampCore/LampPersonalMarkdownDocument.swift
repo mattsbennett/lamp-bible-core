@@ -185,6 +185,9 @@ struct LampMarkdownCodeFence {
     private var marker: Character?
     private var length = 0
 
+    /// Whether the next line is inside a block.
+    var isOpen: Bool { marker != nil }
+
     mutating func contains(_ line: String) -> Bool {
         let trimmed = line.trimmingCharacters(in: .whitespaces)
         guard let first = trimmed.first, first == "`" || first == "~" else {

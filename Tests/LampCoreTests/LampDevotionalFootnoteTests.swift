@@ -1,4 +1,5 @@
 import Foundation
+import LampModuleKit
 import Testing
 @testable import LampCore
 
@@ -347,5 +348,164 @@ struct LampDevotionalFootnoteTests {
         #expect(markdown.contains("Capacity[^1] has not changed[^2]."))
         #expect(markdown.contains("### Footnotes\n\n[^1]: Lewis, p. 26."))
         #expect(!markdown.contains("[^lewis]"))
+    }
+
+    // MARK: - Stored with blocks
+
+    private typealias BlockEdit = LampDevotionalFootnotes.BlockEdit
+
+    private let blocks = #"""
+        [{"type":"paragraph","content":{"text":"Grace alone."},"future":"first"},\#
+        {"type":"paragraph","content":{"text":"Faith alone."},"future":"second"}]
+        """#
+
+    private func store(_ markdown: String, field: String? = nil, over json: String? = nil) throws -> BlockEdit {
+        try LampDevotionalFootnotes.storing(markdown: markdown, footnotes: field, inBlocks: json ?? blocks)
+    }
+
+    private func prose(_ edit: BlockEdit) -> String? {
+        LampPortableDevotionalContent.markdown(from: edit.contentJSON)
+    }
+
+    private func objects(_ edit: BlockEdit) throws -> [[String: Any]] {
+        try #require(JSONSerialization.jsonObject(with: Data(edit.contentJSON.utf8)) as? [[String: Any]])
+    }
+
+    /// Blocks have no place for a definition, so a note written beneath the
+    /// prose was in no part of what was stored.
+    @Test func aNoteWrittenBeneathBlocksIsStoredInTheField() throws {
+        let edit = try store("Grace alone.[^1]\n\nFaith alone.\n\n[^1]: See Ephesians 2")
+        #expect(edit.footnotes == "[^1]: See Ephesians 2")
+        #expect(prose(edit) == "Grace alone.[^1]\n\nFaith alone.")
+        let stored = try objects(edit)
+        #expect(stored.map { $0["future"] as? String } == ["first", "second"])
+        let refs = (stored[0]["content"] as? [String: Any])?["footnote_refs"] as? [[String: Any]]
+        #expect(refs?.map { $0["id"] as? String } == ["1"])
+
+        let beside = try store("Grace alone.\n\nFaith alone.[^2]\n\n[^2]: New", field: "[^1]: Old\n")
+        #expect(beside.footnotes == "[^1]: Old\n\n[^2]: New")
+    }
+
+    @Test func aTextWithNoNotesLeavesTheFieldAndTheBlocksAlone() throws {
+        for field in [nil, "", "[^1]: Old \n\n"] {
+            let same = try store("Grace alone.\n\nFaith alone.", field: field)
+            #expect(same == BlockEdit(contentJSON: blocks, footnotes: field))
+        }
+        // A note added beneath untouched prose leaves the blocks' own bytes.
+        #expect(try store("Grace alone.\n\nFaith alone.\n\n[^1]: Loose").contentJSON == blocks)
+    }
+
+    /// The open editor keeps the note on its page and the field as it was,
+    /// and saves both again, over the blocks its last save stored.
+    @Test func storingTheSameAgainGivesTheSameBytes() throws {
+        let structured = #"""
+            {"future":{"b":1,"a":0.1},"introduction":[{"type":"paragraph","content":{"text":"Opening"}}],\#
+            "sections":[{"title":"First","level":2,"id":"s1","blocks":[\#
+            {"type":"paragraph","content":{"text":"Grace alone."},"weight":1.5},{"type":"future"}]}],\#
+            "conclusion":[{"type":"paragraph","content":{"text":"Closing"}}]}
+            """#
+        let texts = [
+            "Grace alone.[^1]\n\nFaith alone.\n\n[^1]: New",
+            "Grace alone.[^1]\nmore\n[^1]: New\n\n    Its second paragraph.\n\nAfter.[^x]\n[^1]: Twice\n[^x]:",
+            "Opening\n\n## First\n\nGrace alone.[^1]\n\n[^1]: New\n\nClosing",
+            "Opening\n\n## Another\n\n- One[^1]\n  - Two\n\n> Said\n> so\n\n| A | B |\n| --- | --- |\n| 1 | 2 |\n\n[^1]: New",
+            // Spelled as no block spells itself, so that every save aligns it.
+            "Opening\n\n## First\n\nGrace alone.[^1]\n\n* One\n+ Two\n\n[^1]: New\n\nClosing",
+            "![Map](lamp-media://w/map.png)\n\n![Sun](media/sun)\n\n```\n[^1]: Example\n\n```\n\n[^1]: New",
+        ]
+        for json in [blocks, structured] {
+            for text in texts {
+                for field in [nil, "[^1]: Old", "Above.\n\n[^2]: Old\n    and more \n"] {
+                    let first = try store(text, field: field, over: json)
+                    #expect(try store(text, field: field, over: first.contentJSON) == first, "\(text)")
+                    // Closed and opened again, what is shown is what is stored.
+                    let shown = try #require(prose(first))
+                    let reopened = try store(shown, field: first.footnotes, over: first.contentJSON)
+                    #expect(reopened == first, "\(text)")
+                }
+            }
+        }
+    }
+
+    /// One label can show only one note, so the note whose label the field
+    /// has given to other words takes a number of its own, with its marker.
+    @Test func aNoteWhoseLabelTheFieldHoldsIsKeptBesideIt() throws {
+        let edit = try store(
+            "Grace[^1] alone.[^3]\n\n```\nAs [^1] here\n```\n\n[^1]: New", field: "[^1]: Old"
+        )
+        #expect(edit.footnotes == "[^1]: Old\n\n[^2]: New")
+        #expect(prose(edit) == "Grace[^2] alone.[^3]\n\n```\nAs [^1] here\n```")
+        // Three is asked for already, though nothing defines it.
+        let next = try store("Grace.[^1][^2][^3]\n\n[^1]: New", field: "[^1]: Old")
+        #expect(next.footnotes == "[^1]: Old\n\n[^4]: New")
+        #expect(prose(next) == "Grace.[^4][^2][^3]")
+        // Two spellings of one letter are one label, and two sets of words.
+        let spelled = try store("Grace.[^1]\n\n[^1]: caf\u{E9}", field: "[^1]: cafe\u{301}")
+        #expect(spelled.footnotes?.utf8.elementsEqual("[^1]: cafe\u{301}\n\n[^2]: caf\u{E9}".utf8) == true)
+    }
+
+    /// A version put back from History, or a recovery, brings back a text
+    /// whose note the field holds by now.
+    @Test func aNoteTheFieldHoldsAlreadyIsNotAddedAgain() throws {
+        let text = "Grace alone.[^1]\n\n[^1]: See\n    Ephesians 2\n\n    and 3"
+        let first = try store(text)
+        #expect(first.footnotes == "[^1]: See\n    Ephesians 2\n\n    and 3")
+        #expect(try store(text, field: first.footnotes) == first)
+        #expect(try store(text, field: "[^1]: See\nEphesians 2\nand 3\n").footnotes == "[^1]: See\nEphesians 2\nand 3\n")
+    }
+
+    @Test func aSecondNoteOfOneLabelIsKeptUnderANumberOfItsOwn() throws {
+        let edit = try store("Grace.[^a] Faith.[^a]\n\n[^a]: First\n[^a]: Second\n[^a]: First")
+        #expect(edit.footnotes == "[^a]: First\n\n[^1]: Second")
+        #expect(prose(edit) == "Grace.[^a] Faith.[^a]")
+    }
+
+    @Test func aNotesLaterLinesGoWithIt() throws {
+        let edit = try store("Grace.[^1]\n\n  [^1]: One\n\n    Two\n\tThree\n\nFaith.")
+        #expect(edit.footnotes == "[^1]: One\n\n    Two\n\tThree")
+        #expect(prose(edit) == "Grace.[^1]\n\nFaith.")
+        // An empty note is a note begun: the marker keeps its place.
+        #expect(try store("Grace.[^1]\n\n[^1]: ").footnotes == "[^1]:")
+    }
+
+    /// Only a definition is a note. A line that opens like one, and a
+    /// definition shown inside a code fence, are the writer's prose.
+    @Test func linesThatOnlyLookLikeNotesStayInTheBlocks() throws {
+        let text = "[^a] see [Smith]: p. 4\n\n~~~\n[^1]: Example\n\n[^2]: Another\n~~~\n\nFaith."
+        let edit = try store(text)
+        #expect(prose(edit) == text)
+        #expect(edit.footnotes == nil)
+        #expect(!LampDevotionalFootnotes.definesNote(in: text))
+        // A fence left open takes in what follows, and nothing is dropped.
+        let open = "Grace.\n\n```\ncode\n\n[^1]: Below"
+        #expect(try prose(store(open)) == open)
+        // One indented under a note is the note's own.
+        let own = "Grace.[^1]\n\n[^1]: Run\n    ```\n    code\n    ```\n\n[^2]: Next"
+        #expect(LampDevotionalFootnotes.definesNote(in: own))
+        #expect(try store(own).footnotes == "[^1]: Run\n    ```\n    code\n    ```\n\n[^2]: Next")
+    }
+
+    /// The iPhone matches a block's markers with the definitions it reads
+    /// from the field, which must open in the first column and run on only
+    /// through indented lines.
+    @Test func theIPhoneFindsEveryMarkersNote() throws {
+        struct Block: Decodable {
+            struct Content: Decodable { let text: String; let footnote_refs: [Ref]? }
+            struct Ref: Decodable { let id: String; let offset: Int }
+            let type: String
+            let content: Content
+        }
+        let edit = try store(
+            "Grace[^1] alone.[^x]\n\n   [^1]: New\n\n    in two\n [^x]:Tight\n\nFaith.[^old]",
+            field: "[^1]: First\n[^old]: Kept"
+        )
+        let decoded = try JSONDecoder().decode([Block].self, from: Data(edit.contentJSON.utf8))
+        let refs = decoded.flatMap { $0.content.footnote_refs ?? [] }
+        let field = try #require(edit.footnotes)
+        let notes = LampPersonalMarkdownDocument.extractFootnoteDefinitions(in: "---\n" + field).definitions
+        #expect(refs.map(\.id) == ["2", "x", "old"])
+        #expect(refs.map { notes[$0.id] } == ["New\nin two", "Tight", "Kept"])
+        #expect(notes["1"] == "First")
+        #expect(decoded.map(\.content.text) == ["Grace alone.", "Faith."])
     }
 }
