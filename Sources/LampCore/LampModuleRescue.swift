@@ -128,8 +128,11 @@ struct LampModuleRescue {
         return media.cleaned(draft, json: json)
     }
 
+    /// `writtenAs` is what an earlier recovery wrote, to work out whether this
+    /// would write the same: a picture it gave a new ID keeps that one.
     static func recoverNote(
-        _ draft: LampVerseNote, under existing: LampVerseNote?, dropped: inout Bool
+        _ draft: LampVerseNote, under existing: LampVerseNote?, writtenAs written: LampVerseNote? = nil,
+        dropped: inout Bool
     ) throws -> LampVerseNote {
         let id = LampLibrary.noteID(moduleID: LampPersonalModule.notes.id, reference: draft.reference)
         guard let existing else {
@@ -142,12 +145,14 @@ struct LampModuleRescue {
         if let incoming = draft.mediaJSON {
             let entries = try Media.entries(incoming)
             if var combined = try? Media.entries(existing.mediaJSON) {
+                var earlier = (try? Media.entries(written?.mediaJSON))?.dropFirst(combined.count) ?? []
                 var renamed: [LampExactID: String] = [:]
                 for var entry in entries {
                     if let key = entry["id"] as? String,
                        let held = combined.first(where: { LampExactID.same($0["id"] as? String, key) }) {
                         if LampExactID.same(held["filename"] as? String, entry["filename"] as? String) { continue }
-                        let fresh = UUID().uuidString
+                        let match = earlier.firstIndex { LampExactID.same($0["filename"] as? String, entry["filename"] as? String) }
+                        let fresh = match.flatMap { earlier.remove(at: $0)["id"] as? String } ?? UUID().uuidString
                         renamed[LampExactID(key)] = fresh
                         entry["id"] = fresh
                     }

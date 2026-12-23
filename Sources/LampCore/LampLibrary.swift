@@ -7130,29 +7130,40 @@ public actor LampLibrary {
         let note = try LampModuleRescue.copyNote(draft, from: Self.noteMediaOwnerID(draft.reference),
                                                 using: files, dropped: &dropped)
         // Whether My Notes says what rescuing `version` over `before` would have
-        // written there. This only works that out. Any loss was told then.
-        func isRescue(_ current: LampVerseNote, of version: LampVerseNote, over before: LampVerseNote?) throws -> Bool {
-            var dropped = false
+        // written there, and `loses` whether that would lose a picture.
+        func isRescue(
+            _ current: LampVerseNote, of version: LampVerseNote, over before: LampVerseNote?, loses: inout Bool
+        ) throws -> Bool {
+            var lost = false
             let copy = try LampModuleRescue.copyNote(version, from: Self.noteMediaOwnerID(version.reference),
-                                                     using: files, dropped: &dropped)
-            return try Self.saysTheSame(current, LampModuleRescue.recoverNote(copy, under: before, dropped: &dropped))
+                                                     using: files, dropped: &lost)
+            let recovery = try LampModuleRescue.recoverNote(copy, under: before, writtenAs: current, dropped: &lost)
+            guard try Self.saysTheSame(current, recovery) else { return false }
+            loses = loses || lost
+            return true
         }
         return try openUserDatabase().write { db in
             let current = try myNote(db, reference: note.reference)
             let key = Self.noteID(moduleID: draft.moduleID, reference: draft.reference)
+            if knowsHeld, let current, try isRescue(current, of: note, over: nil, loses: &dropped) {
+                return (current, false, dropped)
+            }
             if let current, let link = try Row.fetchOne(db, sql: """
-                SELECT before_json FROM rescued_items
-                WHERE kind = ? AND module_id = ? AND item_key = ? AND new_key = ? AND new_second = ?
-                """, arguments: [LampModuleKind.notes.rawValue, draft.moduleID, key, current.id,
-                                 Self.wholeSecond(current.lastModified)]) {
+                SELECT before_json, new_second FROM rescued_items
+                WHERE kind = ? AND module_id = ? AND item_key = ? AND new_key = ?
+                """, arguments: [LampModuleKind.notes.rawValue, draft.moduleID, key, current.id]) {
                 let json: String? = link["before_json"]
                 let before = json.flatMap(LampSyncConflictPayload.note(from:))
                 // An unreadable snapshot cannot safely replace anything.
                 let isReadable = json == nil || before != nil
-                if isReadable, knowsHeld, try isRescue(current, of: note, over: before) {
+                if isReadable, knowsHeld, try isRescue(current, of: note, over: before, loses: &dropped) {
                     return (current, before != nil, dropped)
                 }
-                if isReadable, try !knowsHeld || held.map({ try isRescue(current, of: $0, over: before) }) == true {
+                // Sync can date the same words again, so only a replacement asks for the rescue's own second.
+                let isUntouched = Self.wholeSecond(current.lastModified) == link["new_second"] as Int
+                var ignored = false
+                if isReadable, isUntouched,
+                   try !knowsHeld || held.map({ try isRescue(current, of: $0, over: before, loses: &ignored) }) == true {
                     let saved = try saveRescuedNote(db, note, under: before, dropped: &dropped)
                     try db.execute(sql: """
                         UPDATE rescued_items SET new_second = ? WHERE kind = ? AND item_key = ?

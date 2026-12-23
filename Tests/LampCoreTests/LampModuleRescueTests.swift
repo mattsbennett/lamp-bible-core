@@ -556,6 +556,28 @@ struct LampModuleRescueTests {
         }
     }
 
+    /// Sync can date the same words later, and the module's own rescue may not be on record.
+    @Test(arguments: [true, false])
+    func aRecoveryOfWordsDatedAgainWritesNothing(overMine: Bool) async throws {
+        try await withClients { a, _ in
+            if overMine { try await a.library.setPersonalVerseNote(reference: first, content: "Mine") }
+            try await note(a, 0, "Held")
+            let held = try await studyNote(a)
+            try await note(a, 0, "Same")
+            try await remove(a)
+            let rescued = try #require(try await a.library.verseNotes(reference: first).first)
+            try await a.library.saveVerseNote(LampVerseNote(
+                id: rescued.id, reference: first, content: rescued.content,
+                lastModified: rescued.lastModified.addingTimeInterval(60)), preserveLastModified: true)
+            let dated = try await a.library.verseNotes(reference: first)
+            try #require(dated != [rescued])
+            let draft = LampVerseNote(moduleID: "study", reference: first, content: "Same")
+            let result = try #require(try await a.library.recoverNote(draft, over: held))
+            #expect([result.note] == dated && result.appended == overMine)
+            #expect(try await a.library.verseNotes(reference: first) == dated)
+        }
+    }
+
     /// The database keeps text only up to a NUL.
     @Test(arguments: ["title", "text", "pictures"], [true, false])
     func aRecoveryNeverStoresPartOfTheWords(cut part: String, namesTheVersion: Bool) async throws {
@@ -2624,6 +2646,7 @@ struct LampModuleRescueTests {
             try await a.library.setPersonalVerseNote(reference: first, content: "![Old](media/p)",
                 mediaJSON: #"[{"id":"p","filename":"old.png"}]"#)
             try await addPicture(a)
+            let held = try await studyNote(a)
             try await remove(a)
             let saved = try #require(try await a.library.verseNotes().first)
             let data = try #require(saved.mediaJSON?.data(using: .utf8))
@@ -2636,6 +2659,14 @@ struct LampModuleRescueTests {
             #expect(saved.footnotes.first?.content == "[See](media/\(fresh))")
             #expect(try Data(contentsOf: folder.appendingPathComponent("new.png")) == Data([2]))
             #expect(try await a.library.pendingRescueNotices().first?.droppedPictures == false)
+            // The rescue of the version a draft held is still known by its new picture ID.
+            let same = try #require(try await a.library.recoverNote(held, over: held))
+            #expect(same.note == saved && same.appended && !same.droppedPictures)
+            let draft = LampVerseNote(moduleID: "study", reference: first, content: "Edited ![New](media/p)",
+                                      footnotes: held.footnotes, mediaJSON: held.mediaJSON)
+            let edited = try #require(try await a.library.recoverNote(draft, over: held)).note.content
+            #expect(edited.hasPrefix("![Old](media/p)\n\n---\n\nEdited ![New](media/"))
+            #expect(edited.components(separatedBy: "---").count == 2)
         }
     }
 
@@ -2644,11 +2675,14 @@ struct LampModuleRescueTests {
             let raw = #"{ "unknown": 1 }"#
             try await a.library.setPersonalVerseNote(reference: first, content: "Before", mediaJSON: raw)
             try await addPicture(a)
+            let held = try await studyNote(a)
             try await remove(a)
             let saved = try #require(try await a.library.verseNotes().first)
             #expect(saved.mediaJSON == raw)
             #expect(saved.content == "Before\n\n---\n\nAfter New")
             #expect(try await a.library.pendingRescueNotices().first?.droppedPictures == true)
+            let same = try #require(try await a.library.recoverNote(held, over: held))
+            #expect(same.note == saved && same.droppedPictures)
         }
     }
 

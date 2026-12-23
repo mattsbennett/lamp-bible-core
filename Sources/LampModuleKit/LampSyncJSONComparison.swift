@@ -21,8 +21,8 @@ public enum LampSyncJSONComparison {
             a == b
         case (.text(let a), .text(let b)):
             // Not JSON at all. Whatever it is, it is compared as written
-            // rather than guessed at.
-            a == b
+            // rather than guessed at, byte for byte.
+            a.utf8.elementsEqual(b.utf8)
         default:
             false
         }

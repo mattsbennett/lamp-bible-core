@@ -35,6 +35,12 @@ struct LampSyncJSONComparisonTests {
         #expect(!LampSyncJSONComparison.sameValue(#"["a","b"]"#, #"["b","a"]"#))
     }
 
+    /// What isn't JSON is told apart by its bytes: Swift calls two spellings of an accent equal.
+    @Test func textThatIsNotJSONIsComparedByteForByte() {
+        #expect(!LampSyncJSONComparison.sameValue("caf\u{E9}", "cafe\u{301}"))
+        #expect(LampSyncJSONComparison.sameValue("caf\u{E9}", "caf\u{E9}"))
+    }
+
     /// Nested objects are where key order differs most, since that is where
     /// an encoder's choices compound.
     @Test func keyOrderIsIgnoredAtEveryDepth() {
