@@ -307,7 +307,8 @@ public struct LampSyncBundlePass {
         /// Forget the old copy without asking this source to delete anything.
         package var localOnlyModuleRemovals: Set<String> = []
         /// A new presence can cancel a module removal or writing sweep before publication.
-        package var cancelledRemovals: (() -> Set<String>)?
+        /// A throw stops the bundle update: which deletions stand is not known.
+        package var cancelledRemovals: (() throws -> Set<String>)?
         /// Revisions for paths no folder listing reaches — writing
         /// attachments, book pictures and workspace files, which the manifest
         /// names and the caller checks one at a time.
@@ -1172,7 +1173,7 @@ public struct LampSyncBundlePass {
             do {
                 snapshot = try await update(
                     adopt: adopt, tombstones: {
-                        cancelled = gathered.cancelledRemovals?() ?? []
+                        cancelled = try gathered.cancelledRemovals?() ?? []
                         return plan.tombstone.filter { !cancelled.contains($0.key) }
                     }, written: written, recovered: recovered, listing: listing,
                     present: present, supersede: plan.supersede,
@@ -1279,7 +1280,7 @@ public struct LampSyncBundlePass {
     /// write, adoption and tombstone the pass made, then pruning.
     private func update(
         adopt: [String: String],
-        tombstones: () -> [String: Int64],
+        tombstones: () throws -> [String: Int64],
         written: [String: (revision: String?, previous: String?)],
         recovered: [String: String?],
         listing: [String: String],
@@ -1324,7 +1325,7 @@ public struct LampSyncBundlePass {
                 bundle.manifest = try bundle.manifest.adopting(path, revision: revision, at: time)
             }
             // Recheck on every attempt, including a retry after a competing write.
-            for (path, deletedAt) in tombstones() {
+            for (path, deletedAt) in try tombstones() {
                 bundle.manifest = try bundle.manifest.removing(
                     path, at: deletedAt, revision: listing[path]
                 )

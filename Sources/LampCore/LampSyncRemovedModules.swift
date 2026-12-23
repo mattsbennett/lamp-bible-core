@@ -18,6 +18,13 @@ import LampModuleKit
 /// Kept in a dot-prefixed file in the library root: local state, like the
 /// per-path records, and skipped by `LampSyncArchive.create(from:)` so it can
 /// never travel.
+///
+/// A file that is there and can't be read is never taken for an empty queue.
+/// The next writer would save its own entry over the rest, and everything
+/// waiting to go would come back. `read` and `update` throw instead and leave
+/// it alone. One that reads but isn't a queue would stop sync and every
+/// deletion for good, so it is set aside under another name and the queue
+/// starts empty: what it held may come back once, and nothing is deleted.
 public struct LampSyncRemovedModules: Codable, Equatable, Sendable {
     public static let filename = ".lamp-sync-removed-modules.json"
 
@@ -34,18 +41,80 @@ public struct LampSyncRemovedModules: Codable, Equatable, Sendable {
         libraryRoot.appendingPathComponent(filename)
     }
 
+    /// The queue for showing or counting, empty where it can't be read. It
+    /// can't tell that from a queue with nothing in it, so nothing that
+    /// deletes, sends or keeps a file on the strength of the answer uses it:
+    /// that is `read`.
     public static func load(
         fromLibraryAt libraryRoot: URL,
         fileManager: FileManager = .default
     ) -> LampSyncRemovedModules {
-        let url = url(inLibraryAt: libraryRoot)
-        guard fileManager.fileExists(atPath: url.path),
-              (try? url.resourceValues(forKeys: [.isSymbolicLinkKey]))?.isSymbolicLink != true,
-              let data = try? Data(contentsOf: url),
-              let records = try? JSONDecoder().decode(Self.self, from: data)
-        else { return LampSyncRemovedModules() }
-        return records.atFormatFourPaths()
+        guard case .queue(let records) = try? contents(
+            of: url(inLibraryAt: libraryRoot), fileManager: fileManager
+        ) else { return LampSyncRemovedModules() }
+        return records
     }
+
+    /// The queue as it stands: empty where there is no file, and an error,
+    /// with the file left as it is, where one is there and can't be read. A
+    /// damaged one is set aside, as `update` does, and the queue is empty.
+    ///
+    /// Takes the queue's lock, so never call it from inside `update`.
+    public static func read(
+        fromLibraryAt libraryRoot: URL,
+        fileManager: FileManager = .default
+    ) throws -> LampSyncRemovedModules {
+        queueLock.lock()
+        defer { queueLock.unlock() }
+        return try readHoldingLock(fromLibraryAt: libraryRoot, fileManager: fileManager)
+    }
+
+    private enum Contents {
+        case absent, damaged
+        case queue(LampSyncRemovedModules)
+    }
+
+    /// Throws where something is at `url` and its bytes can't be had. A link
+    /// or a folder is no queue of this library's, and is not looked through.
+    private static func contents(of url: URL, fileManager: FileManager) throws -> Contents {
+        let attributes: [FileAttributeKey: Any]
+        do {
+            attributes = try fileManager.attributesOfItem(atPath: url.path)
+        } catch CocoaError.fileNoSuchFile, CocoaError.fileReadNoSuchFile {
+            return .absent
+        }
+        guard attributes[.type] as? FileAttributeType == .typeRegular else {
+            throw CocoaError(.fileReadUnknown, userInfo: [NSURLErrorKey: url])
+        }
+        let data = try Data(contentsOf: url)
+        guard let records = try? JSONDecoder().decode(Self.self, from: data) else { return .damaged }
+        return .queue(records.atFormatFourPaths())
+    }
+
+    private static func readHoldingLock(
+        fromLibraryAt libraryRoot: URL, fileManager: FileManager
+    ) throws -> LampSyncRemovedModules {
+        let url = url(inLibraryAt: libraryRoot)
+        switch try contents(of: url, fileManager: fileManager) {
+        case .absent: return LampSyncRemovedModules()
+        case .queue(let records): return records
+        case .damaged:
+            // A name of its own each time, and a move that replaces nothing,
+            // so an earlier one is still there to look at. Dot-prefixed, as
+            // the queue is, so it doesn't travel either.
+            let aside = libraryRoot.appendingPathComponent("\(damagedPrefix)\(UUID().uuidString).json")
+            try fileManager.moveItem(at: url, to: aside)
+            logDamagedQueue(
+                "The list of removals waiting to sync was damaged, so it was kept as "
+                    + "\(aside.lastPathComponent) and a new one started. Something removed here may come back once."
+            )
+            return LampSyncRemovedModules()
+        }
+    }
+
+    static let damagedPrefix = ".lamp-sync-removed-modules-damaged-"
+
+    @TaskLocal static var logDamagedQueue: @Sendable (String) -> Void = { NSLog("%@", $0) }
 
     /// These removals with any recorded at bundle format 3's writing paths,
     /// `Devotionals/<id>.lamp`, carried to format 4's, `Writing/<id>.lamp`:
@@ -70,6 +139,9 @@ public struct LampSyncRemovedModules: Codable, Equatable, Sendable {
     /// lose the other's entry: a removed module or source would come back.
     /// The lock spans the read to the write, which an atomic write alone
     /// does not.
+    ///
+    /// Throws, changing nothing, where the queue is there and can't be read,
+    /// and sets a damaged one aside (`read`).
     @discardableResult
     public static func update<Result>(
         inLibraryAt libraryRoot: URL,
@@ -78,7 +150,7 @@ public struct LampSyncRemovedModules: Codable, Equatable, Sendable {
     ) throws -> Result {
         queueLock.lock()
         defer { queueLock.unlock() }
-        let before = load(fromLibraryAt: libraryRoot, fileManager: fileManager)
+        let before = try readHoldingLock(fromLibraryAt: libraryRoot, fileManager: fileManager)
         var records = before
         let result = try change(&records)
         if records != before { try records.save(toLibraryAt: libraryRoot, fileManager: fileManager) }

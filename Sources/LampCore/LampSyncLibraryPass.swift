@@ -396,6 +396,11 @@ public struct LampSyncLibraryPass {
             libraryOwnsPlans = false
             macSettings = nil
         }
+        // Before the server is touched, and before another device's deletions
+        // are carried out here: a pass that can't tell what was removed here
+        // would fetch it all back. Every later read of the queue throws too,
+        // for one that stops being readable while the pass runs.
+        _ = try LampSyncRemovedModules.read(fromLibraryAt: library.rootURL, fileManager: fileManager)
         // The records are read and written away from the main thread. A
         // library's records name every file it has synced, and decoding them
         // (each path brought to the current layout as it is read) held the
@@ -626,7 +631,9 @@ public struct LampSyncLibraryPass {
                     files.cancelledRemovals = {
                         let cancelled = ledgers.map { LampSyncWritingFiles.cancelledSweep(swept, in: $0.personal) } ?? []
                         guard !queued.isEmpty else { return cancelled }
-                        let current = LampSyncRemovedModules.load(fromLibraryAt: library.rootURL, fileManager: fileManager)
+                        // Thrown inside the bundle update, which then
+                        // publishes no deletion and so deletes no file.
+                        let current = try LampSyncRemovedModules.read(fromLibraryAt: library.rootURL, fileManager: fileManager)
                         return cancelled.union(queued.compactMap {
                             current.removedAt[$0.key] == $0.value ? nil : $0.key
                         })
@@ -1302,7 +1309,7 @@ public struct LampSyncLibraryPass {
         let syncsWorkspaceFiles = self.syncsWorkspaceFiles
         // A removal queued during the workspace export may postdate
         // the copy it returns. Only the earlier queue can be cancelled.
-        let inspected = LampSyncRemovedModules.load(
+        let inspected = try LampSyncRemovedModules.read(
             fromLibraryAt: library.rootURL, fileManager: fileManager
         ).removedAt
         await Self.beforeWorkspaceGather?()
@@ -1508,7 +1515,7 @@ public struct LampSyncLibraryPass {
         }
         // Removed modules and individual documents share a queue because
         // neither deletion leaves a trace in the personal ledger.
-        var removals = LampSyncRemovedModules.load(fromLibraryAt: library.rootURL, fileManager: fileManager).removedAt
+        var removals = try LampSyncRemovedModules.read(fromLibraryAt: library.rootURL, fileManager: fileManager).removedAt
         // A move queues its sources before copying. Until it finishes, keep
         // that evidence on disk and never count the original as made again.
         if sweep.hasDrafts {

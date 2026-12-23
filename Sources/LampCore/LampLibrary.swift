@@ -6014,7 +6014,7 @@ public actor LampLibrary {
         var removals = removedHere
         return try installedModuleAdoption(kinds: kinds, preview: preview) { file in
             if removals == nil {
-                removals = LampSyncRemovedModules.load(fromLibraryAt: rootURL, fileManager: fileManager).removedAt
+                removals = try LampSyncRemovedModules.read(fromLibraryAt: rootURL, fileManager: fileManager).removedAt
             }
             let path = try file.syncPath()
             let identity = try LampFileIdentity(regularFileAt: file.fileURL)
@@ -6237,7 +6237,8 @@ public actor LampLibrary {
         defer { lock.unlock() }
         let installed = try installedModules().map(\.id)
         let module = try openUserDatabase().write { db in
-            try insertEditableModule(db, kind: kind, id: id, installed: installed, record: .init(
+            try checkRemovalQueue()
+            return try insertEditableModule(db, kind: kind, id: id, installed: installed, record: .init(
                 name: name, description: description, author: author, version: version,
                 renamedAt: LampSyncEditableModules.renameTime(renamedAt)
             ))
@@ -6251,6 +6252,13 @@ public actor LampLibrary {
     private func cancelRemoval(id: String, kind: LampModuleKind) throws {
         let path = try LampSyncFolderLayout.modulePath(kind: LampSyncContentKind(kind), moduleID: id)
         try LampSyncRemovedModules.forget([path], inLibraryAt: rootURL, fileManager: fileManager)
+    }
+
+    // Asked inside the write that makes the module. A queue that can't be
+    // read fails `cancelRemoval` after the commit, and a module already made
+    // would be reported as one that wasn't.
+    private func checkRemovalQueue() throws {
+        _ = try LampSyncRemovedModules.read(fromLibraryAt: rootURL, fileManager: fileManager)
     }
 
     private typealias ModuleRecord = LampSyncEditableModules.ModuleRecord
@@ -6669,6 +6677,7 @@ public actor LampLibrary {
             if restoring, result.heldRecord == nil, result.importedCount == 0 {
                 throw RestoreSkip.noSurvivingItems
             }
+            if result.heldRecord == nil { try checkRemovalQueue() }
             return result
         }
         if imported.heldRecord == nil { try cancelRemoval(id: imported.module.id, kind: imported.module.kind) }
@@ -7523,7 +7532,14 @@ public actor LampLibrary {
         let owners = try LampSyncWritingFiles.Sweep(held: Set(Self.heldWritingIDs(in: queue)), open: open)
         let files = stores ?? LampSyncWritingFiles(libraryRoot: rootURL)
         let now = Date(timeIntervalSince1970: Double(Self.nowMilliseconds()) / 1_000)
-        lazy var removals = queuedRemovals ?? Set(LampSyncRemovedModules.load(fromLibraryAt: rootURL).removedAt.keys)
+        // Read once, and only by a move that has marks to tell apart.
+        var removals = queuedRemovals
+        func waitingRemovals() throws -> Set<String> {
+            if let removals { return removals }
+            let read = Set(try LampSyncRemovedModules.read(fromLibraryAt: rootURL).removedAt.keys)
+            removals = read
+            return read
+        }
         var failure: Error?
         func retire(_ old: String, _ new: String) throws {
             try queue.write { db in
@@ -7540,7 +7556,7 @@ public actor LampLibrary {
                     continue
                 }
                 let done = try files.move(
-                    from: old, to: new, device: device, at: now, queuedRemovals: removals
+                    from: old, to: new, device: device, at: now, queuedRemovals: try waitingRemovals()
                 ) { paths in
                     if let queueRemovals { return try queueRemovals(paths) }
                     try LampSyncRemovedModules.update(inLibraryAt: rootURL) { removals in

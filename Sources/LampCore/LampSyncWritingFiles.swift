@@ -402,7 +402,7 @@ public struct LampSyncWritingFiles: Sendable {
     /// device name, so leave the journal entry until every file is placed.
     func move(
         from old: String, to new: String, device: String?, at date: Date,
-        queuedRemovals: @autoclosure () -> Set<String>,
+        queuedRemovals: @autoclosure () throws -> Set<String>,
         queue: ([String: Int64]) throws -> Void
     ) throws -> Bool {
         let fm = FileManager.default
@@ -435,7 +435,7 @@ public struct LampSyncWritingFiles: Sendable {
         var waitingForMarks = false
         if marks.keys.contains(where: { $0 != nil }) {
             let directory = LampWritingWorkspaceLayout.directoryName(for: old)
-            for path in queuedRemovals() {
+            for path in try queuedRemovals() {
                 guard let document = LampWritingWorkspaceLayout.document(ofPath: path),
                       document.folder == directory else { continue }
                 let key = LampSyncFolderLayout.reviewDocumentKey(writingID: old, document: document.name)
