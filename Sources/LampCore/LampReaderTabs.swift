@@ -204,6 +204,9 @@ public struct LampReaderTab: Codable, Identifiable, Equatable, Sendable {
 public struct LampReaderTabCollection: Codable, Equatable, Sendable {
     public private(set) var tabs: [LampReaderTab]
     public private(set) var selectedID: UUID
+    /// Tabs on an offered module this library doesn't hold: out of the tab
+    /// bar, saved with the others, and put back once it is installed.
+    private var waitingTabs: [LampReaderTab] = []
 
     public init(initialLocation: LampReaderLocation? = nil) {
         let tab = LampReaderTab(location: initialLocation)
@@ -211,7 +214,7 @@ public struct LampReaderTabCollection: Codable, Equatable, Sendable {
         selectedID = tab.id
     }
 
-    private enum CodingKeys: String, CodingKey { case tabs, selectedID }
+    private enum CodingKeys: String, CodingKey { case tabs, selectedID, waitingTabs }
 
     public init(from decoder: Decoder) throws {
         let values = try decoder.container(keyedBy: CodingKeys.self)
@@ -223,36 +226,54 @@ public struct LampReaderTabCollection: Codable, Equatable, Sendable {
         tabs = restoredTabs
         selectedID = decodedSelection.flatMap { id in restoredTabs.contains { $0.id == id } ? id : nil }
             ?? restoredTabs[0].id
+        // Unreadable, they cost themselves and never the open tabs.
+        waitingTabs = ((try? values.decodeIfPresent([LampReaderTab].self, forKey: .waitingTabs)) ?? [])
+            .filter { seenIDs.insert($0.id).inserted }
     }
 
     /// Module removal must not prevent the remaining tabs from reopening.
+    /// Called again once an offered module is installed, this puts its tabs
+    /// back after the others. A fallback in a translation that isn't held is
+    /// no place: its tab is left for the reader to be given one.
     public mutating func restoreAvailableLocations(
         translationIDs: Set<String>,
         fallbackLocation: LampReaderLocation?
     ) {
+        func resolved(_ location: LampReaderLocation) -> LampReaderLocation? {
+            LampTranslationID.held(location.translationID, among: translationIDs).map {
+                LampReaderLocation(
+                    translationID: $0,
+                    bookNumber: location.bookNumber,
+                    chapterNumber: location.chapterNumber,
+                    verseReference: location.verseReference
+                )
+            }
+        }
+        func isPlace(_ location: LampReaderLocation) -> Bool {
+            location.bookNumber >= 1 && location.chapterNumber >= 1
+        }
+        tabs += waitingTabs
         // A renamed translation is resolved before a tab is judged by it.
         // Judged exactly, a window of tabs saved in "ESVs" was deleted on the
         // first launch after the rename — the tabs, their places, and what
         // was attached to them — because the id they named was no longer
         // installed under that spelling.
         for index in tabs.indices {
-            guard let location = tabs[index].location,
-                  let held = LampTranslationID.held(location.translationID, among: translationIDs),
-                  held != location.translationID else { continue }
-            tabs[index].location = LampReaderLocation(
-                translationID: held,
-                bookNumber: location.bookNumber,
-                chapterNumber: location.chapterNumber,
-                verseReference: location.verseReference
-            )
+            if let held = tabs[index].location.flatMap(resolved) { tabs[index].location = held }
+        }
+        waitingTabs = tabs.filter { tab in
+            guard let location = tab.location, isPlace(location),
+                  !translationIDs.contains(location.translationID) else { return false }
+            return LampOfferedModule.all.contains { $0.isHeld(among: [location.translationID]) }
         }
         tabs.removeAll { tab in
             // A new tab has no place and is kept: it reopens as it was left.
             guard let location = tab.location else { return !tab.isBlank }
-            return !translationIDs.contains(location.translationID)
-                || location.bookNumber < 1 || location.chapterNumber < 1
+            return !translationIDs.contains(location.translationID) || !isPlace(location)
         }
-        if tabs.isEmpty { tabs = [LampReaderTab(location: fallbackLocation)] }
+        if tabs.isEmpty {
+            tabs = [LampReaderTab(location: fallbackLocation.flatMap(resolved).flatMap { isPlace($0) ? $0 : nil })]
+        }
         if !tabs.contains(where: { $0.id == selectedID }) { selectedID = tabs[0].id }
     }
 
@@ -294,6 +315,9 @@ public struct LampReaderTabCollection: Codable, Equatable, Sendable {
         guard !gone.isEmpty else { return }
         for index in tabs.indices where tabs[index].chatID.map(gone.contains) == true {
             tabs[index].chatID = nil
+        }
+        for index in waitingTabs.indices where waitingTabs[index].chatID.map(gone.contains) == true {
+            waitingTabs[index].chatID = nil
         }
     }
 
@@ -471,7 +495,9 @@ public enum LampReaderTabSessionStore {
             .compactMap { $0 }
             .lazy
             .compactMap { try? JSONDecoder().decode(LampReaderTabCollection.self, from: $0) }
-            .first ?? LampReaderTabCollection(initialLocation: fallbackLocation)
+            // Without the fallback, which would be taken for a tab the
+            // reader had open; it is used below, where it can be opened.
+            .first ?? LampReaderTabCollection()
         collection.restoreAvailableLocations(
             translationIDs: translationIDs, fallbackLocation: fallbackLocation
         )
