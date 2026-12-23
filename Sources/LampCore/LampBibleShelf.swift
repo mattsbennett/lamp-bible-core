@@ -82,8 +82,22 @@ public struct LampBibleShelf: Equatable, Sendable {
     }
 
     public let sections: [Section]
+    /// The offered modules this library doesn't hold, to list as downloads.
+    public let offers: [LampOfferedModule]
 
     public init(_ modules: [LampInstalledModule], locale: Locale = .current) {
+        self.init(modules, offering: [], heldIDs: [], locale: locale)
+    }
+
+    /// `offering`: what may be offered here, which on the phone depends on
+    /// the storefront. `heldIDs`: every translation held, installed or
+    /// bundled, hidden ones too: `modules` leaves those out, and one the
+    /// reader has hidden isn't offered again.
+    public init(
+        _ modules: [LampInstalledModule], offering: [LampOfferedModule], heldIDs: [String],
+        locale: Locale = .current
+    ) {
+        offers = offering.filter { !$0.isHeld(among: heldIDs) }
         let rows = modules.filter { $0.kind == .translation }.map(Row.init)
         sections = LampTranslationLanguages.grouped(
             rows, language: \.language, holdsWholeBible: { $0.coverage == .wholeBible }, locale: locale

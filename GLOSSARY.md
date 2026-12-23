@@ -156,6 +156,12 @@ The **Modules** that ship inside the app, installed with no download.
 _Avoid_: built-ins, defaults
 _In code_: the bundled archive (`LampBundledModules`)
 
+**Offered module**:
+A **Module** Lamp lists in **Bibles** as a download until the reader has it,
+where it is offered; not one of the **Bundled modules**.
+_Avoid_: optional module, store, catalogue
+_In code_: `LampOfferedModule`
+
 **Module bundle**:
 One `.lampbundle` file holding several **Modules** for sharing together.
 _Avoid_: bundle (alone), **Bundled modules**, sync settings bundle

@@ -1,5 +1,6 @@
 import Foundation
 import LampCore
+import LampModuleKit
 import Testing
 
 struct LampBibleShelfTests {
@@ -96,6 +97,19 @@ struct LampBibleShelfTests {
 
     @Test func otherModulesLeaveTheShelfEmpty() {
         #expect(LampBibleShelf([.init(id: "D", kind: .dictionary, name: "Words")]).sections.isEmpty)
+    }
+
+    @Test func anOfferedModuleIsListedOnlyWhileNoneIsHeld() {
+        let bsb = LampInstalledModule(id: "BSB", kind: .translation, name: "Berean Standard Bible")
+        func offers(heldIDs: [String], offering: [LampOfferedModule] = [.kjv]) -> [String] {
+            LampBibleShelf([bsb], offering: offering, heldIDs: heldIDs).offers.map(\.id)
+        }
+        #expect(offers(heldIDs: ["BSB"]) == ["KJV"])
+        #expect(offers(heldIDs: ["BSB", "KJV"]).isEmpty, "held, though the shelf was given no KJV: it is hidden")
+        #expect(offers(heldIDs: ["BSB", "KJVs"]).isEmpty, "held under its earlier ID")
+        #expect(offers(heldIDs: ["BSB", "imported-KJV"]) == ["KJV"], "the reader's own import is another module")
+        #expect(offers(heldIDs: ["BSB"], offering: []).isEmpty, "not offered here")
+        #expect(LampBibleShelf([bsb]).offers.isEmpty)
     }
 
     private func row(_ books: [Int: Int], language: String = "en") throws -> LampBibleShelf.Row {

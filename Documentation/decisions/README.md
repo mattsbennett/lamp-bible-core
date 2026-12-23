@@ -460,3 +460,6 @@ server deletion and why a named picture survives any tombstone.
 
 0202 (Lamp's keys follow the Mac's own) covers why the chapter step moved
 to a pair shared by every place, and why the keys all move in one release.
+
+0203 (the KJV is a checked download) covers why it left the bundle, why the
+app pins the file, and what happens to work on it while none is held.
