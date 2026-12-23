@@ -555,6 +555,23 @@ struct LampNoteOperationsTests {
         #expect(try await library.verseNotes(reference: second) == [saved])
     }
 
+    @Test func aCheckedSaveLeavesAnotherVersesNoteThatHasItsID() async throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let (library, _) = try await libraries()
+        let module = LampPersonalModule.notes.id
+        let other = LampVerseNote(
+            id: "personal-notes:1001001", reference: 1_001_002, content: "Another verse's",
+            lastModified: Date(timeIntervalSince1970: 100)
+        )
+        try await library.plantVerseNote(other, preserveLastModified: true)
+        let before = try await stored(library, module)
+        await #expect(throws: LampLibraryError.invalidPersonalContent("A note on another verse has this note's ID.")) {
+            try await library.savePersonalVerseNote(.init(content: "Mine"), reference: 1_001_001, over: nil)
+        }
+        #expect(try await stored(library, module) == before)
+        #expect(try await library.verseNotes(reference: 1_001_002) == [other])
+    }
+
     @Test func aNoteHeldForAnotherVerseOrModuleIsNotTheStoredOne() async throws {
         defer { try? FileManager.default.removeItem(at: root) }
         let (library, _) = try await libraries()

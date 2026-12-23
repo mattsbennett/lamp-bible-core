@@ -8771,6 +8771,13 @@ public actor LampLibrary {
             default: false
             }
             guard unchanged else { return .changed(stored) }
+            // The write replaces whatever has the verse's own ID, and the
+            // caller holds nothing of a note on another verse.
+            if let verse = try Int.fetchOne(db, sql: """
+                SELECT verse_id FROM personal_notes WHERE id = ? AND module_id = ?
+                """, arguments: [Self.noteID(moduleID: moduleID, reference: reference), moduleID]), verse != reference {
+                throw LampLibraryError.invalidPersonalContent("A note on another verse has this note's ID.")
+            }
             try Self.beforeCheckedNoteWrite?()
             let written = try saveNote(db, edit, reference: reference, moduleID: moduleID, over: row)
             // The next save compares with what this returns, so it must be what a load gives.
