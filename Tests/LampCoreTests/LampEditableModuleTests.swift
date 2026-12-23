@@ -1509,7 +1509,7 @@ struct LampEditableModuleTests {
             "select module_id from personal_notes where id = ?",
             "select module_id, verse_id from personal_notes where id = ?",
             "delete from personal_notes where id = ?",
-            "select id, last_modified from personal_notes where id in ( select item_key from personal_sync_ledger where kind = 'note' and deleted_at is not null )",
+            "select id, module_id, last_modified from personal_notes where id in ( select item_key from personal_sync_ledger where kind = 'note' and deleted_at is not null )",
             // A rescue's link is followed, pruned and cleared by its destination's own key
             // in My Notes or My Writing.
             "select new_key, old_second, new_second, last_modified from rescued_items join personal_devotionals on id = new_key where kind = ? and item_key = ? and rescued_items.module_id = ? and personal_devotionals.module_id = ?",
