@@ -459,6 +459,131 @@ struct LampModuleRescueTests {
         }
     }
 
+    private func studyNote(_ a: Client) async throws -> LampVerseNote {
+        try #require(try await a.library.verseNotes(reference: first, moduleID: "study").first)
+    }
+
+    /// Another writer's save, dated in the same second as the draft's version
+    /// or after it, is what sync rescued.
+    @Test(arguments: [true, false], [true, false])
+    func aRecoveryKeepsARescuedVersionItsDraftNeverHeld(overMine: Bool, sameSecond: Bool) async throws {
+        try await withClients { a, _ in
+            if overMine { try await a.library.setPersonalVerseNote(reference: first, content: "Mine") }
+            try await note(a, 0, "Held")
+            let held = try await studyNote(a)
+            if sameSecond {
+                try await a.library.saveVerseNote(LampVerseNote(
+                    id: held.id, moduleID: "study", reference: first, content: "Newer",
+                    lastModified: held.lastModified), preserveLastModified: true)
+                try #require(try await studyNote(a).lastModified == held.lastModified)
+            } else {
+                try await note(a, 0, "Newer")
+            }
+            try await remove(a)
+            let rescued = (overMine ? "Mine\n\n---\n\n" : "") + "Newer"
+            try #require(try await a.library.verseNotes(reference: first).map(\.content) == [rescued])
+
+            let draft = LampVerseNote(moduleID: "study", reference: first, content: "Draft")
+            let result = try #require(try await a.library.recoverNote(draft, over: held))
+            #expect(result.appended && result.note.content == rescued + "\n\n---\n\nDraft")
+            #expect(try await a.library.verseNotes(reference: first) == [result.note])
+            // The next replaces the draft alone, once it holds that one.
+            let more = LampVerseNote(moduleID: "study", reference: first, content: "Draft, and more")
+            let next = try #require(try await a.library.recoverNote(more, over: draft))
+            #expect(next.appended && next.note.content == rescued + "\n\n---\n\nDraft, and more")
+            // One begun where there was no note holds none of these.
+            let other = LampVerseNote(moduleID: "study", reference: first, content: "Other")
+            let last = try #require(try await a.library.recoverNote(other, over: nil))
+            #expect(last.appended && last.note.content == next.note.content + "\n\n---\n\nOther")
+        }
+    }
+
+    @Test(arguments: [true, false], ["as it was", "dated again", "with a picture", "with a lost picture"])
+    func aRecoveryReplacesTheRescueOfTheVersionItsDraftHeld(overMine: Bool, held how: String) async throws {
+        try await withClients { a, _ in
+            if overMine {
+                try await a.library.setPersonalVerseNote(reference: first, content: "Mine[^1]",
+                                                         footnotes: [.init(id: "1", content: "My own")])
+            }
+            let hasPicture = how.hasSuffix("picture")
+            if how == "with a picture" {
+                let folder = a.library.rootURL.appendingPathComponent("Media/Notes/module-study")
+                try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+                try Data([42]).write(to: folder.appendingPathComponent("sun.png"))
+            }
+            try await a.library.setPersonalVerseNote(
+                reference: first, moduleID: "study", title: "Title", content: "Held[^1]" + (hasPicture ? " ![Sun](media/p)" : ""),
+                verseReferences: [first, first + 1], footnotes: [.init(id: "1", kind: "x", content: " See ")],
+                mediaJSON: hasPicture ? picture : nil)
+            let held = try await studyNote(a)
+            if how == "dated again" {
+                try await a.library.saveVerseNote(held)
+                try #require(try await studyNote(a).lastModified > held.lastModified)
+            }
+            try await remove(a)
+            let rescued = try #require(try await a.library.verseNotes(reference: first).first)
+            try #require(rescued.content.contains("Held") && rescued.content.contains("(media/p)") == (how == "with a picture"))
+            let draft = LampVerseNote(moduleID: "study", reference: first, content: "Draft")
+            let result = try #require(try await a.library.recoverNote(draft, over: held))
+            #expect(result.appended == overMine)
+            #expect(result.note.content == (overMine ? "Mine[^1]\n\n---\n\n" : "") + "Draft")
+            #expect(try await a.library.verseNotes(reference: first) == [result.note])
+        }
+    }
+
+    /// A caller that can't say what its draft held replaces any rescue.
+    @Test func aRecoveryThatNamesNoVersionReplacesTheRescue() async throws {
+        try await withClients { a, _ in
+            try await note(a, 0, "Held")
+            try await note(a, 0, "Newer")
+            try await remove(a)
+            #expect(try await recover(a, "Draft").content == "Draft")
+        }
+    }
+
+    @Test func aRecoveryOfWordsMyNotesAlreadyHasWritesNothing() async throws {
+        try await withClients { a, _ in
+            try await a.library.setPersonalVerseNote(reference: first, content: "Mine")
+            try await note(a, 0, "Held")
+            let held = try await studyNote(a)
+            try await note(a, 0, "Same")
+            try await remove(a)
+            let rescued = try await a.library.verseNotes(reference: first)
+            let draft = LampVerseNote(moduleID: "study", reference: first, content: "Same")
+            let result = try #require(try await a.library.recoverNote(draft, over: held))
+            #expect(result.appended && [result.note] == rescued)
+            #expect(try await a.library.verseNotes(reference: first) == rescued)
+        }
+    }
+
+    /// The database keeps text only up to a NUL.
+    @Test(arguments: ["title", "text", "pictures"], [true, false])
+    func aRecoveryNeverStoresPartOfTheWords(cut part: String, namesTheVersion: Bool) async throws {
+        try await withClients { a, _ in
+            try await note(a, 0, "Held")
+            let held = try await studyNote(a)
+            try await remove(a)
+            _ = try versePicture(a)
+            func files() -> [String] {
+                (FileManager.default.enumerator(atPath: a.library.rootURL.appendingPathComponent("Media").path)?
+                    .compactMap { $0 as? String } ?? []).sorted()
+            }
+            let rescued = try await a.library.verseNotes(reference: first), before = files()
+            let ledger = try await a.library.personalDeletionLedger()
+            let draft = LampVerseNote(
+                moduleID: "study", reference: first, title: part == "title" ? "Ti\0tle" : "Title",
+                content: part == "text" ? "Before\0After" : "![Sun](media/p)",
+                mediaJSON: picture + (part == "pictures" ? "\0" : ""))
+            await #expect(throws: LampNoteOperationsTests.hiddenCharacter) {
+                _ = namesTheVersion ? try await a.library.recoverNote(draft, over: held)
+                    : try await a.library.recoverNote(draft)
+            }
+            #expect(try await a.library.verseNotes(reference: first) == rescued)
+            #expect(try await a.library.personalDeletionLedger() == ledger)
+            #expect(!before.isEmpty && files() == before)
+        }
+    }
+
     @Test func editorAppendsAfterAnEditToMyNotes() async throws {
         try await withClients { a, _ in
             try await note(a, 0, "Before")

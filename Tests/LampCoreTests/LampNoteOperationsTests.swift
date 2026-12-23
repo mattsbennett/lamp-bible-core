@@ -425,21 +425,81 @@ struct LampNoteOperationsTests {
         #expect(try await stored(library, module) == before)
     }
 
-    /// The database keeps text only up to a NUL.
-    @Test(arguments: [("Title", "Before\0After"), ("Ti\0tle", "Edited")])
-    func aCheckedSaveNeverStoresPartOfTheWords(title: String, content: String) async throws {
+    static let hiddenCharacter = LampLibraryError.invalidPersonalContent(
+        "This note has a hidden character (NUL) that Lamp can\u{2019}t save."
+    )
+
+    enum Way: CaseIterable { case edit, operations, checked, whole }
+
+    private func save(
+        _ note: LampVerseNote, by way: Way, over held: LampVerseNote?, to library: LampLibrary
+    ) async throws {
+        let edit = LampLibrary.VerseNoteEdit(title: note.title, content: note.content, mediaJSON: note.mediaJSON)
+        switch way {
+        case .edit:
+            try await library.setPersonalVerseNote(
+                reference: note.reference, moduleID: note.moduleID, title: note.title, content: note.content,
+                mediaJSON: note.mediaJSON)
+        case .operations:
+            try await library.applyVerseNoteOperations([
+                .save(reference: third, edit: .init(content: "Earlier in the batch")),
+                .save(reference: note.reference, edit: edit),
+            ], moduleID: note.moduleID)
+        case .checked:
+            _ = try await library.savePersonalVerseNote(
+                edit, reference: note.reference, moduleID: note.moduleID, over: held)
+        case .whole: try await library.saveVerseNote(note)
+        }
+    }
+
+    /// The database keeps text only up to a NUL, so a save with one stores nothing.
+    @Test(arguments: modules, Way.allCases)
+    func noSaveStoresPartOfTheWords(module: String, way: Way) async throws {
         defer { try? FileManager.default.removeItem(at: root) }
         let (library, _) = try await libraries()
-        let module = LampPersonalModule.notes.id
         try await library.saveVerseNote(note("Held", in: module), preserveLastModified: true)
         let held = try #require(try await shown(library, module))
         let before = try await stored(library, module)
-        await #expect(throws: LampLibraryError.self) {
-            _ = try await library.savePersonalVerseNote(
-                .init(title: title, content: content), reference: second, moduleID: module, over: held
-            )
+        let cut = [note("Edited", in: module, title: "Ti\0tle"), note("Before\0After", in: module),
+                   note("Edited", in: module, media: "[]\0")]
+        for note in cut {
+            await #expect(throws: Self.hiddenCharacter) { try await save(note, by: way, over: held, to: library) }
+            #expect(try await stored(library, module) == before)
         }
-        #expect(try await stored(library, module) == before)
+        // A footnote is stored whole.
+        let footnote = LampVerseFootnote(id: "1", content: "Before\0After")
+        try await library.setPersonalVerseNote(
+            reference: second, moduleID: module, content: "Edited", footnotes: [footnote])
+        #expect(try await shown(library, module)?.footnotes == [footnote])
+    }
+
+    /// Bound, `study\0x` would find Study.
+    @Test(arguments: Way.allCases) func aModuleIDWithANULNamesNoModule(way: Way) async throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let (library, _) = try await libraries()
+        try await library.saveVerseNote(note("Held", in: "study"), preserveLastModified: true)
+        let held = try #require(try await shown(library, "study"))
+        let before = try await stored(library, "study"), id = "study\0x"
+        await #expect(throws: LampLibraryError.moduleNotFound(id)) {
+            try await save(note("Edited", in: id), by: way, over: held, to: library)
+        }
+        await #expect(throws: LampLibraryError.moduleNotFound(id)) {
+            try await library.applyVerseNoteOperations([.delete(reference: second)], moduleID: id)
+        }
+        #expect(try await stored(library, "study") == before)
+    }
+
+    /// One note a file got wrong doesn't end the import of the rest.
+    @Test func anImportCutsANoteAtANULAndGoesOn() async throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let (library, _) = try await libraries()
+        let file = root.appendingPathComponent("genesis.md")
+        try Data("# Genesis\n\n## Chapter 1\n\n### 1:1\n\nBefore\0After\n\n### 1:2\n\nThe next\n".utf8).write(to: file)
+        #expect(try await library.importPersonalMarkdown(from: file, as: .notes).importedCount == 2)
+        #expect(try await library.verseNotes().map(\.content) == ["Before", "The next"])
+        // The phone's import stores a dated note this way.
+        try await library.saveVerseNote(note("Before\0After", in: "study"), preserveLastModified: true)
+        #expect(try await shown(library, "study")?.content == "Before")
     }
 
     @Test(arguments: modules) func aNoteOnlyDatedAgainIsStillTheHeldOne(module: String) async throws {

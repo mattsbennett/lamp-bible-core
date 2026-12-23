@@ -1045,6 +1045,40 @@ extension LampSyncConflictTests {
         #expect(try await library.verseNotes(reference: 43_003_000) == notes)
     }
 
+    /// The database keeps text only up to a NUL, so settling on such a note would lose the rest of it.
+    @Test(arguments: ["title", "text", "pictures", "the other copy"])
+    func aChoiceTheDatabaseWouldCutShortLeavesBothCopies(cut part: String) async throws {
+        let devices = try Devices()
+        defer { devices.remove() }
+        let library = devices.a, id = "note:personal-notes:43003016"
+        let file = try await collideNotes(devices, here: "Here", there: "There")
+        _ = try await library.importPersonalStudyData(from: file, forSync: true)
+        if part == "the other copy" {
+            let db = try DatabaseQueue(path: library.rootURL.appendingPathComponent("UserData.sqlite").path)
+            try await db.write { db in
+                try db.execute(sql: "UPDATE sync_conflicts SET payload_json = replace(payload_json, 'There', ?)",
+                               arguments: ["The\\u0000re"])
+            }
+        }
+        let pair = try #require(try await library.syncConflictCopies(id: id))
+        guard case .note(_, let other) = pair else { Issue.record("Expected a pair of notes"); return }
+        try #require(other.content.utf8.contains(0) == (part == "the other copy"))
+        let notes = try await library.verseNotes(reference: 43_003_016)
+        let ledger = try await library.personalDeletionLedger()
+        await #expect(throws: LampNoteOperationsTests.hiddenCharacter) {
+            if part == "the other copy" {
+                _ = try await library.resolveSyncConflict(id: id, keeping: .otherDevice)
+            } else {
+                _ = try await library.resolveNoteConflict(id: id, matching: pair, saving: .init(
+                    title: part == "title" ? "Bo\0th" : "Both", content: part == "text" ? "Here\0and there" : "Here and there",
+                    mediaJSON: part == "pictures" ? "[]\0" : nil))
+            }
+        }
+        #expect(try await library.syncConflictCopies(id: id) == pair)
+        #expect(try await library.verseNotes(reference: 43_003_016) == notes && !notes.isEmpty)
+        #expect(try await library.personalDeletionLedger() == ledger)
+    }
+
     @Test(arguments: [("study", 43_003_000), ("personal-notes", 43_003_016)])
     func aMergeUsesTheLiveModuleAndVerse(moduleID: String, reference: Int) async throws {
         let devices = try Devices()

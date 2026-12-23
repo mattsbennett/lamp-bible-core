@@ -7092,11 +7092,34 @@ public actor LampLibrary {
     /// Returns nil for an empty draft. Otherwise switch to the returned My Notes
     /// note and tell the reader directly about any append or lost pictures.
     /// Only the destination records a save. No sync notice is queued.
+    /// Words the database would cut short throw, and nothing is written.
     public func recoverNote(
         _ draft: LampVerseNote
     ) throws -> (note: LampVerseNote, appended: Bool, droppedPictures: Bool)? {
+        try recoverNote(draft, over: nil, knowsHeld: false)
+    }
+
+    /// For a client that knows the version its draft held: the stored note
+    /// the draft was begun from or last told of, or nil where there was none.
+    /// The rescue or recovery is replaced only when it is that version's, so
+    /// a newer one another writer left in the module is kept, with the draft
+    /// under it. It is that version's when My Notes says what rescuing `held`
+    /// would have written there. Save times don't tell: two writers can save
+    /// in one second, and sync can date the same words again. If My Notes
+    /// already says what the draft does, it is left as it is.
+    public func recoverNote(
+        _ draft: LampVerseNote, over held: LampVerseNote?
+    ) throws -> (note: LampVerseNote, appended: Bool, droppedPictures: Bool)? {
+        try recoverNote(draft, over: held, knowsHeld: true)
+    }
+
+    private func recoverNote(
+        _ draft: LampVerseNote, over held: LampVerseNote?, knowsHeld: Bool
+    ) throws -> (note: LampVerseNote, appended: Bool, droppedPictures: Bool)? {
         let edit = VerseNoteEdit(title: draft.title, content: draft.content, footnotes: draft.footnotes)
         guard !edit.isEmpty else { return nil }
+        // Before a list of pictures that can't be read is dropped.
+        try Self.requireStorableWords(title: draft.title, content: draft.content, mediaJSON: draft.mediaJSON)
         // The verse may still be in the deletion ledger. Keep the
         // pictures we check until the new row owns them.
         let lock = try lockModuleIDs()
@@ -7106,10 +7129,17 @@ public actor LampLibrary {
         // The module folder has been swept. Keep pictures already held by the verse.
         let note = try LampModuleRescue.copyNote(draft, from: Self.noteMediaOwnerID(draft.reference),
                                                 using: files, dropped: &dropped)
+        // Whether My Notes says what rescuing `version` over `before` would have
+        // written there. This only works that out. Any loss was told then.
+        func isRescue(_ current: LampVerseNote, of version: LampVerseNote, over before: LampVerseNote?) throws -> Bool {
+            var dropped = false
+            let copy = try LampModuleRescue.copyNote(version, from: Self.noteMediaOwnerID(version.reference),
+                                                     using: files, dropped: &dropped)
+            return try Self.saysTheSame(current, LampModuleRescue.recoverNote(copy, under: before, dropped: &dropped))
+        }
         return try openUserDatabase().write { db in
             let current = try myNote(db, reference: note.reference)
             let key = Self.noteID(moduleID: draft.moduleID, reference: draft.reference)
-            // The pane carries a verse and module, but no held revision or stable draft ID.
             if let current, let link = try Row.fetchOne(db, sql: """
                 SELECT before_json FROM rescued_items
                 WHERE kind = ? AND module_id = ? AND item_key = ? AND new_key = ? AND new_second = ?
@@ -7118,7 +7148,11 @@ public actor LampLibrary {
                 let json: String? = link["before_json"]
                 let before = json.flatMap(LampSyncConflictPayload.note(from:))
                 // An unreadable snapshot cannot safely replace anything.
-                if json == nil || before != nil {
+                let isReadable = json == nil || before != nil
+                if isReadable, knowsHeld, try isRescue(current, of: note, over: before) {
+                    return (current, before != nil, dropped)
+                }
+                if isReadable, try !knowsHeld || held.map({ try isRescue(current, of: $0, over: before) }) == true {
                     let saved = try saveRescuedNote(db, note, under: before, dropped: &dropped)
                     try db.execute(sql: """
                         UPDATE rescued_items SET new_second = ? WHERE kind = ? AND item_key = ?
@@ -8609,8 +8643,17 @@ public actor LampLibrary {
     }
 
     private static func requireNotesModule(_ db: Database, id: String) throws {
-        if id != LampPersonalModule.notes.id, try !isEditableNotesModule(db, id: id) {
+        // Bound, an ID ends at its NUL, and would find the module named by what comes before it.
+        if id != LampPersonalModule.notes.id, try id.utf8.contains(0) || !isEditableNotesModule(db, id: id) {
             throw LampLibraryError.moduleNotFound(id)
+        }
+    }
+
+    /// GRDB binds text up to the first NUL. The rest would go, and the caller
+    /// be told it was saved. Footnotes are stored as JSON, which escapes one.
+    private static func requireStorableWords(title: String?, content: String, mediaJSON: String?) throws {
+        guard ![title, content, mediaJSON].contains(where: { $0?.utf8.contains(0) == true }) else {
+            throw LampLibraryError.invalidPersonalContent("This note has a hidden character (NUL) that Lamp can\u{2019}t save.")
         }
     }
 
@@ -8629,14 +8672,17 @@ public actor LampLibrary {
     ///
     /// `preserveLastModified` keeps the note's own time for a copy that
     /// isn't a save made here. It is recorded present at that time, or now
-    /// if that is later.
+    /// if that is later. An import's note is stored this way, so one with a
+    /// NUL is cut there rather than refused, which would end the import.
     @discardableResult
     public func saveVerseNote(_ note: LampVerseNote, preserveLastModified: Bool = false) throws -> LampVerseNote {
         if note.moduleID == LampPersonalModule.notes.id,
            !LampExactID.same(note.id, Self.noteID(moduleID: LampPersonalModule.notes.id, reference: note.reference)) {
             throw LampLibraryError.invalidPersonalContent("The note ID must match its module and verse.")
         }
-        return try writeVerseNote(note, preserveLastModified: preserveLastModified)
+        return try openUserDatabase().write { db in
+            try writeVerseNote(db, note, preserveLastModified: preserveLastModified, cutsAtNUL: preserveLastModified)
+        }
     }
 
     /// Plants a My Notes row under another ID, which no shipped path writes, to test how Lamp reads and edits it.
@@ -8655,9 +8701,14 @@ public actor LampLibrary {
         }
     }
 
+    /// `cutsAtNUL`: stores what comes before a NUL, as only an import does.
     private func writeVerseNote(
-        _ db: Database, _ note: LampVerseNote, preserveLastModified: Bool, datedAfter: Int? = nil
+        _ db: Database, _ note: LampVerseNote, preserveLastModified: Bool, datedAfter: Int? = nil,
+        cutsAtNUL: Bool = false
     ) throws -> LampVerseNote {
+        if !cutsAtNUL {
+            try Self.requireStorableWords(title: note.title, content: note.content, mediaJSON: note.mediaJSON)
+        }
         let referencesData = try JSONEncoder().encode(note.verseReferences)
         let referencesJSON = String(decoding: referencesData, as: UTF8.self)
         let footnotesJSON = try Self.footnotesJSON(note.footnotes)
@@ -8734,6 +8785,13 @@ public actor LampLibrary {
         return try writeVerseNotes([.save(reference: reference, edit: edit)], moduleID: moduleID)
     }
 
+    /// Saves one note of a file into My Notes as `setPersonalVerseNote` does,
+    /// but cut at a NUL: refused, it would end the import part way.
+    func importPersonalVerseNote(reference: Int, edit: VerseNoteEdit) throws {
+        _ = try writeVerseNotes([.save(reference: reference, edit: edit)], moduleID: LampPersonalModule.notes.id,
+                                cutsAtNUL: true)
+    }
+
     /// Runs between a checked save's comparison and its write.
     @TaskLocal static var beforeCheckedNoteWrite: (@Sendable () throws -> Void)?
 
@@ -8771,10 +8829,7 @@ public actor LampLibrary {
         try openUserDatabase().write { db in
             try Self.requireNotesModule(db, id: moduleID)
             guard !edit.isEmpty else { return .blank }
-            // GRDB binds text up to the first NUL. The rest would go, and the caller be told it was saved.
-            guard !edit.content.utf8.contains(0), edit.title?.utf8.contains(0) != true else {
-                throw LampLibraryError.invalidPersonalContent("This note has a hidden character (NUL) that Lamp can\u{2019}t save.")
-            }
+            try Self.requireStorableWords(title: edit.title, content: edit.content, mediaJSON: edit.mediaJSON)
             let row = try Self.shownNoteRow(db, reference: reference, moduleID: moduleID)
             let stored = row.map(makeVerseNote)
             if let stored {
@@ -8886,7 +8941,9 @@ public actor LampLibrary {
         _ = try writeVerseNotes(operations, moduleID: moduleID)
     }
 
-    private func writeVerseNotes(_ operations: [VerseNoteOperation], moduleID: String) throws -> LampVerseNote? {
+    private func writeVerseNotes(
+        _ operations: [VerseNoteOperation], moduleID: String, cutsAtNUL: Bool = false
+    ) throws -> LampVerseNote? {
         guard !operations.isEmpty else { return nil }
         let personal = moduleID == LampPersonalModule.notes.id
         var emptyFolders = Set<String>()
@@ -8943,7 +9000,7 @@ public actor LampLibrary {
                     continue
                 }
                 let shown = try personal ? rows.first : Self.shownNoteRow(db, reference: reference, moduleID: moduleID)
-                let note = try saveNote(db, edit, reference: reference, moduleID: moduleID, over: shown)
+                let note = try saveNote(db, edit, reference: reference, moduleID: moduleID, over: shown, cutsAtNUL: cutsAtNUL)
                 saved = note
                 // Keep a deleted note's folder only if a later save names a file in it.
                 if !emptyFolders.isEmpty,
@@ -8983,14 +9040,16 @@ public actor LampLibrary {
     /// Writes an edit at the verse's own key. A row shown under another ID is
     /// removed, and the save is dated after it.
     private func saveNote(
-        _ db: Database, _ edit: VerseNoteEdit, reference: Int, moduleID: String, over shown: Row?
+        _ db: Database, _ edit: VerseNoteEdit, reference: Int, moduleID: String, over shown: Row?,
+        cutsAtNUL: Bool = false
     ) throws -> LampVerseNote {
         let id = Self.noteID(moduleID: moduleID, reference: reference)
         let note = edit.note(id: id, moduleID: moduleID, reference: reference, existing: shown.map(makeVerseNote))
         guard let shown, !LampExactID.same(shown["id"], id) else {
-            return try writeVerseNote(db, note, preserveLastModified: false)
+            return try writeVerseNote(db, note, preserveLastModified: false, cutsAtNUL: cutsAtNUL)
         }
-        let saved = try writeVerseNote(db, note, preserveLastModified: false, datedAfter: shown["last_modified"])
+        let saved = try writeVerseNote(db, note, preserveLastModified: false, datedAfter: shown["last_modified"],
+                                       cutsAtNUL: cutsAtNUL)
         try Self.deleteNoteRow(db, id: shown["id"])
         return saved
     }

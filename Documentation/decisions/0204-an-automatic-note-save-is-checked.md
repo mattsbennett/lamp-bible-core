@@ -20,7 +20,17 @@ same words again, and refusing then would report a change nobody can see.
 If the stored note already says what the edit says, the save succeeds without
 writing. Dating it again could beat a real edit made on another device.
 
-This settles only the save the Mac makes by itself. A Save the reader chooses
+Where the draft's module has been deleted, the draft goes to My Notes
+([0184](0184-items-a-deleted-modules-last-agreed-copy-never-held-are-kept-in-my-notes-or-my-writing.md)).
+Sync may have rescued a newer note there than the draft was over. So the Mac
+names the version the draft held, and the draft replaces the rescued copy
+only when My Notes still says what rescuing that version would have written.
+Otherwise the draft goes under what is there. Both are kept, so nobody is
+asked, and this holds for a Save the reader chooses too. The version a chosen
+Save names is the last one the draft was told of, since the reader has been
+told that Save replaces it.
+
+Apart from that recovery, this settles only the save the Mac makes by itself. A Save the reader chooses
 still writes over whatever is stored
 ([0165](0165-a-notes-edit-is-saved-over-whatever-is-stored.md)). Whether it
 should stop once when the note has changed is still open with the owner.
@@ -30,6 +40,8 @@ should stop once when the note has changed is still open with the owner.
 - **Compare modified times**, as a writing's held save does. It is cheaper,
   but it refuses a note that was only dated again, and it misses two
   different notes dated in the same second.
+- **Tell a rescue of the held version by its save time**, which the rescue
+  records. It has the same faults.
 - **Check in the Mac before an ordinary save.** Another process could write
   between the check and the save.
 - **Check every note save.** That would settle the reader's own Save without

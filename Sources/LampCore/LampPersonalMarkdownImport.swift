@@ -40,13 +40,12 @@ public extension LampLibrary {
                 filename: filename
             )
             for draft in drafts {
-                _ = try setPersonalVerseNote(
-                    reference: draft.reference,
+                try importPersonalVerseNote(reference: draft.reference, edit: .init(
                     title: draft.title,
                     content: draft.content,
                     verseReferences: draft.verseReferences,
                     footnotes: draft.footnotes
-                )
+                ))
             }
             return LampPersonalMarkdownImportResult(kind: kind, importedCount: drafts.count)
 
