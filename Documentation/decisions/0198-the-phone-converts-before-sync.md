@@ -82,10 +82,11 @@ either. The copies made during conversion cannot protect later edits.
 
 Read-only notes and writing modules move only as a verified server copy
 that matches the rows. If the server has a different version, the phone
-leaves its own out and the first pass brings the server’s down. It does the
-same, with no copy in Files, if the listing lacks a file the manifest still
-names. If neither has the file, or the server’s copy is damaged or doesn’t
-match, the phone also saves the rows in Files. Personal exports keep their old upload digests so
+leaves its own out and the first pass brings the server’s down. If neither
+the listing nor the manifest has the file, or the server’s copy is damaged
+or doesn’t match, the phone also saves the rows in Files. It saves them too
+if the listing lacks a file the manifest still names, and doesn’t hold that
+path back, so the module arrives if its file returns. Personal exports keep their old upload digests so
 an unsent edit still reaches sync. A change in storage alone can cost an
 extra upload.
 
