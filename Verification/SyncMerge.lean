@@ -1418,11 +1418,25 @@ theorem bracketedMarkdownWithoutBlockSchemaKeepsMarkdown (decodeSucceeded : Bool
     decodedDevotionalBlocks false decodeSucceeded = false := by
   cases decodeSucceeded <;> rfl
 
-def referencedMediaPhaseComplete (allCopied : Bool) : Bool := allCopied
+-- What became of each picture or recording an arriving file names. Only a
+-- file the server doesn't have, by its own listing, lets the words in
+-- without it. It stays named, and later passes ask for it again.
+inductive MediaArrival where
+  | copied | notOnServer | failed
+  deriving DecidableEq
 
-theorem missingIOSMediaStopsMacPull :
-    referencedMediaPhaseComplete false = false := by
-  rfl
+def referencedMediaPhaseComplete (files : List MediaArrival) : Bool :=
+  files.all (· != .failed)
+
+theorem failedMediaStopsAnArrival (before after : List MediaArrival) :
+    referencedMediaPhaseComplete (before ++ [.failed] ++ after) = false := by
+  simp [referencedMediaPhaseComplete, List.all_append]
+
+theorem mediaTheServerLacksChangesNoAnswer (before after : List MediaArrival) :
+    referencedMediaPhaseComplete (before ++ [.notOnServer] ++ after) =
+      referencedMediaPhaseComplete (before ++ after) := by
+  have passed : (MediaArrival.notOnServer != .failed) = true := by decide
+  simp [referencedMediaPhaseComplete, List.all_append, passed]
 
 -- The folder publisher writes a sidecar containing the complete old and
 -- intended new content signatures before changing any payload file. Capture
@@ -1472,6 +1486,31 @@ def portableImportOutcome (forSync : Bool) (current incoming : Int)
   | .incoming => .takeIncoming
   | .local => .keepLocal
   | .conflict => if forSync then .setAside else .stop
+
+-- A writing with a picture link that leads nowhere can't go out. The file
+-- carries the server's own row for it, or none if the server has none. A row
+-- is its save second and its content.
+def publishedWritingRow (goesOut : Bool) (here : Int × Nat) (server : Option (Int × Nat)) :
+    Option (Int × Nat) :=
+  if goesOut then some here else server
+
+theorem aHeldWritingChangesNothingOnTheServer (here : Int × Nat) (server : Option (Int × Nat)) :
+    publishedWritingRow false here server = server := by
+  rfl
+
+theorem theRowLeftBehindNeverReplacesTheWordsHere
+    (here server : Int × Nat) (same : Bool) (earlier : server.1 < here.1) :
+    portableImportOutcome true here.1 server.1 same = .keepLocal := by
+  have h : ¬ here.1 < server.1 := by omega
+  simp [portableImportOutcome, decide, h, earlier]
+
+-- Rows are repeated only from the revision the upload is to replace.
+def repeatsServerRows (read agreed : Option Nat) : Bool :=
+  read.isSome && read == agreed
+
+theorem anOutOfDateReadIsNeverRepeated (read agreed : Option Nat) (different : read ≠ agreed) :
+    repeatsServerRows read agreed = false := by
+  simp [repeatsServerRows, different]
 
 theorem syncImportNeverStops (current incoming : Int) (same : Bool) :
     portableImportOutcome true current incoming same ≠ .stop := by
@@ -8285,6 +8324,15 @@ def highlightName : MacHighlightExport → String
   for outcomes in boolLists 3 do
     IO.println <| conformanceLine "mediaBatchComplete"
       [bools outcomes, toString (mediaBatchComplete outcomes)]
+  let arrivals := [MediaArrival.copied, .notOnServer, .failed]
+  for first in arrivals do
+    for second in arrivals do
+      for third in arrivals do
+        let files := [first, second, third]
+        IO.println <| conformanceLine "referencedMediaPhaseComplete"
+          [String.join (files.map fun
+            | .copied => "c" | .notOnServer => "n" | .failed => "f"),
+           toString (referencedMediaPhaseComplete files)]
   for outcome in [MacHighlightExport.ready, .empty, .failed] do
     IO.println <| conformanceLine "macHighlightAllowsPublish"
       [highlightName outcome, toString (macHighlightAllowsPublish outcome)]

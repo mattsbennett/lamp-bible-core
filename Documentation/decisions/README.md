@@ -477,6 +477,8 @@ and decks are copied to the new ID rather than moved, and what stays under
 the old one.
 0209 (the iPhone's Library is a view beneath Lamp's own bar) covers why the
 phone has no system tab bar, and what Back leads to.
+0210 (a writing with a bad picture link waits on its device) covers why the
+server's row for it is repeated, and when the words will go out as written.
 0211 (a deck is refused rather than renamed when its file is taken) covers
 why two decks can be given one filename, why neither is moved, and which
 files a save, a sync, a restore and a deletion leave alone. It also covers

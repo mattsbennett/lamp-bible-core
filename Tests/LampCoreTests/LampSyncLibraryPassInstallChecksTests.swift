@@ -181,7 +181,7 @@ struct LampSyncLibraryPassInstallChecksTests {
         #expect(second.paths.filter { LampSyncFolderLayout.kind(of: $0) == .module(.highlights) } == [path])
     }
 
-    @Test func aMissingPictureRefusesOnlyMyWriting() async throws {
+    @Test func aMissingPictureHoldsBackOnlyItsWriting() async throws {
         let a = try Client()
         let b = try Client(sharing: a.store)
         defer { a.remove(); b.remove() }
@@ -199,10 +199,11 @@ struct LampSyncLibraryPassInstallChecksTests {
         try await b.library.createEditableModule(kind: .devotional, name: "Daily", renamedAt: 1)
         _ = try await b.pass()
         let result = try #require(b.lastResult)
-        let reason = LampWebDAVCompatibilityError.missingDevotionalMedia("Media/Devotionals/mine/sun.png")
-        #expect(result.outcome.failures == ["\(path): \(reason.localizedDescription)"])
+        #expect(result.outcome.failures == [])
+        #expect(result.heldWritings.map(\.waitingToSync) == [
+            "“Mine” hasn’t synced because a picture or recording it uses can’t be found. It’s safe here and will sync once that’s fixed"
+        ])
         #expect(result.gaps.isEmpty)
-        #expect(a.store.downloads(of: path) == 0)
         #expect(a.store.body(at: path) == server)
         #expect(a.store.body(at: "Notes/study.lamp") != nil)
         #expect(a.store.body(at: "Writing/daily.lamp") != nil)
@@ -210,7 +211,7 @@ struct LampSyncLibraryPassInstallChecksTests {
         #expect(try await notes.verseNotes(reference: 1_001_001).first?.content == "Still published")
     }
 
-    @Test func myWritingRefusalCountsMissingPicturesAcrossWritings() async throws {
+    @Test func eachWritingWithMissingPicturesIsNamedOnce() async throws {
         let client = try Client()
         defer { client.remove() }
         let date = Date(timeIntervalSince1970: 1_700_000_000)
@@ -225,9 +226,9 @@ struct LampSyncLibraryPassInstallChecksTests {
             }
             _ = try await client.pass()
             let result = try #require(client.lastResult)
-            #expect(result.outcome.failures == [
-                "Writing/writing.lamp: 4 missing media files in My Writing, including a/x.png, a/y.png, b/x.png."
-            ])
+            #expect(result.outcome.failures == [])
+            #expect(result.heldWritings.map(\.title) == ["a", "b"])
+            #expect(result.heldWritings.map(\.missingFiles) == [["x.png", "y.png"], ["x.png", "y.png"]])
             #expect(result.gaps.isEmpty)
         }
     }

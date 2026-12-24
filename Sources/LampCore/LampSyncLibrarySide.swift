@@ -171,6 +171,37 @@ public struct LampSyncLibrarySide: LampSyncSourceLibrary {
         private var removedWritings: [LampExactID: [String]] = [:]
         private var kept: [LampExactID: LampSyncKeptExport] = [:]
 
+        private var held: [LampExactID: [LampWritingPictureFault]] = [:]
+        private var unsent: [LampExactID: Set<LampExactID>] = [:]
+        private var unverified = Set<LampExactID>()
+
+        /// The latest export of a writings file: which writings here aren't
+        /// in it as they stand, and which of those the reader is told of.
+        func exported(_ path: String, held writings: [LampWritingPictureFault], unsent ids: Set<LampExactID>) {
+            lock.withLock {
+                held[LampExactID(path)] = writings.isEmpty ? nil : writings
+                unsent[LampExactID(path)] = ids
+            }
+        }
+
+        func holdsUnsentWritings(at path: String) -> Bool {
+            lock.withLock { unsent[LampExactID(path)]?.isEmpty == false }
+        }
+
+        /// Whether what an export repeats of the server's file was read at the
+        /// revision this device last agreed.
+        func serverRows(at path: String, areVerified: Bool) {
+            lock.withLock {
+                if areVerified { unverified.remove(LampExactID(path)) } else { unverified.insert(LampExactID(path)) }
+            }
+        }
+
+        func isUnverified(_ path: String) -> Bool { lock.withLock { unverified.contains(LampExactID(path)) } }
+
+        var heldWritings: [(path: String, faults: [LampWritingPictureFault])] {
+            lock.withLock { held.sorted { $0.key < $1.key }.map { ($0.key.string, $0.value) } }
+        }
+
         func keep(_ file: LampSyncKeptExport?, over path: String) {
             lock.withLock { kept[LampExactID(path)] = file }
         }
@@ -436,7 +467,21 @@ public struct LampSyncLibrarySide: LampSyncSourceLibrary {
     /// A tombstone names a module path. Fall back to the set the client
     /// knew at the start of the pass if the gather has no name for it.
     private let highlightSetIDsByModule: [LampExactID: String]
-    private let readRemote: (String) async throws -> Data
+    private let readRemote: (String) async throws -> Data?
+    /// Reads the server's own copy of a writings file, for a gather that
+    /// has to leave a writing there as it is. Without one such a file is refused.
+    struct ServerWritings {
+        let source: String
+        let read: (String) async throws -> LampSyncRemoteFile?
+        /// The revision this device last agreed at a path. An upload is
+        /// planned only while the server is still at it.
+        let agreedRevision: (String) -> String?
+    }
+    var serverWritings: ServerWritings?
+    /// Whether a writing with a picture link that leads nowhere goes out
+    /// with its words as written. Devices before this version stop syncing
+    /// at one, so it stays off until every device accepts them.
+    @TaskLocal static var publishesWritingsAsWritten = false
     /// Set by the gather; see `Placement`.
     public let placement: Placement
     // Standalone clients can place pictures before the archive arrives.
@@ -454,7 +499,8 @@ public struct LampSyncLibrarySide: LampSyncSourceLibrary {
     private let log: LampSyncLog
 
     /// `workspace` is a scratch directory for this pass; `readRemote` fetches
-    /// a path's bytes, which only writing attachments need. The device name
+    /// a path's bytes, which only writing attachments need, or gives nil
+    /// where the server has no such file. It throws when it can't tell. The device name
     /// labels a kept copy. Editors subscribe to completed publications.
     public init(
         library: LampLibrary,
@@ -473,7 +519,7 @@ public struct LampSyncLibrarySide: LampSyncSourceLibrary {
         log: @escaping LampSyncLog = { _, _, _ in },
         beforePlacingAPicture: (@Sendable (URL) -> Void)? = nil,
         exclusiveMoves: ExclusiveMoves = .system,
-        readRemote: @escaping (String) async throws -> Data
+        readRemote: @escaping (String) async throws -> Data?
     ) {
         self.deviceName = deviceName
         self.here = here
@@ -767,13 +813,11 @@ public struct LampSyncLibrarySide: LampSyncSourceLibrary {
                     )
                 case .mergeCollection:
                     let span = try await installWritings(path: path, from: try named(url, as: path))
-                    let exported = try await digestOfOwnExport(
-                        .writing,
-                        remoteModuleID: Self.remoteWritingModuleID, filename: "\(Self.remoteWritingModuleID).lamp"
-                    )
+                    let (file, unsent) = try await exportWritings(editableID: nil, path: path, over: .arriving(url))
                     return answer(
-                        path, export: exported, unchanged: try await agrees(.devotional, (span.before, span.after)),
-                        offers: span.offers
+                        path, export: (file, try? LampSyncContentRevision.digest(forFileAt: file)),
+                        unchanged: try await agrees(.devotional, (span.before, span.after)),
+                        offers: Self.offers(span.offers, without: unsent)
                     )
                 case .mergeModule:
                     return try await mergeEditableModule(id: id, kind: expected, path: path, from: url)
@@ -882,8 +926,7 @@ public struct LampSyncLibrarySide: LampSyncSourceLibrary {
         }
     }
 
-    /// Writings arrive with their attachments: the module names them, and a
-    /// writing installed without its images is published again that way.
+    /// Writings arrive with their attachments, which the module names.
     /// Returns the writings' revision either side of the import.
     @discardableResult
     private func installWritings(
@@ -893,10 +936,9 @@ public struct LampSyncLibrarySide: LampSyncSourceLibrary {
         let retained = try await library.personalDevotionals()
             .filter { span.incomingIDs.contains(LampExactID($0.id)) }
         try await LampSyncDevotionalMedia.downloadToLibrary(
-            for: retained, from: Self.remoteWritingModuleID, into: library.rootURL
-        ) { path in
-            try await readRemote(path)
-        }
+            for: retained, from: Self.remoteWritingModuleID, into: library.rootURL,
+            skippingUnusableNames: true, readRemote: readRemote
+        )
         reportSkipped(span.skipped, kind: .devotional, path: path)
         return (span.before, span.after, span.offers)
     }
@@ -923,18 +965,20 @@ public struct LampSyncLibrarySide: LampSyncSourceLibrary {
         }
         let result = span.result
         if kind == .devotional {
-            // A writing cannot be exported until its pictures are here.
+            // Fetch what the writings name. One the server doesn't have
+            // leaves the words whole, and is asked for again as a member.
             let retained = try await library.storedWritings(moduleID: id)
                 .filter { result.incomingWritingIDs.contains(LampExactID($0.id)) }
             try await LampSyncDevotionalMedia.downloadToLibrary(
-                for: retained, from: id, into: library.rootURL, readRemote: readRemote
+                for: retained, from: id, into: library.rootURL, skippingUnusableNames: true, readRemote: readRemote
             )
         }
         let itemKind: LampPersonalItemKind = kind == .notes ? .note : .devotional
         reportSkipped(result.skipped, kind: itemKind, path: path)
         let file: URL?
+        var unsent = Set<LampExactID>()
         do {
-            file = try await exportEditableModule(id: id, path: path)
+            (file, unsent) = try await exportEditableModule(id: id, path: path, over: .arriving(url))
         } catch {
             try Task.checkCancellation()
             file = nil
@@ -948,7 +992,7 @@ public struct LampSyncLibrarySide: LampSyncSourceLibrary {
         )
         return answer(
             path, export: (file, try? LampSyncContentRevision.digest(forFileAt: file)),
-            unchanged: unchanged, offers: result.offers, alwaysNew: !agrees
+            unchanged: unchanged, offers: Self.offers(result.offers, without: unsent), alwaysNew: !agrees
         )
     }
 
@@ -1326,10 +1370,8 @@ public struct LampSyncLibrarySide: LampSyncSourceLibrary {
                     filename: "notes.lamp"
                 )
             case .module(.devotionals) where Self.mergedIntoTheLibrary(path):
-                republish[path] = try await exportPersonal(
-                    .writing,
-                    remoteModuleID: Self.remoteWritingModuleID, filename: "\(Self.remoteWritingModuleID).lamp"
-                )
+                guard let arrived = downloaded[path] else { continue }
+                republish[path] = try await exportWritings(editableID: nil, path: path, over: .arriving(arrived)).file
             case .module(.highlights):
                 guard !learned.deferredMerges.contains(path), let fileSet = highlightSets[path] else { continue }
                 let setID = learned.foldedHighlightSets.last { LampExactID.same($0.from, fileSet) }?.into ?? fileSet
@@ -1366,7 +1408,8 @@ public struct LampSyncLibrarySide: LampSyncSourceLibrary {
                 guard let id = LampSyncFolderLayout.remoteModuleID(of: path),
                       let module = try await library.editableModule(id: id),
                       kind == .module(LampSyncContentKind(module.kind)) else { continue }
-                republish[path] = try await exportEditableModule(id: id, path: path)
+                guard let arrived = downloaded[path] else { continue }
+                republish[path] = try await exportEditableModule(id: id, path: path, over: .arriving(arrived)).file
             default:
                 // Nothing else is merged: a read-only module is replaced
                 // wholesale, and media, a commentary's pictures among them,
@@ -1395,8 +1438,11 @@ public struct LampSyncLibrarySide: LampSyncSourceLibrary {
     }
 
     public func heldBack(from publishing: Set<String>) async throws -> Set<String> {
-        guard let pendingErasure else { return [] }
-        return try await library.pathsErased(after: pendingErasure, among: Array(publishing))
+        // An export that repeats rows read at another revision must not
+        // replace the file. The next pass reads it again.
+        let unverified = publishing.filter(gathered.isUnverified)
+        guard let pendingErasure else { return unverified }
+        return unverified.union(try await library.pathsErased(after: pendingErasure, among: Array(publishing)))
     }
 
     /// The editable part of one gather. Describe the kept archives and
@@ -1599,7 +1645,7 @@ public struct LampSyncLibrarySide: LampSyncSourceLibrary {
                 let path = try LampSyncFolderLayout.modulePath(kind: content, moduleID: module.id)
                 moduleTimes.append((module.id, module.kind, state.savedAt))
                 do {
-                    let file = try await exportEditableModule(id: module.id, path: path)
+                    let file = try await exportEditableModule(id: module.id, path: path, over: .gathered(manifest)).file
                     candidates.append(.init(path: path, kind: .module(content), url: file))
                 } catch {
                     try Task.checkCancellation()
@@ -1620,19 +1666,18 @@ public struct LampSyncLibrarySide: LampSyncSourceLibrary {
             try await exportModules(notes)
         }
         if let writings {
+            let writingPath = try LampSyncFolderLayout.modulePath(kind: .devotionals, moduleID: Self.remoteWritingModuleID)
             do {
                 candidates.append(try LampSyncLocalFiles.personalModuleCandidate(
                     remoteModuleID: Self.remoteWritingModuleID,
                     kind: .devotionals,
-                    at: try await exportPersonal(
-                        .writing,
-                        remoteModuleID: Self.remoteWritingModuleID, filename: "\(Self.remoteWritingModuleID).lamp"
-                    )
+                    at: try await exportWritings(editableID: nil, path: writingPath, over: .gathered(manifest)).file
                 ))
             } catch LampWebDAVCompatibilityError.missingDevotionalMedia(let file) {
                 try Task.checkCancellation()
-                let path = try LampSyncFolderLayout.modulePath(kind: .devotionals, moduleID: Self.remoteWritingModuleID)
-                refused[path] = LampWebDAVCompatibilityError.missingDevotionalMedia(file).localizedDescription
+                refused[writingPath] = LampWebDAVCompatibilityError.missingDevotionalMedia(file).localizedDescription
+            } catch let error as ServerWritingsUnread {
+                refused[writingPath] = error.localizedDescription
             }
             try await exportModules(writings)
         }
@@ -1758,11 +1803,89 @@ public struct LampSyncLibrarySide: LampSyncSourceLibrary {
         return withheld
     }
 
-    private func exportEditableModule(id: String, path: String) async throws -> URL {
-        let file = workspace.appendingPathComponent("Editable").appendingPathComponent(path)
+    private func exportEditableModule(
+        id: String, path: String, over server: ServerCopy
+    ) async throws -> (file: URL, unsent: Set<LampExactID>) {
+        try await exportWritings(editableID: id, path: path, over: server)
+    }
+
+    /// The copy of a file on the server that an export is to replace.
+    private enum ServerCopy {
+        case arriving(URL)
+        case gathered(LampSyncLibraryManifest)
+    }
+
+    private struct ServerWritingsUnread: LocalizedError {
+        let reason: String
+        var errorDescription: String? {
+            "A writing here can’t go out yet, and the server’s copy couldn’t be read to leave it as it is: \(reason)"
+        }
+    }
+
+    private static func offers(_ offers: [String: String], without unsent: Set<LampExactID>) -> [String: String] {
+        let keys = Set(unsent.map { LampLibrary.offerKey(.devotional, $0.string) })
+        return offers.filter { !keys.contains($0.key) }
+    }
+
+    /// A notes module's file, or a file of writings with any that can't go
+    /// out left as the server has them (`LampLibrary.writingsForSync`).
+    private func exportWritings(
+        editableID: String?, path: String, over server: ServerCopy
+    ) async throws -> (file: URL, unsent: Set<LampExactID>) {
+        let file = editableID == nil ? workspace.appendingPathComponent("\(Self.remoteWritingModuleID).lamp")
+            : workspace.appendingPathComponent("Editable").appendingPathComponent(path)
         try fileManager.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
-        try await library.editableModuleArchive(id: id).write(to: file, options: .atomic)
-        return file
+        gathered.serverRows(at: path, areVerified: true)
+        if case .gathered = server, serverWritings == nil {
+            gathered.exported(path, held: [], unsent: [])
+            let bytes = if let editableID { try await library.editableModuleArchive(id: editableID) }
+                else { try await library.personalArchive(.writing, moduleID: Self.remoteWritingModuleID) }
+            try bytes.write(to: file, options: .atomic)
+            return (file, [])
+        }
+        let export = try await library.writingsForSync(
+            editableID: editableID, publishedID: editableID ?? Self.remoteWritingModuleID,
+            asWritten: Self.publishesWritingsAsWritten
+        ) { ids in
+            switch server {
+            case .arriving(let url): try LampPersonalWritingFile.rows(inFileAt: url, for: ids)
+            case .gathered(let manifest): try await serverRows(at: path, for: ids, manifest: manifest)
+            }
+        }
+        gathered.exported(path, held: export.held, unsent: export.unsent)
+        try export.bytes.write(to: file, options: .atomic)
+        return (file, export.unsent)
+    }
+
+    private func serverRows(
+        at path: String, for ids: Set<LampExactID>, manifest: LampSyncLibraryManifest
+    ) async throws -> [LampExactID: LampPersonalWritingFile.Row] {
+        guard let serverWritings else { return [:] }
+        let key = serverWritings.source + "\n" + path
+        let agreed = serverWritings.agreedRevision(path)
+        if let agreed, let known = await library.serverWritingRows(key, revision: agreed, for: ids) { return known }
+        do {
+            guard let found = try await serverWritings.read(path) else {
+                // Named by the library but not there: not arrived yet, or an
+                // answer from before it was. Never read as having no rows.
+                guard manifest.entry(at: path)?.isMember != true else { throw PassError.missingRemoteFile(path) }
+                return [:]
+            }
+            let rows = try await LampSyncScratchFile.with { scratch in
+                try found.data.write(to: scratch, options: .atomic)
+                return try LampPersonalWritingFile.rows(inFileAt: scratch, for: ids)
+            }
+            gathered.serverRows(
+                at: path, areVerified: found.revision != nil && LampSyncConditionalWrite.namesSameRevision(found.revision, agreed)
+            )
+            if let revision = found.revision {
+                await library.noteServerWritingRows(rows, asked: ids, key, revision: revision)
+            }
+            return rows
+        } catch {
+            try Task.checkCancellation()
+            throw ServerWritingsUnread(reason: error.localizedDescription)
+        }
     }
 
     /// One editable collection, as the file it is published as.
@@ -1955,9 +2078,11 @@ public struct LampSyncLibrarySide: LampSyncSourceLibrary {
                 // An installed archive gathered before conversion cannot
                 // answer for the editable rows held now.
                 let revision = gathered.revision(of: moduleID, kind: module.kind)
+                // Such an export can match the server's while words here wait.
+                let agreed = moduleExportAgreed && !gathered.holdsUnsentWritings(at: path)
                 guard try await library.removeEditableModuleDeletedElsewhere(
                     id: moduleID, kind: module.kind, ifUnchangedSince: revision,
-                    moduleExportAgreed: revision != nil && moduleExportAgreed,
+                    moduleExportAgreed: revision != nil && agreed,
                     writingsRemovedByLedger: gathered.writingsRemovedByLedger(in: moduleID),
                     inUse: await openWritings?(), asking: openWritings,
                     onRescue: { [learned] in learned.note(rescue: $0) }

@@ -1007,7 +1007,7 @@ struct LampSyncEditableModulePassTests {
         #expect(b.lastOutcome?.uploaded.contains(collection) == false)
     }
 
-    @Test func aWritingModuleMissingAPictureIsRefusedNotAbsent() async throws {
+    @Test func aWritingMissingItsPictureIsHeldBackNotItsModule() async throws {
         let a = try Client()
         let b = try Client(sharing: a.store)
         defer { a.remove(); b.remove() }
@@ -1018,10 +1018,8 @@ struct LampSyncEditableModulePassTests {
         try await add("a", kind: .devotional, in: b, picture: true)
         try await b.library.setPersonalVerseNote(reference: first, content: "Mine")
         _ = try await b.pass()
-        let failures = try #require(b.lastOutcome?.failures)
-        #expect(failures.count == 1)
-        #expect(failures.first?.hasPrefix("\(writing):") == true)
-        #expect(a.store.downloads(of: writing) == 0)
+        #expect(b.lastOutcome?.failures == [])
+        #expect(b.lastResult?.heldWritings.map(\.id) == ["a"])
         #expect(a.store.body(at: writing) == server)
         let mine = try await a.reading("Notes/notes.lamp")
         #expect(try await mine.verseNotes(reference: first).first?.content == "Mine")

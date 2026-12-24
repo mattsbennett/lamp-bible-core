@@ -111,6 +111,15 @@ public enum LampPortableDevotionalMedia {
         }
     }
 
+    /// The names in a list that can each be a file, for a caller that must
+    /// not stop at an entry that names none, or at a list it can't read.
+    public static func usableFilenames(in mediaJSON: String?) -> [String] {
+        guard let mediaJSON, let entries = try? JSONSerialization.jsonObject(
+            with: Data(mediaJSON.utf8)
+        ) as? [Any] else { return [] }
+        return entries.compactMap { ($0 as? [String: Any])?["filename"] as? String }.filter(isSafePathComponent)
+    }
+
     private static let pattern = try! NSRegularExpression(
         pattern: #"(!?)\[[^\]]*\]\((lamp-media://([^)]*))\)"#
     )
@@ -252,6 +261,31 @@ public enum LampPortableDevotionalMedia {
             } else {
                 references.append(reference)
             }
+        }
+        return references
+    }
+
+    private static let linkTitle = try! NSRegularExpression(pattern: #"\s+("[^"]*"|'[^']*')\s*$"#)
+
+    /// The links that name this writing's own files. Any other is left out,
+    /// not refused: `references(in:devotionalID:)` is the check. A title
+    /// after the address is no part of the filename.
+    public static func ownReferences(in markdown: String, devotionalID: String) -> [Reference] {
+        guard isSafePathComponent(devotionalID) else { return [] }
+        let text = markdown as NSString
+        var references: [Reference] = []
+        for match in pattern.matches(in: markdown, range: NSRange(location: 0, length: text.length)) {
+            let written = text.substring(with: match.range(at: 2))
+            let link = linkTitle.stringByReplacingMatches(
+                in: written, range: NSRange(location: 0, length: (written as NSString).length), withTemplate: ""
+            )
+            let parts = LampPath.components(String(link.dropFirst("lamp-media://".count)))
+            guard parts.count == 2, parts[0] == devotionalID, isSafePathComponent(parts[1]),
+                  !references.contains(where: { $0.id == link }) else { continue }
+            references.append(Reference(
+                id: link, devotionalID: devotionalID, filename: parts[1],
+                kind: match.range(at: 1).length == 1 ? .image : .audio
+            ))
         }
         return references
     }

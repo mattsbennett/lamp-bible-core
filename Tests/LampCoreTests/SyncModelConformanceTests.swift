@@ -106,7 +106,7 @@ struct SyncModelConformanceTests {
         "confirmWrite", "webDAVPresence", "webDAVDirectoryReady",
         "guardedETagCondition", "cancellableRunTrace", "backendTransition",
         "selectedCandidateIndex", "moduleFolderListing", "initialSync",
-        "mediaBatchComplete", "macHighlightAllowsPublish", "archiveCaptureChoice",
+        "mediaBatchComplete", "referencedMediaPhaseComplete", "macHighlightAllowsPublish", "archiveCaptureChoice",
         "sameColumn", "manifestMerge", "recordWrite", "adoptFile", "pruneTombstone",
         "filePlanAction", "fetchModulePicture", "installedModuleSavedAt", "prefersLocalInstall", "deleteTarget", "deckFileAction", "listedRevision", "fetchedAgain", "recordsAdeletion",
         "reviewWording", "reviewRouting", "reviewFate",
@@ -1017,6 +1017,33 @@ struct SyncModelConformanceTests {
                 }
             )) != nil
             #expect([uploaded, downloaded] == [f[1] == "true", f[1] == "true"], "mediaBatchComplete \(f.joined(separator: " "))")
+        }
+    }
+
+    @Test func arrivingMediaBatches() async throws {
+        try #require(SyncModel.run.problem == nil)
+        struct Failure: Error {}
+        let batches = SyncModel.cases("referencedMediaPhaseComplete")
+        #expect(!batches.isEmpty)
+        for f in batches {
+            let folder = FileManager.default.temporaryDirectory
+                .appendingPathComponent("media-arrivals-\(UUID().uuidString)")
+            defer { try? FileManager.default.removeItem(at: folder) }
+            let answers = Array(f[0])
+            let items = answers.indices.map {
+                LampSyncReferencedMedia.Item(remotePath: "\($0)", localURL: folder.appendingPathComponent("\($0)"))
+            }
+            let finished = (try? await LampSyncReferencedMedia.downloadMissing(items, readRemote: { path in
+                switch answers[Int(path)!] {
+                case "c": Data([1])
+                case "n": nil
+                default: throw Failure()
+                }
+            })) != nil
+            #expect(finished == (f[1] == "true"), "referencedMediaPhaseComplete \(f.joined(separator: " "))")
+            for (item, answer) in zip(items, answers) {
+                #expect(FileManager.default.fileExists(atPath: item.localURL.path) == (answer == "c"))
+            }
         }
     }
 

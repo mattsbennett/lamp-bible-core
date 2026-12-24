@@ -117,7 +117,7 @@ public enum LampSyncDevotionalMedia {
             // The Mac's older `lamp-media://` links, which only a writing
             // ever had: a note's media has been metadata from the start.
             let legacy = owner.content.map {
-                (try? LampPortableDevotionalMedia.references(in: $0, devotionalID: owner.id)) ?? []
+                LampPortableDevotionalMedia.ownReferences(in: $0, devotionalID: owner.id)
             } ?? []
             let filenames = legacy.map(\.filename)
                 + (try LampPortableDevotionalMedia.filenames(in: owner.mediaJSON))
@@ -287,27 +287,34 @@ public enum LampSyncDevotionalMedia {
         for devotionals: [LampDevotional],
         from moduleID: String,
         into libraryRootURL: URL,
-        readRemote: (String) async throws -> Data
+        skippingUnusableNames: Bool = false,
+        readRemote: (String) async throws -> Data?
     ) async throws {
         try await downloadToLibrary(
             scope: .devotional,
             owners: devotionals.map { Owner(id: $0.id, mediaJSON: $0.mediaJSON) },
-            from: moduleID, into: libraryRootURL, readRemote: readRemote
+            from: moduleID, into: libraryRootURL, skippingUnusableNames: skippingUnusableNames, readRemote: readRemote
         )
     }
 
     /// Fetches whatever one scope's owners reference and this library does
-    /// not have.
+    /// not have. `readRemote` gives nil for a file the server doesn't have.
+    /// An entry whose name can't be a file throws before anything is
+    /// fetched, unless the caller skips those.
     public static func downloadToLibrary(
         scope: LampMediaScope,
         owners: [Owner],
         from moduleID: String,
         into libraryRootURL: URL,
-        readRemote: (String) async throws -> Data
+        skippingUnusableNames: Bool = false,
+        readRemote: (String) async throws -> Data?
     ) async throws {
         var items: [LampSyncReferencedMedia.Item] = []
         for owner in owners {
-            for filename in try LampPortableDevotionalMedia.filenames(in: owner.mediaJSON) {
+            let filenames = skippingUnusableNames
+                ? LampPortableDevotionalMedia.usableFilenames(in: owner.mediaJSON)
+                : try LampPortableDevotionalMedia.filenames(in: owner.mediaJSON)
+            for filename in filenames {
                 let remotePath = try LampPortableDevotionalMedia.remotePath(
                     scope: scope, moduleID: moduleID, ownerID: owner.id, filename: filename
                 )

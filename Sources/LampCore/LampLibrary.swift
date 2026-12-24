@@ -185,6 +185,9 @@ public actor LampLibrary {
     /// Each published collection's compiled archive, against what it was
     /// built from. See `Documentation/decisions/0002`.
     private var personalArchives: [String: PersonalArchive] = [:]
+    /// The server's rows for writings held back here, by source and path, so
+    /// a waiting writing doesn't download the whole file on every pass.
+    private var serverWritingRows: [String: ServerWritingRows] = [:]
     /// Tests check eviction directly. A revision miss alone would also recompile.
     var cachedPersonalArchiveKeys: Set<String> { Set(personalArchives.keys) }
     /// Only replacing the database changes the identity in every kind's revision.
@@ -1077,8 +1080,45 @@ public actor LampLibrary {
         )
     }
 
+    /// `exportModule` for a person asking for the file: every writing goes in
+    /// with its words as written. Returns those with a picture the file's
+    /// reader won't find.
+    @discardableResult
+    public func exportModuleAsWritten(
+        moduleID: String, format: LampModuleExportFormat, to destinationURL: URL
+    ) throws -> [LampWritingPictureFault] {
+        guard format == .lamp, try editableModule(id: moduleID)?.kind == .devotional else {
+            try exportModule(moduleID: moduleID, format: format, to: destinationURL)
+            return []
+        }
+        let scope = LampSecurityScope(destinationURL)
+        defer { scope.end() }
+        let (module, items) = try editableContents(id: moduleID)
+        let (bytes, faults) = try Self.exportedArchive(module, items: items, root: rootURL)
+        try bytes.write(to: destinationURL, options: .atomic)
+        return faults
+    }
+
+    private static func exportedArchive(
+        _ module: LampEditableModule, items: EditableItems, root: URL, forBackup: Bool = false
+    ) throws -> (Data, [LampWritingPictureFault]) {
+        guard case .writings(let writings) = items else {
+            return (try editableArchive(module, items: items, root: root, forBackup: forBackup), [])
+        }
+        let entries = try writings.map {
+            try LampPersonalWritingFile.exportedRow(for: $0, moduleID: module.id, mediaRootURL: root)
+        }
+        let bytes = try LampPersonalFile.archive(
+            module, entrySchema: LampPersonalWritingFile.schema, forBackup: forBackup
+        ) { db in
+            for entry in entries { try LampPersonalWritingFile.write(entry.row, into: db) }
+        }
+        return (bytes, entries.compactMap(\.fault))
+    }
+
     /// An installed module keeps its original archive. An editable one
-    /// exports the record and rows together under the current name.
+    /// exports the record and rows together under the current name. A
+    /// writing whose picture isn't here refuses the module.
     public func exportModule(
         moduleID: String,
         format: LampModuleExportFormat,
@@ -4104,6 +4144,12 @@ public actor LampLibrary {
     }
 
     public func personalDevotionalDocument(id: String) throws -> LampPortableStudyDocument {
+        try personalDevotionalDocument(id: id, leavingOutUnreadableMedia: false)
+    }
+
+    private func personalDevotionalDocument(
+        id: String, leavingOutUnreadableMedia: Bool
+    ) throws -> LampPortableStudyDocument {
         guard let devotional = try personalDevotional(id: id) else {
             throw LampLibraryError.moduleNotFound(id)
         }
@@ -4139,12 +4185,11 @@ public actor LampLibrary {
         }
         var root: [String: Any] = ["meta": meta, "content": content]
         if let mediaJSON = devotional.mediaJSON {
-            guard let media = try JSONSerialization.jsonObject(
-                with: Data(mediaJSON.utf8)
-            ) as? [Any] else {
+            if let media = try? JSONSerialization.jsonObject(with: Data(mediaJSON.utf8)) as? [Any] {
+                root["media"] = media
+            } else if !leavingOutUnreadableMedia {
                 throw LampLibraryError.invalidPersonalContent("Invalid devotional media metadata.")
             }
-            root["media"] = media
         }
         if let summary = devotional.summary { root["summary"] = summary }
         if let footnotes = devotional.footnotes { root["footnotes"] = [footnotes] }
@@ -4225,6 +4270,10 @@ public actor LampLibrary {
         return (report.result, report.offers, Set(devotionals.map { LampExactID($0.id) }))
     }
 
+    static func offerKey(_ kind: LampPersonalItemKind, _ key: String) -> String {
+        LampSyncContentRevision.digest(for: Data("\(kind.rawValue):\(key)".utf8))
+    }
+
     /// Feed unanswered rows in a stable order. The record contains no item
     /// text, even for a theme, and one large omission costs just one entry.
     private struct RowOffers {
@@ -4236,7 +4285,7 @@ public actor LampLibrary {
             _ kind: LampPersonalItemKind, key: String, second: Int64? = nil, presence: Int64? = nil,
             name: String? = nil, description: String? = nil
         ) throws {
-            let id = LampSyncContentRevision.digest(for: Data("\(kind.rawValue):\(key)".utf8))
+            let id = LampLibrary.offerKey(kind, key)
             let fields = [second.map(String.init), presence.map(String.init), name, description]
             let mark = LampSyncContentRevision.digest(for: try JSONEncoder().encode(fields))
             // Both digests have fixed width. Include every legacy ID sharing a verse.
@@ -6511,7 +6560,7 @@ public actor LampLibrary {
         let key = "editable:\(id)"
         let stamp = try editableArchiveStamp(id: id)
         let media = stamp.writingIDs.map { devotionalMediaFingerprint(writingIDs: $0) }
-        if let held = personalArchives[key], held.moduleRowID == stamp.rowID,
+        if let held = personalArchives[key], held.mixed == nil, held.moduleRowID == stamp.rowID,
            held.stamp == stamp.revision, held.media == media {
             // A later cache hit can share a digest with an export still in flight.
             personalArchives[key]?.editable?.pending.formUnion(stamp.pending)
@@ -8548,6 +8597,7 @@ public actor LampLibrary {
                 let prefix = (item.rawValue + ":").utf8
                 personalArchives = personalArchives.filter { !$0.key.utf8.starts(with: prefix) }
                 for id in change.modules { personalArchives["editable:\(id)"] = nil }
+                serverWritingRows.removeAll()
                 if item == .note {
                     var stuck = Set<String>()
                     for owner in change.owners {
@@ -10854,6 +10904,7 @@ public actor LampLibrary {
 
         let editable = try editableModules()
         let editableKeys = Set(editable.map { storageKey(for: $0.id) })
+        var pictureFaults: [LampWritingPictureFault] = []
         var moduleCount = 0
         for sourceURL in try fileManager.contentsOfDirectory(
             at: modulesURL,
@@ -10876,7 +10927,9 @@ public actor LampLibrary {
                 try Task.checkCancellation()
                 let (module, items) = try editableContents(id: entry.id)
                 let file = editableDestination.appendingPathComponent(storageKey(for: module.id) + ".lamp")
-                try Self.editableArchive(module, items: items, root: rootURL, forBackup: true).write(to: file, options: .atomic)
+                let (bytes, faults) = try Self.exportedArchive(module, items: items, root: rootURL, forBackup: true)
+                try bytes.write(to: file, options: .atomic)
+                pictureFaults += faults
                 moduleCount += 1
             }
         }
@@ -10921,7 +10974,10 @@ public actor LampLibrary {
 
         let personalDevotionals = try personalDevotionals()
         for devotional in personalDevotionals {
-            let document = try personalDevotionalDocument(id: devotional.id)
+            if let fault = try LampPersonalWritingFile.exportedRow(
+                for: devotional, moduleID: devotional.moduleID, mediaRootURL: rootURL
+            ).fault { pictureFaults.append(fault) }
+            let document = try personalDevotionalDocument(id: devotional.id, leavingOutUnreadableMedia: true)
             try document.jsonData.write(
                 to: devotionalsDestination.appendingPathComponent(document.suggestedJSONFilename),
                 options: .atomic
@@ -10967,7 +11023,8 @@ public actor LampLibrary {
             moduleCount: moduleCount,
             noteDocumentCount: noteDocumentCount,
             highlightDocumentCount: highlightDocumentCount,
-            devotionalDocumentCount: personalDevotionals.count
+            devotionalDocumentCount: personalDevotionals.count,
+            pictureFaults: pictureFaults
         )
         let manifest = LampPortableBackupManifest(
             generatedAt: Date(),
@@ -12509,6 +12566,7 @@ public actor LampLibrary {
         // nothing read from the one before it answers for this one. Another
         // library's compaction looks the same, and costs a compile.
         personalArchives.removeAll()
+        serverWritingRows.removeAll()
         // A redirect can't be read again, so it goes only with its file. A
         // file's schema version never falls, and each redirect checks the rest.
         if file != preparedUserDatabase?.file || found < preparedUserDatabase?.schema ?? 0 {
@@ -13619,6 +13677,170 @@ public actor LampLibrary {
         let bytes: Data
         var moduleRowID: Int64? = nil
         var editable: EditableExport? = nil
+        /// Set where a writing couldn't go out as it is here. Only
+        /// `writingsForSync` may answer with such a file.
+        var mixed: MixedWritings? = nil
+    }
+
+    private struct MixedWritings: Sendable {
+        let asWritten: Bool
+        /// What was asked of the server's file, and what it held.
+        let asked: Set<LampExactID>
+        let rows: [LampExactID: LampPersonalWritingFile.Row]
+        let held: [LampWritingPictureFault]
+        let unsent: Set<LampExactID>
+    }
+
+    private struct ServerWritingRows {
+        let revision: String
+        var asked: Set<LampExactID>
+        var rows: [LampExactID: LampPersonalWritingFile.Row]
+    }
+
+    func serverWritingRows(
+        _ key: String, revision: String, for ids: Set<LampExactID>
+    ) -> [LampExactID: LampPersonalWritingFile.Row]? {
+        guard let known = serverWritingRows[key], known.asked.isSuperset(of: ids),
+              LampSyncConditionalWrite.namesSameRevision(known.revision, revision) else { return nil }
+        return known.rows.filter { ids.contains($0.key) }
+    }
+
+    func noteServerWritingRows(
+        _ rows: [LampExactID: LampPersonalWritingFile.Row], asked: Set<LampExactID>, _ key: String, revision: String
+    ) {
+        serverWritingRows[key] = ServerWritingRows(revision: revision, asked: asked, rows: rows)
+    }
+
+    struct SyncWritings: Sendable {
+        let bytes: Data
+        /// The writings whose words here are not in the file.
+        var held: [LampWritingPictureFault] = []
+        /// Those, and any saved again here with the server's own words.
+        var unsent: Set<LampExactID> = []
+    }
+
+    /// A writings file for sync, `editableID` nil for My Writing.
+    ///
+    /// Devices on earlier versions stop syncing at a row with a picture link
+    /// or list they can't resolve. So a writing with one doesn't go out: the
+    /// file repeats the server's own row for it, or leaves it out where the
+    /// server has none. That row carries its own earlier time, so it never
+    /// replaces a later save, here or anywhere, and a row missing from the
+    /// file is no deletion. A row that came from the server this way goes
+    /// back as it came. Mending the link or the picture arriving changes
+    /// this file, which sends the writing.
+    ///
+    /// `serverRows` reads the copy of the file this export is to replace.
+    /// With `asWritten` the words go out whatever their links, and only a
+    /// writing whose picture list can't be read is held.
+    func writingsForSync(
+        editableID: String?, publishedID: String, asWritten: Bool,
+        serverRows: (Set<LampExactID>) async throws -> [LampExactID: LampPersonalWritingFile.Row]
+    ) async throws -> SyncWritings {
+        let key: String, stamp: Int64, rowID: Int64?, media: String
+        var pending: Set<LampExactID> = []
+        if let editableID {
+            let found = try editableArchiveStamp(id: editableID)
+            guard let ids = found.writingIDs else {
+                return SyncWritings(bytes: try await editableModuleArchive(id: editableID))
+            }
+            (key, stamp, rowID) = ("editable:\(editableID)", found.revision, found.rowID)
+            media = devotionalMediaFingerprint(writingIDs: ids)
+            pending = found.pending
+        } else {
+            (key, stamp, rowID) = (
+                "\(LampPersonalItemKind.devotional.rawValue):\(publishedID)", try personalTableRevision(.devotional), nil
+            )
+            media = devotionalMediaFingerprint()
+        }
+        let known = personalArchives[key].flatMap {
+            $0.mixed?.asWritten == asWritten && $0.stamp == stamp && $0.media == media && $0.moduleRowID == rowID ? $0 : nil
+        }
+        if let known, let mixed = known.mixed {
+            let rows = mixed.asked.isEmpty ? [:] : try await serverRows(mixed.asked)
+            if rows == mixed.rows {
+                personalArchives[key]?.editable?.pending.formUnion(pending)
+                return SyncWritings(bytes: known.bytes, held: mixed.held, unsent: mixed.unsent)
+            }
+        } else {
+            do {
+                if let editableID { return SyncWritings(bytes: try await editableModuleArchive(id: editableID)) }
+                return SyncWritings(bytes: try await personalArchive(.writing, moduleID: publishedID))
+            } catch {
+                // Whatever is wrong with the file as a whole is met again below.
+                try Task.checkCancellation()
+            }
+        }
+
+        let generation = personalArchiveGeneration
+        let module: LampEditableModule?
+        let writings: [LampDevotional]
+        if let editableID {
+            let contents = try editableContents(id: editableID, forSync: true)
+            guard case .writings(let items) = contents.1 else { throw LampLibraryError.reservedModuleIdentifier(editableID) }
+            (module, writings, pending) = (contents.0, items, contents.2)
+        } else {
+            (module, writings) = (nil, try personalDevotionals())
+        }
+        let root = rootURL
+        let prepared = await Task.detached(priority: .utility) {
+            writings.map { writing -> (row: LampPersonalWritingFile.Row?, fault: LampWritingPictureFault?) in
+                do {
+                    return (try LampPersonalWritingFile.row(
+                        for: writing, moduleID: publishedID, normalizingMediaIn: root
+                    ), nil)
+                } catch {
+                    let fault = LampWritingPictureFault(writing, error: error, mediaRootURL: root)
+                    return (asWritten ? try? LampPersonalWritingFile.rowAsWritten(for: writing, moduleID: publishedID) : nil, fault)
+                }
+            }
+        }.value
+        let asked = Set(zip(writings, prepared).filter { $0.1.row == nil }.map { LampExactID($0.0.id) })
+        let server = asked.isEmpty ? [:] : try await serverRows(asked)
+
+        var rows: [LampPersonalWritingFile.Row] = []
+        var versions: [(key: String, second: Int)] = []
+        var held: [LampWritingPictureFault] = []
+        var unsent = Set<LampExactID>()
+        for (writing, own) in zip(writings, prepared) {
+            let second = writing.lastModified.map { Int($0.timeIntervalSince1970) }
+            var agreed = true
+            if let row = own.row {
+                rows.append(row)
+            } else {
+                let theirs = server[LampExactID(writing.id)]
+                if let theirs { rows.append(theirs) }
+                let sameWords = theirs.map {
+                    Self.compareWriting(writing, LampPersonalWritingFile.writing(from: $0)).sameContent
+                } ?? false
+                agreed = sameWords && theirs?.lastModified == second
+                if !agreed { unsent.insert(LampExactID(writing.id)) }
+                if !sameWords, let fault = own.fault { held.append(fault) }
+            }
+            // A version the server never took must still be rescued if
+            // another device deletes the module.
+            if agreed, let second { versions.append((writing.id, second)) }
+        }
+        let file = rows, sent = versions, waiting = pending
+        personalArchiveCompiles += 1
+        let (bytes, digest) = try await Task.detached(priority: .utility) {
+            let bytes = if let module {
+                try LampPersonalFile.archive(module, entrySchema: LampPersonalWritingFile.schema) { db in
+                    for row in file { try LampPersonalWritingFile.write(row, into: db) }
+                }
+            } else {
+                try LampPersonalWritingFile.archive(rows: file, moduleID: publishedID)
+            }
+            return (bytes, LampSyncContentRevision.digest(for: bytes))
+        }.value
+        if generation == personalArchiveGeneration {
+            personalArchives[key] = PersonalArchive(
+                stamp: stamp, media: media, bytes: bytes, moduleRowID: rowID,
+                editable: editableID == nil ? nil : EditableExport(digest: digest, versions: sent, pending: waiting),
+                mixed: MixedWritings(asWritten: asWritten, asked: asked, rows: server, held: held, unsent: unsent)
+            )
+        }
+        return SyncWritings(bytes: bytes, held: held, unsent: unsent)
     }
 
     /// How many times rows of one kind have changed in this library, as the
@@ -13727,7 +13949,7 @@ public actor LampLibrary {
             let key = "\(LampPersonalItemKind.devotional.rawValue):\(moduleID)"
             let stamp = try personalTableRevision(.devotional)
             let media = devotionalMediaFingerprint()
-            if let held = personalArchives[key], held.stamp == stamp, held.media == media {
+            if let held = personalArchives[key], held.mixed == nil, held.stamp == stamp, held.media == media {
                 return held.bytes
             }
             // Normalised as it goes out, which the old route did afterwards

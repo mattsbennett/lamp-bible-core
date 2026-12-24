@@ -29,7 +29,7 @@ public enum LampSyncReferencedMedia {
     public static func downloadMissing(
         _ items: [Item],
         fileManager: FileManager = .default,
-        readRemote: (String) async throws -> Data
+        readRemote: (String) async throws -> Data?
     ) async throws {
         try await downloadMissing(items, fileManager: fileManager, readRemote: readRemote) { data, url in
             try fileManager.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
@@ -37,8 +37,10 @@ public enum LampSyncReferencedMedia {
         }
     }
 
+    /// A read that gives nil says the server has no such file. That is no
+    /// failure of the transfer, and the phase goes on without it.
     package static func downloadMissing(
-        _ items: [Item], fileManager: FileManager = .default, readRemote: (String) async throws -> Data,
+        _ items: [Item], fileManager: FileManager = .default, readRemote: (String) async throws -> Data?,
         place: (Data, URL) throws -> Void
     ) async throws {
         var firstFailure: Error?
@@ -59,7 +61,7 @@ public enum LampSyncReferencedMedia {
                 continue
             }
             do {
-                let data = try await readRemote(item.remotePath)
+                guard let data = try await readRemote(item.remotePath) else { continue }
                 try place(data, item.localURL)
             } catch {
                 if firstFailure == nil { firstFailure = error }

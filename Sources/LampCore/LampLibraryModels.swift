@@ -1822,17 +1822,21 @@ public struct LampPortableBackupSummary: Codable, Equatable, Sendable {
     public let noteDocumentCount: Int
     public let highlightDocumentCount: Int
     public let devotionalDocumentCount: Int
+    /// Writings backed up whole whose pictures aren't all in the backup.
+    public let pictureFaults: [LampWritingPictureFault]
 
     public init(
         moduleCount: Int,
         noteDocumentCount: Int,
         highlightDocumentCount: Int,
-        devotionalDocumentCount: Int
+        devotionalDocumentCount: Int,
+        pictureFaults: [LampWritingPictureFault] = []
     ) {
         self.moduleCount = moduleCount
         self.noteDocumentCount = noteDocumentCount
         self.highlightDocumentCount = highlightDocumentCount
         self.devotionalDocumentCount = devotionalDocumentCount
+        self.pictureFaults = pictureFaults
     }
 
     public var itemCount: Int {

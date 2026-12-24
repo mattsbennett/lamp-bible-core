@@ -871,7 +871,7 @@ public enum LampWritingImport {
     // MARK: - Checks on the text
 
     private static let libraryMediaLink = try! NSRegularExpression(
-        pattern: #"\]\((lamp-media://[^)\s]*)\)"#
+        pattern: #"\]\((lamp-media://[^)\s]*)(?:\s[^)]*)?\)"#
     )
     private static let htmlTag = try! NSRegularExpression(
         pattern: #"</?([a-zA-Z][a-zA-Z0-9]*)(?:\s[^<>]*)?/?>"#

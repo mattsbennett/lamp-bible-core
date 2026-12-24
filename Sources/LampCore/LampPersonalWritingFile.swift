@@ -138,7 +138,7 @@ public enum LampPersonalWritingFile {
     /// So each app maps its own record to a row: the Mac from
     /// `LampDevotional`, exactly as it wrote before, and the phone from
     /// what it holds, losing nothing.
-    public struct Row: Sendable {
+    public struct Row: Equatable, Sendable {
         public var id: String
         public var moduleID: String
         public var title: String
@@ -309,15 +309,77 @@ public enum LampPersonalWritingFile {
         normalizingMediaIn mediaRootURL: URL? = nil,
         fileManager: FileManager = .default
     ) throws -> Row {
+        try row(for: writing, moduleID: moduleID, normalized: normalized(
+            writing, mediaRootURL: mediaRootURL, fileManager: fileManager
+        ))
+    }
+
+    /// The writing's row with its words as written, however its picture
+    /// links read. Its own files are listed whether or not they are here, so
+    /// the row is the same on every device. A list that can't be read, or
+    /// that isn't one of entries, throws: adding to it would lose it.
+    static func rowAsWritten(
+        for writing: LampDevotional, moduleID: String = LampPersonalModule.writing.id
+    ) throws -> Row {
+        let stored = try contentJSON(for: writing)
+        let markdown = LampPortableDevotionalMedia.plainMarkdown(from: stored) ?? stored
+        return try row(for: writing, moduleID: moduleID, normalized: (markdown, listing(
+            LampPortableDevotionalMedia.ownReferences(in: markdown, devotionalID: writing.id),
+            beside: entries(in: writing.mediaJSON), in: writing.mediaJSON
+        )))
+    }
+
+    /// The row a file the person asked for holds: ready to travel where it
+    /// can be, and otherwise the words as written, with any list kept as it is.
+    static func exportedRow(
+        for writing: LampDevotional, moduleID: String, mediaRootURL: URL
+    ) throws -> (row: Row, fault: LampWritingPictureFault?) {
+        do {
+            return (try row(for: writing, moduleID: moduleID, normalizingMediaIn: mediaRootURL), nil)
+        } catch {
+            let fault = LampWritingPictureFault(writing, error: error, mediaRootURL: mediaRootURL)
+            if let row = try? rowAsWritten(for: writing, moduleID: moduleID) { return (row, fault) }
+            return (try row(for: writing, moduleID: moduleID), fault)
+        }
+    }
+
+    /// The rows a published file holds for these writings, every column but
+    /// the derived search text, so one can go back as it came.
+    static func rows(inFileAt url: URL, for ids: Set<LampExactID>) throws -> [LampExactID: Row] {
+        try LampLibrary.readStudyDatabase(at: url, fileManager: .default) { db, _ in
+            guard try db.tableExists("devotional_entries") else { throw LampLibraryError.unsupportedModuleSchema }
+            var rows: [LampExactID: Row] = [:]
+            let cursor = try GRDB.Row.fetchCursor(db, sql: "SELECT * FROM devotional_entries")
+            while let found = try cursor.next() {
+                guard let id: String = found["id"], ids.contains(LampExactID(id)), rows[LampExactID(id)] == nil
+                else { continue }
+                guard let title: String = found["title"], let content: String = found["content_json"],
+                      let moduleID: String = found["module_id"]
+                else { throw LampLibraryError.unsupportedModuleSchema }
+                rows[LampExactID(id)] = Row(
+                    id: id, moduleID: moduleID, title: title, subtitle: found["subtitle"], author: found["author"],
+                    date: found["date"], tags: found["tags"], category: found["category"], seriesID: found["series_id"],
+                    seriesName: found["series_name"], seriesOrder: found["series_order"],
+                    keyScripturesJSON: found["key_scriptures_json"], summaryJSON: found["summary_json"],
+                    contentJSON: content, footnotesJSON: found["footnotes_json"], relatedIDs: found["related_ids"],
+                    created: found["created"] ?? 0, lastModified: found["last_modified"],
+                    recordChangeTag: found["record_change_tag"], subscriptionID: found["subscription_id"],
+                    isReadOnly: found["is_read_only"], mediaJSON: found["media_json"]
+                )
+            }
+            return rows
+        }
+    }
+
+    private static func row(
+        for writing: LampDevotional, moduleID: String, normalized: (content: String, mediaJSON: String?)
+    ) throws -> Row {
         let scriptureValues = writing.keyScriptures.map { scripture -> [String: Any] in
             var value: [String: Any] = ["sv": scripture.startReference]
             if let endReference = scripture.endReference { value["ev"] = endReference }
             if let text = scripture.text { value["label"] = text }
             return value
         }
-        let normalized = try normalized(
-            writing, mediaRootURL: mediaRootURL, fileManager: fileManager
-        )
         return Row(
             id: writing.id,
             moduleID: moduleID,
@@ -411,17 +473,7 @@ public enum LampPersonalWritingFile {
                             named: reference.archivePath, fileManager: fileManager)
         }
 
-        let existing: [[String: Any]]
-        if let mediaJSON = writing.mediaJSON {
-            guard let decoded = try JSONSerialization.jsonObject(
-                with: Data(mediaJSON.utf8)
-            ) as? [[String: Any]] else {
-                throw LampWebDAVCompatibilityError.archiveConversionFailed
-            }
-            existing = decoded
-        } else {
-            existing = []
-        }
+        let existing = try entries(in: writing.mediaJSON)
         for entry in existing {
             guard let filename = entry["filename"] as? String,
                   LampPortableDevotionalMedia.isSafePathComponent(writing.id),
@@ -433,7 +485,21 @@ public enum LampPersonalWritingFile {
                             named: path, fileManager: fileManager)
         }
 
-        guard !references.isEmpty else { return (markdown, writing.mediaJSON) }
+        return (markdown, try listing(references, beside: existing, in: writing.mediaJSON))
+    }
+
+    private static func entries(in mediaJSON: String?) throws -> [[String: Any]] {
+        guard let mediaJSON else { return [] }
+        guard let decoded = try JSONSerialization.jsonObject(with: Data(mediaJSON.utf8)) as? [[String: Any]] else {
+            throw LampWebDAVCompatibilityError.archiveConversionFailed
+        }
+        return decoded
+    }
+
+    private static func listing(
+        _ references: [LampPortableDevotionalMedia.Reference], beside existing: [[String: Any]], in mediaJSON: String?
+    ) throws -> String? {
+        guard !references.isEmpty else { return mediaJSON }
         let generated: [[String: Any]] = references.map { reference in
             [
                 "id": reference.id,
@@ -445,7 +511,7 @@ public enum LampPersonalWritingFile {
         let known = Set(existing.compactMap { $0["id"] as? String })
         let combined = existing + generated.filter { !known.contains($0["id"] as? String ?? "") }
         let data = try JSONSerialization.data(withJSONObject: combined, options: [.sortedKeys])
-        return (markdown, String(decoding: data, as: UTF8.self))
+        return String(decoding: data, as: UTF8.self)
     }
 
     /// A regular file, present and not a symbolic link pointing elsewhere.

@@ -30,6 +30,10 @@ public struct LampSyncLibraryPass {
         /// New module refusals, reported on the pass that encountered them.
         public let refusals: [Refusal]
         public let gaps: [LampSyncLocalFiles.Unreadable]
+        /// Writings whose words here didn't go out, each because of a picture
+        /// link or list. Everything else synced, and each goes out by itself
+        /// once that is mended. Not failures, and `gaps` doesn't repeat them.
+        public let heldWritings: [LampWritingPictureFault]
         public let skippedHighlightSets: [String]
         public let foldedHighlightSets: [LampLibrary.HighlightSetFold]
         public let adoption: [(
@@ -477,7 +481,15 @@ public struct LampSyncLibraryPass {
             log: log
         ) { path in
             guard let file = try await store.read(path: path) else {
-                throw PassError.incompleteRemoteImport([path])
+                // The folder's listing has to agree that it isn't there. A
+                // file on its way down from iCloud is listed but not read.
+                let folder = LampPath.splitLast(path).folder
+                let name = LampBookMediaFiles.fileSystemKey(LampPath.splitLast(path).name)
+                let listed = try await store.list(directory: folder + "/") ?? []
+                guard !listed.contains(where: { LampBookMediaFiles.fileSystemKey($0.name) == name }) else {
+                    throw PassError.incompleteRemoteImport([path])
+                }
+                return nil
             }
             if LampSyncFolderLayout.kind(of: path) == .devotionalMedia {
                 let parts = LampPath.components(path)
@@ -492,6 +504,10 @@ public struct LampSyncLibraryPass {
         }
 
         passLibrary.checksPictureOwners = true
+        passLibrary.serverWritings = .init(
+            source: source, read: { try await store.read(path: $0) },
+            agreedRevision: { agreedAtStart.record($0, in: source)?.effectiveRevision }
+        )
 
         // What `receiving` prepared against. A contribution is computed from
         // the bundle as read — the preference merge in particular — so
@@ -865,13 +881,31 @@ public struct LampSyncLibraryPass {
             inventory?.logTotals(log)
         }
         returnsResult = true
+        // A picture on the server arrives by itself, and then its writing goes.
+        var heldWritings: [LampWritingPictureFault] = []
+        var heldPictures = Set<String>()
+        for (path, faults) in passLibrary.gathered.heldWritings {
+            guard let module = LampSyncFolderLayout.remoteModuleID(of: path) else { continue }
+            for fault in faults {
+                let pictures = fault.missingFiles.compactMap {
+                    try? LampPortableDevotionalMedia.iOSRemotePath(moduleID: module, devotionalID: fault.id, filename: $0)
+                }
+                heldPictures.formUnion(pictures)
+                // A list the gather can't read either is reported by title.
+                if fault.reason == .unreadableList { heldPictures.insert(fault.title.isEmpty ? fault.id : fault.title) }
+                if fault.reason == .missingFile, pictures.count == fault.missingFiles.count,
+                   pictures.allSatisfy({ manifest.entry(at: $0)?.isMember == true }) { continue }
+                heldWritings.append(fault)
+            }
+        }
         let removed = removals.report(besides: outcome.deletedLocally)
         let earlier = Self.unreported.removeValue(forKey: key)?.report(
             besides: outcome.deletedLocally, counted: removed
         ) ?? .init()
         return Result(
             outcome: outcome, refusals: refused,
-            gaps: gaps.filter { !outcome.withheld.contains($0.path) }, skippedHighlightSets: skippedHighlightSets,
+            gaps: gaps.filter { !outcome.withheld.contains($0.path) && !heldPictures.contains($0.path) },
+            heldWritings: heldWritings, skippedHighlightSets: skippedHighlightSets,
             foldedHighlightSets: learned.foldedHighlightSets,
             adoption: adoption.map { ($0.module.id, $0.module.kind, $0.verdict, $0.skipped) },
             skippedItems: learned.skippedItems, rescued: learned.rescued,
@@ -1565,23 +1599,9 @@ public struct LampSyncLibraryPass {
         for gap in described.unreadable where !sweep.withholds(gap.path) && !result.gathered.isWithheld(gap.path) {
             result.gathered.refused[gap.path] = gap.reason
         }
-        // The export stops at the first missing file. The media gather
-        // checked the rest, so report them together in the same refusal.
-        let writingPath = try LampSyncFolderLayout.modulePath(
-            kind: .devotionals, moduleID: LampSyncLibrarySide.remoteWritingModuleID
+        result.gaps += LampSyncLocalFiles.unresolved(
+            media.missing, candidates: media.candidates, manifest: manifest
         )
-        if collections.refused[writingPath] != nil {
-            let prefix = "\(LampSyncFolderLayout.devotionalMediaDirectory)/\(LampSyncLibrarySide.remoteWritingModuleID)/"
-            let paths = media.missing.map(\.path).filter { $0.hasPrefix(prefix) }
-            if paths.count > 1 {
-                let names = paths.sorted().prefix(3).map { $0.dropFirst(prefix.count) }.joined(separator: ", ")
-                result.gathered.refused[writingPath] = "\(paths.count) missing media files in My Writing, including \(names)."
-            }
-        } else {
-            result.gaps += LampSyncLocalFiles.unresolved(
-                media.missing, candidates: media.candidates, manifest: manifest
-            )
-        }
 
         if sweep.hasDrafts { result.gaps.removeAll { sweep.withholds($0.path) } }
 
