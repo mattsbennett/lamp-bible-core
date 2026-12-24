@@ -57,6 +57,10 @@ isn't enough: say what caused the first failure, or run its whole suite again.
    Nobody mends another session's change to get a run through.
 6. **Push.** The keeper pushes the commits that passed, and names each change's
    session and commit.
+7. **Clean up.** Each session then removes its change's worktree set
+   (`git worktree remove`), and minitail drops its copy at the next run from
+   anywhere. This ends every turn, a change that ran by itself included. Keep
+   derived data inside the set, since nothing clears it elsewhere.
 
 ## The phone's UI suite
 
