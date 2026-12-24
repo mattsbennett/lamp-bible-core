@@ -52,9 +52,11 @@ same agent would make another.
 - A deck the server has under both spellings isn't synced, and the person is
   told. Either copy can hold words the other lacks. Exporting the newest
   version, deleting the deck, syncing and importing it again leaves one.
-- A deck saved here while the server's copy comes down is kept, and the next
-  pass weighs the two. Where this device has no record of agreeing with the
-  server's copy, as after a restore, the later save wins.
+- A deck saved here while the server's copy comes down is kept for that pass,
+  and the next one weighs the two. Where this device has no record of agreeing
+  with the server's copy, as after a restore, the later save wins. Where it
+  has one and both copies have changed since, the server's wins, and the words
+  here are not kept.
 - A file renamed or copied by hand is left alone and not synced. Deleting its
   deck says which file it is in.
 - The phone's mirror of the server's decks still writes by name.
