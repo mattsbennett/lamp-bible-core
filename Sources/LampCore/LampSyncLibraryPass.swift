@@ -480,6 +480,12 @@ public struct LampSyncLibraryPass {
         var migratedInstalledDates = false
         // And once more before the server is touched.
         try Task.checkCancellation()
+        // Whom this device has met, from what earlier passes left, before this
+        // one leaves anything. The settings go by a name of their own.
+        try await library.startServersMet(
+            records: loaded, recordsAbsent: recordsAbsent,
+            settled: Set((macSettings?.agreedSources ?? []).map { $0 == preferenceSource ? source : $0 })
+        )
         // The mapping used to live in a client's defaults alone. Seeded
         // rather than read, so a client that has synced before does not mint
         // fresh module IDs and publish a second module for every highlight
@@ -598,6 +604,7 @@ public struct LampSyncLibraryPass {
         // only those, not one made again while it ran.
         var carriedDeletions: [String: Int64] = [:]
         var repicked: [String: Int64] = [:]
+        var personal = LampSyncServersMet.Gathered()
 
         // What the server sent, when it sent something unusable.
         //
@@ -684,6 +691,7 @@ public struct LampSyncLibraryPass {
                 workspaceGate = gathered.workspaceGate
                 carriedDeletions = gathered.gathered.deletedLocally
                 repicked = gathered.repicked
+                personal = .init(exported: gathered.gathered.local.map(\.path), kept: gathered.editablePaths, manifest: manifest)
                 // A module can be deleted after preparation and before
                 // the queue read. Never publish its path deletion ahead
                 // of the item deletions committed before it was queued.
@@ -947,6 +955,10 @@ public struct LampSyncLibraryPass {
         }
         try clientCommit.get()
         let refused = await refusals.record(outcome, source: source, library: library)
+        await meetServer(
+            after: outcome, records: records, manifest: outcome.written?.bundle.manifest ?? manifest,
+            personal: personal, complete: !unreadableLedger && skippedHighlightSets.isEmpty
+        )
         var kept: [KeptDeck] = []
         if syncsDecks {
             deckRefusals.record(&outcome, source: source)
@@ -1015,6 +1027,27 @@ public struct LampSyncLibraryPass {
             removed: removed, removedByFailedPasses: earlier,
             manifest: manifest, workspaceInventory: inventory, workspaceGate: workspaceGate, preferences: plannedSettings?.merge
         )
+    }
+
+    /// Lists this server among those met, with the personal collections this
+    /// pass couldn't agree on. It waits a pass where the server's deletions
+    /// couldn't be read, or a highlight set was made too late to be named.
+    /// Failing to write it down costs the pass nothing: the next one does.
+    private func meetServer(
+        after outcome: LampSyncBundlePass.Outcome, records: LampSyncFileRecords, manifest: LampSyncLibraryManifest,
+        personal: LampSyncServersMet.Gathered, complete: Bool
+    ) async {
+        guard complete else { return }
+        let collections = LampSyncServersMet.collections(
+            personal, outcome: outcome, manifest: manifest, records: records, source: source
+        )
+        do {
+            try await library.meetServer(
+                source: source, account: workspaceAccount, agreed: collections.agreed, apart: collections.apart
+            )
+        } catch {
+            log(.warning, "Could not record that this server has been met. Sync will retry.", String(describing: error))
+        }
     }
 
     /// Says of each deck file that states no ID and stays as it is that it

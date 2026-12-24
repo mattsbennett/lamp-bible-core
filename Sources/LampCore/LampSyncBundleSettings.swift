@@ -292,6 +292,14 @@ public struct LampSyncBundleSettings {
     }
 
 
+    /// Every source these defaults remember agreeing settings with, which only
+    /// a pass that wrote its bundle there does.
+    var agreedSources: Set<String> {
+        Set([Self.preferenceLedgerStateKey, Self.macSettingsStateKey].flatMap {
+            (defaults.dictionary(forKey: $0) ?? [:]).keys
+        })
+    }
+
     private func cachedLedger() -> LampSharedPreferenceLedger? {
         LampSyncPreferenceState.cached(
             for: source, in: defaults, key: Self.preferenceLedgerStateKey

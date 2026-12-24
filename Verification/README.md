@@ -31,7 +31,7 @@ the code it describes:
   any error or warning.
 - **The model and Swift answer alike.** The model's last section prints a table
   for each decision that has a Swift counterpart: its inputs and the model's
-  answer, 32,571 cases across 126 decisions. `SyncModelConformanceTests` asks the
+  answer, 32,600 cases across 128 decisions. `SyncModelConformanceTests` asks the
   shipped Swift decision every one of those questions. A decision changed on one
   side and not the other fails the suite and names the case that differs. So
   does a table with no Swift check, or a check with no table.
@@ -708,6 +708,20 @@ the ledger recorded the save exactly (`anEditElsewhereAfterADeletionSurvives`,
 `anEditElsewhereAfterAFallbackDeletionSurvives`), and a deletion stamped by the clock
 alone, as an older app makes it, still deletes a stamped save
 (`aDeletionAsBeforeStillDeletesAStampedSave`).
+
+**The servers a deletion belongs to.** A ledger says when an item went, not
+which servers knew it, and two libraries that never met can hold different
+items under one ID. `LampSyncServersMet` lists the servers this device has met,
+numbered in order. A deletion belongs to those met before this device's copy
+went (`belongsToServer`): to none that was never met
+(`aServerNeverMetOwnsNoDeletion`) or met later
+(`aServerMetLaterOwnsNoEarlierDeletion`), and meeting another takes none from
+those met already (`meetingAnotherTakesNoDeletionAway`). A collection the first
+pass at a server couldn't agree on is apart there (`collectionNumber`): none of
+its deletions are the server's until it agrees
+(`aCollectionApartOwesTheServerNothing`), and it holds up no other
+(`aCollectionApartHoldsUpNoOther`). The list is kept, and no pass decides by it
+yet: every pass still joins the whole ledger into its server's.
 
 ### Shared preferences
 

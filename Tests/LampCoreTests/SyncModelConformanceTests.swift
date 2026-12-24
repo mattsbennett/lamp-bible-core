@@ -123,6 +123,7 @@ struct SyncModelConformanceTests {
         "probeWorkHolds", "probeStartsAPass",
         "workspaceStatus", "workspaceDue", "workspaceStep",
         "writingFilesSwept", "documentSaveFate", "joinDocumentSave", "documentDeletionStamp", "queuedDeletionStamp", "defersDeletion",
+        "belongsToServer", "collectionNumber",
         "setForModule", "foldSurvivor", "foldsIntoDefault", "pathDeletion",
     ]
 
@@ -485,6 +486,17 @@ struct SyncModelConformanceTests {
             LampPersonalSaveStamp.deletion(
                 now: Int64(f[0])!, presentSince: Int64(f[1]), storedSecond: Int(f[2])
             ) == Int64(f[3])!
+        }
+        try conform("collectionNumber") { f in
+            let path = "Notes/study.lamp"
+            let met = LampSyncServersMet(servers: Int64(f[0]).map { number in
+                [.init(number: number, source: "a", collections: f[1] == "true"
+                    ? [.init(path: path, number: Int64(f[2]))] : [])]
+            } ?? [])
+            return met.server(source: "a", account: nil)?.number(ofCollection: path) == Int64(f[3])
+        }
+        try conform("belongsToServer") { f in
+            LampSyncServersMet.belongs(lastMet: Int64(f[1]), to: Int64(f[0])) == (f[2] == "true")
         }
     }
 

@@ -404,12 +404,21 @@ struct LampSyncEditableModulePassTests {
         try await splitWritings(b, personal: "Y", module: ["X"])
         try await MissingRevision.$omit.withValue(true) {
             for client in [a, b] {
+                // As if this pass were the first to finish here.
+                try await DatabaseQueue(path: LampLibrary.userDatabaseURL(inLibraryAt: client.library.rootURL).path).write {
+                    try LampSyncServersMet.forget($0)
+                }
                 let remote = try #require(client.store.body(at: path))
                 try await passWithoutFailures(client)
+                // Its own rows are still to go up.
+                let taken = try await client.library.syncServersMet().server(source: client.source, account: nil)
+                #expect(taken?.collections == [.init(path: path)])
                 try #require(client.lastOutcome?.installed.contains(path) == true)
                 try #require(client.record(path)?.uploadedDigest == LampSyncContentRevision.digest(for: remote))
                 try await passWithoutFailures(client)
                 try #require(client.lastOutcome?.uploaded.contains(path) == true)
+                let sent = try await client.library.syncServersMet().server(source: client.source, account: nil)
+                #expect(sent?.collections.map { $0.number != nil } == [true])
             }
             // The listing still has a revision, so GETs can repeat. PUTs must stop.
             for client in [a, b, a, b] {

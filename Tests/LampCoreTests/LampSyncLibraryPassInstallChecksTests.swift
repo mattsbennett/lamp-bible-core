@@ -2140,6 +2140,13 @@ struct LampSyncLibraryPassInstallChecksTests {
 
         func body(at path: String) -> Data? { lock.withLock { bodies[path] } }
 
+        /// Another server holding the same files at the same revisions.
+        func copy() -> MemoryStore {
+            let copy = MemoryStore(listsRevisions: listsRevisions)
+            lock.withLock { (copy.bodies, copy.revisions, copy.counter) = (bodies, revisions, counter) }
+            return copy
+        }
+
         /// Runs `hook` once, before the next download of `path`, which only
         /// a pass's own download makes.
         func beforeDownload(_ path: String, _ hook: @escaping @Sendable () async throws -> Void) {

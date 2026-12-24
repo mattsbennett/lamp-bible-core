@@ -494,6 +494,22 @@
       ],
       "boundary": "A document takes its modification time when made again or when its digest differs from the active source’s readable records, including a missing digest. An agreed download ordinarily has no save date. For a held writing with a deletion, Lean checks the bound against the last manifest write and the deletion. A covered file takes the later of its ordinary date and one past the tombstone. Swift bounds the successor at Int64.max. Its marks take the later of the document date and their own modification time if their bytes changed since agreement. For installed modules Swift selects a matching digest at any source for this path, otherwise the active record. With no active source, any record without a digest leaves a change unproven. The epoch always gives no time. A queued removal here dates any other copy even with agreed bytes or unreadable records. Otherwise missing history, agreed bytes and a selected record without a digest give no time. Lean models that decision, the plan under a tombstone and whether a dated choice beats a member’s write when both copies changed. Record loading and selection, migration, file identity and clock accuracy are outside Lean. The library supplies each collection and editable module's own save time for the engine's `Gathered.savedAt`. The decision it feeds, a file saved after its deletion survives, is the plan's (`filePlanAction`). An editable module takes the later of renamed_at and the latest ledger presence joined by item kind and key to a row still in the module. A skill file's save time is read separately by the pass (`LampWorkspaceSkillStore.skillFileSavedAt`). A highlight set's file is timed by its ledger presence where there is one, a time on the clock, and by its own second only where there is none: the second can be dated ahead, and read as a save it outlived a deletion made after it. For arrivalAgreed Swift checks every source for the digest under the byte-exact key. Lean receives the selected record."
     },
+    "Sources/LampCore/LampSyncServersMet.swift": {
+      "rules": [
+        "belongsToServer",
+        "collectionNumber",
+        "aServerNeverMetOwnsNoDeletion",
+        "aCollectionApartOwesTheServerNothing",
+        "aCollectionApartHoldsUpNoOther",
+        "agreeingLaterClaimsNoEarlierDeletion",
+        "theOnlyServerOwnsEveryDeletionSince",
+        "aServerMetLaterOwnsNoEarlierDeletion",
+        "aDeletionBeforeAnyMeetingBelongsToNoServer",
+        "meetingAnotherTakesNoDeletionAway"
+      ],
+      "conformance": ["belongsToServer", "collectionNumber"],
+      "boundary": "Lean decides which servers a deletion belongs to from their numbers. Nothing in a pass reads the answer or the list yet. The list, its numbering and what counts as agreed are Swift's and are held by Swift tests. The first pass to finish at a server meets it. Each notes, writing and highlights file that pass left unagreed, refused, set aside, failed, changed or missing on the server, is listed as apart there, for as long as that lasts, and takes a new number when a pass agrees on it. Decks, workspace files and pictures are not asked about. A pass that could not read the server's deletions, or found a highlight set made too late to be named, leaves the meeting to the next. A server met already gains no collection that is apart, and neither does one a client named or the records listed. A collection made after its server was met is judged by the server's number even if it has yet to go up. A file whose revision differs from the manifest's is agreed if the manifest already said so when the pass planned, since the pass goes by the file. The list starts once, before the first pass touches its server: from the sources whose file records name a file, or without readable records from the settings and workspace days earlier passes left. If those name nobody but the library has plainly synced, the next server asked about is taken as met. A client can instead name the server its own earlier store last synced with, or none, and the file records are then not asked. An account nobody gave matches any. The table is this device's own. Each change is one immediate SQLite transaction, so two processes agree on the numbers. An older build ignores the table, so a server only it has met is met anew. Erasing every kind with its ledger empties the list."
+    },
     "Sources/LampCore/LampSyncSettingsBundleMerge.swift": {
       "rules": [
         "mergeVersion",

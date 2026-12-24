@@ -2453,6 +2453,67 @@ theorem deckPullIgnoresArrivalOrder (deleted : FileVersion → Bool)
     simp only [List.foldl, deckKeep, ha, hb, Bool.false_eq_true, ↓reduceIte] <;>
     first | rfl | rw [mergeFile_right_comm] | rw [mergeFile_comm]
 
+/-! ### The servers a deletion belongs to
+
+A deletion says something about a server's item only if that server had this
+device's copy: only if it was met before the copy went
+(`LampSyncServersMet`). Servers are numbered from one in the order they are
+met. A collection the first pass there couldn't agree on is apart: it has no
+number at that server until it agrees, then a later one of its own.
+`collectionNumber` is given the server's number, none where it hasn't been
+met, and for a collection that was apart, its own number or none. `server` in
+`belongsToServer` is the answer. `lastMet` is the highest number given when the copy went: zero from
+before any meeting, and none for a deletion made since the last. The numbering,
+the table, what counts as a meeting and what an earlier library is taken to
+have met are Swift's. -/
+
+def collectionNumber (server : Option Nat) (late : Option (Option Nat)) : Option Nat :=
+  match server, late with
+  | none, _ => none
+  | some n, none => some n
+  | some _, some own => own
+
+def belongsToServer (server lastMet : Option Nat) : Bool :=
+  match server, lastMet with
+  | none, _ => false
+  | some _, none => true
+  | some n, some last => Decidable.decide (n ≤ last)
+
+theorem aServerNeverMetOwnsNoDeletion (lastMet : Option Nat) :
+    belongsToServer none lastMet = false := rfl
+
+theorem aCollectionApartOwesTheServerNothing (server lastMet : Option Nat) :
+    belongsToServer (collectionNumber server (some none)) lastMet = false := by
+  cases server <;> rfl
+
+-- One collection the server never takes holds up no other.
+theorem aCollectionApartHoldsUpNoOther (n : Nat) (lastMet : Option Nat) :
+    belongsToServer (collectionNumber (some n) none) lastMet = belongsToServer (some n) lastMet := rfl
+
+-- Its number is given when it agrees, after the last one written on a
+-- deletion made while it was apart.
+theorem agreeingLaterClaimsNoEarlierDeletion (n own last : Nat) (h : last < own) :
+    belongsToServer (collectionNumber (some n) (some (some own))) (some last) = false := by
+  simp [collectionNumber, belongsToServer]; omega
+
+-- Nothing has to be written down for a device with one server.
+theorem theOnlyServerOwnsEveryDeletionSince (n : Nat) :
+    belongsToServer (some n) none = true := rfl
+
+theorem aServerMetLaterOwnsNoEarlierDeletion (n last : Nat) (h : last < n) :
+    belongsToServer (some n) (some last) = false := by
+  simp [belongsToServer]; omega
+
+theorem aDeletionBeforeAnyMeetingBelongsToNoServer (n : Nat) (h : 0 < n) :
+    belongsToServer (some n) (some 0) = false :=
+  aServerMetLaterOwnsNoEarlierDeletion n 0 h
+
+-- Meeting another server writes the last number on the deletions so far. The
+-- servers met already own what they did.
+theorem meetingAnotherTakesNoDeletionAway (n last : Nat) (h : n ≤ last) :
+    belongsToServer (some n) (some last) = belongsToServer (some n) none := by
+  simp [belongsToServer, h]
+
 /-! ## Did a refused write land?
 
 `LampSyncConditionalWrite.landing` judges, after a write reported failure,
@@ -9383,5 +9444,16 @@ def bundleCopies : List BundleCopy :=
       IO.println <| conformanceLine "readingVersionMerge" [code a, code b, code (mergeReadingPart a b)]
       let own := a.getD ⟨none, ⟨none, none⟩⟩
       IO.println <| conformanceLine "readingContribution" [code a, code b, code (contributeReading own b)]
+
+#eval show IO Unit from do
+  for server in [none, some 1, some 2, some 3] do
+    for lastMet in [none, some 0, some 1, some 2, some 3] do
+      IO.println <| conformanceLine "belongsToServer"
+        [optNat server, optNat lastMet, toString (belongsToServer server lastMet)]
+  for server in [none, some 1, some 2] do
+    for (late, own) in [("false", none), ("true", none), ("true", some 3)] do
+      IO.println <| conformanceLine "collectionNumber"
+        [optNat server, late, optNat own,
+         optNat (collectionNumber server (if late == "true" then some own else none))]
 
 end LampSyncVerification

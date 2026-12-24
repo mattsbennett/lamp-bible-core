@@ -8533,7 +8533,8 @@ public actor LampLibrary {
     /// and a stale copy would differ on every retry. Starting fresh on a
     /// provider switch keeps the ledger and editable modules, so arrivals merge
     /// into them; clearing the ledger then would bring back items this device
-    /// deleted. A debug reset clears both.
+    /// deleted. A debug reset clears both, and with every kind's ledger the
+    /// list of servers met (`LampSyncServersMet`).
     ///
     /// A client can take the return as its commit point. Every kind, its
     /// ledger and what is left to retry commit together, so a throw means
@@ -8598,6 +8599,12 @@ public actor LampLibrary {
             try db.inTransaction(.immediate) {
                 erased = try LampPersonalDataKind.allCases.filter(kinds.contains).map { kind in
                     try erasePersonalRows(db, kind: kind, includingLedger: includingLedger, keepingModules: keepingModules)
+                }
+                // With every kind's ledger gone, no deletion is left to
+                // belong to a server, and this is a new library to each. Less
+                // than that keeps them: the kinds left were synced there.
+                if includingLedger, kinds == Set(LampPersonalDataKind.allCases) {
+                    try LampSyncServersMet.forget(db)
                 }
                 // Every kind has queued a path, under an ID SQLite never gives
                 // twice. A slower retry can't take this erase for an earlier one.
@@ -12246,10 +12253,34 @@ public actor LampLibrary {
     /// `forSync` where `incoming` is the server's, whose deletions are about
     /// to be applied (`noteWordsNeverSent`).
     func mergePersonalDeletionLedger(_ incoming: LampPersonalDeletionLedger, forSync: Bool) throws {
+        try mergePersonalDeletionLedger(incoming) { db in
+            if forSync { try self.noteWordsNeverSent(db, before: incoming) }
+        }
+    }
+
+    /// Takes in the ledger a client kept in a store of its own before this
+    /// library had it, and with it the server that store last completed a
+    /// sync with, as a pass there will name it, or nil where it never did.
+    ///
+    /// That server counts as met, and the ledger's deletions are its. With
+    /// nil, they belong to no server. Call it before the first pass, and
+    /// again on each attempt: the last word given stands
+    /// (`LampSyncServersMet`).
+    public func mergePersonalDeletionLedger(
+        _ incoming: LampPersonalDeletionLedger, lastSyncedAt source: String?, account: String? = nil
+    ) throws {
+        try mergePersonalDeletionLedger(incoming) { db in
+            try LampSyncServersMet.name(db, source: source, account: account)
+        }
+    }
+
+    private func mergePersonalDeletionLedger(
+        _ incoming: LampPersonalDeletionLedger, beside change: (Database) throws -> Void
+    ) throws {
         let queue = try openUserDatabase()
         let renamed = try highlightSetRenamings()
         try queue.write { db in
-            if forSync { try noteWordsNeverSent(db, before: incoming) }
+            try change(db)
             for (kind, entries) in incoming.entries {
                 for (key, entry) in entries {
                     let key = Self.renamingSet(in: key, kind: kind, by: renamed)
@@ -12353,6 +12384,32 @@ public actor LampLibrary {
                     DELETE FROM personal_sync_ledger WHERE kind = ? AND item_key = ?
                     """, arguments: [kind.rawValue, key])
             }
+        }
+    }
+
+    /// The servers this device has met, in order. Empty before its first pass.
+    public func syncServersMet() throws -> LampSyncServersMet {
+        try openUserDatabase().read(LampSyncServersMet.init)
+    }
+
+    /// Before a pass touches its server (`LampSyncServersMet.start`).
+    func startServersMet(records: LampSyncFileRecords?, recordsAbsent: Bool, settled: Set<String>) throws {
+        let queue = try openUserDatabase()
+        guard try !queue.read(LampSyncServersMet.isStarted) else { return }
+        try queue.write {
+            try LampSyncServersMet.start($0, records: records, recordsAbsent: recordsAbsent, settled: settled)
+        }
+    }
+
+    /// After a pass has finished with its server, with the personal
+    /// collections it left agreed there and those it didn't. Writes nothing
+    /// for a server already met, unless a collection apart there has agreed.
+    func meetServer(source: String, account: String?, agreed: Set<String> = [], apart: Set<String> = []) throws {
+        let queue = try openUserDatabase()
+        guard try queue.read(LampSyncServersMet.init).needsMeeting(source: source, account: account, agreed: agreed)
+        else { return }
+        try queue.write {
+            try LampSyncServersMet.meet($0, source: source, account: account, agreed: agreed, apart: apart)
         }
     }
 
@@ -12850,6 +12907,7 @@ public actor LampLibrary {
         // the exports it just read. The phone never counts workspace days.
         try db.execute(sql: LampSyncWorkspaceGate.schema)
         #endif
+        try db.execute(sql: LampSyncServersMet.schema)
         try db.execute(sql: Self.personalRevisionsSchema)
         let personalNoteColumns = try Row.fetchAll(db, sql: "PRAGMA table_info(personal_notes)")
             .compactMap { $0["name"] as String? }
