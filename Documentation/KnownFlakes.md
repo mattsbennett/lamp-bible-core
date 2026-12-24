@@ -16,6 +16,10 @@ what it does and why, and take it out once it is mended.
 - `theWaitingDotsAreInViewAsAMessageIsPrepared`
 - `LampVisuallyLosslessVideo.encode` can stall
 - Under load: the WebGPU page tests, `aPageCannotOpenAPeerConnection`
+- Under load (490 on minitail): `AgentChatSteeringTests`,
+  `AgentChatAccessModelTests`, `AgentRunnerStopsOnceTests` and their
+  neighbours, where they wait a set time for the stand-in agent's first sign
+  of life. The cure is to wait for the signal without a time limit
 - `TipTapReviewMarksPageTests` fails 30 times at line 378 on minitail, on
   unchanged main too. The page's height drops by 17 points as the editor's
   parts mount, the width of a scroll bar that is always shown. Judge it by a
