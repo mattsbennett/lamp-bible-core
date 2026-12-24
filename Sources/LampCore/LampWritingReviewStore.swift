@@ -238,6 +238,10 @@ public struct LampWritingReviewStore: Sendable {
     ///
     /// The writing's deletion must beat even a later upload. Using this
     /// device's clock would let a second sweep overtake a writing put back.
+    ///
+    /// Only `held` is asked. The caller must leave out any writing in use, and
+    /// any whose marks have still to follow it to a new ID. A pass sweeps
+    /// through `LampLibrary`, which asks for both.
     public func deletions(
         deletedAt: [String: Int64], held: Set<String>, members: [String: Int64]
     ) throws -> [String: Int64] {

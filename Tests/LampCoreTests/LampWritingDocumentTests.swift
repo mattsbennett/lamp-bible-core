@@ -182,7 +182,7 @@ struct LampWritingDocumentStoreTests {
             #expect(documents[1].text == nil)
             #expect(decodes.withLock { $0 } == 2)
 
-            let deletions = try store.deletions(deleted: ["w"], held: [], members: [:], now: 42)
+            let deletions = try store.removeFiles(of: ["w": 42], members: [:])
             #expect(deletions == [notesPath: 42, path: 42])
             #expect(decodes.withLock { $0 } == 2)
         }
@@ -748,8 +748,9 @@ struct LampWritingDocumentStoreTests {
         let held = try LampWritingWorkspaceLayout.documentPath(writingID: "gone", name: "outline.md")
         let other = try LampWritingWorkspaceLayout.documentPath(writingID: "kept", name: "outline.md")
         let watch = LampDocumentPublication.watch(try store.url(writingID: "gone", name: "outline.md"))
-        let deletions = try store.deletions(
-            deleted: ["gone", "KEPT"], held: ["kept"], members: [onServer: 5_000, other: 1], now: 4_000
+        let owners = LampSyncWritingFiles.Sweep(rows: (["kept"], [], []), inUse: [])
+        let deletions = try store.removeFiles(
+            of: ["gone": 4_000, "KEPT": 4_000].filter { owners.sweeps($0.key) }, members: [onServer: 5_000, other: 1]
         )
         #expect(watch.latest?.source == .remoteRemoval && watch.latest?.before.data == Data("a".utf8))
         #expect(deletions == [held: 4_000, onServer: 5_001])

@@ -52,7 +52,9 @@ public struct LampSyncWritingFiles: Sendable {
     /// while a row holds them, while someone is using them (`InUse`), and while
     /// they have still to follow it. The ledger, the module commit and the
     /// gather can each see different rows, so this is built at the point that
-    /// could remove them, by `LampLibrary.writingSweep` alone.
+    /// could remove them, by `LampLibrary.writingSweep`. The end of a removal
+    /// (`removeDeletedWritingFiles`) builds its own from the rows: its caller
+    /// has asked who is using them, or the person deleted the writing here.
     ///
     /// Marks, pictures and decks are shared by IDs the file system reads
     /// alike. A document's folder is named from the exact ID, so only that

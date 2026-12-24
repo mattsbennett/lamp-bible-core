@@ -420,23 +420,6 @@ public struct LampWritingDocumentStore: Sendable {
         }
     }
 
-    /// The writing's deletion must beat even a later upload. Using this
-    /// device's clock would let a second sweep overtake a writing put back.
-    public func deletions(
-        deletedAt: [String: Int64], held: Set<String>, members: [String: Int64]
-    ) throws -> [String: Int64] {
-        let sweep = LampSyncWritingFiles.Sweep(rows: (Array(held), [], []), inUse: [])
-        return try removeFiles(of: deletedAt.filter { sweep.sweeps($0.key) }, members: members)
-    }
-
-    @available(*, deprecated, message: "Pass each writing’s deletion time in deletedAt.")
-    public func deletions(
-        deleted: Set<String>, held: Set<String>, members: [String: Int64], now: Int64
-    ) throws -> [String: Int64] {
-        try deletions(deletedAt: Dictionary(uniqueKeysWithValues: deleted.map { ($0, now) }),
-                      held: held, members: members)
-    }
-
     @TaskLocal static var memberFolder: @Sendable (String) -> String? = {
         LampWritingWorkspaceLayout.document(ofPath: $0)?.folder
     }

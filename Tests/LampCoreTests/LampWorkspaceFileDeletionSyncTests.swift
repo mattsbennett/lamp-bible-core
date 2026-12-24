@@ -200,7 +200,7 @@ struct LampWorkspaceFileDeletionSyncTests {
         #expect(paths.contains(prefix + "Revisions/1-A.json"))
         let marks = LampSyncLocalWork.workspaceMarks(inLibraryAt: macs.a, includingWorkspaceFiles: true)
         #expect(marks["Workspaces/\(folder)/Documents/outline.md"] != nil)
-        let tombstones = try store.deletions(deleted: [id], held: [], members: [path: 10], now: 9)
+        let tombstones = try store.removeFiles(of: [id: 9], members: [path: 10])
         #expect(tombstones == [path: 11])
         #expect(!FileManager.default.fileExists(atPath: document.path))
     }

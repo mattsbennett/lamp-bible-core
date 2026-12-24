@@ -2068,17 +2068,12 @@ struct LampSyncDocumentPassTests {
             let reviews = LampWritingReviewStore(rootURL: a.library.rootURL)
             let now: Int64 = 100
             var members: [String: Int64] = [:]
-            var docs: [String: Int64] = [:]
             var marks: [String: Int64] = [:]
             for (id, written) in [("w", now - 50), ("x", now + 50)] {
-                let doc = try LampWritingWorkspaceLayout.documentPath(writingID: id, name: "outline.md")
                 let review = try LampSyncFolderLayout.writingReviewPath(writingID: id)
-                members[doc] = written
                 members[review] = written
-                docs[doc] = max(now, written + 1)
                 marks[review] = max(now, written + 1)
             }
-            #expect(try documents(a).deletions(deleted: ["w", "x"], held: [], members: members, now: now) == docs)
             #expect(try reviews.deletions(deleted: ["w", "x"], held: [], members: members, now: now) == marks)
         }
         try await withClients { a, _, _ in try check(a) }
@@ -2143,7 +2138,7 @@ struct LampSyncDocumentPassTests {
                 marks[review] = max(time, written + 1)
             }
             let times = LampWritingReviewStore.deletedWritingTimes(in: ledger)
-            #expect(try documents(a).deletions(deletedAt: times, held: [], members: members) == docs)
+            #expect(try documents(a).removeFiles(of: times, members: members) == docs)
             #expect(try reviews.deletions(deletedAt: times, held: [], members: members) == marks)
         }
     }

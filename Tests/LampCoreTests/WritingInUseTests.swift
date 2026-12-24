@@ -184,8 +184,9 @@ struct WritingInUseTests {
         }
     }
 
-    /// A writing that came back under its old ID, and is deleted again, still
-    /// has files to give the copy rescued from it.
+    /// Files a rescued copy has still to be given stay when their writing is
+    /// deleted here. A writing saved again under its old ID normally ends the
+    /// link, so this one is put in the table by hand.
     @Test func aDeleteHereLeavesWhatACopyStillNeeds() async throws {
         try await withClient { a in
             _ = try await a.library.createEditableModule(kind: .devotional, name: "Study", id: "study", renamedAt: 1_000)

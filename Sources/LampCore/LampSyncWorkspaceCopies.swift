@@ -20,7 +20,7 @@ import Glibc
 ///
 /// Nothing under the old ID is renamed or removed, here or on the server.
 /// Until the first complete copy, the old ID counts as a move under way
-/// (`LampLibrary.deckSweepRows`), so no sweep takes what is still to be
+/// (`LampLibrary.writingSweepRows`), so no sweep takes what is still to be
 /// copied.
 public enum LampWorkspaceCopies {
     // Kept for this device alone. No export or bundle names these tables,
