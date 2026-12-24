@@ -13,7 +13,10 @@ restore is refused, the deck already there stays as it was, and the person is
 told which two decks they are. A sync says so on every pass until one of them
 gets another ID.
 
-`a/b` in `a_b.lampdeck` is still its own file. No deck is moved.
+`a/b` in `a_b.lampdeck` is still its own file. No deck is moved. So is
+`talk` in `Talk.lampdeck` on a disk that opens one file by either name, since
+a save over a file keeps the name it had. The IDs `talk` and `Talk` are still
+two decks, and only one of them can be kept there.
 
 ## Considered options
 
@@ -31,7 +34,15 @@ same agent would make another.
 - The refused deck stays only where it was until the person gives it another
   ID.
 - A save may replace a file that states no ID, since the deck is in hand and
-  the file can't be read. A download and a deletion leave it.
+  the file can't be read. A deletion leaves it.
+- Such a file is never sent. A good copy on the server takes its place, and
+  the damaged file is kept beside it with `.damaged` after its name, since the
+  server's copy may be the older. A file that can't be read at all is left.
 - A path deleted on another device names no deck, so it takes a file here
   only when the deck ledger names the deck inside.
-- A file renamed or copied by hand is left alone and not synced.
+- A deletion made here is sent for a path only when the server's copy there is
+  the one this device last had, or states the deleted deck's ID. That can
+  cost one download.
+- A file renamed or copied by hand is left alone and not synced. Deleting its
+  deck says which file it is in.
+- The phone's mirror of the server's decks still writes by name.

@@ -533,6 +533,67 @@ struct LampSyncLibrarySideTests {
         #expect(try Data(contentsOf: file) == theirs)
     }
 
+    private func moves(failing rename: @escaping @Sendable (String) -> Bool) -> LampExclusivePlacement.Moves {
+        let system = LampExclusivePlacement.Moves.system
+        return .init(
+            rename: { rename($0) ? EIO : system.rename($0, $1) }, link: system.link,
+            plainRename: { rename($0) ? EIO : system.plainRename($0, $1) }
+        )
+    }
+
+    /// The older copy goes only as the newer one takes its place.
+    @Test func aDeckThatCannotBeReplacedStaysAsItWas() async throws {
+        let (library, root, workspace) = try makeLibrary()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let incoming = workspace.appendingPathComponent("incoming")
+        let folder = LampPresentationDeckStore(rootURL: root).decksDirectoryURL
+        let older = Data(#"{"id":"sunday","title":"First"}"#.utf8)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        try older.write(to: folder.appendingPathComponent("sunday.lampdeck"))
+        try Data(#"{"id":"sunday","title":"Second"}"#.utf8).write(to: incoming)
+        let side = LampSyncLibrarySide(
+            library: library, workspace: workspace, exclusiveMoves: moves { $0.contains("/.installing-") }
+        ) { _ in Data() }
+        await #expect(throws: POSIXError.self) {
+            try await side.install("Workspaces/Presentations/sunday.lampdeck", from: incoming)
+        }
+        #expect(try FileManager.default.contentsOfDirectory(atPath: folder.path) == ["sunday.lampdeck"])
+        #expect(try Data(contentsOf: folder.appendingPathComponent("sunday.lampdeck")) == older)
+    }
+
+    @Test func aDamagedFileGoesBackWhereTheDeckCannotBePlaced() async throws {
+        let (library, root, workspace) = try makeLibrary()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let incoming = workspace.appendingPathComponent("incoming")
+        let folder = LampPresentationDeckStore(rootURL: root).decksDirectoryURL
+        let torn = Data(#"{"id":"sun"#.utf8), whole = Data(#"{"id":"sunday"}"#.utf8)
+        let path = "Workspaces/Presentations/sunday.lampdeck", file = folder.appendingPathComponent("sunday.lampdeck")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        try torn.write(to: file)
+        try whole.write(to: incoming)
+        let staging = "/\(LampSyncLibrarySide.stagingFolderName)/"
+        let failing = LampSyncLibrarySide(
+            library: library, workspace: workspace, exclusiveMoves: moves { $0.contains(staging) }
+        ) { _ in Data() }
+        await #expect(throws: POSIXError.self) { try await failing.install(path, from: incoming) }
+        #expect(try FileManager.default.contentsOfDirectory(atPath: folder.path) == ["sunday.lampdeck"])
+        #expect(try Data(contentsOf: file) == torn)
+
+        // Another writer's deck, there before the server's, is kept, and so
+        // is the damaged file.
+        let theirs = Data(#"{"id":"a/b"}"#.utf8), other = folder.appendingPathComponent("a_b.lampdeck")
+        try torn.write(to: other)
+        try Data(#"{"id":"a_b"}"#.utf8).write(to: incoming)
+        let raced = LampSyncLibrarySide(
+            library: library, workspace: workspace, beforePlacingAPicture: { try? theirs.write(to: $0) }
+        ) { _ in Data() }
+        await #expect(throws: LampSyncDeckRefusal.self) {
+            try await raced.install("Workspaces/Presentations/a_b.lampdeck", from: incoming)
+        }
+        #expect(try Data(contentsOf: other) == theirs)
+        #expect(try Data(contentsOf: other.appendingPathExtension("damaged")) == torn)
+    }
+
     @Test(arguments: ["a/b", "sunday"])
     func aDeletedDecksOwnFileStillGoes(id: String) async throws {
         let (library, root, workspace) = try makeLibrary()

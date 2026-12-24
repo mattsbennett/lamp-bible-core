@@ -57,7 +57,7 @@ public enum LampSyncBundleLedgers {
     /// compute, and may run more than once against a newer bundle.
     public struct Contribution: Sendable {
         public internal(set) var personal: LampPersonalDeletionLedger
-        public let decks: LampPresentationDeckDeletionLedger
+        public internal(set) var decks: LampPresentationDeckDeletionLedger
         // An empty ledger still joins and re-encodes the server's entries.
         // Preserve the original bytes for disabled decks and the settings
         // part's bytes when it owns plan progress.

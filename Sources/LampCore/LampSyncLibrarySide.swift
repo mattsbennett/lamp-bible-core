@@ -396,6 +396,15 @@ public struct LampSyncLibrarySide: LampSyncSourceLibrary {
             lock.withLock { skipped.append(item) }
         }
 
+        private var damagedDecks: [(path: String, keptAs: String)] = []
+        /// The deck files that stated no ID and gave way to the server's
+        /// copy, and the name each is kept under beside it.
+        var replacedDecks: [(path: String, keptAs: String)] { lock.withLock { damagedDecks } }
+
+        func note(damagedDeck keptAs: String, at path: String) {
+            lock.withLock { damagedDecks.append((path, keptAs)) }
+        }
+
         public init() {}
 
         public func note(setID: String, moduleID: String) {
@@ -1086,27 +1095,90 @@ public struct LampSyncLibrarySide: LampSyncSourceLibrary {
         }
     }
 
-    /// Puts a deck in its own file: where nothing is, or over an older copy
-    /// of itself. The name it came under says nothing about which deck it
-    /// is, or which is here.
+    /// Puts a deck in its own file: where nothing is, over an older copy of
+    /// itself, or in place of a damaged file, which is kept beside it. The
+    /// name it came under says nothing about which deck it is, or which is
+    /// here.
     private func installDeck(from url: URL, remotePath path: String) throws {
         let name = LampPath.splitLast(path).name
+        let home = deckStore.decksDirectoryURL.appendingPathComponent(name)
         let arriving = LampPresentationDeckStore.stated(in: try Data(contentsOf: url))
-        func check() throws {
-            if let refusal = try LampSyncDeckRefusal(arriving, named: name, in: deckStore, here: here) { throw refusal }
-        }
-        try check()
         let placement = LampExclusivePlacement(
             stagingFolder: library.rootURL.appendingPathComponent(Self.stagingFolderName, isDirectory: true),
             moves: exclusiveMoves, beforeMoving: beforePlacingAPicture
         )
-        switch try placement.place(copyOf: url, at: deckStore.decksDirectoryURL.appendingPathComponent(name)) {
-        case .placed, .alreadyHere: return
-        case .leftAlone: break
+        var damaged: URL?
+        do {
+            // Looked at again where another writer put a file there meanwhile.
+            for _ in 0..<4 {
+                switch try LampSyncDeckRefusal.action(installing: arriving, named: name, in: deckStore, here: here) {
+                case .replace:
+                    try replaceDeck(at: home, with: url)
+                case .setAside:
+                    damaged = try setAside(home) ?? damaged
+                    continue
+                case .place, .nothing, .remove, .refuse:
+                    if case .leftAlone = try placement.place(copyOf: url, at: home) { continue }
+                }
+                if let damaged { learned.note(damagedDeck: damaged.lastPathComponent, at: path) }
+                return
+            }
+            throw CocoaError(.fileWriteFileExists, userInfo: [NSFilePathErrorKey: home.path])
+        } catch {
+            // With no deck to put in its place, it goes back where it was,
+            // unless another writer has put one there.
+            if let damaged, moveExclusively(damaged, to: home) != 0 {
+                log(.warning, "Kept a damaged deck file as \(damaged.lastPathComponent)", nil)
+            }
+            throw error
         }
-        // Its own older copy, or a file another writer put there just now.
-        try check()
-        try installFile(from: url, to: deckStore.decksDirectoryURL, named: path)
+    }
+
+    /// Moves a deck's damaged file to a name beside it that no listing takes
+    /// for a deck, and answers it. Nil where another writer had put a deck in
+    /// its place by then, which goes back.
+    private func setAside(_ home: URL) throws -> URL? {
+        for number in 1...1_000 {
+            let aside = home.appendingPathExtension(number == 1 ? "damaged" : "damaged-\(number)")
+            let failure = moveExclusively(home, to: aside)
+            if failure == EEXIST { continue }
+            guard failure == 0 else { throw POSIXError(POSIXErrorCode(rawValue: failure) ?? .EIO) }
+            guard let moved = try? Data(contentsOf: aside), LampPresentationDeckStore.stated(in: moved) == nil else {
+                let failure = moveExclusively(aside, to: home)
+                guard failure == 0 else { throw POSIXError(POSIXErrorCode(rawValue: failure) ?? .EIO) }
+                return nil
+            }
+            return aside
+        }
+        throw CocoaError(.fileWriteFileExists, userInfo: [NSFilePathErrorKey: home.path])
+    }
+
+    /// A volume without an exclusive rename gives the file a second name,
+    /// and the first is then taken away.
+    private func moveExclusively(_ from: URL, to destination: URL) -> Int32 {
+        let failure = exclusiveMoves.moveExclusively(from, to: destination)
+        if failure == 0, let left = LampExclusivePlacement.FileIdentity(of: from),
+           left == LampExclusivePlacement.FileIdentity(of: destination) {
+            try? fileManager.removeItem(at: from)
+        }
+        return failure
+    }
+
+    /// Replaces a deck's file in one step, so that a failure leaves the older
+    /// copy and never no deck.
+    private func replaceDeck(at home: URL, with url: URL) throws {
+        // Hidden, and beside its place, which a rename can always reach.
+        let staged = home.deletingLastPathComponent().appendingPathComponent(".installing-\(UUID().uuidString)")
+        defer { try? fileManager.removeItem(at: staged) }
+        try fileManager.copyItem(at: url, to: staged)
+        let failure = exclusiveMoves.plainRename(staged.path, home.path)
+        guard failure == 0 else { throw POSIXError(POSIXErrorCode(rawValue: failure) ?? .EIO) }
+        // The replaced file's name stays where it differs in case, and the
+        // next gather would look for the deck at another path than this one.
+        guard deckStore.ignoresCase else { return }
+        let name = home.lastPathComponent
+        let other = name == name.uppercased() ? name.lowercased() : name.uppercased()
+        _ = exclusiveMoves.plainRename(home.deletingLastPathComponent().appendingPathComponent(other).path, home.path)
     }
 
     private func installFile(from url: URL, to directory: URL, named path: String) throws {
@@ -2083,7 +2155,7 @@ public struct LampSyncLibrarySide: LampSyncSourceLibrary {
         guard fileManager.fileExists(atPath: url.path) else { return }
         let stated = LampPresentationDeckStore.stated(in: try Data(contentsOf: url))
         let ledger = try LampPresentationDeckSync.deletions(in: library.rootURL, fileManager: fileManager)
-        let own = stated.map { LampPresentationDeckStore.isOwn(filename: filename, stating: $0.id) } ?? false
+        let own = stated.map { deckStore.isOwn(url, stating: $0.id) } ?? false
         let change = LampPresentationDeckFileChange.pathDeletion(ledgerNames: stated.map { ledger.names($0.id) } ?? false)
         guard change.action(over: own ? .own : .another(stated)) == .remove else {
             throw PassError.anotherDeckIsHere(stated?.name, here: here)

@@ -11,9 +11,8 @@ struct LampSyncDeckRefusal: LocalizedError, Equatable {
         case unreadable
         /// The name is not the one this deck is given.
         case misnamed(String)
-        /// The deck's file holds another one here, or, where that is nil,
-        /// does not say which it holds.
-        case taken(String, by: String?)
+        /// The deck's file holds another one here.
+        case taken(String, by: String)
     }
 
     let reason: Reason
@@ -22,26 +21,23 @@ struct LampSyncDeckRefusal: LocalizedError, Equatable {
     /// downloading it.
     let arriving: LampPresentationDeckStore.StatedDeck?
 
-    /// Why this deck cannot go in under `filename`, or nil if it can: into
-    /// an empty name, or over an older copy of itself.
-    init?(
-        _ arriving: LampPresentationDeckStore.StatedDeck?, named filename: String,
+    /// How this deck goes in under `filename`: into an empty name, over an
+    /// older copy of itself, or in place of a file that states no ID. Throws
+    /// a refusal where it has no place.
+    static func action(
+        installing arriving: LampPresentationDeckStore.StatedDeck?, named filename: String,
         in store: LampPresentationDeckStore, here: String
-    ) throws {
-        self.arriving = arriving
-        self.here = here
-        guard let arriving else {
-            reason = .unreadable
-            return
-        }
-        let ownName = LampPresentationDeckStore.isOwn(filename: filename, stating: arriving.id)
+    ) throws -> LampPresentationDeckFileChange.Action {
+        guard let arriving else { throw Self(reason: .unreadable, here: here, arriving: nil) }
+        let ownName = store.isOwn(arriving: filename, stating: arriving.id)
         let held = try store.held(for: arriving.id)
-        guard LampPresentationDeckFileChange.install(ownName: ownName).action(over: held) == .refuse else { return nil }
-        guard ownName, case .another(let other) = held else {
-            reason = .misnamed(arriving.name)
-            return
+        let action = LampPresentationDeckFileChange.install(ownName: ownName).action(over: held)
+        guard action == .refuse else { return action }
+        guard ownName, case .another(let other?) = held else {
+            throw Self(reason: .misnamed(arriving.name), here: here, arriving: arriving)
         }
-        reason = .taken(arriving.name, by: other?.name)
+        let names = LampPresentationDeckStore.names(of: arriving, and: other)
+        throw Self(reason: .taken(names.0, by: names.1), here: here, arriving: arriving)
     }
 
     var errorDescription: String? {
@@ -50,12 +46,9 @@ struct LampSyncDeckRefusal: LocalizedError, Equatable {
             "Lamp can\u{2019}t tell which presentation the server\u{2019}s copy holds, so it wasn\u{2019}t installed."
         case .misnamed(let name):
             "the server\u{2019}s copy holds \u{201C}\(name)\u{201D}, which Lamp keeps under another name, so it wasn\u{2019}t installed."
-        case .taken(let name, let other?):
+        case .taken(let name, let other):
             "\u{201C}\(name)\u{201D} on the server wasn\u{2019}t installed. Lamp would keep it in the same file as "
                 + "\u{201C}\(other)\u{201D} on \(here), which was left as it is and isn\u{2019}t synced."
-        case .taken(let name, nil):
-            "\u{201C}\(name)\u{201D} on the server wasn\u{2019}t installed. Lamp can\u{2019}t tell which presentation "
-                + "its file on \(here) holds, so that was left as it is and isn\u{2019}t synced."
         }
     }
 }
@@ -105,36 +98,33 @@ struct LampSyncDeckRefusals {
     }
 
     /// Holds back each deck that still has no place here, at the revision it
-    /// was refused at. One whose name has come free goes in on this pass,
-    /// and a deletion here of the deck that had the name is not published:
-    /// it would take this one from the server.
+    /// was refused at. One whose name has come free goes in on this pass.
     mutating func gather(
         source: String, store: LampPresentationDeckStore, here: String, into files: inout LampSyncBundlePass.Gathered
     ) {
         for entry in previous where LampExactID.same(entry.source, source) && entry.pending != true {
-            // An unreadable place is no reason to fetch the deck again.
-            let refusal = Swift.Result {
-                try LampSyncDeckRefusal(
-                    entry.deck.map { .init(id: $0, title: entry.title) },
+            do {
+                _ = try LampSyncDeckRefusal.action(
+                    installing: entry.deck.map { .init(id: $0, title: entry.title) },
                     named: LampPath.splitLast(entry.path).name, in: store, here: here
                 )
-            }
-            if case .success(nil) = refusal {
-                // A deletion at this path is of the deck whose ID the path
-                // spells, which this one is only where that is its own ID.
-                if let deck = entry.deck, !LampPresentationDeckStore.isItsOwnFilename(deck) {
-                    files.deletedLocally[entry.path] = nil
-                }
-                continue
-            }
-            files.withheldRevisions[LampExactID(entry.path), default: []].insert(entry.revision)
-            // The file's own refusal here already says why nothing syncs.
-            guard files.refused[entry.path] == nil else { continue }
-            switch refusal {
-            case .success(let refusal): standing.append((entry.path, refusal?.localizedDescription ?? ""))
-            case .failure(let error): standing.append((entry.path, error.localizedDescription))
+            } catch {
+                // An unreadable place too is no reason to fetch the deck again.
+                files.withheldRevisions[LampExactID(entry.path), default: []].insert(entry.revision)
+                // The file's own refusal here already says why nothing syncs.
+                if files.refused[entry.path] == nil { standing.append((entry.path, error.localizedDescription)) }
             }
         }
+    }
+
+    /// Whether the server's copy at this path was looked at, at this
+    /// revision, and which deck it stated.
+    func remembered(_ path: String, at revision: String?, in source: String) -> (seen: Bool, id: String?) {
+        let entry = previous.first {
+            $0.isAt(path, in: source) && $0.pending != true
+                && LampSyncConditionalWrite.namesSameRevision($0.revision, revision)
+        }
+        return (entry != nil, entry?.deck)
     }
 
     /// Adds what an earlier pass refused to this one's report, and remembers

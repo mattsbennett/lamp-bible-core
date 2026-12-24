@@ -88,17 +88,55 @@ public extension LampPresentationDeckStore {
         try? JSONDecoder().decode(StatedDeck.self, from: data)
     }
 
-    /// Whether a file of this name is the own file of the deck it states:
-    /// its name is the one the store gives that ID.
+    /// Whether the file at `url`, in the decks folder, is the own file of the
+    /// deck it states: the one the store opens when asked for that ID.
     ///
+    /// Its name is the one the store gives that ID, or differs from it only
+    /// in case where the disk opens the same file by either. A save over
+    /// `Talk.lampdeck` keeps that name whatever case the ID is in. A second
+    /// name for the file made by hand is no more its own than a copy is.
+    internal func isOwn(_ url: URL, stating id: String) -> Bool {
+        let own = deckFileURL(for: id)
+        if Self.sameName(url.lastPathComponent, own.lastPathComponent) { return true }
+        guard Self.sameNameButForCase(url.lastPathComponent, own.lastPathComponent),
+              let file = LampExclusivePlacement.FileIdentity(of: url) else { return false }
+        return file == LampExclusivePlacement.FileIdentity(of: own)
+    }
+
+    /// Whether a deck stating this ID and arriving under this name goes in
+    /// its own file here. Case counts only where the disk tells names apart
+    /// by it.
+    internal func isOwn(arriving filename: String, stating id: String) -> Bool {
+        let own = deckFileURL(for: id).lastPathComponent
+        return Self.sameName(filename, own) || (Self.sameNameButForCase(filename, own) && ignoresCase)
+    }
+
     /// Both names go through a URL, which spells an accent one way on Apple
     /// whichever way it was written, as the names of listed files are.
-    static func isOwn(filename: String, stating id: String) -> Bool {
-        let root = LampPresentationDeckStore(rootURL: URL(fileURLWithPath: "/"))
+    private static func sameName(_ one: String, _ other: String) -> Bool {
+        let folder = URL(fileURLWithPath: "/")
         return LampExactID.same(
-            root.decksDirectoryURL.appendingPathComponent(filename).lastPathComponent,
-            root.deckFileURL(for: id).lastPathComponent
+            folder.appendingPathComponent(one).lastPathComponent, folder.appendingPathComponent(other).lastPathComponent
         )
+    }
+
+    internal static func sameNameButForCase(_ one: String, _ other: String) -> Bool {
+        LampExactID.same(LampBookMediaFiles.fileSystemKey(one), LampBookMediaFiles.fileSystemKey(other))
+    }
+
+    /// Whether this library's disk opens one file by its name in any case,
+    /// asked of the decks folder, or the library's before there is one.
+    internal var ignoresCase: Bool {
+        for folder in [decksDirectoryURL, rootURL] {
+            guard let here = LampExclusivePlacement.FileIdentity(of: folder) else { continue }
+            let name = folder.lastPathComponent
+            let other = name == name.uppercased() ? name.lowercased() : name.uppercased()
+            guard other != name else { continue }
+            return here == LampExclusivePlacement.FileIdentity(
+                of: folder.deletingLastPathComponent().appendingPathComponent(other)
+            )
+        }
+        return false
     }
 
     /// Whether the store keeps this ID under itself, unchanged. A path made
@@ -119,18 +157,45 @@ public extension LampPresentationDeckStore {
     }
 
     /// What this file says it holds: from the listing's copy of the deck
-    /// while the file has not moved since, and otherwise by reading it.
+    /// or what the last read found while the file has not moved since, and
+    /// otherwise by reading it.
     internal func statedDeck(at url: URL, on trustedDevice: Int64?) throws -> StatedDeck? {
-        if let revision = try? LampDatabaseFileRevision(url: url),
-           let held = LampPresentationDeckCache.shared.deck(at: url, revision: revision, on: trustedDevice) {
-            return StatedDeck(id: held.id, title: held.title)
+        let cache = LampPresentationDeckCache.shared
+        let revision = try? LampDatabaseFileRevision(url: url)
+        if let revision {
+            if let held = cache.deck(at: url, revision: revision, on: trustedDevice) {
+                return StatedDeck(id: held.id, title: held.title)
+            }
+            if let held = cache.stated(at: url, revision: revision, on: trustedDevice) { return held }
         }
-        return Self.stated(in: try Data(contentsOf: url))
+        let stated = Self.stated(in: try Data(contentsOf: url))
+        if let revision, let stated { cache.remember(stated, at: url, revision: revision, on: trustedDevice) }
+        return stated
+    }
+
+    /// A deck of this ID in a file that is not its own: a copy, or one
+    /// renamed by hand.
+    internal func strayFile(of id: String) -> (url: URL, stated: StatedDeck)? {
+        let trusted = trustedDevice(decksDirectoryURL)
+        let files = (try? LampPresentationDeckSync.deckFiles(in: decksDirectoryURL, fileManager: .default)) ?? []
+        for url in files.map(\.url).sorted(by: { $0.lastPathComponent < $1.lastPathComponent }) {
+            guard let stated = try? statedDeck(at: url, on: trusted), LampExactID.same(stated.id, id),
+                  !isOwn(url, stating: id) else { continue }
+            return (url, stated)
+        }
+        return nil
     }
 
     internal static func name(ofDeck id: String, titled title: String?) -> String {
         guard let title, title.contains(where: { !$0.isWhitespace }) else { return id }
         return title
+    }
+
+    /// Two decks' names side by side, with their IDs where the names alone
+    /// would not say which is which.
+    internal static func names(of one: StatedDeck, and other: StatedDeck) -> (String, String) {
+        guard one.name == other.name else { return (one.name, other.name) }
+        return ("\(one.name) (\(one.id))", "\(other.name) (\(other.id))")
     }
 }
 
@@ -152,6 +217,8 @@ enum LampPresentationDeckFileChange: Equatable, Sendable {
         /// Put a file where none is, and only while none is.
         case place
         case replace, remove, refuse
+        /// Keep what is there under another name, then put the deck in.
+        case setAside
     }
 
     func action(over held: LampPresentationDeckStore.HeldFile) -> Action {
@@ -160,8 +227,10 @@ enum LampPresentationDeckFileChange: Equatable, Sendable {
         case (.save, .nothing), (.install, .nothing): .place
         case (.delete, .nothing), (.pathDeletion, .nothing): .nothing
         // Whatever it was, no deck can be read from it, and the deck being
-        // saved is in hand. A deletion or a download has less to go on.
+        // saved is in hand. One off a server may be older than what was
+        // lost, so the file is kept. A deletion has no deck to put there.
         case (.save, .another(nil)): .replace
+        case (.install, .another(nil)): .setAside
         case (_, .another(nil)): .refuse
         case (.save, .own), (.install, .own): .replace
         case (.delete, .own), (.pathDeletion(ledgerNames: true), .own): .remove

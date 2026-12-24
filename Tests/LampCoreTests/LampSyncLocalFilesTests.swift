@@ -655,10 +655,18 @@ struct LampSyncLocalFilesTests {
             try Data(contents.utf8).write(to: decks.appendingPathComponent("\(name).lampdeck"))
         }
         let found = LampSyncLocalFiles.decks(inLibraryAt: library)
-        #expect(found.candidates.map(\.path) == ["a_b", "cafe\u{301}", "deck", "later"].map {
+        // A disk that takes no account of case opens `talk` by either name.
+        let talk = LampPresentationDeckStore(rootURL: library).ignoresCase ? ["Talk"] : []
+        #expect(found.candidates.map(\.path) == (talk + ["a_b", "cafe\u{301}", "deck", "later"]).map {
             "Workspaces/Presentations/\($0).lampdeck"
         })
         #expect(found.unplaceable.isEmpty)
+        #expect(found.damaged.map(\.path) == ["Workspaces/Presentations/torn.lampdeck"])
+        #expect(found.refused.first?.reason == "it holds “Easter”, so it stays on this Mac and isn’t synced.")
+        // Beside its deck's own file, it is the file that isn't synced.
+        try Data(#"{"id":"easter","title":"Easter"}"#.utf8).write(to: decks.appendingPathComponent("easter.lampdeck"))
+        #expect(LampSyncLocalFiles.decks(inLibraryAt: library).refused.first?.reason
+            == "it’s a copy of “Easter”, so it stays on this Mac. “Easter” itself is synced from its own file.")
     }
 
     // MARK: - Every kind of content

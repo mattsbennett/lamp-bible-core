@@ -677,6 +677,9 @@ public struct LampPresentationDeckStore: Sendable {
     /// as it always was, and is not remembered either — so it is reported
     /// again next time rather than disappearing quietly from one listing and
     /// not the next.
+    ///
+    /// A deck in its own file and in a copy made by hand is listed once, from
+    /// its own file, which is the one a save goes to.
     public func decks() throws -> [LampPresentationDeck] {
         let fileManager = FileManager.default
         guard fileManager.fileExists(atPath: decksDirectoryURL.path) else { return [] }
@@ -693,14 +696,21 @@ public struct LampPresentationDeckStore: Sendable {
         // Asked once for the whole listing: one open and two stats of the
         // directory, against four hundred stats of the files in it.
         let trusted = trustedDevice(decksDirectoryURL)
-        return urls
-            .compactMap { url -> LampPresentationDeck? in
+        let found = urls
+            .compactMap { url -> (url: URL, deck: LampPresentationDeck)? in
                 guard let revision = try? LampDatabaseFileRevision(url: url) else { return nil }
-                if let held = cache.deck(at: url, revision: revision, on: trusted) { return held }
+                if let held = cache.deck(at: url, revision: revision, on: trusted) { return (url, held) }
                 guard let decoded = try? decode(Data(contentsOf: url)) else { return nil }
                 cache.remember(decoded, at: url, revision: revision, on: trusted, counting: true)
-                return decoded
+                return (url, decoded)
             }
+        // Whose file each is matters only where two state one ID.
+        let own = Dictionary(grouping: found) { LampExactID($0.deck.id) }.compactMapValues { files in
+            files.count > 1 ? files.first { isOwn($0.url, stating: $0.deck.id) }?.url : nil
+        }
+        return found
+            .filter { file in own[LampExactID(file.deck.id)].map { $0 == file.url } ?? true }
+            .map(\.deck)
             .sorted { $0.title.localizedStandardCompare($1.title) == .orderedAscending }
     }
 
@@ -742,7 +752,10 @@ public struct LampPresentationDeckStore: Sendable {
     /// `beforePlacing` runs once the name has been seen empty and before the
     /// deck goes in, for a test to put a file there in between.
     @discardableResult
-    func save(_ deck: LampPresentationDeck, beforePlacing: (@Sendable (URL) -> Void)?) throws -> URL {
+    func save(
+        _ deck: LampPresentationDeck, beforePlacing: (@Sendable (URL) -> Void)?,
+        staging: (Data, URL) throws -> Void = { try $0.write(to: $1) }
+    ) throws -> URL {
         let errors = LampPresentationDeckValidator.errors(in: deck)
         guard errors.isEmpty else {
             throw LampPresentationDeckStoreError.invalidDeck(errors)
@@ -753,7 +766,7 @@ public struct LampPresentationDeckStore: Sendable {
         )
         let data = try Self.encoder.encode(deck)
         let destination = deckFileURL(for: deck.id)
-        try write(data, of: deck, to: destination, beforePlacing: beforePlacing)
+        try write(data, of: deck, to: destination, beforePlacing: beforePlacing, staging: staging)
         // What was held for this file is dropped, and the next listing reads
         // the file.
         //
@@ -773,7 +786,8 @@ public struct LampPresentationDeckStore: Sendable {
     /// while it is still empty, and a file already the deck's is replaced
     /// whole.
     func write(
-        _ data: Data, of deck: LampPresentationDeck, to destination: URL, beforePlacing: (@Sendable (URL) -> Void)? = nil
+        _ data: Data, of deck: LampPresentationDeck, to destination: URL, beforePlacing: (@Sendable (URL) -> Void)? = nil,
+        staging: (Data, URL) throws -> Void = { try $0.write(to: $1) }
     ) throws {
         // Looked at again where a file came or went in between: the app and
         // its MCP server write here, each without the other.
@@ -784,7 +798,9 @@ public struct LampPresentationDeckStore: Sendable {
             // Hidden, and not named as a deck: no listing shows it if a stop
             // leaves it behind.
             let staged = decksDirectoryURL.appendingPathComponent(".saving-\(UUID().uuidString)")
-            try data.write(to: staged)
+            // A full disk leaves part of it behind.
+            defer { try? FileManager.default.removeItem(at: staged) }
+            try staging(data, staged)
             let placement = LampExclusivePlacement(stagingFolder: decksDirectoryURL, beforeMoving: beforePlacing)
             switch try placement.place(staged: staged, at: destination) {
             case .placed, .alreadyHere: return
@@ -801,12 +817,14 @@ public struct LampPresentationDeckStore: Sendable {
         let held = try held(for: deck.id)
         let action = LampPresentationDeckFileChange.save.action(over: held)
         guard action == .refuse else { return action }
-        var other: StatedDeck?
-        if case .another(let stated) = held { other = stated }
-        throw LampPresentationDeckStoreError.fileHoldsAnotherDeck(
-            saving: Self.name(ofDeck: deck.id, titled: deck.title),
-            holding: other?.name ?? deckFileURL(for: deck.id).lastPathComponent
-        )
+        let saving = StatedDeck(id: deck.id, title: deck.title)
+        guard case .another(let other?) = held else {
+            throw LampPresentationDeckStoreError.fileHoldsAnotherDeck(
+                saving: saving.name, holding: deckFileURL(for: deck.id).lastPathComponent
+            )
+        }
+        let names = Self.names(of: saving, and: other)
+        throw LampPresentationDeckStoreError.fileHoldsAnotherDeck(saving: names.0, holding: names.1)
     }
 
     /// Copies the images a deck names from a folder delivered beside it into
@@ -874,7 +892,8 @@ public struct LampPresentationDeckStore: Sendable {
     }
 
     /// Removes the deck's own file. One that holds another deck, or does not
-    /// say which it holds, is left, and that throws.
+    /// say which it holds, is left, and that throws. So does a deck held only
+    /// in a file copied or renamed by hand, which is left too.
     public func delete(id: String) throws {
         let held = try held(for: id)
         switch LampPresentationDeckFileChange.delete.action(over: held) {
@@ -882,8 +901,14 @@ public struct LampPresentationDeckStore: Sendable {
             try FileManager.default.removeItem(at: deckFileURL(for: id))
         case .refuse:
             guard case .another(let other) = held else { return }
-            throw LampPresentationDeckStoreError.notDeleted(id, holding: other?.name)
-        case .nothing, .place, .replace: return
+            let deleting = strayFile(of: id)?.stated ?? StatedDeck(id: id, title: nil)
+            guard let other else { throw LampPresentationDeckStoreError.notDeleted(deleting.name, holding: nil) }
+            let names = Self.names(of: deleting, and: other)
+            throw LampPresentationDeckStoreError.notDeleted(names.0, holding: names.1)
+        case .nothing:
+            guard let stray = strayFile(of: id) else { return }
+            throw LampPresentationDeckStoreError.inAnotherFile(stray.stated.name, filename: stray.url.lastPathComponent)
+        case .place, .replace, .setAside: return
         }
     }
 
@@ -961,6 +986,8 @@ public enum LampPresentationDeckStoreError: LocalizedError, Equatable {
     /// The file kept for this deck holds another one, or, where that is nil,
     /// does not say which it holds.
     case notDeleted(String, holding: String?)
+    /// The deck to delete is only in a file made or renamed by hand.
+    case inAnotherFile(String, filename: String)
 
     public var errorDescription: String? {
         switch self {
@@ -974,6 +1001,9 @@ public enum LampPresentationDeckStoreError: LocalizedError, Equatable {
             return "\u{201C}\(deck)\u{201D} wasn\u{2019}t deleted: its file holds another presentation, \u{201C}\(holding)\u{201D}."
         case .notDeleted(let deck, nil):
             return "\u{201C}\(deck)\u{201D} wasn\u{2019}t deleted: Lamp can\u{2019}t tell which presentation its file holds."
+        case .inAnotherFile(let deck, let filename):
+            return "\u{201C}\(deck)\u{201D} wasn\u{2019}t deleted: it\u{2019}s in \u{201C}\(filename)\u{201D}, "
+                + "a file that was copied or renamed by hand. Delete that file to remove it."
         }
     }
 }
@@ -1001,6 +1031,9 @@ final class LampPresentationDeckCache: @unchecked Sendable {
 
     private let lock = NSLock()
     private var entries: [String: (revision: LampDatabaseFileRevision, deck: LampPresentationDeck)] = [:]
+    /// Whose file each is, for one read only for that. A sync asks it of
+    /// every file on every pass, and some hold no deck a listing decodes.
+    private var statements: [String: (revision: LampDatabaseFileRevision, deck: LampPresentationDeckStore.StatedDeck)] = [:]
     /// Paths, least recently used first.
     private var used: [String] = []
     private let limit = 512
@@ -1063,6 +1096,27 @@ final class LampPresentationDeckCache: @unchecked Sendable {
         }
     }
 
+    func stated(
+        at url: URL, revision: LampDatabaseFileRevision, on trustedDevice: Int64?
+    ) -> LampPresentationDeckStore.StatedDeck? {
+        guard answers(for: revision, on: trustedDevice) else { return nil }
+        let path = key(url)
+        return lock.withLock { statements[path].flatMap { $0.revision == revision ? $0.deck : nil } }
+    }
+
+    func remember(
+        _ stated: LampPresentationDeckStore.StatedDeck, at url: URL, revision: LampDatabaseFileRevision,
+        on trustedDevice: Int64?
+    ) {
+        guard answers(for: revision, on: trustedDevice) else { return }
+        let path = key(url)
+        lock.withLock {
+            // An ID and a title each. Past this many they are read again.
+            if statements.count >= 4_096 { statements = [:] }
+            statements[path] = (revision, stated)
+        }
+    }
+
     /// Drops what is held for files that are no longer in a directory just
     /// listed, so a deleted deck does not sit in memory for the life of the
     /// process.
@@ -1076,6 +1130,7 @@ final class LampPresentationDeckCache: @unchecked Sendable {
         lock.lock()
         defer { lock.unlock() }
         entries = entries.filter { !$0.key.utf8.starts(with: prefix.utf8) || paths.contains($0.key) }
+        statements = statements.filter { !$0.key.utf8.starts(with: prefix.utf8) || paths.contains($0.key) }
         used = used.filter { !$0.utf8.starts(with: prefix.utf8) || paths.contains($0) }
         // The read counts stay: they are for tests, and a file read, deleted
         // and written again has been read once whatever the listing says now.
@@ -1086,6 +1141,7 @@ final class LampPresentationDeckCache: @unchecked Sendable {
         lock.lock()
         defer { lock.unlock() }
         entries = [:]
+        statements = [:]
         used = []
     }
 
@@ -1096,6 +1152,7 @@ final class LampPresentationDeckCache: @unchecked Sendable {
         lock.lock()
         defer { lock.unlock() }
         entries[path] = nil
+        statements[path] = nil
         used.removeAll { $0 == path }
     }
 

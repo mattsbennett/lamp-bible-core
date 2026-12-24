@@ -6023,7 +6023,8 @@ inductive DeckFileChange where
   deriving DecidableEq, Repr
 
 inductive DeckFileAction where
-  | nothing | place | replace | remove | refuse
+  -- `setAside` keeps what is there under another name, then places.
+  | nothing | place | replace | remove | refuse | setAside
   deriving DecidableEq, Repr
 
 def deckFileAction : DeckFileChange → DeckFileHeld → DeckFileAction
@@ -6032,6 +6033,7 @@ def deckFileAction : DeckFileChange → DeckFileHeld → DeckFileAction
   | .save, .nothing | .install true, .nothing => .place
   | .delete, .nothing | .pathDeletion _, .nothing => .nothing
   | .save, .unstated => .replace
+  | .install true, .unstated => .setAside
   | _, .unstated => .refuse
   | .save, .own | .install true, .own => .replace
   | .delete, .own | .pathDeletion true, .own => .remove
@@ -6052,6 +6054,16 @@ theorem aPathsDeletionNeverTakesADeckTheLedgerLacks (ledger : List Nat) (id : Na
 theorem onlyASaveReplacesAFileThatStatesNoID (change : DeckFileChange)
     (replaced : deckFileAction change .unstated = .replace) : change = .save := by
   rcases change with _ | (_ | _) | _ | _ <;> simp_all [deckFileAction]
+
+-- A damaged deck heals from the server, and what was there is kept. No
+-- deletion takes it, since nothing says whose it was.
+theorem aDownloadKeepsAFileThatStatesNoID :
+    deckFileAction (.install true) .unstated = .setAside := rfl
+
+theorem noDeletionTakesAFileThatStatesNoID (ledgerNames : Bool) :
+    deckFileAction .delete .unstated = .refuse
+      ∧ deckFileAction (.pathDeletion ledgerNames) .unstated = .refuse := by
+  cases ledgerNames <;> exact ⟨rfl, rfl⟩
 
 -- A copy no library deletes survives any tombstone and goes back up, which
 -- supersedes the tombstone; the plan never asks for a deletion the library
@@ -8541,6 +8553,7 @@ def localDeletionName : LocalDeletion → String
     for (held, holds) in [(DeckFileHeld.nothing, "nothing"), (.own, "own"), (.another, "another"), (.unstated, "unstated")] do
       let action := match deckFileAction change held with
         | .nothing => "nothing" | .place => "place" | .replace => "replace" | .remove => "remove" | .refuse => "refuse"
+        | .setAside => "setAside"
       IO.println <| conformanceLine "deckFileAction" [name, holds, action]
 
 -- One copy of a review over marks 1 and 2 and a clearance 10 of mark 1, as

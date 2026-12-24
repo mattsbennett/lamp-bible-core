@@ -220,11 +220,6 @@ public enum LampPresentationDeckSync {
         LampPresentationDeckStore.stated(in: data)?.id
     }
 
-    /// Whether this file is the own file of the deck it was read as.
-    private static func isOwn(_ file: DeckFile, of deck: LampPresentationDeck) -> Bool {
-        LampPresentationDeckStore.isOwn(filename: file.url.lastPathComponent, stating: deck.id)
-    }
-
     /// The ID a deck gives itself and the writing it says it was made from,
     /// known for a later version's deck too. Nil for one of no writing.
     static func stated(in data: Data) -> (id: String, writingID: String)? {
@@ -273,12 +268,13 @@ public enum LampPresentationDeckSync {
         var deletions = before
         deletions.merge(incoming)
 
+        let store = LampPresentationDeckStore(rootURL: libraryRoot)
         var localFiles: [String: URL] = [:]
         var sweptWritings: [String: String] = [:]
         var local: [LampPresentationDeckRevision] = []
         for file in try deckFiles(in: directory, fileManager: fileManager) {
             guard let data = try? Data(contentsOf: file.url),
-                  let deck = try? LampPresentationDeckStore.decode(data), isOwn(file, of: deck)
+                  let deck = try? LampPresentationDeckStore.decode(data), store.isOwn(file.url, stating: deck.id)
             else { continue }
             // Another device may have swept the deck along with its writing.
             if let id = deck.writingID, sweep?.isDraft(id) == true { continue }
@@ -399,9 +395,13 @@ public enum LampPresentationDeckSync {
         var times: [String: Int64] = [:]
 
         var incoming = LampPresentationDeckDeletionLedger()
+        let store = LampPresentationDeckStore(rootURL: libraryRoot)
         for file in try deckFiles(in: decksDirectory(in: libraryRoot), fileManager: fileManager) {
             guard let data = try? Data(contentsOf: file.url),
                   let deck = try? LampPresentationDeckStore.decode(data),
+                  // An old copy made by hand can name a writing its deck has
+                  // since left, and a deletion by its ID would take the deck.
+                  store.isOwn(file.url, stating: deck.id),
                   // Either of the format's names for a writing: a deck that
                   // came in with an imported writing is named `writing`.
                   let writing = deck.writingID.map(LampBookMediaFiles.fileSystemKey),
@@ -562,7 +562,7 @@ public extension LampPresentationDeckSync {
         var local: [LampPresentationDeckRevision] = []
         for file in try deckFiles(in: destination, fileManager: fileManager) {
             guard let data = try? Data(contentsOf: file.url),
-                  let deck = try? LampPresentationDeckStore.decode(data), isOwn(file, of: deck)
+                  let deck = try? LampPresentationDeckStore.decode(data), store.isOwn(file.url, stating: deck.id)
             else { continue }
             local.append(.init(deck: deck, data: data, modifiedAt: file.modified))
         }

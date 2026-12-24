@@ -194,6 +194,160 @@ struct LampSyncDeckFilePassTests {
         #expect(mac.store.body(at: advent) == easter)
     }
 
+    private let sunday = "Workspaces/Presentations/sunday.lampdeck"
+    private let torn = Data(#"{"id":"sund"#.utf8)
+
+    /// A deck's file cut short here, with a good copy on the server.
+    @Test func aDamagedDeckIsBroughtBackAndItsFileKept() async throws {
+        let mac = try Client()
+        defer { mac.remove() }
+        let file = try save(deck("sunday", title: "Sunday"), in: mac, at: 1_000)
+        _ = try await mac.pass()
+        let good = try #require(mac.store.body(at: sunday))
+        // Deleted once, and made again since: that is no reason to take the
+        // copy on the server.
+        try LampPresentationDeckSync.recordDeletion(
+            of: "sunday", in: mac.library.rootURL, at: Date(timeIntervalSince1970: 500)
+        )
+        for (kept, torn) in [("sunday.lampdeck.damaged", Data("{".utf8)), ("sunday.lampdeck.damaged-2", torn)] {
+            try torn.write(to: file)
+            _ = try await mac.pass()
+            #expect(try Data(contentsOf: file) == good)
+            #expect(try Data(contentsOf: file.deletingLastPathComponent().appendingPathComponent(kept)) == torn)
+            #expect(mac.store.body(at: sunday) == good)
+            #expect(mac.lastOutcome?.failures == [
+                "\(sunday): its file on this Mac was damaged, so Lamp brought back the server’s copy. "
+                    + "The damaged file was kept beside it, as “\(kept)”.",
+            ])
+            #expect(mac.lastOutcome?.fetchedAgain == [])
+            try await mac.expectQuietPass()
+        }
+        #expect(try store(mac).decks().map(\.title) == ["Sunday"])
+        #expect(try Data(contentsOf: file.appendingPathExtension("damaged")) == Data("{".utf8), "the first is kept too")
+    }
+
+    /// With no good copy to put in its place, a damaged file stays, and is
+    /// neither sent nor deleted.
+    @Test(arguments: [false, true])
+    func aDamagedDeckWithNoGoodCopyStaysAsItIs(onTheServer: Bool) async throws {
+        let mac = try Client()
+        defer { mac.remove() }
+        let theirs = Data(#"{"id":"su"#.utf8)
+        if onTheServer {
+            try await mac.store.write(theirs, to: sunday, condition: .ifAbsent)
+            try await mac.store.seed(.init(manifest: LampSyncLibraryManifest().recordingWrite(
+                sunday, revision: try #require(try await mac.store.revision(path: sunday)), replacing: nil, at: 1_000_000
+            )))
+        }
+        let file = try save(deck("sunday", title: "Sunday"), in: mac, at: 1_000)
+        try torn.write(to: file)
+        try LampPresentationDeckSync.recordDeletion(
+            of: "sunday", in: mac.library.rootURL, at: Date(timeIntervalSince1970: 4_000_000_000)
+        )
+        for _ in 0..<3 {
+            _ = try await mac.pass()
+            #expect(try Data(contentsOf: file) == torn)
+            #expect(mac.store.body(at: sunday) == (onTheServer ? theirs : nil))
+            #expect(said(mac, about: sunday) == [onTheServer
+                ? "\(sunday): Lamp can’t tell which presentation the server’s copy holds, so it wasn’t installed."
+                : "\(sunday): Lamp can’t tell which presentation it holds, so it stays on this Mac and isn’t synced."])
+        }
+        #expect(try FileManager.default.contentsOfDirectory(atPath: file.deletingLastPathComponent().path)
+            .filter { $0.contains("damaged") } == [])
+    }
+
+    /// The refusals remembered between passes, unreadable: each is looked at
+    /// again once, and nothing is written over for want of them.
+    @Test func damagedRefusalsCostADownloadAndNoDeck() async throws {
+        let mac = try Client()
+        defer { mac.remove() }
+        let other = try Client(sharing: mac.store)
+        defer { other.remove() }
+        try save(deck("a_b", title: "Good Friday"), in: other, at: 3_000_000_000)
+        _ = try await other.pass()
+        let mine = try save(deck("a/b", title: "Easter Talk"), in: mac, at: 1_000)
+        let before = try Data(contentsOf: mine), theirs = try #require(mac.store.body(at: shared))
+        _ = try await mac.pass()
+        let refusals = mac.library.rootURL.appendingPathComponent(".lamp-sync-deck-refusals.json")
+        try #require(FileManager.default.fileExists(atPath: refusals.path))
+        try Data("[{".utf8).write(to: refusals)
+        var warnings: [String] = []
+        for _ in 0..<2 {
+            _ = try await mac.pass(log: { level, message, _ in if level == .warning { warnings.append(message) } })
+            #expect(try Data(contentsOf: mine) == before)
+            #expect(mac.store.body(at: shared) == theirs)
+            #expect(said(mac, about: shared).count == 1)
+            #expect(mac.store.downloads(of: shared) == 2)
+        }
+        #expect(warnings == ["Could not read deck refusals. Sync will retry those decks."])
+    }
+
+    /// Whose the server's copy is decides whether a deletion here is
+    /// published at its path, whatever this Mac knew of it before.
+    @Test(arguments: ["a/b", "a_b"])
+    func aDeletionTakesTheServersCopyOnlyOfTheDeckItNames(id: String) async throws {
+        let mac = try Client()
+        defer { mac.remove() }
+        let other = try Client(sharing: mac.store)
+        defer { other.remove() }
+        let file = try save(deck("a/b", title: "Easter Talk"), in: other, at: 1_000)
+        _ = try await other.pass()
+        try save(deck("a_b", title: "Good Friday"), in: mac, at: 1_000)
+        _ = try await mac.pass()
+        #expect(said(mac, about: shared).count == 1)
+        // Changed since this Mac looked, and before it deletes its own.
+        try FileManager.default.removeItem(at: file)
+        try save(deck(id, title: "Changed"), in: other, at: 3_000_000_000)
+        _ = try await other.pass()
+        try delete("a_b", in: mac, at: 4_000_000_000)
+        _ = try await mac.pass()
+        #expect(try await manifest(mac.store).entry(at: shared)?.isMember == (id == "a/b"))
+        #expect(try store(mac).decks().map(\.id) == (id == "a/b" ? ["a/b"] : []))
+    }
+
+    /// The path is this Mac's deck's too, and it never had the other one.
+    @Test func aDeletionHereLeavesADeckThisMacNeverHad() async throws {
+        let mac = try Client()
+        defer { mac.remove() }
+        let other = try Client(sharing: mac.store)
+        defer { other.remove() }
+        try save(deck("a/b", title: "Easter Talk"), in: other, at: 1_000)
+        _ = try await other.pass()
+        try LampPresentationDeckSync.recordDeletion(
+            of: "a_b", in: mac.library.rootURL, at: Date(timeIntervalSince1970: 4_000_000_000)
+        )
+        _ = try await mac.pass()
+        #expect(try await manifest(mac.store).entry(at: shared)?.isMember == true)
+        #expect(try store(mac).deck(id: "a/b")?.title == "Easter Talk")
+        try await mac.expectQuietPass()
+    }
+
+    /// Deleted after the pass read what it will publish, and before it looked
+    /// at the decks: the path goes with the ID that says whose it was.
+    @Test func aDeckDeletedDuringAPassIsPublishedWithItsID() async throws {
+        let mac = try Client()
+        defer { mac.remove() }
+        let other = try Client(sharing: mac.store)
+        defer { other.remove() }
+        try save(deck("sunday", title: "Sunday"), in: mac, at: 1_000)
+        _ = try await mac.pass()
+        _ = try await other.pass()
+        // Asked once as the ledgers are applied, before the contribution is
+        // read, and next as the gather begins.
+        var asked = 0
+        _ = try await mac.pass(openWritings: {
+            asked += 1
+            if asked == 2 { try? self.delete("sunday", in: mac, at: 4_000_000_000) }
+            return []
+        })
+        let bundle = try #require(try await LampSyncSettingsStore.read(from: mac.store)).bundle
+        #expect(bundle.manifest.entry(at: sunday)?.isMember == false)
+        #expect(LampSyncBundleLedgers.deckDeletions(in: bundle)?.names("sunday") == true)
+        _ = try await other.pass()
+        #expect(try store(other).decks().isEmpty)
+        #expect(said(other, about: sunday) == [])
+    }
+
     /// The server's copy at a path this Mac last published, replaced there
     /// by an older Lamp with the other deck.
     @Test func aDeckThatReplacedOursOnTheServerIsNotTakenOverIt() async throws {

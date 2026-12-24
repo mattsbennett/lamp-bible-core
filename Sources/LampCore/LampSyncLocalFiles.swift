@@ -363,8 +363,9 @@ extension LampSyncLocalFiles {
     /// library's to publish.
     ///
     /// Only a deck's own file is a candidate. One that states another ID
-    /// than its name is made from, or none, is `refused`: published, it
-    /// would stand on the server for a deck it is not.
+    /// than its name is made from is `refused`, and one that states none is
+    /// `damaged`: published, either would stand on the server for a deck it
+    /// is not.
     public static func decks(
         inLibraryAt libraryRoot: URL,
         fileManager: FileManager = .default,
@@ -373,6 +374,7 @@ extension LampSyncLocalFiles {
         let store = LampPresentationDeckStore(rootURL: libraryRoot)
         let trusted = store.trustedDevice(store.decksDirectoryURL)
         var found = Decks()
+        var strays: [(path: String, deck: LampPresentationDeckStore.StatedDeck)] = []
 
         for url in plainFiles(in: store.decksDirectoryURL, fileManager: fileManager)
         where url.pathExtension.lowercased() == LampSyncFolderLayout.deckExtension {
@@ -392,20 +394,26 @@ extension LampSyncLocalFiles {
                 continue
             }
             guard let stated else {
-                found.refused.append(Unreadable(
+                found.damaged.append(Unreadable(
                     path: path,
                     reason: "Lamp can\u{2019}t tell which presentation it holds, so it stays on \(here) and isn\u{2019}t synced."
                 ))
                 continue
             }
-            guard LampPresentationDeckStore.isOwn(filename: url.lastPathComponent, stating: stated.id) else {
-                found.refused.append(Unreadable(
-                    path: path, reason: "it holds \u{201C}\(stated.name)\u{201D}, so it stays on \(here) and isn\u{2019}t synced."
-                ))
+            guard store.isOwn(url, stating: stated.id) else {
+                strays.append((path, stated))
                 continue
             }
             found.candidates.append(Candidate(path: path, kind: .deck, url: url))
             found.ids[path] = stated.id
+        }
+        for (path, deck) in strays {
+            // Said of the file, where the deck itself is here and syncs.
+            let syncs = found.ids.values.contains { LampExactID.same($0, deck.id) }
+            found.refused.append(Unreadable(path: path, reason: syncs
+                ? "it\u{2019}s a copy of \u{201C}\(deck.name)\u{201D}, so it stays on \(here). "
+                    + "\u{201C}\(deck.name)\u{201D} itself is synced from its own file."
+                : "it holds \u{201C}\(deck.name)\u{201D}, so it stays on \(here) and isn\u{2019}t synced."))
         }
 
         for url in plainFiles(in: store.assetsDirectoryURL, fileManager: fileManager) {
@@ -430,6 +438,9 @@ extension LampSyncLocalFiles {
         public var unplaceable: [Unreadable] = []
         /// Files at a deck's path that are not that deck's own, and why.
         public var refused: [Unreadable] = []
+        /// Files that were read and state no ID, and what to say of each.
+        /// Never sent. A copy on the server can take the place of one.
+        public var damaged: [Unreadable] = []
         /// The deck each candidate states, by its path: the path is made
         /// from the file's name, which can stand for more than one ID.
         var ids: [String: String] = [:]

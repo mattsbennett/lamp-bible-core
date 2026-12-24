@@ -479,4 +479,5 @@ the old one.
 phone has no system tab bar, and what Back leads to.
 0211 (a deck is refused rather than renamed when its file is taken) covers
 why two decks can be given one filename, why neither is moved, and which
-files a save, a sync, a restore and a deletion leave alone.
+files a save, a sync, a restore and a deletion leave alone. It also covers
+what becomes of a damaged deck file.
