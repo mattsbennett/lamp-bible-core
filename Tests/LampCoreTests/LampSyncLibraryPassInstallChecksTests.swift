@@ -1964,7 +1964,7 @@ struct LampSyncLibraryPassInstallChecksTests {
         let root: URL
         let library: LampLibrary
         let store: MemoryStore
-        private let temporary = TemporaryDefaults("LampSyncLibraryPassInstallChecksTests.")
+        private let temporary: TemporaryDefaults
         var suiteName: String { temporary.name }
         var seedHighlightModuleIDs: [String: String] = [:]
         var defaults: UserDefaults { temporary.defaults }
@@ -1973,8 +1973,13 @@ struct LampSyncLibraryPassInstallChecksTests {
         var lastOutcome: LampSyncBundlePass.Outcome? { lastResult?.outcome }
         let source = LampSyncFileRecords.webDAVSource(URL(string: "https://dav.example.com/sync/")!)
 
-        init(sharing store: MemoryStore = MemoryStore(), movesWritingFiles: Bool = true) throws {
+        /// `savesSettings` is for a test of the settings a pass saves: too
+        /// many at once are refused (`TemporaryDefaults`).
+        init(
+            sharing store: MemoryStore = MemoryStore(), movesWritingFiles: Bool = true, savesSettings: Bool = false
+        ) throws {
             self.store = store
+            temporary = TemporaryDefaults("LampSyncLibraryPassInstallChecksTests.", inMemory: !savesSettings)
             root = FileManager.default.temporaryDirectory
                 .appendingPathComponent("lamp-library-pass-checks-\(UUID().uuidString)", isDirectory: true)
             try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)

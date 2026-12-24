@@ -41,10 +41,12 @@ what it does and why, and take it out once it is mended.
 - "TEST SUCCEEDED" with "Executed 0 tests" follows an XCTest timeout. Always read the count.
 - Unit tests after screen tests on the same simulator fail at `UserModulesFixture.swift:30` until it is erased.
 - Many tests failing with `settingsNotPersisted` ("The pending sync settings
-  could not be saved."): that Mac's settings service is refusing writes. Check
-  with a small program that sets a value and synchronizes. It has passed by
-  itself once the load fell, and at other times needed a restart, which is the
-  owner's to approve.
+  could not be saved."): macOS's settings process, `cfprefsd`, may have 256
+  files open and refuses writes past that. Tests that each keep a settings
+  domain on disk reach it by running at once, on a quiet machine too. Check
+  over the run's minutes: `log show --start … --end … --predicate 'process ==
+  "cfprefsd"'` says "Too many open files". The cure is `TemporaryDefaults(…,
+  inMemory: true)` in a test that isn't about saving settings.
 - A full disk on minitail fails `FinalConversionTests` as a group.
 - Many web pages open at once overload the machine and fail tests that wait
   for a page. The Mac's tests leave pages open until their process ends, so

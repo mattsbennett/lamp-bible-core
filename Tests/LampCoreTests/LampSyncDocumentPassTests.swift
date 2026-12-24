@@ -100,7 +100,12 @@ struct LampSyncDocumentPassTests {
         let fd = open(url.path, O_CREAT | O_RDWR | O_CLOEXEC, 0o644)
         guard fd >= 0 else { throw POSIXError(.EIO) }
         defer { close(fd) }
-        if flock(fd, LOCK_EX | LOCK_NB) == 0 { return false }
+        if flock(fd, LOCK_EX | LOCK_NB) == 0 {
+            // Closing alone leaves it with a process another test is starting
+            // at this moment, which has a copy of the descriptor until it runs.
+            flock(fd, LOCK_UN)
+            return false
+        }
         guard errno == EWOULDBLOCK else { throw POSIXError(.EIO) }
         return true
     }

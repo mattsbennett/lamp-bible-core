@@ -9,7 +9,7 @@ struct LampSyncLibraryPassSettingsTests {
     private typealias MemoryStore = LampSyncLibraryPassInstallChecksTests.MemoryStore
 
     @Test func theDefaultPublishesAndRemembersMacSettings() async throws {
-        let client = try Client()
+        let client = try Client(savesSettings: true)
         defer { client.remove() }
         client.defaults.set("Charter", forKey: "reader.typeface")
         let result = try await LampSyncLibraryPass(
@@ -40,7 +40,7 @@ struct LampSyncLibraryPassSettingsTests {
 
     @Test func aStaleReadBackLeavesTheUploadUnrecorded() async throws {
         let store = StaleStore()
-        let client = try Client(sharing: store)
+        let client = try Client(sharing: store, savesSettings: true)
         defer { client.remove() }
         try await LampLibrary.$fixedMilliseconds.withValue(10_000) {
             try await client.library.setPersonalVerseNote(reference: 1_001_001, content: "New")
@@ -82,7 +82,7 @@ struct LampSyncLibraryPassSettingsTests {
     }
 
     @Test func theClientAloneAppliesAndContributesPlanProgress() async throws {
-        let client = try Client()
+        let client = try Client(savesSettings: true)
         defer { client.remove() }
         let library = client.library
         let draft = try LampReadingPlanRequest(
@@ -117,7 +117,7 @@ struct LampSyncLibraryPassSettingsTests {
     }
 
     @Test func macDefaultsStillWritesTheLibraryPlanJoinByteForByte() async throws {
-        let client = try Client()
+        let client = try Client(savesSettings: true)
         defer { client.remove() }
         _ = try await client.pass()
         let path = LampSyncFolderLayout.bundlePath
@@ -140,7 +140,7 @@ struct LampSyncLibraryPassSettingsTests {
     }
 
     @Test func theClientPublishesOnlyItsOwnSettings() async throws {
-        let client = try Client()
+        let client = try Client(savesSettings: true)
         defer { client.remove() }
         let original = LampSyncSettingsBundle(
             macSettings: Data("opaque to the phone".utf8),
@@ -160,7 +160,7 @@ struct LampSyncLibraryPassSettingsTests {
     }
 
     @Test func receivePrecedesTheGatherAndOnlyTheWrittenRevisionIsCommitted() async throws {
-        let client = try Client()
+        let client = try Client(savesSettings: true)
         defer { client.remove() }
         try await client.store.seed(.init())
         let part = Part()
@@ -184,7 +184,7 @@ struct LampSyncLibraryPassSettingsTests {
     }
 
     @Test func aFailedBundleWriteDoesNotCommitThePart() async throws {
-        let client = try Client(sharing: FailingStore())
+        let client = try Client(sharing: FailingStore(), savesSettings: true)
         defer { client.remove() }
         try await client.store.seed(.init())
         let part = Part()
@@ -196,7 +196,7 @@ struct LampSyncLibraryPassSettingsTests {
     }
 
     @Test func aFailedClientCommitStillReportsTheWrittenManifest() async throws {
-        let client = try Client()
+        let client = try Client(savesSettings: true)
         defer { client.remove() }
         try await client.store.seed(.init())
         let path = SyncModuleFixture.study.path
@@ -229,7 +229,7 @@ struct LampSyncLibraryPassSettingsTests {
 
     @Test func thePartReceivesTheVersionsPresentAtPreparation() async throws {
         let store = VersionedStore()
-        let client = try Client(sharing: store)
+        let client = try Client(sharing: store, savesSettings: true)
         defer { client.remove() }
         try await store.seed(.init())
         let version = LampSyncSettingsBundle(
@@ -255,7 +255,7 @@ struct LampSyncLibraryPassSettingsTests {
     /// still compares equal even after the other phone's version arrives.
     @Test func thePartReceivesLateUserSettingsBeforeResolvingTheVersion() async throws {
         let store = VersionedStore()
-        let client = try Client(sharing: store)
+        let client = try Client(sharing: store, savesSettings: true)
         defer { client.remove() }
         try await store.seed(.init())
         let version = LampSyncSettingsBundle(userSettings: Data("other phone".utf8))
@@ -274,7 +274,7 @@ struct LampSyncLibraryPassSettingsTests {
 
     @Test func aRemovedVersionPreparesThePartAgain() async throws {
         let store = VersionedStore()
-        let client = try Client(sharing: store)
+        let client = try Client(sharing: store, savesSettings: true)
         defer { client.remove() }
         try await store.seed(.init())
         let version = LampSyncSettingsBundle(userSettings: Data("gone".utf8))
@@ -292,7 +292,7 @@ struct LampSyncLibraryPassSettingsTests {
     @Test(arguments: [false, true], [nil, 900, 1_000] as [Int?])
     func decksOffPreservesTheCurrentLedgerThroughResolution(macDefaults: Bool, seconds: Int?) async throws {
         let store = VersionedStore()
-        let client = try Client(sharing: store)
+        let client = try Client(sharing: store, savesSettings: true)
         defer { client.remove() }
         var decks = LampPresentationDeckDeletionLedger()
         decks.record("sunday", at: Date(timeIntervalSince1970: 1_000))
@@ -314,7 +314,7 @@ struct LampSyncLibraryPassSettingsTests {
     @Test(arguments: [false, true])
     func decksOffJoinsNewAndLaterDeletionsBeforeResolving(macDefaults: Bool) async throws {
         let store = VersionedStore()
-        let client = try Client(sharing: store)
+        let client = try Client(sharing: store, savesSettings: true)
         defer { client.remove() }
         let earlier = Date(timeIntervalSince1970: 1_000)
         let later = Date(timeIntervalSince1970: 2_000)
@@ -352,7 +352,7 @@ struct LampSyncLibraryPassSettingsTests {
 
     @Test(arguments: [false, true])
     func decksOffContributesTheMirrorsOwnDeletions(macDefaults: Bool) async throws {
-        let client = try Client()
+        let client = try Client(savesSettings: true)
         defer { client.remove() }
         let held = LampPresentationDeckDeletionLedger(deletedAt: ["easter": Date(timeIntervalSince1970: 1_000)])
         try await client.store.seed(LampSyncSettingsBundle(deckDeletions: try held.encoded()))
@@ -369,7 +369,7 @@ struct LampSyncLibraryPassSettingsTests {
 
     @Test(arguments: [false, true])
     func decksOffLeavesTheLedgersBytesWhenTheMirrorsDeletionsAreCovered(macDefaults: Bool) async throws {
-        let client = try Client()
+        let client = try Client(savesSettings: true)
         defer { client.remove() }
         let held = LampPresentationDeckDeletionLedger(deletedAt: ["sunday": Date(timeIntervalSince1970: 3_000)])
         // Extra whitespace shows even a lossless re-encoding.
@@ -385,7 +385,7 @@ struct LampSyncLibraryPassSettingsTests {
 
     @Test(arguments: [false, true])
     func aMirrorsDeletionsForAnotherServerStayHome(macDefaults: Bool) async throws {
-        let client = try Client()
+        let client = try Client(savesSettings: true)
         defer { client.remove() }
         try deleteFromMirror(of: client, source: "another server", at: 2_000)
         _ = try await client.pass(
@@ -397,9 +397,9 @@ struct LampSyncLibraryPassSettingsTests {
 
     @Test(arguments: [false, true])
     func aMacTakingAMirrorsDeletionRemovesTheDeckAndReapsItsFile(macDefaults: Bool) async throws {
-        let mac = try Client()
+        let mac = try Client(savesSettings: true)
         defer { mac.remove() }
-        let phone = try Client(sharing: mac.store)
+        let phone = try Client(sharing: mac.store, savesSettings: true)
         defer { phone.remove() }
         let decks = LampPresentationDeckStore(rootURL: mac.library.rootURL)
         let deck = try decks.save(LampPresentationDeck(
@@ -432,9 +432,9 @@ struct LampSyncLibraryPassSettingsTests {
 
     /// Files renamed by hand: the deleted deck's name is on another deck.
     @Test func aDeletionLeavesAnotherDeckStoredUnderItsName() async throws {
-        let mac = try Client()
+        let mac = try Client(savesSettings: true)
         defer { mac.remove() }
-        let phone = try Client(sharing: mac.store)
+        let phone = try Client(sharing: mac.store, savesSettings: true)
         defer { phone.remove() }
         let decks = LampPresentationDeckStore(rootURL: mac.library.rootURL)
         let other = try decks.save(LampPresentationDeck(
@@ -465,7 +465,7 @@ struct LampSyncLibraryPassSettingsTests {
     /// Nothing writes one there, but the server must not hear of it.
     @Test(arguments: [false, true])
     func aRecordedIDThatIsNotOrdinaryIsNotPublished(macDefaults: Bool) async throws {
-        let client = try Client()
+        let client = try Client(savesSettings: true)
         defer { client.remove() }
         try deleteFromMirror(of: client, at: 2_000)
         let date = Date(timeIntervalSince1970: 2_000)
@@ -483,7 +483,7 @@ struct LampSyncLibraryPassSettingsTests {
     @Test(arguments: [false, true])
     func decksOffPrunesASharedExpiredTombstoneAndFinishesTheNextPass(macDefaults: Bool) async throws {
         let store = VersionedStore()
-        let client = try Client(sharing: store)
+        let client = try Client(sharing: store, savesSettings: true)
         defer { client.remove() }
         let path = SyncModuleFixture.study.path
         let manifest = try LampSyncLibraryManifest().removing(path, at: 1, revision: nil)
@@ -539,7 +539,7 @@ struct LampSyncLibraryPassSettingsTests {
     }
 
     @Test func aClientLeavesTheMacJournalForTheMac() async throws {
-        let client = try Client()
+        let client = try Client(savesSettings: true)
         defer { client.remove() }
         let root = client.library.rootURL
         try LampSyncSettingsCommit.stage(
@@ -554,7 +554,7 @@ struct LampSyncLibraryPassSettingsTests {
     }
 
     @Test func aClientNeedsNoDomainAndRecordsNoMacBase() async throws {
-        let client = try Client()
+        let client = try Client(savesSettings: true)
         defer { client.remove() }
         _ = try await client.pass(defaultsDomain: .some(nil), settings: .client(Part()))
         let stored = client.defaults.persistentDomain(forName: client.suiteName)
