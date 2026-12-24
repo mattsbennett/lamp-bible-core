@@ -631,10 +631,12 @@ struct LampSyncLocalFilesTests {
         })
         #expect(found.unplaceable.isEmpty)
         #expect(found.damaged.map(\.path) == ["Workspaces/Presentations/torn.lampdeck"])
-        #expect(found.refused.first?.reason == "it holds “Easter”, so it stays on this Mac and isn’t synced.")
+        // A disk that minds case refuses `Talk` too, which states `talk`.
+        let advent = "Workspaces/Presentations/advent.lampdeck"
+        #expect(found.refused.first { $0.path == advent }?.reason == "it holds “Easter”, so it stays on this Mac and isn’t synced.")
         // Beside its deck's own file, it is the file that isn't synced.
         try Data(#"{"id":"easter","title":"Easter"}"#.utf8).write(to: decks.appendingPathComponent("easter.lampdeck"))
-        #expect(LampSyncLocalFiles.decks(inLibraryAt: library).refused.first?.reason
+        #expect(LampSyncLocalFiles.decks(inLibraryAt: library).refused.first { $0.path == advent }?.reason
             == "it’s a copy of “Easter”, so it stays on this Mac. “Easter” itself is synced from its own file.")
     }
 

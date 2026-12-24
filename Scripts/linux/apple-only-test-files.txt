@@ -7,3 +7,5 @@ Tests/LampPresentationUITests/ — LampPresentationUI draws with Core Graphics, 
 Tests/LampIntelligenceTests/LampReadingPlanAssistantTests.swift — it asks Apple's on-device model (FoundationModels).
 Tests/LampCoreTests/LampWorkspaceSourceOffloadTests.swift — Offloading requires trusted Apple file identities and known attributes.
 Tests/LampCoreTests/LampLockedWritingMediaTests.swift — Finder's Locked flag is a file flag only Apple's file systems have.
+Tests/LampCoreTests/LampDeckFileCaseTests.swift — It needs a disk that opens a file by its name in any case, as the Mac's does.
+Tests/LampCoreTests/LampSyncLocalFilesListingTests.swift — Linux's Foundation declares the folder listing by URL in an extension, where a test can't override it to count.
