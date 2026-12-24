@@ -387,7 +387,9 @@ public enum LampPresentationDeckSync {
         // exactly everywhere else.
         var deletedAt: [String: Int64] = [:]
         for (key, entry) in deletedWritings.entries(of: .devotional) {
-            guard let when = entry.deletedAt else { continue }
+            // A later save undoes a deletion even where its words haven't
+            // reached this device, which then has no row to hold the decks.
+            guard let when = entry.deletedAt, entry.isDeleted(itemModified: nil) else { continue }
             let folded = LampBookMediaFiles.fileSystemKey(key)
             deletedAt[folded] = max(deletedAt[folded] ?? Int64.min, when)
         }

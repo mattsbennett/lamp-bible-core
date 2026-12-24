@@ -35,9 +35,9 @@ public struct LampSyncLibraryPass {
         /// once that is mended. Not failures, and `gaps` doesn't repeat them.
         public let heldWritings: [LampWritingPictureFault]
         /// Writings with such a link or list that came from the server and go
-        /// back as they came. Nothing here is waiting, and it is the device
-        /// they were written on that can mend them, so a person needn't be
-        /// told. `gaps` leaves these out too.
+        /// back as they came, whichever device they were written on. The
+        /// server has these words, so nothing is waiting and a person needn't
+        /// be told. `gaps` leaves these out too.
         public let passedOnWritings: [LampWritingPictureFault]
         /// Whether another pass has something to do already: a picture came
         /// for a writing in `heldWritings`' place, or a file waits because the

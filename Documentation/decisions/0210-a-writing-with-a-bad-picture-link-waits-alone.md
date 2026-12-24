@@ -29,8 +29,9 @@ on and the words go out as they are.
   or none. So a device keeps its own record of which are waiting, until the
   server is known to have them, and nothing done elsewhere takes them. A later
   save there is set aside for the person to choose. After a deletion there the
-  writing stays on this device alone, with its files out of sync, until it is
-  mended or saved again. A deletion made here is final.
+  writing stays on this device alone until it is mended or saved again. Its
+  pictures, documents, marks and presentations stay out of sync with it, but
+  its sources and chats still sync. A deletion made here is final.
 - Only words sync has kept back are treated so. An edit that simply hasn't
   been sent yet gives way to a later save or deletion, as over any writing.
 - The server's row has to be read to be repeated. An answer that is neither
@@ -39,8 +40,8 @@ on and the words go out as they are.
 - Agreement leaves waiting words out, so if their module is deleted elsewhere
   they are rescued.
 - The person is told the writing's title, the link or file, and what mends
-  it. It goes out by itself then. A row passed on from another device is
-  listed for the app but isn't this person's to mend.
+  it. It goes out by itself then. A row that goes back as it came is
+  listed apart: the server has its words, so nothing is waiting.
 - A picture link with a title is held back as well, even to the writing's own
   picture: older devices read the title as part of the filename.
 - A module or backup a person exports holds the words as written. Imported on

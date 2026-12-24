@@ -77,8 +77,7 @@ public struct LampSyncWritingFiles: Sendable {
         private(set) var clearedPictures: Set<String> = []
         public fileprivate(set) var deletions: [String: Int64] = [:]
 
-        /// `apart` are rows whose files take no part in sync, as a draft's
-        /// don't: another device deleted the writing, and its words here never
+        /// `apart` are rows whose files are withheld as a draft's are: another device deleted the writing, and its words here never
         /// reached it (`LampWaitingWritings`).
         init(rows: Rows, inUse: Set<String>?, apart: [String] = []) {
             (self.rows, self.inUse) = (rows, inUse)

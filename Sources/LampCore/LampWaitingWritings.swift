@@ -58,8 +58,8 @@ enum LampWaitingWritings {
         return held
     }
 
-    /// Waiting writings another device deleted. Their files take no part in
-    /// sync either.
+    /// Waiting writings another device deleted. Their pictures, documents,
+    /// marks and decks take no part in sync either.
     static func deletedElsewhere(_ db: Database) throws -> [String] {
         guard try db.tableExists("waiting_writings") else { return [] }
         return try Row.fetchAll(db, sql: """

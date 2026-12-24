@@ -1099,6 +1099,15 @@ public actor LampLibrary {
         return faults
     }
 
+    /// What a file of this one writing would be missing, by the check the
+    /// module's export makes. Nil where its pictures are all where they
+    /// point, and where this module has no writing with exactly this ID.
+    public func pictureFault(ofWriting id: String, inModule moduleID: String) throws -> LampWritingPictureFault? {
+        try storedWriting(moduleID: moduleID, id: id).flatMap {
+            try LampPersonalWritingFile.exportedRow(for: $0, moduleID: moduleID, mediaRootURL: rootURL).fault
+        }
+    }
+
     private static func exportedArchive(
         _ module: LampEditableModule, items: EditableItems, root: URL, forBackup: Bool = false
     ) throws -> (Data, [LampWritingPictureFault]) {
