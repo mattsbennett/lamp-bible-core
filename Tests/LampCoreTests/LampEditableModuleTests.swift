@@ -1503,6 +1503,11 @@ struct LampEditableModuleTests {
             "delete from writing_workspace_copies where old_id in (select id from personal_devotionals)",
             "insert or ignore into writing_workspace_copies (old_id, new_id) select item_key, new_key from rescued_items where kind = 'devotional' and item_key not in (select id from personal_devotionals)",
             "create trigger if not exists copied_writing_stored after insert on personal_devotionals begin delete from writing_workspace_copies where old_id = new.id",
+            // Words the last sync held back wait by the writing's ID, and end with its row.
+            "create trigger if not exists waiting_writing_deleted after delete on personal_devotionals begin delete from waiting_writings where id = old.id",
+            "insert or ignore into waiting_writings (id) select id from personal_devotionals where id = ?",
+            "select id, last_modified from personal_devotionals where module_id = ? and id in (select id from waiting_writings)",
+            "select id, last_modified from personal_devotionals where id in (select id from waiting_writings)",
             // Ownership, revision and retained fields are checked by the global writing ID.
             // Conditional writes read the same key back. Ledger deletions span modules.
             "select module_id from personal_devotionals where id = ?",
