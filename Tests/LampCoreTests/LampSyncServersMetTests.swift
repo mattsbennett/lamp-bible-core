@@ -15,13 +15,16 @@ struct LampSyncServersMetTests {
 
     /// A server that won't take, or give, some of its files, or that stops
     /// answering before a pass can name what it sent.
-    private final class Refusing: LampSyncLibraryPassInstallChecksTests.MemoryStore, @unchecked Sendable {
+    final class Refusing: LampSyncLibraryPassInstallChecksTests.MemoryStore, @unchecked Sendable {
         private let refusals = NSLock()
         private var kinds: Set<LampSyncFileKind> = []
+        private var refusesReads = true
         private var isStopping = false
         struct Refused: Error {}
 
-        func refuse(_ kinds: Set<LampSyncFileKind>) { refusals.withLock { self.kinds = kinds } }
+        func refuse(_ kinds: Set<LampSyncFileKind>, readsToo: Bool = true) {
+            refusals.withLock { (self.kinds, refusesReads) = (kinds, readsToo) }
+        }
         func stopPasses(_ stop: Bool) { refusals.withLock { isStopping = stop } }
 
         override func write(_ data: Data, to path: String, condition: LampSyncWriteCondition) async throws -> String? {
@@ -42,8 +45,21 @@ struct LampSyncServersMetTests {
         }
 
         override func read(path: String, into url: URL) async throws -> LampSyncDownloadedFile? {
-            try check(path)
+            if refusals.withLock({ refusesReads }) { try check(path) }
             return try await super.read(path: path, into: url)
+        }
+    }
+
+    /// The collections a pass said it had exchanged and left apart.
+    private final class Logged: @unchecked Sendable {
+        private let lock = NSLock()
+        private var paths: [String] = []
+        var apart: [String] { lock.withLock { paths } }
+        var log: LampSyncLog {
+            { [self] _, message, detail in
+                guard message.hasPrefix("Exchanged") else { return }
+                lock.withLock { paths.append(detail ?? "") }
+            }
         }
     }
 
@@ -389,6 +405,27 @@ struct LampSyncServersMetTests {
         #expect(try #require(try await apart(reader)["Notes/notes.lamp"] ?? nil) > 1)
     }
 
+    /// The file came and was merged, so what keeps it apart is worth a line.
+    @Test func aCollectionStillApartAfterItsFileCameIsLogged() async throws {
+        let store = Refusing()
+        let publisher = try Client(sharing: store)
+        let reader = try Client(sharing: store)
+        defer { publisher.remove(); reader.remove() }
+        _ = try await publisher.holding(.notes)
+        _ = try await reader.library.setPersonalVerseNote(reference: 1_001_002, content: "Mine")
+        let logged = Logged()
+        store.refuse([.module(.notes)], readsToo: false)
+        _ = try await reader.pass(log: logged.log)
+        #expect(try await apart(reader) == ["Notes/notes.lamp": nil])
+        #expect(logged.apart == ["Notes/notes.lamp"])
+        // Nothing comes or goes, and then it agrees.
+        _ = try await reader.pass(log: logged.log)
+        store.refuse([])
+        _ = try await reader.pass(log: logged.log)
+        #expect(try #require(try await apart(reader)["Notes/notes.lamp"] ?? nil) > 1)
+        #expect(logged.apart == ["Notes/notes.lamp"])
+    }
+
     @Test func aServerWhoseDeletionsCannotBeReadIsMetByTheNextPass() async throws {
         let client = try Client()
         defer { client.remove() }
@@ -700,6 +737,11 @@ struct LampSyncServersMetTests {
         for change in ["", "DELETE FROM sync_servers_met WHERE number > 0", """
             UPDATE sync_servers_met SET source = 'elsewhere' WHERE number > 0;
             INSERT INTO sync_servers_met (server, collection, settled) VALUES (1, 'Notes/notes.lamp', 0)
+            """, """
+            INSERT INTO sync_deletion_marks (kind, item_key, deleted_at)
+            SELECT kind, item_key, deleted_at FROM personal_sync_ledger WHERE deleted_at IS NOT NULL;
+            INSERT INTO sync_deletions_set_aside (kind, item_key, deleted_at)
+            VALUES ('note', 'personal-notes:1001001', 4000000000000)
             """] {
             let store = client.store.copy()
             let copy = try Client(sharing: store)
@@ -715,5 +757,6 @@ struct LampSyncServersMetTests {
         #expect(published[0].count > 2)
         #expect(published[1] == published[0])
         #expect(published[2] == published[0])
+        #expect(published[3] == published[0])
     }
 }

@@ -1033,6 +1033,9 @@ public struct LampSyncLibraryPass {
     /// pass couldn't agree on. It waits a pass where the server's deletions
     /// couldn't be read, or a highlight set was made too late to be named.
     /// Failing to write it down costs the pass nothing: the next one does.
+    ///
+    /// A collection whose file went or came and that is apart all the same is
+    /// logged: a deletion from it isn't the server's until it agrees.
     private func meetServer(
         after outcome: LampSyncBundlePass.Outcome, records: LampSyncFileRecords, manifest: LampSyncLibraryManifest,
         personal: LampSyncServersMet.Gathered, complete: Bool
@@ -1045,6 +1048,13 @@ public struct LampSyncLibraryPass {
             try await library.meetServer(
                 source: source, account: workspaceAccount, agreed: collections.agreed, apart: collections.apart
             )
+            let exchanged = Set(outcome.uploaded + outcome.installed + outcome.reconciled)
+            let met = try await library.syncServersMet().server(source: source, account: workspaceAccount)
+            let apart = (met?.collections ?? []).filter { $0.number == nil && exchanged.contains($0.path) }
+            if !apart.isEmpty {
+                log(.notice, "Exchanged \(apart.count) collection(s) with this server that it and this device don't agree on yet",
+                    apart.map(\.path).joined(separator: ", "))
+            }
         } catch {
             log(.warning, "Could not record that this server has been met. Sync will retry.", String(describing: error))
         }

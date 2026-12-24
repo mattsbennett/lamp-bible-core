@@ -294,6 +294,12 @@ enum LampAbsentWritings {
         }
     }
 
+    /// The module the writing was in when its row last went from here, or nil
+    /// where that isn't known.
+    static func module(of writingID: String, _ db: Database) throws -> String? {
+        try String.fetchOne(db, sql: "SELECT module_id FROM absent_writings WHERE id = ?", arguments: [writingID])
+    }
+
     static func isDeletedHere(_ db: Database, _ writingID: String) throws -> Bool {
         try Bool.fetchOne(
             db, sql: "SELECT deleted_here FROM absent_writings WHERE id = ?", arguments: [writingID]

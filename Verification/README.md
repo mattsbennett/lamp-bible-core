@@ -31,7 +31,7 @@ the code it describes:
   any error or warning.
 - **The model and Swift answer alike.** The model's last section prints a table
   for each decision that has a Swift counterpart: its inputs and the model's
-  answer, 32,600 cases across 128 decisions. `SyncModelConformanceTests` asks the
+  answer, 32,666 cases across 130 decisions. `SyncModelConformanceTests` asks the
   shipped Swift decision every one of those questions. A decision changed on one
   side and not the other fails the suite and names the case that differs. So
   does a table with no Swift check, or a check with no table.
@@ -720,8 +720,21 @@ those met already (`meetingAnotherTakesNoDeletionAway`). A collection the first
 pass at a server couldn't agree on is apart there (`collectionNumber`): none of
 its deletions are the server's until it agrees
 (`aCollectionApartOwesTheServerNothing`), and it holds up no other
-(`aCollectionApartHoldsUpNoOther`). The list is kept, and no pass decides by it
-yet: every pass still joins the whole ledger into its server's.
+(`aCollectionApartHoldsUpNoOther`). Where nothing says which collection an item
+was in, its deletion waits for every one of its kind that is apart, and then
+goes by the latest of their numbers (`unknownCollectionNumber`), so it reaches
+no server it wouldn't by its real one
+(`aDeletionOfAnUnknownCollectionBelongsInEveryOne`).
+
+A deletion is this device's own and made since the last number was given,
+unless a mark beside it says otherwise. Before another is given, every deletion
+without one is marked with the highest so far (`markWhenNumbered`), which it
+keeps (`numberingAgainChangesNoMark`) and which puts it out of the next one's
+reach (`theNextNumberOwnsNoDeletionBeforeIt`). A mark counts only for the
+deletion it was put on (`aMarkOnAnEarlierDeletionDoesNotCount`). A device with
+one server and nothing apart there writes none. The list and the marks are
+kept, and no pass decides by them yet: every pass still joins the whole ledger
+into its server's.
 
 ### Shared preferences
 

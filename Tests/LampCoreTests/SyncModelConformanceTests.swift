@@ -123,7 +123,7 @@ struct SyncModelConformanceTests {
         "probeWorkHolds", "probeStartsAPass",
         "workspaceStatus", "workspaceDue", "workspaceStep",
         "writingFilesSwept", "documentSaveFate", "joinDocumentSave", "documentDeletionStamp", "queuedDeletionStamp", "defersDeletion",
-        "belongsToServer", "collectionNumber",
+        "belongsToServer", "collectionNumber", "unknownCollectionNumber", "markWhenNumbered",
         "setForModule", "foldSurvivor", "foldsIntoDefault", "pathDeletion",
     ]
 
@@ -497,6 +497,42 @@ struct SyncModelConformanceTests {
         }
         try conform("belongsToServer") { f in
             LampSyncServersMet.belongs(lastMet: Int64(f[1]), to: Int64(f[0])) == (f[2] == "true")
+        }
+        try conform("unknownCollectionNumber") { f in
+            let apart = ["Notes/one.lamp", "Notes/two.lamp"].enumerated().compactMap { index, path in
+                f[index + 1] == "absent" ? nil : LampSyncServersMet.Collection(path: path, number: Int64(f[index + 1]))
+            }
+            let server = Int64(f[0]).map {
+                // Another kind's says nothing of it.
+                LampSyncServersMet.Server(number: $0, source: "a", collections: apart + [.init(path: "Highlights/a.lamp")])
+            }
+            return server?.number(ofDeletion: .note, inCollection: nil) == Int64(f[3])
+        }
+    }
+
+    /// Asked of the tables themselves, since the rule is a statement.
+    @Test func markWhenNumbered() throws {
+        try conform("markWhenNumbered") { f in
+            try DatabaseQueue().write { db in
+                try db.execute(sql: LampSyncServersMet.schema + LampSyncDeletionMarks.schema + """
+                    CREATE TABLE personal_sync_ledger (
+                        kind TEXT, item_key TEXT, present_since INTEGER, deleted_at INTEGER, PRIMARY KEY (kind, item_key)
+                    );
+                    """)
+                if let highest = Int64(f[0]), highest > 0 {
+                    try db.execute(sql: "INSERT INTO sync_servers_met (number, source) VALUES (?, 'a')", arguments: [highest])
+                }
+                try db.execute(sql: "INSERT INTO personal_sync_ledger VALUES ('note', 'a:1', NULL, ?)", arguments: [Int64(f[1])])
+                if f[2] != "absent" {
+                    let mark = f[2].split(separator: ":")
+                    try db.execute(sql: "INSERT INTO sync_deletion_marks VALUES ('note', 'a:1', ?, ?)",
+                                   arguments: [Int64(mark[0]), Int64(mark[1])])
+                }
+                try LampSyncDeletionMarks.markBeforeANumber(db)
+                return try String.fetchOne(db, sql: """
+                    SELECT deleted_at || ':' || COALESCE(last_met, '-') FROM sync_deletion_marks
+                    """) == f[3]
+            }
         }
     }
 

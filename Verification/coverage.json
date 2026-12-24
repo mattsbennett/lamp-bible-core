@@ -510,6 +510,21 @@
       "conformance": ["belongsToServer", "collectionNumber"],
       "boundary": "Lean decides which servers a deletion belongs to from their numbers. Nothing in a pass reads the answer or the list yet. The list, its numbering and what counts as agreed are Swift's and are held by Swift tests. The first pass to finish at a server meets it. Each notes, writing and highlights file that pass left unagreed, refused, set aside, failed, changed or missing on the server, is listed as apart there, for as long as that lasts, and takes a new number when a pass agrees on it. Decks, workspace files and pictures are not asked about. A pass that could not read the server's deletions, or found a highlight set made too late to be named, leaves the meeting to the next. A server met already gains no collection that is apart, and neither does one a client named or the records listed. A collection made after its server was met is judged by the server's number even if it has yet to go up. A file whose revision differs from the manifest's is agreed if the manifest already said so when the pass planned, since the pass goes by the file. The list starts once, before the first pass touches its server: from the sources whose file records name a file, or without readable records from the settings and workspace days earlier passes left. If those name nobody but the library has plainly synced, the next server asked about is taken as met. A client can instead name the server its own earlier store last synced with, or none, and the file records are then not asked. An account nobody gave matches any. The table is this device's own. Each change is one immediate SQLite transaction, so two processes agree on the numbers. An older build ignores the table, so a server only it has met is met anew. Erasing every kind with its ledger empties the list."
     },
+    "Sources/LampCore/LampSyncDeletionMarks.swift": {
+      "rules": [
+        "unknownCollectionNumber",
+        "withNothingApartAnUnknownCollectionHasTheServersNumber",
+        "anUnknownCollectionWaitsForEveryOneApart",
+        "aDeletionOfAnUnknownCollectionBelongsInEveryOne",
+        "markThatCounts",
+        "markWhenNumbered",
+        "numberingAgainChangesNoMark",
+        "aMarkOnAnEarlierDeletionDoesNotCount",
+        "theNextNumberOwnsNoDeletionBeforeIt"
+      ],
+      "conformance": ["unknownCollectionNumber", "markWhenNumbered"],
+      "boundary": "Lean decides the number a deletion of no known collection is judged by, and the mark beside a deletion once another number is about to be given. Swift asks the second of the tables themselves. Nothing in a pass reads a mark yet, and nothing marks a deletion as heard or sets one aside. When marks are written is Swift's and is held by Swift tests: in the transaction that meets a new server, agrees on a collection that was apart, or lists a server a client named, and never as the list starts, so an earlier library's deletions stay those of every server its records name. A client that names its own store's server, or none, speaks for the deletions it brings: they take that server's number, or zero, in place of any before, unless the ledger already had a later deletion of the item. The highest number given needs no mark. An item's collection is read from its key for a note, from this server's own path for a highlight's or theme's set, and for a writing from the module noted as its row went, which is unknown where the row went before that was recorded. A mark follows its ledger row to a set's real name. A row set aside does not. Erasing a kind with its ledger erases both tables of it. An older build ignores both tables. No export, backup or bundle holds them."
+    },
     "Sources/LampCore/LampSyncSettingsBundleMerge.swift": {
       "rules": [
         "mergeVersion",

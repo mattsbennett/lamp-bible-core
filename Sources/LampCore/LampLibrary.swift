@@ -8833,6 +8833,7 @@ public actor LampLibrary {
             for item in ledgerKinds {
                 try db.execute(sql: "DELETE FROM personal_sync_ledger WHERE kind = ?", arguments: [item.rawValue])
                 change.counts.ledgerRows += db.changesCount
+                try LampSyncDeletionMarks.erase(db, item)
             }
         }
         return change
@@ -12255,6 +12256,7 @@ public actor LampLibrary {
     func mergePersonalDeletionLedger(_ incoming: LampPersonalDeletionLedger, forSync: Bool) throws {
         try mergePersonalDeletionLedger(incoming) { db in
             if forSync { try self.noteWordsNeverSent(db, before: incoming) }
+            return nil
         }
     }
 
@@ -12274,13 +12276,15 @@ public actor LampLibrary {
         }
     }
 
+    /// `lastMet` gives the number the incoming deletions were last met at,
+    /// where a client speaks for its own store.
     private func mergePersonalDeletionLedger(
-        _ incoming: LampPersonalDeletionLedger, beside change: (Database) throws -> Void
+        _ incoming: LampPersonalDeletionLedger, lastMet: (Database) throws -> Int64?
     ) throws {
         let queue = try openUserDatabase()
         let renamed = try highlightSetRenamings()
         try queue.write { db in
-            try change(db)
+            let lastMet = try lastMet(db)
             for (kind, entries) in incoming.entries {
                 for (key, entry) in entries {
                     let key = Self.renamingSet(in: key, kind: kind, by: renamed)
@@ -12294,6 +12298,14 @@ public actor LampLibrary {
             // device. Moved once, they go. ios-56 did the same on the
             // phone, for the same reason.
             try Self.moveRenamedSetKeys(db, by: renamed)
+            guard let lastMet else { return }
+            for (kind, entries) in incoming.entries {
+                for (key, entry) in entries {
+                    guard let deletedAt = entry.deletedAt else { continue }
+                    let key = Self.renamingSet(in: key, kind: kind, by: renamed)
+                    try LampSyncDeletionMarks.set(db, kind, key, deletedAt: deletedAt, lastMet: lastMet)
+                }
+            }
         }
     }
 
@@ -12380,6 +12392,7 @@ public actor LampLibrary {
                 if saved != nil || deleted != nil {
                     try joinLedgerEntry(db, kind, moved, .init(presentSince: saved, deletedAt: deleted))
                 }
+                try LampSyncDeletionMarks.move(db, kind, from: key, to: moved)
                 try db.execute(sql: """
                     DELETE FROM personal_sync_ledger WHERE kind = ? AND item_key = ?
                     """, arguments: [kind.rawValue, key])
@@ -12908,6 +12921,7 @@ public actor LampLibrary {
         try db.execute(sql: LampSyncWorkspaceGate.schema)
         #endif
         try db.execute(sql: LampSyncServersMet.schema)
+        try db.execute(sql: LampSyncDeletionMarks.schema)
         try db.execute(sql: Self.personalRevisionsSchema)
         let personalNoteColumns = try Row.fetchAll(db, sql: "PRAGMA table_info(personal_notes)")
             .compactMap { $0["name"] as String? }

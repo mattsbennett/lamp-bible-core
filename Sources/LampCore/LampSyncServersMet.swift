@@ -107,7 +107,8 @@ public struct LampSyncServersMet: Equatable, Sendable {
     /// copy of that. `lastMet` is the
     /// highest number given when this device's copy went: 0 for a deletion
     /// made before any server was met, and nil for one made since the last
-    /// was, so a device with one server never has to write it down.
+    /// number was given. A device with one server and nothing apart there
+    /// never has to write it down (`LampSyncDeletionMarks`).
     ///
     /// Numbers, not times: a clock that runs ahead on the device that deleted
     /// would make an old deletion look newer than a meeting.
@@ -300,16 +301,18 @@ extension LampSyncServersMet {
     /// client brings those over too, and they name every server it ever met.
     /// The latest word stands in place of an earlier one, since both speak
     /// for the same store, until a pass over this library has finished there.
-    static func name(_ db: Database, source: String?, account: String?) throws {
+    ///
+    /// Gives the number that store's deletions were last met at: the
+    /// server's, or 0 where there was none.
+    static func name(_ db: Database, source: String?, account: String?) throws -> Int64 {
         try markStarted(db)
-        guard let source else { return }
-        let listed = try Self(db).servers.contains {
-            LampExactID.same($0.source, source)
-                && (account == nil || $0.account == nil || LampExactID.same($0.account, account))
+        guard let source else { return 0 }
+        if let listed = try Self(db).server(source: source, account: account), listed.source != nil {
+            return listed.number
         }
-        guard !listed else { return }
+        try LampSyncDeletionMarks.markBeforeANumber(db)
         try db.execute(sql: "DELETE FROM sync_servers_met WHERE server IS NULL AND NOT settled")
-        try add(db, source: source, account: account, settled: false)
+        return try add(db, source: source, account: account, settled: false)
     }
 
     /// Whether `meet` has anything to write.
@@ -327,6 +330,7 @@ extension LampSyncServersMet {
     ) throws {
         try markStarted(db)
         guard let server = try Self(db).server(source: source, account: account) else {
+            try LampSyncDeletionMarks.markBeforeANumber(db)
             let number = try add(db, source: source, account: account)
             for path in apart.sorted() { try add(db, collection: path, at: number, settled: false) }
             return
@@ -336,7 +340,9 @@ extension LampSyncServersMet {
             """, arguments: [source, account, server.number])
         // Whoever that was, the next stranger isn't.
         try db.execute(sql: "DELETE FROM sync_servers_met WHERE server IS NULL AND source IS NULL")
-        for late in server.collections where late.number == nil && agreed.contains(late.path) {
+        let joining = server.collections.filter { $0.number == nil && agreed.contains($0.path) }
+        if !joining.isEmpty { try LampSyncDeletionMarks.markBeforeANumber(db) }
+        for late in joining {
             try db.execute(sql: "DELETE FROM sync_servers_met WHERE server = ? AND collection = ?",
                            arguments: [server.number, late.path])
             try add(db, collection: late.path, at: server.number, settled: true)

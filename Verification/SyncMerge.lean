@@ -2496,7 +2496,8 @@ theorem agreeingLaterClaimsNoEarlierDeletion (n own last : Nat) (h : last < own)
     belongsToServer (collectionNumber (some n) (some (some own))) (some last) = false := by
   simp [collectionNumber, belongsToServer]; omega
 
--- Nothing has to be written down for a device with one server.
+-- Nothing has to be written down for a device with one server and nothing
+-- apart there.
 theorem theOnlyServerOwnsEveryDeletionSince (n : Nat) :
     belongsToServer (some n) none = true := rfl
 
@@ -2513,6 +2514,89 @@ theorem aDeletionBeforeAnyMeetingBelongsToNoServer (n : Nat) (h : 0 < n) :
 theorem meetingAnotherTakesNoDeletionAway (n last : Nat) (h : n ≤ last) :
     belongsToServer (some n) (some last) = belongsToServer (some n) none := by
   simp [belongsToServer, h]
+
+/-! A deletion whose collection isn't known could be of any of its kind.
+`unknownCollectionNumber` is given the server's number and those of the kind's
+collections that were apart there, none for one that still is. -/
+
+def unknownCollectionNumber (server : Option Nat) : List (Option Nat) → Option Nat
+  | [] => server
+  | none :: _ => none
+  | some own :: rest => (unknownCollectionNumber server rest).map (max own)
+
+theorem withNothingApartAnUnknownCollectionHasTheServersNumber (server : Option Nat) :
+    unknownCollectionNumber server [] = server := rfl
+
+theorem anUnknownCollectionWaitsForEveryOneApart (server : Option Nat) (kind : List (Option Nat))
+    (h : none ∈ kind) : unknownCollectionNumber server kind = none := by
+  induction kind with
+  | nil => simp at h
+  | cons first rest ih => cases first with
+    | none => rfl
+    | some own => simp [unknownCollectionNumber, ih (by simpa using h)]
+
+-- Whichever collection it was in, the deletion is that server's by its number
+-- too, so not knowing sends none where it doesn't belong.
+theorem aDeletionOfAnUnknownCollectionBelongsInEveryOne (n last : Nat) (kind : List (Option Nat))
+    (h : belongsToServer (unknownCollectionNumber (some n) kind) (some last) = true) :
+    belongsToServer (some n) (some last) = true ∧
+      ∀ own ∈ kind, belongsToServer (collectionNumber (some n) (some own)) (some last) = true := by
+  induction kind with
+  | nil => simpa [unknownCollectionNumber] using h
+  | cons first rest ih => cases first with
+    | none => simp [unknownCollectionNumber, belongsToServer] at h
+    | some own =>
+      cases hr : unknownCollectionNumber (some n) rest with
+      | none => simp [unknownCollectionNumber, hr, belongsToServer] at h
+      | some latest =>
+        simp only [unknownCollectionNumber, hr, Option.map_some, belongsToServer, decide_eq_true_eq] at h
+        have both := ih (by simp only [hr, belongsToServer, decide_eq_true_eq]; omega)
+        refine ⟨both.1, fun each member => ?_⟩
+        rcases List.mem_cons.mp member with rfl | later
+        · simp only [collectionNumber, belongsToServer, decide_eq_true_eq]; omega
+        · exact both.2 each later
+
+/-! What is kept beside a deletion (`LampSyncDeletionMarks`). A mark holds the
+highest number given when the copy went, or none for a deletion heard from the
+server the ledger is turned to. It counts only for the deletion time it names.
+`markWhenNumbered` is what is there once another number is about to be given.
+The ledger's row and the transaction are Swift's. -/
+
+structure DeletionMark where
+  deletedAt : Nat
+  lastMet : Option Nat
+  deriving DecidableEq, Repr
+
+def markThatCounts (deletedAt : Nat) : Option DeletionMark → Option DeletionMark
+  | some mark => if mark.deletedAt = deletedAt then some mark else none
+  | none => none
+
+def markWhenNumbered (highest deletedAt : Nat) (mark : Option DeletionMark) : DeletionMark :=
+  (markThatCounts deletedAt mark).getD ⟨deletedAt, some highest⟩
+
+-- One already marked keeps what it has, so its number is the one given when
+-- the copy went however many are given after.
+theorem numberingAgainChangesNoMark (first later deletedAt : Nat) (mark : Option DeletionMark) :
+    markWhenNumbered later deletedAt (some (markWhenNumbered first deletedAt mark)) =
+      markWhenNumbered first deletedAt mark := by
+  have named : (markWhenNumbered first deletedAt mark).deletedAt = deletedAt := by
+    cases mark with
+    | none => rfl
+    | some m => by_cases h : m.deletedAt = deletedAt <;> simp [markWhenNumbered, markThatCounts, h]
+  simp [markWhenNumbered, markThatCounts] at named ⊢
+  simp [named]
+
+-- An item that came back and was deleted again, by a build that writes no
+-- marks, is judged by its second deletion.
+theorem aMarkOnAnEarlierDeletionDoesNotCount (highest deletedAt : Nat) (mark : DeletionMark)
+    (h : mark.deletedAt ≠ deletedAt) :
+    markWhenNumbered highest deletedAt (some mark) = ⟨deletedAt, some highest⟩ := by
+  simp [markWhenNumbered, markThatCounts, h]
+
+-- The number about to be given owns none of the deletions there are.
+theorem theNextNumberOwnsNoDeletionBeforeIt (highest next deletedAt : Nat) (h : highest < next) :
+    belongsToServer (some next) (markWhenNumbered highest deletedAt none).lastMet = false :=
+  aServerMetLaterOwnsNoEarlierDeletion next highest h
 
 /-! ## Did a refused write land?
 
@@ -9455,5 +9539,23 @@ def bundleCopies : List BundleCopy :=
       IO.println <| conformanceLine "collectionNumber"
         [optNat server, late, optNat own,
          optNat (collectionNumber server (if late == "true" then some own else none))]
+  for server in [none, some 1, some 4] do
+    for first in [none, some none, some (some 2), some (some 5)] do
+      for second in [none, some none, some (some 3)] do
+        let code : Option (Option Nat) → String
+          | none => "absent"
+          | some own => optNat own
+        IO.println <| conformanceLine "unknownCollectionNumber"
+          [optNat server, code first, code second,
+           optNat (unknownCollectionNumber server ([first, second].filterMap id))]
+  for highest in [0, 1, 3] do
+    for deletedAt in [5, 6] do
+      for mark in [none, some ⟨5, none⟩, some ⟨5, some 0⟩, some ⟨5, some 2⟩, some ⟨6, some 1⟩] do
+        let code : Option DeletionMark → String
+          | none => "absent"
+          | some m => toString m.deletedAt ++ ":" ++ optNat m.lastMet
+        IO.println <| conformanceLine "markWhenNumbered"
+          [toString highest, toString deletedAt, code mark,
+           code (some (markWhenNumbered highest deletedAt mark))]
 
 end LampSyncVerification
