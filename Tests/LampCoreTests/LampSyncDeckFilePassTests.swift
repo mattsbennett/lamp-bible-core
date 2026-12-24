@@ -242,7 +242,7 @@ struct LampSyncDeckFilePassTests {
         let file = try save(deck("sunday", title: "Sunday"), in: mac, at: 1_000)
         try torn.write(to: file)
         try LampPresentationDeckSync.recordDeletion(
-            of: "sunday", in: mac.library.rootURL, at: Date(timeIntervalSince1970: 4_000_000_000)
+            of: "sunday", in: mac.library.rootURL, at: Date(timeIntervalSince1970: 500)
         )
         for _ in 0..<3 {
             _ = try await mac.pass()
@@ -254,6 +254,107 @@ struct LampSyncDeckFilePassTests {
         }
         #expect(try FileManager.default.contentsOfDirectory(atPath: file.deletingLastPathComponent().path)
             .filter { $0.contains("damaged") } == [])
+    }
+
+    /// A damaged file older than its deck's deletion brings nothing back.
+    @Test func aDeckDeletedSinceItsFileWasDamagedStaysDeleted() async throws {
+        let mac = try Client()
+        defer { mac.remove() }
+        let file = try save(deck("sunday", title: "Sunday"), in: mac, at: 1_000)
+        _ = try await mac.pass()
+        try torn.write(to: file)
+        try date(file, at: 1_000)
+        // As the phone deletes one: its ID, and no path.
+        try LampPresentationDeckSync.recordDeletion(
+            of: "sunday", in: mac.library.rootURL, at: Date(timeIntervalSince1970: 4_000_000_000)
+        )
+        for _ in 0..<2 {
+            #expect(try await mac.pass().isEmpty)
+            #expect(try Data(contentsOf: file) == torn)
+            #expect(mac.store.body(at: sunday) == nil)
+        }
+        #expect(try await manifest(mac.store).entry(at: sunday)?.isMember == false)
+    }
+
+    /// The server's copy was planned over what the gather saw, and a deck
+    /// saved since is newer than that.
+    @Test(arguments: [false, true])
+    func aDeckSavedWhileItsServerCopyComesDownIsKept(overADamagedFile: Bool) async throws {
+        let mac = try Client()
+        defer { mac.remove() }
+        let other = try Client(sharing: mac.store)
+        defer { other.remove() }
+        try save(deck("sunday", title: "Server"), in: other, at: 1_000)
+        _ = try await other.pass()
+        if overADamagedFile {
+            let file = try save(deck("sunday", title: "Lost"), in: mac, at: 1_000)
+            try torn.write(to: file)
+        }
+        let saved = store(mac)
+        mac.store.beforeDownload(sunday) { [newer = deck("sunday", title: "Saved now")] in
+            try saved.save(newer)
+        }
+        _ = try await mac.pass()
+        #expect(try saved.deck(id: "sunday")?.title == "Saved now")
+        #expect(mac.lastOutcome?.changedDuringPass == [sunday])
+        #expect(said(mac, about: sunday) == [])
+        for client in [mac, other] { _ = try await client.pass() }
+        #expect(try store(other).deck(id: "sunday")?.title == "Saved now")
+        try await mac.expectQuietPass()
+    }
+
+    /// No agreement says which is newer here, and the later save wins only
+    /// over an older copy of itself.
+    @Test func aNewerDeckIsNotWrittenOverAnotherWithNoAgreement() async throws {
+        let mac = try Client()
+        defer { mac.remove() }
+        let other = try Client(sharing: mac.store)
+        defer { other.remove() }
+        try save(deck("a_b", title: "Good Friday"), in: other, at: 1_000)
+        _ = try await other.pass()
+        let theirs = mac.store.body(at: shared)
+        try save(deck("a/b", title: "Easter Talk"), in: mac, at: 3_000_000_000)
+        for _ in 0..<2 {
+            _ = try await mac.pass()
+            #expect(mac.store.body(at: shared) == theirs)
+            #expect(said(mac, about: shared).count == 1)
+            #expect(try store(mac).decks().map(\.title) == ["Easter Talk"])
+        }
+    }
+
+    private final class ServerThatStops: LampSyncLibraryPassInstallChecksTests.MemoryStore, @unchecked Sendable {
+        private let lock = NSLock()
+        private var stopped: String?
+        func stopReading(_ path: String?) { lock.withLock { stopped = path } }
+
+        override func read(path: String) async throws -> LampSyncRemoteFile? {
+            if lock.withLock({ stopped == path }) { throw URLError(.timedOut) }
+            return try await super.read(path: path)
+        }
+    }
+
+    /// Whose the server's copy is could not be asked, so the deletion waits
+    /// and the pass owes a retry.
+    @Test func aDeletionWaitsForAServerThatCannotSayWhoseItsCopyIs() async throws {
+        let server = ServerThatStops()
+        let mac = try Client(sharing: server)
+        defer { mac.remove() }
+        let other = try Client(sharing: server)
+        defer { other.remove() }
+        try save(deck("sunday", title: "Theirs"), in: other, at: 1_000)
+        _ = try await other.pass()
+        try LampPresentationDeckSync.recordDeletion(
+            of: "sunday", in: mac.library.rootURL, at: Date(timeIntervalSince1970: 4_000_000_000)
+        )
+        server.stopReading(sunday)
+        _ = try await mac.pass()
+        #expect(server.body(at: sunday) != nil)
+        #expect(mac.lastOutcome?.deferred == [sunday])
+        #expect(try store(mac).decks().isEmpty)
+        server.stopReading(nil)
+        _ = try await mac.pass()
+        #expect(server.body(at: sunday) == nil)
+        #expect(mac.lastOutcome?.deferred == [])
     }
 
     /// The refusals remembered between passes, unreadable: each is looked at

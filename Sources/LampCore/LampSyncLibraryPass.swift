@@ -514,6 +514,7 @@ public struct LampSyncLibraryPass {
         var sweptDecks: [String: Int64] = [:]
         var gaps: [LampSyncLocalFiles.Unreadable] = []
         var damagedDecks: [LampSyncLocalFiles.Unreadable] = []
+        var unansweredDecks: [String] = []
         var skippedHighlightSets: [String] = []
         // What the gather saw of the server, handed to `observe` as soon as
         // it is known, and again as the pass leaves the server.
@@ -596,6 +597,7 @@ public struct LampSyncLibraryPass {
                 // apart, the path would name no deck on the other devices.
                 if let deckLedger = gathered.deckLedger { ledgers?.decks = deckLedger }
                 damagedDecks = gathered.damagedDecks
+                unansweredDecks = gathered.unansweredDecks
                 migratedInstalledDates = gathered.migratedInstalledDates
                 gaps = gathered.gaps
                 skippedHighlightSets = gathered.skippedHighlightSets
@@ -611,7 +613,8 @@ public struct LampSyncLibraryPass {
                 refusals.gather(setAside, source: source, editablePaths: gathered.editablePaths, into: &files)
                 if syncsDecks {
                     deckRefusals.gather(
-                        source: source, store: .init(rootURL: library.rootURL), here: here, into: &files
+                        source: source, store: .init(rootURL: library.rootURL), here: here,
+                        read: gathered.readDecks, into: &files
                     )
                 }
                 files.revisionMismatch = { [log] path, listed, received in
@@ -845,6 +848,7 @@ public struct LampSyncLibraryPass {
         let refused = await refusals.record(outcome, source: source, library: library)
         if syncsDecks {
             deckRefusals.record(&outcome, source: source)
+            outcome.deferred.append(contentsOf: unansweredDecks)
             reportDamagedDecks(damagedDecks, replaced: learned.replacedDecks, in: &outcome)
         }
         // Wait for imports and retries to finish. Nothing in this report
@@ -889,7 +893,9 @@ public struct LampSyncLibraryPass {
             outcome.fetchedAgain.removeAll { LampExactID.same($0, path) }
         }
         let replaced = replaced.map(\.path)
-        for file in damaged where !replaced.contains(where: { LampPresentationDeckStore.sameNameButForCase($0, file.path) })
+        // One saved over during the pass is damaged no more.
+        for file in damaged where !(replaced + outcome.changedDuringPass)
+            .contains(where: { LampPresentationDeckStore.sameNameButForCase($0, file.path) })
             && !outcome.failures.contains(where: { $0.hasPrefix("\(file.path): ") }) {
             outcome.failures.append("\(file.path): \(file.reason)")
         }
@@ -903,6 +909,11 @@ public struct LampSyncLibraryPass {
         /// Read once the decks were, for the bundle to carry the same one.
         var deckLedger: LampPresentationDeckDeletionLedger?
         var damagedDecks: [LampSyncLocalFiles.Unreadable] = []
+        /// The server's decks read to see whose they are, and found to be
+        /// another than the one kept under that name here.
+        var readDecks: [(path: String, revision: String, deck: LampPresentationDeckStore.StatedDeck?)] = []
+        /// Decks left for the next pass, the server's copy not having been read.
+        var unansweredDecks: [String] = []
         var swept: Set<String> = []
         var alsoQueued: [String: Int64] = [:]
         var repicked: [String: Int64] = [:]
@@ -910,6 +921,59 @@ public struct LampSyncLibraryPass {
         var gaps: [LampSyncLocalFiles.Unreadable] = []
         var skippedHighlightSets: [String] = []
         var observation: Observation?
+    }
+
+    /// Which path on the server stands for each deck here, where the disk
+    /// opens one file by its name in any case. A deck's path is made from its
+    /// file's name, and the server can hold that deck under another spelling:
+    /// planned apart, its copy would come down over the words here. So where
+    /// one live member differs only in case and states this deck's ID, the
+    /// deck is synced at that path and its file takes that name.
+    ///
+    /// Two live spellings are left as they are and said so. Either can hold
+    /// words the other does not.
+    private func placeDecksAsTheServerDoes(
+        _ decks: inout LampSyncLocalFiles.Decks, in library: LampLibrary, live: [String: [String]], manifest: LampSyncLibraryManifest,
+        store: any LampSyncRemoteStore, source: String, deckRefusals: LampSyncDeckRefusals, into result: inout GatheredLibrary
+    ) async throws {
+        guard !live.isEmpty, LampPresentationDeckStore(rootURL: library.rootURL).ignoresCase else { return }
+        for (index, file) in decks.candidates.enumerated() where file.kind == .deck {
+            guard let id = decks.ids[file.path], let spellings = live[LampBookMediaFiles.fileSystemKey(file.path)],
+                  let member = spellings.first(where: { !LampExactID.same($0, file.path) }) else { continue }
+            guard spellings.count == 1 else {
+                let names = spellings.sorted().map { "\u{201C}\(LampPath.splitLast($0).name)\u{201D}" }
+                result.gathered.refused[file.path] = "the server has it in files whose names differ only in case, "
+                    + names.joined(separator: " and ") + ", so it isn\u{2019}t synced. Where its newest version is, export it, "
+                    + "delete it, let Lamp sync, then import it."
+                continue
+            }
+            // Read once: the file then has the member's name, or its ID is
+            // remembered as another deck's.
+            let revision = manifest.entry(at: member)?.revision
+            do {
+                let known = deckRefusals.remembered(member, at: revision, in: source)
+                if known.seen { if known.id.map({ LampExactID.same($0, id) }) != true { continue } }
+                else if let copy = try await store.read(path: member) {
+                    let stated = LampPresentationDeckStore.stated(in: copy.data)
+                    guard let stated, LampExactID.same(stated.id, id) else {
+                        if let revision = copy.revision ?? revision { result.readDecks.append((member, revision, stated)) }
+                        else { result.gathered.withheld.insert(member) }
+                        continue
+                    }
+                }
+            } catch {
+                try Task.checkCancellation()
+                result.gathered.withheld.insert(member)
+                result.unansweredDecks.append(member)
+                continue
+            }
+            // Left under its old name, it is only asked about again.
+            let renamed = file.url.deletingLastPathComponent().appendingPathComponent(LampPath.splitLast(member).name)
+            let moved = LampExclusivePlacement.Moves.system.plainRename(file.url.path, renamed.path) == 0
+            decks.candidates[index] = .init(path: member, kind: .deck, url: moved ? renamed : file.url)
+            decks.ids[file.path] = nil
+            decks.ids[member] = id
+        }
     }
 
     /// Everything this device holds, as remote paths with digests.
@@ -1321,10 +1385,17 @@ public struct LampSyncLibraryPass {
             }
         }
 
-        let decks = !syncsDecks ? .init() : await Task.detached { [here] in
+        var decks = !syncsDecks ? .init() : await Task.detached { [here] in
             LampSyncLocalFiles.decks(inLibraryAt: mediaRoot, fileManager: mediaFiles, here: here)
         }.value
         try Task.checkCancellation()
+        let liveDecks = Dictionary(
+            grouping: syncsDecks ? manifest.members.filter { $0.kind == .deck }.map(\.path) : [],
+            by: LampBookMediaFiles.fileSystemKey
+        )
+        try await placeDecksAsTheServerDoes(
+            &decks, in: library, live: liveDecks, manifest: manifest, store: store, source: source, deckRefusals: deckRefusals, into: &result
+        )
         candidates += decks.candidates
         result.gaps += decks.unplaceable
         // Nothing is planned at a refused path, a removal included: the
@@ -1335,10 +1406,6 @@ public struct LampSyncLibraryPass {
         // A damaged deck is left out of what is held here, so a copy on the
         // server comes down. The person hears whether one did.
         result.damagedDecks = decks.damaged
-        let liveDecks = Dictionary(
-            grouping: syncsDecks ? manifest.members.filter { $0.kind == .deck }.map(\.path) : [],
-            by: LampBookMediaFiles.fileSystemKey
-        )
 
         candidates += LampSyncLocalFiles.writingReviews(inLibraryAt: library.rootURL, fileManager: fileManager)
         if sweep.hasDrafts {
@@ -1348,7 +1415,7 @@ public struct LampSyncLibraryPass {
                 sweep.withholds($0) && (!recordedPictures.contains($0) || sweep.isMovingPicture($0))
             })
             var draftDecks = Set<String>()
-            let writings = await Task.detached {
+            let writings = await Task.detached { [decks] in
                 decks.candidates.filter { $0.kind == .deck }.map { file in
                     (path: file.path, read: Swift.Result { try Data(contentsOf: file.url) }.map {
                         LampPresentationDeckSync.stated(in: $0)?.writingID
@@ -1530,6 +1597,9 @@ public struct LampSyncLibraryPass {
             )
             result.deckLedger = deckLedger
             var removals = deckLedger.deletedAt
+            var gatheredDecks: [LampExactID: LampDatabaseFileRevision] = [:]
+            // Whatever was read above, a deck saved from here on is newer.
+            defer { learned.note(gatheredDecks: gatheredDecks) }
             for file in decks.candidates {
                 guard var date = LampFileModification.date(of: file.url) else { continue }
                 if let id = decks.ids[file.path] {
@@ -1553,6 +1623,19 @@ public struct LampSyncLibraryPass {
                     if !deckLedger.deletes(id, modifiedAt: date) { removals[id] = nil }
                 }
                 deckDates.append((file.path, date))
+                // A deck restored or made again here has no agreement to say
+                // which copy is the newer. The later save wins.
+                if let entry = manifest.entry(at: file.path), let revision = entry.revision,
+                   agreed.record(file.path, in: source)?.effectiveRevision == nil,
+                   LampSyncSavedAt.prefersLocalInstall(savedAt: LampSyncSavedAt.milliseconds(date), over: entry) {
+                    result.gathered.preferredOver[LampExactID(file.path)] = revision
+                }
+                gatheredDecks[LampExactID(file.path)] = try? LampDatabaseFileRevision(url: file.url)
+            }
+            result.gathered.isSameItem = { [ids = decks.ids] path, fetched in
+                guard LampSyncFolderLayout.kind(of: path) == .deck else { return true }
+                let stated = (try? Data(contentsOf: fetched)).flatMap(LampPresentationDeckSync.statedID)
+                return ids[path].map { LampExactID.same($0, stated) } ?? false
             }
             for (deckID, deletedAt) in removals {
                 // Any other ID's deck was published under a name that several
@@ -1563,7 +1646,12 @@ public struct LampSyncLibraryPass {
                 // A damaged file here can be the deck's own, saved since the
                 // deletion. The server's copy may be all that is left of it.
                 let key = LampBookMediaFiles.fileSystemKey(ownPath)
-                if result.damagedDecks.contains(where: { LampBookMediaFiles.fileSystemKey($0.path) == key }) { continue }
+                let decksFolder = LampPresentationDeckStore(rootURL: library.rootURL).decksDirectoryURL
+                if result.damagedDecks.contains(where: { file in
+                    LampBookMediaFiles.fileSystemKey(file.path) == key && LampFileModification.date(
+                        of: decksFolder.appendingPathComponent(LampPath.splitLast(file.path).name)
+                    ).map { $0 > deletedAt } ?? true
+                }) { continue }
                 // A deck saved over a file whose name differed only in case
                 // was published under that name.
                 let otherCase = (liveDecks[key] ?? []).filter { !LampExactID.same($0, ownPath) }
@@ -1590,6 +1678,7 @@ public struct LampSyncLibraryPass {
                             // The deletion waits, rather than let the deck
                             // come back for want of an answer.
                             result.gathered.withheld.insert(path)
+                            result.unansweredDecks.append(path)
                             continue
                         }
                     }

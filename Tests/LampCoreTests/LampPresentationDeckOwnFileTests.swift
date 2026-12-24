@@ -245,7 +245,7 @@ struct LampPresentationDeckOwnFileTests {
         var writings = LampPersonalDeletionLedger()
         writings.recordDeletion(.devotional, "talk", at: 2_000_000)
         let swept = try LampPresentationDeckSync.removeDecksOfDeletedWritings(
-            sweep: .init(held: [], open: []), deletedWritings: writings, in: root, fileManager: .default,
+            sweep: .init(rows: ([], [], []), inUse: []), deletedWritings: writings, in: root, fileManager: .default,
             keeps: .init(held: [], ledger: writings), log: { _, _, _ in }, afterRemovingDecks: {}
         )
         #expect(swept.removed == [])

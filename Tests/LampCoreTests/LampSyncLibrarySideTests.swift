@@ -594,6 +594,34 @@ struct LampSyncLibrarySideTests {
         #expect(try Data(contentsOf: other.appendingPathExtension("damaged")) == torn)
     }
 
+    /// Another writer mends the file between its being read and moved aside.
+    @Test func aDeckMendedAsItsFileIsMovedAsideIsPutBack() async throws {
+        let (library, root, workspace) = try makeLibrary()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let incoming = workspace.appendingPathComponent("incoming")
+        let folder = LampPresentationDeckStore(rootURL: root).decksDirectoryURL
+        let mended = Data(#"{"id":"sunday","title":"Mended"}"#.utf8), file = folder.appendingPathComponent("sunday.lampdeck")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        try Data(#"{"id":"sun"#.utf8).write(to: file)
+        try Data(#"{"id":"sunday","title":"Server"}"#.utf8).write(to: incoming)
+        let system = LampExclusivePlacement.Moves.system, learned = LampSyncLibrarySide.Learned()
+        learned.note(gatheredDecks: [:])
+        let side = LampSyncLibrarySide(
+            library: library, workspace: workspace, learned: learned, exclusiveMoves: .init(
+                rename: { from, to in
+                    if to.hasSuffix(".damaged") { try? mended.write(to: file) }
+                    return system.rename(from, to)
+                },
+                link: system.link
+            )
+        ) { _ in Data() }
+        await #expect(throws: LampSyncBundlePass.ChangedDuringPass.self) {
+            try await side.install("Workspaces/Presentations/sunday.lampdeck", from: incoming)
+        }
+        #expect(try FileManager.default.contentsOfDirectory(atPath: folder.path) == ["sunday.lampdeck"])
+        #expect(try Data(contentsOf: file) == mended)
+    }
+
     @Test(arguments: ["a/b", "sunday"])
     func aDeletedDecksOwnFileStillGoes(id: String) async throws {
         let (library, root, workspace) = try makeLibrary()

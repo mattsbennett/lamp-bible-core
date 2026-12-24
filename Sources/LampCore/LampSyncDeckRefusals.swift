@@ -80,7 +80,9 @@ struct LampSyncDeckRefusals {
 
     private let url: URL
     private let log: LampSyncLog
-    private let previous: [Entry]
+    private var previous: [Entry]
+    /// What a gather read adds to those saved, until the pass records it.
+    private var saved: [Entry]
     /// What to tell the person of each path held back by an earlier refusal.
     private var standing: [(path: String, reason: String)] = []
 
@@ -88,20 +90,29 @@ struct LampSyncDeckRefusals {
         url = root.appendingPathComponent(".lamp-sync-deck-refusals.json")
         self.log = log
         do {
-            previous = try JSONDecoder().decode([Entry].self, from: Data(contentsOf: url))
+            saved = try JSONDecoder().decode([Entry].self, from: Data(contentsOf: url))
         } catch CocoaError.fileReadNoSuchFile {
-            previous = []
+            saved = []
         } catch {
             log(.warning, "Could not read deck refusals. Sync will retry those decks.", String(describing: error))
-            previous = []
+            saved = []
         }
+        previous = saved
     }
 
     /// Holds back each deck that still has no place here, at the revision it
     /// was refused at. One whose name has come free goes in on this pass.
+    /// `read` is each deck the gather had to read to see whose it is, and
+    /// found to be another than the one kept under its name here.
     mutating func gather(
-        source: String, store: LampPresentationDeckStore, here: String, into files: inout LampSyncBundlePass.Gathered
+        source: String, store: LampPresentationDeckStore, here: String,
+        read: [(path: String, revision: String, deck: LampPresentationDeckStore.StatedDeck?)] = [],
+        into files: inout LampSyncBundlePass.Gathered
     ) {
+        previous.removeAll { entry in read.contains { entry.isAt($0.path, in: source) } }
+        previous += read.map {
+            Entry(source: source, path: $0.path, revision: $0.revision, deck: $0.deck?.id, title: $0.deck?.title)
+        }
         for entry in previous where LampExactID.same(entry.source, source) && entry.pending != true {
             do {
                 _ = try LampSyncDeckRefusal.action(
@@ -154,7 +165,7 @@ struct LampSyncDeckRefusals {
             guard LampExactID.same(entry.source, source) else { return true }
             return !replaced.contains(LampExactID(entry.path)) && manifest?.entry(at: entry.path)?.isMember == true
         } + added
-        guard entries != previous else { return }
+        guard entries != saved else { return }
         do {
             try JSONEncoder().encode(entries).write(to: url, options: .atomic)
         } catch {

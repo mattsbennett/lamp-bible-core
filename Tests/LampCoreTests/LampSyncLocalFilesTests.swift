@@ -253,7 +253,7 @@ struct LampSyncLocalFilesTests {
         #expect(found.candidates.map(\.path) == ["BookMedia/Study/map.jpg"])
     }
 
-    private static let plainKinds: [LampBookMediaFiles.Kind] = [.commentary, .dictionary]
+    static let plainKinds: [LampBookMediaFiles.Kind] = [.commentary, .dictionary]
 
     /// A commentary's pictures are gathered from `Media/Commentaries/<module>`
     /// for the commentaries here and any the server already names, each one
@@ -533,39 +533,6 @@ struct LampSyncLocalFilesTests {
         #expect(placement.folds - before <= 3 * count, "\(placement.folds - before) folds")
     }
 
-    /// The gather lists `Media/Commentaries` once and each commentary's
-    /// folder once, however many pictures the manifest names: a member's
-    /// check does not list the folders again.
-    @Test(arguments: Self.plainKinds)
-    func theGatherListsEachFolderOnce(_ kind: LampBookMediaFiles.Kind) throws {
-        let library = try makeDirectory()
-        defer { try? FileManager.default.removeItem(at: library) }
-        let folders = 50, each = 6
-        var paths: [String] = []
-        for f in 0..<folders {
-            for p in 0..<each {
-                try write("p", at: "Media/\(kind.folder)/c\(f)/plate-\(p).png", in: library)
-                paths.append("\(kind.mediaDirectory)/c\(f)/plate-\(p).png")
-            }
-        }
-        let ids = (0..<folders).map { "c\($0)" }
-        let counting = CountingFileManager()
-        let placement = LampPlainMediaPlacement(
-            libraryRoot: library, kind: kind, modulesHere: ids, remotePaths: paths, fileManager: counting
-        )
-
-        let found = LampSyncLocalFiles.plainMedia(
-            modules: ids, remotePaths: paths, placement: placement, fileManager: counting
-        )
-
-        #expect(found.refused.isEmpty)
-        #expect(found.candidates.count == folders * each)
-        #expect(counting.listings <= 2 * folders + 5, "\(counting.listings) listings for \(paths.count) pictures")
-        // And folds each name about once: a folder's spelling is asked once
-        // an ID, of the names that fold as it does.
-        #expect(placement.folds <= 3 * paths.count + 4 * folders, "\(placement.folds) folds for \(paths.count) pictures")
-    }
-
     /// `Media/Commentaries` there and unreadable is not empty: whose a
     /// folder in it is cannot be told, so the manifest's pictures are
     /// refused, with why, before anything is fetched.
@@ -657,7 +624,9 @@ struct LampSyncLocalFilesTests {
         let found = LampSyncLocalFiles.decks(inLibraryAt: library)
         // A disk that takes no account of case opens `talk` by either name.
         let talk = LampPresentationDeckStore(rootURL: library).ignoresCase ? ["Talk"] : []
-        #expect(found.candidates.map(\.path) == (talk + ["a_b", "cafe\u{301}", "deck", "later"]).map {
+        // As a URL spells a name: decomposed on Apple's systems.
+        let accented = decks.appendingPathComponent("caf\u{E9}").lastPathComponent
+        #expect(found.candidates.map(\.path) == (talk + ["a_b", accented, "deck", "later"]).map {
             "Workspaces/Presentations/\($0).lampdeck"
         })
         #expect(found.unplaceable.isEmpty)
@@ -684,27 +653,4 @@ private func gatheredPlainMedia(
             libraryRoot: library, kind: kind, modulesHere: modulesHere, remotePaths: remotePaths
         )
     )
-}
-
-/// A file manager that counts the folders it is asked to list.
-final class CountingFileManager: FileManager, @unchecked Sendable {
-    private let lock = NSLock()
-    private var _listings = 0
-    var listings: Int { lock.withLock { _listings } }
-
-    override func contentsOfDirectory(atPath path: String) throws -> [String] {
-        lock.withLock { _listings += 1 }
-        return try super.contentsOfDirectory(atPath: path)
-    }
-
-    // Linux's Foundation declares this one in an extension, where it cannot
-    // be overridden, so there only listings by path are counted.
-    #if canImport(Darwin)
-    override func contentsOfDirectory(
-        at url: URL, includingPropertiesForKeys keys: [URLResourceKey]?, options mask: FileManager.DirectoryEnumerationOptions = []
-    ) throws -> [URL] {
-        lock.withLock { _listings += 1 }
-        return try super.contentsOfDirectory(at: url, includingPropertiesForKeys: keys, options: mask)
-    }
-    #endif
 }

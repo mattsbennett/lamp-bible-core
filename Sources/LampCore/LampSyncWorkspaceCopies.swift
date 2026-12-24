@@ -203,9 +203,12 @@ public enum LampWorkspaceCopies {
             let found = try LampPresentationDeckSync.deckFiles(in: store.decksDirectoryURL, fileManager: work.fileManager)
                 .compactMap { file -> Result<Deck, any Error>? in
                     do {
-                        return try LampPresentationDeckSync.stated(in: Data(contentsOf: file.url)).map {
-                            .success(Deck(file: file, id: $0.id, writing: LampBookMediaFiles.fileSystemKey($0.writingID)))
-                        }
+                        // A copy made by hand is not a deck of the writing's.
+                        guard let deck = try LampPresentationDeckSync.stated(in: Data(contentsOf: file.url)),
+                              store.isOwn(file.url, stating: deck.id) else { return nil }
+                        return .success(Deck(
+                            file: file, id: deck.id, writing: LampBookMediaFiles.fileSystemKey(deck.writingID)
+                        ))
                     } catch { return .failure(error) }
                 }
             read = found

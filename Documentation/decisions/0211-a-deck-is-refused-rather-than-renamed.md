@@ -18,6 +18,11 @@ gets another ID.
 a save over a file keeps the name it had. The IDs `talk` and `Talk` are still
 two decks, and only one of them can be kept there.
 
+On such a disk one path on the server stands for the deck. Where the server
+holds it under the other spelling, by the ID in its copy, the deck is synced
+at that path and its file takes that name. Planned apart, the server's older
+copy would come down over newer words.
+
 ## Considered options
 
 **Names that can't collide**, by escaping or a digest, would need every
@@ -41,8 +46,15 @@ same agent would make another.
 - A path deleted on another device names no deck, so it takes a file here
   only when the deck ledger names the deck inside.
 - A deletion made here is sent for a path only when the server's copy there is
-  the one this device last had, or states the deleted deck's ID. That can
-  cost one download.
+  the one this device last had, or states the deleted deck's ID, or states no
+  ID at the deck's own path. That can cost one download. A damaged file here
+  that was saved after the deletion holds it off.
+- A deck the server has under both spellings isn't synced, and the person is
+  told. Either copy can hold words the other lacks. Exporting the newest
+  version, deleting the deck, syncing and importing it again leaves one.
+- A deck saved here while the server's copy comes down is kept, and the next
+  pass weighs the two. Where this device has no record of agreeing with the
+  server's copy, as after a restore, the later save wins.
 - A file renamed or copied by hand is left alone and not synced. Deleting its
   deck says which file it is in.
 - The phone's mirror of the server's decks still writes by name.

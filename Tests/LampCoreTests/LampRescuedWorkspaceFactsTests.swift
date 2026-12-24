@@ -135,6 +135,22 @@ extension LampRescuedWorkspaceTests {
         }
     }
 
+    /// Old copies made by hand state the deck's ID too, and the new writing
+    /// can hold one deck of it.
+    @Test func aRescuedWritingTakesItsDeckAndNotACopyMadeByHand() async throws {
+        try await withMacs { a, b, _, original in
+            var old = try #require(original)
+            old.title = "Old copy"
+            let folder = LampPresentationDeckStore(rootURL: a.library.rootURL).decksDirectoryURL
+            let new = try await rescue(a, b)
+            for name in ["0 copy.lampdeck", "zz copy.lampdeck"] {
+                try LampPresentationDeckStore.encodedUnvalidated(old).write(to: folder.appendingPathComponent(name))
+            }
+            try await copy(a)
+            #expect(try decks(a).filter { $0.writingID == new }.map(\.title) == [original?.title])
+        }
+    }
+
     @Test func whatIsRemovedAfterAQuitStaysGone() async throws {
         try await withMacs { a, b, _, _ in
             let new = try await rescue(a, b), root = a.library.rootURL

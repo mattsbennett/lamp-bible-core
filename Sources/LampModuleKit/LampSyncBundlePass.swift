@@ -289,6 +289,9 @@ public struct LampSyncBundlePass {
         public var moduleDigestsByPath: [LampExactID: Set<String>]?
         /// Each local pick wins only against the manifest revision it postdates.
         package var preferredOver: [LampExactID: String] = [:]
+        /// Whether a fetched copy is of the item held at this path, where the
+        /// path alone can't say. One that isn't is never written over.
+        package var isSameItem: ((_ path: String, _ fetched: URL) -> Bool)?
         /// A module can need an attachment to re-export before its planned
         /// download. Accept the same response once the library has placed it.
         package var fetchedMedia: ((String) -> (url: URL, revision: String?, digest: String)?)?
@@ -684,6 +687,12 @@ public struct LampSyncBundlePass {
                 collisions[path] = "another file in the library differs from it only in case: \(named)"
             }
         }
+        // Nor is a deck taken where this device holds one under the other
+        // spelling: on a volume that folds case it would go over that one.
+        for path in plan.downloads where LampSyncFolderLayout.kind(of: path) == .deck {
+            guard let other = spellings[folded(path)]?.first(where: { $0 != path && held.contains($0) }) else { continue }
+            collisions[path] = "another file in the library differs from it only in case: \(other)"
+        }
         if !collisions.isEmpty {
             plan = plan.only { collisions[$0] == nil }
             for (path, reason) in collisions.sorted(by: { $0.key < $1.key }) {
@@ -817,7 +826,8 @@ public struct LampSyncBundlePass {
                         installedThisPass.insert(LampExactID(path))
                     }
                 }
-            } catch is ChangedDuringPass where LampSyncFolderLayout.kind(of: path)?.isMedia == true {
+            } catch is ChangedDuringPass
+                where LampSyncFolderLayout.kind(of: path).map({ $0.isMedia || $0 == .deck }) == true {
                 outcome.changedDuringPass.append(path)
             } catch {
                 outcome.failures.append("\(path): \(error.localizedDescription)")
@@ -1518,7 +1528,7 @@ public struct LampSyncBundlePass {
                 // manifest's date to replace a different revision.
                 if let expected = gathered.preferredOver[LampExactID(path)],
                    LampSyncConditionalWrite.namesSameRevision(file.revision, expected),
-                   let held = local[path] {
+                   gathered.isSameItem?(path, file.url) ?? true, let held = local[path] {
                     ahead[path] = held.url
                     outcome.keptLocal.append(path)
                     outcome.reconciled.append(path)

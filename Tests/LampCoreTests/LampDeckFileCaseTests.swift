@@ -88,9 +88,16 @@ struct LampDeckFileCaseTests {
         #expect(throws: LampPresentationDeckStoreError.fileHoldsAnotherDeck(saving: "Theirs", holding: "Mine")) {
             try store(mac).save(deck("Talk", title: "Theirs"))
         }
-        for _ in 0..<2 { _ = try await mac.pass() }
-        #expect(try store(mac).decks().map(\.title) == ["Mine"])
-        #expect(mac.store.body(at: upper) != nil)
+        for _ in 0..<3 {
+            _ = try await mac.pass()
+            #expect(try store(mac).decks().map(\.title) == ["Mine"])
+            #expect(mac.store.body(at: upper) != nil && mac.store.body(at: lower) == nil)
+            #expect(mac.lastOutcome?.failures == [
+                "\(upper): “Theirs” on the server wasn’t installed. Lamp would keep it in the same file as "
+                    + "“Mine” on this Mac, which was left as it is and isn’t synced.",
+            ])
+            #expect(mac.store.reads(of: upper) == 1, "asked whose it is once")
+        }
 
         // The ledger's `talk` is not the `Talk` on the server.
         try LampPresentationDeckSync.recordDeletion(
@@ -121,17 +128,176 @@ struct LampDeckFileCaseTests {
         #expect(try names(mac) == [])
     }
 
-    /// The path a deck came by is the path it is kept and looked for at.
-    @Test func aDeckThatArrivesTakesTheCaseItCameUnder() async throws {
+    /// The gather held the deck at one path. What comes down at another was
+    /// never weighed against it.
+    @Test func aDeckArrivingUnderAnotherCaseThanTheOneGatheredIsNotPutOverIt() async throws {
         let mac = try Client()
         defer { mac.remove() }
         try place(deck("talk", title: "First"), named: "Talk.lampdeck", in: mac, at: 1_000)
         let incoming = mac.root.appendingPathComponent("incoming")
         try LampPresentationDeckStore.encodedUnvalidated(deck("talk", title: "Second")).write(to: incoming)
-        let side = LampSyncLibrarySide(library: mac.library, workspace: mac.root) { _ in Data() }
-        try await side.install(lower, from: incoming)
-        #expect(try names(mac) == ["talk.lampdeck"])
+        let learned = LampSyncLibrarySide.Learned()
+        let file = store(mac).decksDirectoryURL.appendingPathComponent("Talk.lampdeck")
+        learned.note(gatheredDecks: [LampExactID(upper): try LampDatabaseFileRevision(url: file)])
+        let side = LampSyncLibrarySide(library: mac.library, workspace: mac.root, learned: learned) { _ in Data() }
+        await #expect(throws: LampSyncBundlePass.ChangedDuringPass.self) { try await side.install(lower, from: incoming) }
+        #expect(try store(mac).deck(id: "talk")?.title == "First")
+        try await side.install(upper, from: incoming)
         #expect(try store(mac).deck(id: "talk")?.title == "Second")
+    }
+
+    // MARK: - One deck under two spellings
+
+    private func body(_ client: Client, _ path: String) throws -> String? {
+        try client.store.body(at: path).map { try LampPresentationDeckStore.decode($0).title }
+    }
+
+    private func rename(_ from: String, to name: String, in client: Client) throws {
+        let folder = store(client).decksDirectoryURL
+        try #require(Darwin.rename(
+            folder.appendingPathComponent(from).path, folder.appendingPathComponent(name).path
+        ) == 0)
+        try #require(try names(client) == [name])
+    }
+
+    /// Two rounds settle whatever there was to settle, and the third does nothing.
+    private func settle(_ clients: [Client]) async throws {
+        for _ in 0..<2 {
+            for client in clients {
+                _ = try await client.pass()
+                #expect(client.lastOutcome?.failures == [])
+            }
+        }
+        for client in clients { try await client.expectQuietPass() }
+    }
+
+    /// The person changes the case of a deck's file, on one Mac of two.
+    @Test func aDeckRenamedInCaseKeepsEveryEdit() async throws {
+        let mac = try Client()
+        defer { mac.remove() }
+        let other = try Client(sharing: mac.store)
+        defer { other.remove() }
+        try place(deck("talk", title: "First"), named: "talk.lampdeck", in: mac, at: 1_000)
+        try await settle([mac, other])
+        try rename("talk.lampdeck", to: "Talk.lampdeck", in: mac)
+        try await settle([mac, other])
+        #expect(try body(mac, lower) == "First")
+        // Edited here before a pass has seen the new name, then there.
+        for (client, name, title) in [(mac, "Talk.lampdeck", "Second"), (other, "talk.lampdeck", "Third")] {
+            try rename("talk.lampdeck", to: name, in: client)
+            try store(client).save(deck("talk", title: title))
+            try await settle([client, client === mac ? other : mac])
+            #expect(try body(mac, lower) == title)
+            for each in [mac, other] {
+                #expect(try store(each).decks().map(\.title) == [title])
+                #expect(try names(each) == ["talk.lampdeck"])
+            }
+            #expect(mac.store.body(at: upper) == nil)
+        }
+    }
+
+    /// The server's `Talk.lampdeck` states `talk`, and the store names the
+    /// deck made again `talk.lampdeck`.
+    @Test func aDeckDeletedAndMadeAgainIsNotReplacedByTheOneDeleted() async throws {
+        let mac = try Client()
+        defer { mac.remove() }
+        let other = try Client(sharing: mac.store)
+        defer { other.remove() }
+        try place(deck("talk", title: "Old"), named: "Talk.lampdeck", in: other, at: 1_000)
+        try await settle([other, mac])
+        try LampPresentationDeckSync.recordDeletion(
+            of: "talk", in: mac.library.rootURL, at: Date(timeIntervalSince1970: 2_000)
+        )
+        try store(mac).delete(id: "talk")
+        try store(mac).save(deck("talk", title: "New"))
+        try #require(try names(mac) == ["talk.lampdeck"])
+        try await settle([mac, other])
+        #expect(try body(mac, upper) == "New")
+        #expect(mac.store.body(at: lower) == nil)
+        for each in [mac, other] { #expect(try store(each).decks().map(\.title) == ["New"]) }
+    }
+
+    /// A backup restored where there were no decks, older or newer than what
+    /// the server has under the other case.
+    @Test(arguments: [500.0, 3_000_000_000])
+    func aRestoredDeckMeetsTheServersCopyUnderAnotherCase(restored: Double) async throws {
+        let mac = try Client()
+        defer { mac.remove() }
+        let other = try Client(sharing: mac.store)
+        defer { other.remove() }
+        try place(deck("talk", title: "Server"), named: "Talk.lampdeck", in: other, at: 1_000)
+        try await settle([other])
+        let backup = mac.root.appendingPathComponent("backup", isDirectory: true)
+        let folder = backup.appendingPathComponent(LampPresentationDeckPortableLayout.directoryPath, isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let file = folder.appendingPathComponent("talk.lampdeck")
+        try LampPresentationDeckStore.encodedUnvalidated(deck("talk", title: "Restored")).write(to: file)
+        try FileManager.default.setAttributes(
+            [.modificationDate: Date(timeIntervalSince1970: restored)], ofItemAtPath: file.path
+        )
+        #expect(try LampPresentationDeckSync.importDecks(from: backup, into: mac.library.rootURL) == [])
+        try #require(try names(mac) == ["talk.lampdeck"])
+        try await settle([mac, other])
+        let newest = restored > 1_000 ? "Restored" : "Server"
+        #expect(try body(mac, upper) == newest)
+        #expect(mac.store.body(at: lower) == nil)
+        for each in [mac, other] { #expect(try store(each).decks().map(\.title) == [newest]) }
+    }
+
+    /// A library that already has both, as an older Lamp left it, keeps what
+    /// each Mac has until the person says which is the newest.
+    @Test func bothSpellingsOnTheServerWaitForThePerson() async throws {
+        let mac = try Client()
+        defer { mac.remove() }
+        let other = try Client(sharing: mac.store)
+        defer { other.remove() }
+        try place(deck("talk", title: "First"), named: "talk.lampdeck", in: mac, at: 1_000)
+        try await settle([mac, other])
+        let old = try LampPresentationDeckStore.encodedUnvalidated(deck("talk", title: "Left behind"))
+        let revision = try #require(try await mac.store.write(old, to: upper, condition: .ifAbsent))
+        var bundle = try #require(try await LampSyncSettingsStore.read(from: mac.store)).bundle
+        bundle.manifest = try bundle.manifest.recordingWrite(upper, revision: revision, replacing: nil, at: 1_000_000)
+        _ = try await mac.store.write(bundle.encoded(), to: LampSyncFolderLayout.bundlePath, condition: .unconditional)
+        try store(mac).save(deck("talk", title: "Newest"))
+        let reason = "the server has it in files whose names differ only in case, “Talk.lampdeck” and “talk.lampdeck”, "
+            + "so it isn’t synced. Where its newest version is, export it, delete it, let Lamp sync, then import it."
+        for _ in 0..<2 {
+            for (client, title) in [(mac, "Newest"), (other, "First")] {
+                _ = try await client.pass()
+                #expect(client.lastOutcome?.failures == ["\(lower): \(reason)"])
+                #expect(try store(client).decks().map(\.title) == [title])
+            }
+        }
+        #expect(try body(mac, upper) == "Left behind")
+        #expect(try body(mac, lower) == "First")
+
+        // What the message says to do.
+        let exported = try #require(try store(mac).deck(id: "talk"))
+        try LampPresentationDeckSync.recordDeletion(of: "talk", in: mac.library.rootURL)
+        try store(mac).delete(id: "talk")
+        _ = try await mac.pass()
+        #expect(mac.store.body(at: upper) == nil && mac.store.body(at: lower) == nil)
+        try store(mac).save(exported)
+        try await settle([mac, other])
+        for each in [mac, other] { #expect(try store(each).decks().map(\.title) == ["Newest"]) }
+    }
+
+    /// A file put on the server by hand, which the library's list lacks.
+    @Test func aDeckIsNotFetchedOverTheOneHereUnderTheOtherCase() async throws {
+        let mac = try Client()
+        defer { mac.remove() }
+        try place(deck("talk", title: "Mine"), named: "talk.lampdeck", in: mac, at: 1_000)
+        try await settle([mac])
+        let dropped = try LampPresentationDeckStore.encodedUnvalidated(deck("talk", title: "Dropped in"))
+        _ = try await mac.store.write(dropped, to: upper, condition: .ifAbsent)
+        for _ in 0..<2 {
+            _ = try await mac.pass()
+            #expect(try store(mac).decks().map(\.title) == ["Mine"])
+            #expect(try body(mac, lower) == "Mine")
+            #expect(mac.lastOutcome?.failures == [
+                "\(upper): another file in the library differs from it only in case: \(lower)",
+            ])
+        }
     }
 
     /// A second name for a deck's file is no more its own than a copy is.

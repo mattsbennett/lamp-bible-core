@@ -396,6 +396,21 @@ public struct LampSyncLibrarySide: LampSyncSourceLibrary {
             lock.withLock { skipped.append(item) }
         }
 
+        private var gatheredDecks: [LampExactID: LampDatabaseFileRevision]?
+
+        /// The decks the gather held, by the path each is synced at.
+        func note(gatheredDecks: [LampExactID: LampDatabaseFileRevision]) {
+            lock.withLock { self.gatheredDecks = gatheredDecks }
+        }
+
+        /// Whether the deck in this file is the one the gather held at the
+        /// path, unchanged. Without a gather nothing was planned from it.
+        func gathered(_ file: URL, at path: String) -> Bool {
+            guard let held = lock.withLock({ gatheredDecks }) else { return true }
+            guard let revision = held[LampExactID(path)] else { return false }
+            return revision == (try? LampDatabaseFileRevision(url: file))
+        }
+
         private var damagedDecks: [(path: String, keptAs: String)] = []
         /// The deck files that stated no ID and gave way to the server's
         /// copy, and the name each is kept under beside it.
@@ -1113,6 +1128,9 @@ public struct LampSyncLibrarySide: LampSyncSourceLibrary {
             for _ in 0..<4 {
                 switch try LampSyncDeckRefusal.action(installing: arriving, named: name, in: deckStore, here: here) {
                 case .replace:
+                    // Saved here since the gather, or kept at another path:
+                    // the plan had nothing to weigh this copy against.
+                    guard learned.gathered(home, at: path) else { throw LampSyncBundlePass.ChangedDuringPass() }
                     try replaceDeck(at: home, with: url)
                 case .setAside:
                     damaged = try setAside(home) ?? damaged
@@ -1173,12 +1191,6 @@ public struct LampSyncLibrarySide: LampSyncSourceLibrary {
         try fileManager.copyItem(at: url, to: staged)
         let failure = exclusiveMoves.plainRename(staged.path, home.path)
         guard failure == 0 else { throw POSIXError(POSIXErrorCode(rawValue: failure) ?? .EIO) }
-        // The replaced file's name stays where it differs in case, and the
-        // next gather would look for the deck at another path than this one.
-        guard deckStore.ignoresCase else { return }
-        let name = home.lastPathComponent
-        let other = name == name.uppercased() ? name.lowercased() : name.uppercased()
-        _ = exclusiveMoves.plainRename(home.deletingLastPathComponent().appendingPathComponent(other).path, home.path)
     }
 
     private func installFile(from url: URL, to directory: URL, named path: String) throws {
