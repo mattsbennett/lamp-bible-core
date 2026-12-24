@@ -202,7 +202,7 @@ struct LampSyncLibraryPassInstallChecksTests {
         #expect(result.outcome.failures == [])
         #expect(result.heldWritings.map(\.waitingToSync) == [
             "“Mine” is waiting to sync. Its file “sun.png” can’t be found here or on the server. "
-                + "Copy its words into a new writing and add the pictures there. It’s only on this device."
+                + "Copy its words into a new writing and add the pictures there. The writing is only on this device."
         ])
         #expect(result.gaps.isEmpty)
         #expect(a.store.body(at: path) == server)

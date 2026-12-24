@@ -113,7 +113,7 @@ public struct LampWritingPictureFault: Codable, Equatable, Sendable {
         let elsewhere = switch onServer {
         case .earlier: " Your other devices still show the earlier version."
         case .later: " Your other devices show a version saved later."
-        case ServerCopy.none?: " It’s only on this device."
+        case ServerCopy.none?: " The writing is only on this device."
         case nil: ""
         }
         return "“\(name)” is waiting to sync. \(problem.prefix(1).uppercased() + problem.dropFirst()). \(remedy)\(elsewhere)"

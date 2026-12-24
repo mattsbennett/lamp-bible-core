@@ -930,7 +930,7 @@ struct OneBadPictureLinkTests {
             + "Your other devices still show the earlier version.")
         #expect(other.1 == "“Lent” was included, but it links to another writing’s picture, “the sun.png”.")
         #expect(try said("![Sun](lamp-media://w/sun.png)").0 == "“Lent” is waiting to sync. "
-            + "Its file “sun.png” can’t be found here or on the server. Take it out, and add it again if you have it. It’s only on this device.")
+            + "Its file “sun.png” can’t be found here or on the server. Take it out, and add it again if you have it. The writing is only on this device.")
         #expect(try said("![Sun](lamp-media://w/sun.png)").1 == "“Lent” was included, but its file “sun.png” can’t be found.")
         // Taken out of the words, a listed file would still be missing.
         #expect(try said("![Sun](media/pic)", media: Fault.missingListed.media).0.contains(
