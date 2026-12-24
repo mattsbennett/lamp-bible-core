@@ -20,9 +20,14 @@ unreadable, the phone stops sync. Going back to the old records would lose
 agreements made since the move.
 
 The records file can be complete before the claim commits. It cannot
-prove ownership. The phone writes `.lamp-phone-library` only after commit.
-A writable open can restore the marker from the claim or restore all ten
-claims from the marker, even in a replacement database. If both proofs
-are lost, the phone has to convert again before it can sync. It can take
-back personal data already in the library if the old store holds none. A
-read-only module it can’t prove it moved pauses that kind.
+prove ownership. The phone writes `.lamp-phone-library` only after
+commit. The marker then decides by itself that the old database stays
+closed, so nothing shows or changes its frozen rows. It is only read,
+for the removals still to be handed to core, the date of the claim and,
+in a wipe, whose an item set aside is. If the marker is lost, the next
+open writes it again from the claim. A finished wipe removes the old
+database too, unless something the wipe should have taken is still
+there. The next wipe then needs that date and those owners. If both
+proofs are lost, the phone has to convert again before it can sync. It
+can take back personal data already in the library if the old store
+holds none. A read-only module it can’t prove it moved pauses that kind.
