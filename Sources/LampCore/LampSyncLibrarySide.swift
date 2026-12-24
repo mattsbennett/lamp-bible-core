@@ -171,21 +171,17 @@ public struct LampSyncLibrarySide: LampSyncSourceLibrary {
         private var removedWritings: [LampExactID: [String]] = [:]
         private var kept: [LampExactID: LampSyncKeptExport] = [:]
 
-        private var held: [LampExactID: [LampWritingPictureFault]] = [:]
-        private var unsent: [LampExactID: Set<LampExactID>] = [:]
+        /// The latest export of each writings file.
+        private var exports: [LampExactID: LampLibrary.SyncWritings] = [:]
         private var unverified = Set<LampExactID>()
+        private var heldBack = Set<LampExactID>()
 
-        /// The latest export of a writings file: which writings here aren't
-        /// in it as they stand, and which of those the reader is told of.
-        func exported(_ path: String, held writings: [LampWritingPictureFault], unsent ids: Set<LampExactID>) {
-            lock.withLock {
-                held[LampExactID(path)] = writings.isEmpty ? nil : writings
-                unsent[LampExactID(path)] = ids
-            }
+        func exported(_ path: String, _ writings: LampLibrary.SyncWritings?) {
+            lock.withLock { exports[LampExactID(path)] = writings }
         }
 
         func holdsUnsentWritings(at path: String) -> Bool {
-            lock.withLock { unsent[LampExactID(path)]?.isEmpty == false }
+            lock.withLock { exports[LampExactID(path)]?.unsent.isEmpty == false }
         }
 
         /// Whether what an export repeats of the server's file was read at the
@@ -196,10 +192,20 @@ public struct LampSyncLibrarySide: LampSyncSourceLibrary {
             }
         }
 
-        func isUnverified(_ path: String) -> Bool { lock.withLock { unverified.contains(LampExactID(path)) } }
+        /// Of these files, those not to be sent, since what they repeat isn't
+        /// known to be the server's own.
+        func holdBackUnverified(_ paths: Set<String>) -> Set<String> {
+            lock.withLock {
+                let found = paths.filter { unverified.contains(LampExactID($0)) }
+                heldBack.formUnion(found.map(LampExactID.init))
+                return found
+            }
+        }
 
-        var heldWritings: [(path: String, faults: [LampWritingPictureFault])] {
-            lock.withLock { held.sorted { $0.key < $1.key }.map { ($0.key.string, $0.value) } }
+        var heldBackUnverified: Bool { lock.withLock { !heldBack.isEmpty } }
+
+        var writings: [(path: String, export: LampLibrary.SyncWritings)] {
+            lock.withLock { exports.sorted { $0.key < $1.key }.map { ($0.key.string, $0.value) } }
         }
 
         func keep(_ file: LampSyncKeptExport?, over path: String) {
@@ -476,6 +482,9 @@ public struct LampSyncLibrarySide: LampSyncSourceLibrary {
         /// The revision this device last agreed at a path. An upload is
         /// planned only while the server is still at it.
         let agreedRevision: (String) -> String?
+        let agreedDigest: (String) -> String?
+
+        func key(_ path: String) -> String { source + "\n" + path }
     }
     var serverWritings: ServerWritings?
     /// Whether a writing with a picture link that leads nowhere goes out
@@ -605,6 +614,17 @@ public struct LampSyncLibrarySide: LampSyncSourceLibrary {
         default: return
         }
         try await library.noteAgreed(moduleID: id, kind: kind, digest: digest)
+    }
+
+    /// The server has this device's last file at `path`, by the record. With
+    /// `allSent` false it may still lack rows the file has.
+    func noteWritingsOnServer(path: String, record: LampSyncFileRecords.Record, allSent: Bool) async throws {
+        guard let serverWritings, LampSyncFolderLayout.kind(of: path) == .module(.devotionals),
+              let id = LampSyncFolderLayout.remoteModuleID(of: path), let digest = record.uploadedDigest else { return }
+        try await library.noteWritingsOnServer(
+            editableID: LampExactID.same(id, Self.remoteWritingModuleID) ? nil : id, publishedID: id,
+            digest: digest, allSent: allSent, revision: record.effectiveRevision, under: serverWritings.key(path)
+        )
     }
 
     // MARK: - Installing
@@ -1440,7 +1460,7 @@ public struct LampSyncLibrarySide: LampSyncSourceLibrary {
     public func heldBack(from publishing: Set<String>) async throws -> Set<String> {
         // An export that repeats rows read at another revision must not
         // replace the file. The next pass reads it again.
-        let unverified = publishing.filter(gathered.isUnverified)
+        let unverified = gathered.holdBackUnverified(publishing)
         guard let pendingErasure else { return unverified }
         return unverified.union(try await library.pathsErased(after: pendingErasure, among: Array(publishing)))
     }
@@ -1837,7 +1857,7 @@ public struct LampSyncLibrarySide: LampSyncSourceLibrary {
         try fileManager.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
         gathered.serverRows(at: path, areVerified: true)
         if case .gathered = server, serverWritings == nil {
-            gathered.exported(path, held: [], unsent: [])
+            gathered.exported(path, nil)
             let bytes = if let editableID { try await library.editableModuleArchive(id: editableID) }
                 else { try await library.personalArchive(.writing, moduleID: Self.remoteWritingModuleID) }
             try bytes.write(to: file, options: .atomic)
@@ -1852,7 +1872,7 @@ public struct LampSyncLibrarySide: LampSyncSourceLibrary {
             case .gathered(let manifest): try await serverRows(at: path, for: ids, manifest: manifest)
             }
         }
-        gathered.exported(path, held: export.held, unsent: export.unsent)
+        gathered.exported(path, export)
         try export.bytes.write(to: file, options: .atomic)
         return (file, export.unsent)
     }
@@ -1861,7 +1881,7 @@ public struct LampSyncLibrarySide: LampSyncSourceLibrary {
         at path: String, for ids: Set<LampExactID>, manifest: LampSyncLibraryManifest
     ) async throws -> [LampExactID: LampPersonalWritingFile.Row] {
         guard let serverWritings else { return [:] }
-        let key = serverWritings.source + "\n" + path
+        let key = serverWritings.key(path)
         let agreed = serverWritings.agreedRevision(path)
         if let agreed, let known = await library.serverWritingRows(key, revision: agreed, for: ids) { return known }
         do {
@@ -1875,8 +1895,11 @@ public struct LampSyncLibrarySide: LampSyncSourceLibrary {
                 try found.data.write(to: scratch, options: .atomic)
                 return try LampPersonalWritingFile.rows(inFileAt: scratch, for: ids)
             }
+            // Some servers give no revision with the file. The very bytes
+            // last agreed are as good.
             gathered.serverRows(
                 at: path, areVerified: found.revision != nil && LampSyncConditionalWrite.namesSameRevision(found.revision, agreed)
+                    || serverWritings.agreedDigest(path) == LampSyncContentRevision.digest(for: found.data)
             )
             if let revision = found.revision {
                 await library.noteServerWritingRows(rows, asked: ids, key, revision: revision)

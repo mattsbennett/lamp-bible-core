@@ -77,16 +77,20 @@ public struct LampSyncWritingFiles: Sendable {
         private(set) var clearedPictures: Set<String> = []
         public fileprivate(set) var deletions: [String: Int64] = [:]
 
-        init(rows: Rows, inUse: Set<String>?) {
+        /// `apart` are rows whose files take no part in sync, as a draft's
+        /// don't: another device deleted the writing, and its words here never
+        /// reached it (`LampWaitingWritings`).
+        init(rows: Rows, inUse: Set<String>?, apart: [String] = []) {
             (self.rows, self.inUse) = (rows, inUse)
             held = Set(rows.held.map(LampBookMediaFiles.fileSystemKey))
             heldIDs = Set(rows.held.map(LampExactID.init))
             let open = (inUse ?? []) + rows.awaiting
             self.open = Set(open.map(LampBookMediaFiles.fileSystemKey))
             moving = Set(rows.moving.map(LampBookMediaFiles.fileSystemKey))
-            drafts = self.open.union(moving).subtracting(held)
+            drafts = self.open.union(moving).subtracting(held).union(apart.map(LampBookMediaFiles.fileSystemKey))
             movingFolders = Self.folders(of: rows.moving, without: heldIDs)
             folders = movingFolders.union(Self.folders(of: open, without: heldIDs))
+                .union(Self.folders(of: apart, without: []))
             onlyFolders = inUse == nil ? Self.folders(of: rows.held, without: []) : nil
         }
 
@@ -143,11 +147,11 @@ public struct LampSyncWritingFiles: Sendable {
         /// Asks of the shared files. A document's folder is asked by `withholds`.
         func isDraft(_ id: String) -> Bool {
             let key = LampBookMediaFiles.fileSystemKey(id)
-            return inUse == nil ? !held.contains(key) : drafts.contains(key)
+            return inUse == nil && !held.contains(key) || drafts.contains(key)
         }
 
         private func isDraftFolder(_ folder: String) -> Bool {
-            onlyFolders.map { !$0.contains(folder) } ?? folders.contains(folder)
+            onlyFolders?.contains(folder) == false || folders.contains(folder)
         }
 
         /// With a row, sync normally. Otherwise an editor or a pending move

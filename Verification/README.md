@@ -31,7 +31,7 @@ the code it describes:
   any error or warning.
 - **The model and Swift answer alike.** The model's last section prints a table
   for each decision that has a Swift counterpart: its inputs and the model's
-  answer, 32,275 cases across 122 decisions. `SyncModelConformanceTests` asks the
+  answer, 32,338 cases across 123 decisions. `SyncModelConformanceTests` asks the
   shipped Swift decision every one of those questions. A decision changed on one
   side and not the other fails the suite and names the case that differs. So
   does a table with no Swift check, or a check with no table.
@@ -814,7 +814,9 @@ and the file stays named (`referencedMediaPhaseComplete`,
 `failedMediaStopsAnArrival`). A writing whose picture links can't all be
 followed stays on its device, and the file repeats the server's own row for it
 (`publishedWritingRow`, `theRowLeftBehindNeverReplacesTheWordsHere`,
-`anOutOfDateReadIsNeverRepeated`). In the pass, a
+`anOutOfDateReadIsNeverRepeated`). Words kept back like that are neither
+replaced by a later copy nor taken by a deletion made elsewhere
+(`wordsHeldBackAreNeverReplaced`, `aDeletionElsewhereLeavesWordsHeldBack`). In the pass, a
 media file is a library member like any other: one with no local copy is
 downloaded, and an upload is decided by digest against the records. A notes
 or writing picture outside the collections stays on the server but is

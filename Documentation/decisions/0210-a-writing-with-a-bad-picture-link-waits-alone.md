@@ -25,16 +25,27 @@ on and the words go out as they are.
 
 ## Consequences
 
-- The row left on the server is always from an earlier second than the words
-  waiting here, so it can't replace them. A save made elsewhere later still
-  does, as over any writing.
-- The server's row has to be read to be repeated. An answer from another
-  revision than the one the upload replaces holds the upload back, or an out
-  of date copy could undo a newer row.
+- Words can wait for weeks while every other device shows an earlier version,
+  or none. So a device keeps its own record of which are waiting, until the
+  server is known to have them, and nothing done elsewhere takes them. A later
+  save there is set aside for the person to choose. After a deletion there the
+  writing stays on this device alone, with its files out of sync, until it is
+  mended or saved again. A deletion made here is final.
+- Only words sync has kept back are treated so. An edit that simply hasn't
+  been sent yet gives way to a later save or deletion, as over any writing.
+- The server's row has to be read to be repeated. An answer that is neither
+  the revision nor the bytes last agreed holds the upload back, or an out of
+  date copy could undo a newer row. The pass then asks for another.
 - Agreement leaves waiting words out, so if their module is deleted elsewhere
   they are rescued.
-- The person is told the writing's title and what is wrong. It goes out by
-  itself once that is mended.
+- The person is told the writing's title, the link or file, and what mends
+  it. It goes out by itself then. A row passed on from another device is
+  listed for the app but isn't this person's to mend.
+- A picture link with a title is held back as well, even to the writing's own
+  picture: older devices read the title as part of the filename.
+- A module or backup a person exports holds the words as written. Imported on
+  a device with an older version, it gives that device a writing which stops
+  its sync.
 - An example link inside a code block is held back too, since older devices
   read it as a link.
 - A list of pictures that can't be read still waits after the second step:

@@ -51,7 +51,9 @@ struct OneBadPictureLinkTests {
         var path: String { "Writing/\(publishedID).lamp" }
     }
 
-    private let start = 1_700_000_000
+    /// Later than the date any file here is written, so that a deletion at a
+    /// fixed time comes after the files it takes.
+    private let start = 1_900_000_000
 
     private func writing(
         _ id: String, _ text: String, media: String? = nil, in place: Place = .collection, at second: Int
@@ -198,18 +200,232 @@ struct OneBadPictureLinkTests {
         }
     }
 
-    /// A later save elsewhere still wins, as it does over any writing.
-    @Test func aLaterSaveElsewhereReplacesAWaitingWriting() async throws {
+    /// The other device saved without seeing the words here, however long
+    /// they have waited, so the person is given both.
+    @Test(arguments: Place.allCases) func aLaterSaveElsewhereIsSetAsideBesideWaitingWords(in place: Place) async throws {
+        try await pair(place) { a, b in
+            for id in ["w", "x"] { try await save(id, "First", in: place, at: start + 10, on: a) }
+            for client in [a, b] { try await pass(client) }
+            try await save(.anotherWriting, in: place, at: start + 20, on: a)
+            try await pass(a, held: ["w"])
+            for id in ["w", "x"] { try await save(id, "Later", in: place, at: start + 30, on: b) }
+            try await pass(b)
+
+            _ = try await a.pass()
+            #expect(try await words(a, place) == ["w": Fault.anotherWriting.text, "x": "Later"])
+            let conflict = try #require(try await a.library.pendingSyncConflicts().first)
+            guard case .devotional(_, let theirs) = try await a.library.syncConflictCopies(id: conflict.id) else {
+                Issue.record("No copy set aside"); return
+            }
+            #expect(theirs.content == "Later")
+            #expect(a.lastResult?.heldWritings.map(\.onServer) == [.later])
+            _ = try await b.pass()
+            #expect(try await words(b, place) == ["w": "Later", "x": "Later"])
+            try await quiet(a, b)
+
+            // Mended by its next save, which is later than both.
+            try await save("w", "Mended", in: place, at: start + 40, on: a)
+            _ = try await a.pass()
+            try await pass(b)
+            #expect(try await words(b, place) == ["w": "Mended", "x": "Later"])
+            // The server has these words now, so the next save elsewhere is taken.
+            _ = try await a.library.resolveSyncConflict(id: conflict.id, keeping: .thisDevice)
+            _ = try await a.pass()
+            try await pass(b)
+            let second = try #require(try await b.library.storedWriting(moduleID: place.moduleID, id: "w")?.lastModified)
+            try await save("w", "Theirs", in: place, at: Int(second.timeIntervalSince1970) + 10, on: b)
+            for client in [b, a] { try await pass(client) }
+            #expect(try await words(a, place)["w"] == "Theirs")
+            try await quiet(a, b)
+        }
+    }
+
+    /// Its picture turning up sends no older words over the later ones.
+    @Test func waitingWordsDoNotGoOverALaterCopySetAside() async throws {
         try await pair { a, b in
             try await save("w", "First", at: start + 10, on: a)
-            try await pass(a)
-            try await pass(b)
-            try await save(.anotherWriting, at: start + 20, on: a)
+            for client in [a, b] { try await pass(client) }
+            try await save(.missingLinked, at: start + 20, on: a)
             try await pass(a, held: ["w"])
             try await save("w", "Later", at: start + 30, on: b)
             try await pass(b)
-            try await pass(a)
-            #expect(try await words(a) == ["w": "Later"])
+            _ = try await a.pass()
+            _ = try place("sun.png", on: a)
+            for client in [a, b, a] { _ = try await client.pass() }
+            #expect(try serverRow(in: a.store)?.contentJSON == "Later")
+            #expect(try await words(a)["w"] == Fault.missingLinked.text)
+            let conflict = try #require(try await a.library.pendingSyncConflicts().first)
+            _ = try await a.library.resolveSyncConflict(id: conflict.id, keeping: .thisDevice)
+            for client in [a, b] { try await pass(client) }
+            #expect(try await words(b)["w"] == Fault.missingLinked.text)
+            try await quiet(a, b)
+        }
+    }
+
+    private func delete(_ id: String, _ place: Place, on client: Client) async throws {
+        switch place {
+        case .collection: try await client.library.deletePersonalDevotional(id: id)
+        case .module: try await client.library.deleteEditableModuleWriting(moduleID: place.moduleID, id: id)
+        }
+    }
+
+    /// A document, marks and a presentation, as each device has them.
+    private func besideTheWriting(_ client: Client) throws -> [String] {
+        let documents = LampWritingDocumentStore(rootURL: client.documentsRoot)
+        return try documents.documents(writingID: "w").map(\.name)
+            + LampWritingReviewStore(rootURL: client.library.rootURL).writingIDs()
+            + LampPresentationDeckStore(rootURL: client.library.rootURL).decks().map(\.title)
+    }
+
+    private func putBesideTheWriting(on client: Client) throws {
+        let documents = LampWritingDocumentStore(rootURL: client.documentsRoot)
+        try #require(try documents.write(Data("Outline".utf8), writingID: "w", name: "outline.md", replacing: nil))
+        try LampWritingReviewStore(rootURL: client.library.rootURL)
+            .save(LampWritingReview(writingID: "w").markingAssistantChange(from: "old", to: "new"))
+        var deck = LampPresentationDeck(title: "Dawn", slides: [
+            .init(layout: .scripture, blocks: [.init(kind: .title, text: "Dawn")])
+        ])
+        deck.source = .init(kind: .writing, id: "w")
+        let files = [
+            try LampPresentationDeckStore(rootURL: client.library.rootURL).save(deck),
+            try documents.url(writingID: "w", name: "outline.md"),
+        ]
+        for file in files {
+            try FileManager.default.setAttributes(
+                [.modificationDate: Date(timeIntervalSince1970: TimeInterval(start + 10))], ofItemAtPath: file.path
+            )
+        }
+    }
+
+    private func at<T>(_ second: Int, _ work: () async throws -> T) async throws -> T {
+        try await LampLibrary.$fixedMilliseconds.withValue(Int64(start + second) * 1_000, operation: work)
+    }
+
+    /// What another device deleted was an earlier version. The words here
+    /// stay, on this device alone.
+    @Test(arguments: Place.allCases) func waitingWordsOutliveADeletionElsewhere(in place: Place) async throws {
+        try await pair(place) { a, b in
+            let media = a.library.rootURL.appendingPathComponent("Media/Devotionals/w/moon.png")
+            let text = Fault.anotherWriting.text + " ![Moon](lamp-media://w/moon.png)"
+            try await at(10) {
+                _ = try self.place("moon.png", on: a)
+                try putBesideTheWriting(on: a)
+                for id in ["w", "x"] {
+                    try await save(id, id == "w" ? "First ![Moon](lamp-media://w/moon.png)" : "First", in: place, at: start + 10, on: a)
+                }
+                for client in [a, b, a] { try await pass(client) }
+            }
+            try await at(20) {
+                try await save("w", text, in: place, at: start + 20, on: a)
+                for client in [a, b] { try await pass(client, held: client === a ? ["w"] : []) }
+            }
+            #expect(a.lastResult?.heldWritings.map(\.onServer) == [.earlier])
+            let day = 100_000
+            try await at(day) {
+                #expect(try besideTheWriting(b) == ["outline.md", "w", "Dawn"])
+                for id in ["w", "x"] { try await delete(id, place, on: b) }
+                try await pass(b)
+                for _ in 1...3 {
+                    try await pass(a, held: ["w"])
+                    #expect(a.lastResult?.heldWritings.map(\.onServer) == [LampWritingPictureFault.ServerCopy.none])
+                    try await pass(b)
+                }
+                #expect(try await words(a, place) == ["w": text])
+                #expect(try Data(contentsOf: media) == Data("sun".utf8))
+                #expect(try await words(b, place) == [:])
+                #expect(try serverRow("w", place, in: a.store) == nil)
+                #expect(try besideTheWriting(a) == ["outline.md", "w", "Dawn"])
+                #expect(try besideTheWriting(b) == [])
+                #expect(a.store.paths.filter { path in
+                    ["moon", "outline", "Presentations/", "WritingReview/"].contains { path.contains($0) }
+                } == [])
+                try await quiet(a, b)
+            }
+            // Mended, it goes everywhere again, picture and all.
+            try await at(day + 10) {
+                try await save("w", "Mended ![Moon](lamp-media://w/moon.png)", in: place, at: start + day + 10, on: a)
+                // Its other files follow the row, a pass later.
+                for client in [a, b, b] { try await pass(client) }
+                #expect(try await words(b, place) == ["w": "Mended ![Moon](lamp-media://w/moon.png)"])
+                #expect(try Data(contentsOf: b.library.rootURL.appendingPathComponent("Media/Devotionals/w/moon.png")) == Data("sun".utf8))
+                #expect(try besideTheWriting(b) == ["outline.md", "w", "Dawn"])
+                try await quiet(a, b)
+            }
+            // And now that the server has had it, a deletion takes it as any other.
+            try await at(day * 2) {
+                try await delete("w", place, on: b)
+                for client in [b, a, a] { _ = try await client.pass() }
+                #expect(try await words(a, place) == [:])
+                #expect(try besideTheWriting(a) == [])
+                try await quiet(a, b)
+            }
+        }
+    }
+
+    /// Sent words that merely come from a row with a bad link here are no
+    /// one's to keep.
+    @Test func aRowPassedOnGoesWithItsDeletion() async throws {
+        try await pair { a, b in
+            try await at(10) {
+                try await seed([phoneRow(.anotherWriting)], in: a.store)
+                for client in [a, b] { try await pass(client) }
+                try await save("mine", "Mine", at: start + 10, on: a)
+                for client in [a, b] { try await pass(client) }
+            }
+            try await at(100_000) {
+                try await b.library.deletePersonalDevotional(id: "w")
+                for client in [b, a] { try await pass(client) }
+                #expect(try await words(a) == ["mine": "Mine"])
+                try await quiet(a, b)
+            }
+        }
+    }
+
+    /// The picture turns up after the deletion: whole again, it goes back out.
+    @Test func aDeletedWaitingWritingReturnsOnceItsPictureIsFound() async throws {
+        try await pair { a, b in
+            try await at(10) {
+                try await save("w", "First", at: start + 10, on: a)
+                for client in [a, b] { try await pass(client) }
+                try await save(.missingLinked, at: start + 11, on: a)
+                try await pass(a, held: ["w"])
+            }
+            try await at(100_000) {
+                try await b.library.deletePersonalDevotional(id: "w")
+                for client in [b, a] { try await pass(client, held: client === a ? ["w"] : []) }
+                _ = try place("sun.png", on: a)
+                for client in [a, b] { try await pass(client) }
+                #expect(try await words(b) == ["w": Fault.missingLinked.text])
+                #expect(try await words(a) == ["w": Fault.missingLinked.text])
+                try await quiet(a, b)
+            }
+        }
+    }
+
+    @Test(arguments: Place.allCases) func aDeletionMadeHereStillTakesWaitingWords(in place: Place) async throws {
+        try await pair(place) { a, b in
+            try await at(10) {
+                try await save("w", "First", in: place, at: start + 10, on: a)
+                for client in [a, b] { try await pass(client) }
+                try await save(.anotherWriting, in: place, at: start + 11, on: a)
+                try await pass(a, held: ["w"])
+            }
+            try await at(100_000) {
+                try await delete("w", place, on: a)
+                for client in [a, b] {
+                    try await pass(client)
+                    #expect(try await words(client, place) == [:])
+                }
+                try await quiet(a, b)
+            }
+            // A writing that takes the ID later doesn't wait in its place, so
+            // it gives way to a later save as any other does.
+            try await at(100_200) {
+                try await save("w", "Here", in: place, at: start + 100_100, on: a)
+                try await save("w", "There", in: place, at: start + 100_200, on: b)
+                for client in [b, a] { try await pass(client) }
+                #expect(try await words(a, place) == ["w": "There"])
+            }
         }
     }
 
@@ -237,26 +453,30 @@ struct OneBadPictureLinkTests {
         }
     }
 
-    /// Where the other device held both writings, its deletion covers them,
-    /// and a waiting one fares as any edit made here before the deletion.
-    @Test func aWaitingWritingMeetsADeletionLikeAnyUnsentEdit() async throws {
+    /// The module's deletion covers both writings, since the other device
+    /// had both. An ordinary edit from before it goes. The words it never
+    /// saw are rescued into My Writing.
+    @Test func aModulesDeletionTakesAnOfflineEditAndLeavesWaitingWords() async throws {
         try await pair(.module) { a, b in
-            let day = Int64(start) * 1_000
-            try await LampLibrary.$fixedMilliseconds.withValue(day + 10_000) {
+            try await at(10) {
                 for id in ["w", "x"] { try await save(id, "First", in: .module, at: start + 10, on: a) }
                 for client in [a, b, a] { try await pass(client) }
             }
-            try await LampLibrary.$fixedMilliseconds.withValue(day + 20_000) {
+            try await at(20) {
                 try await save(.anotherWriting, in: .module, at: start + 20, on: a)
                 try await pass(a, held: ["w"])
                 try await save("x", "Offline", in: .module, at: start + 20, on: a)
             }
-            try await LampLibrary.$fixedMilliseconds.withValue(day + 90_000_000) {
+            try await at(100_000) {
                 try await b.library.deleteEditableModule(id: "daily")
                 _ = try await b.pass()
                 _ = try await a.pass()
-                let kept = try await words(a).values
-                #expect(kept.contains("Offline") == kept.contains(Fault.anotherWriting.text))
+                #expect(try await a.library.editableModule(id: "daily") == nil)
+                #expect(try await Array(words(a).values) == [Fault.anotherWriting.text])
+                try await pass(a, held: ["w"])
+                try await pass(b)
+                #expect(try await words(b) == [:])
+                try await quiet(a, b)
             }
         }
     }
@@ -286,8 +506,30 @@ struct OneBadPictureLinkTests {
             try await save("w", "More. " + Fault.missingLinked.text, at: start + 20, on: a)
             try await pass(a)
             #expect(try Data(contentsOf: file) == Data("sun".utf8))
+            // It came too late for this pass to send its writing.
+            #expect(a.lastResult?.needsAnotherPass == true)
             try await pass(a)
+            #expect(a.lastResult?.needsAnotherPass == false)
             #expect(try serverRow(in: a.store)?.contentJSON == "More. " + Fault.missingLinked.text)
+        }
+    }
+
+    /// The library still names the picture, but no one has it any more.
+    @Test(arguments: Place.allCases) func aPictureGoneFromEverywhereIsReported(in place: Place) async throws {
+        try await pair(place) { a, _ in
+            try await save(.missingLinked, in: place, at: start + 10, on: a)
+            let file = try self.place("sun.png", on: a)
+            try await pass(a)
+            try FileManager.default.removeItem(at: file)
+            try await a.store.delete(path: "WritingMedia/\(place.publishedID)/w/sun.png", condition: .unconditional)
+            // With nothing new to send, there is nothing to say of it.
+            try await pass(a)
+            #expect(a.lastResult?.passedOnWritings.map(\.title) == ["w"])
+            try await save("w", "More. " + Fault.missingLinked.text, in: place, at: start + 20, on: a)
+            for _ in 1...3 {
+                try await pass(a, held: ["w"])
+                #expect(a.lastResult?.needsAnotherPass == false)
+            }
         }
     }
 
@@ -307,9 +549,13 @@ struct OneBadPictureLinkTests {
             row.moduleID = place.publishedID
             try await seed([row], place, in: a.store)
             try await pass(a)
+            #expect(a.lastResult?.passedOnWritings.map(\.title) == ["w"])
+            #expect(a.lastResult?.gaps.isEmpty == true)
             #expect(try await words(a, place) == ["w": fault.text])
             #expect(try serverRow("w", place, in: a.store) == row)
             try await a.expectQuietPass()
+            #expect(a.lastResult?.passedOnWritings.map(\.title) == ["w"])
+            #expect(a.lastResult?.gaps.isEmpty == true)
 
             try await save("mine", "Mine", in: place, at: start + 20, on: a)
             try await pass(a)
@@ -381,21 +627,23 @@ struct OneBadPictureLinkTests {
             let sent = writing("w", Fault.missingListed.text, media: Fault.missingListed.media, at: start + 10)
             try await seed([LampPersonalWritingFile.rowAsWritten(for: sent, moduleID: "writing")], in: a.store)
             for client in [a, b, b] { try await pass(client) }
-            #expect(b.lastResult?.gaps.map(\.path) == ["WritingMedia/writing/w/sun.png"])
+            #expect(b.lastResult?.passedOnWritings.map(\.missingFiles) == [["sun.png"]])
             let revision = try await a.store.revision(path: Place.collection.path)
             _ = try place("sun.png", on: a)
             try await pass(a)
             #expect(try await a.store.revision(path: Place.collection.path) == revision)
             try await pass(b)
             #expect(try Data(contentsOf: b.library.rootURL.appendingPathComponent("Media/Devotionals/w/sun.png")) == Data("sun".utf8))
-            #expect(b.lastResult?.gaps.isEmpty == true)
+            #expect(b.lastResult?.passedOnWritings.isEmpty == false)
+            try await pass(b)
+            #expect(b.lastResult?.passedOnWritings.isEmpty == true)
         }
     }
 
     // MARK: - What still stops
 
     private final class FaultyStore: MemoryStore, @unchecked Sendable {
-        enum Answer { case fails, absent, body(Data, String) }
+        enum Answer { case fails, absent, unversioned, body(Data, String) }
         struct Refused: LocalizedError { var errorDescription: String? { "The server refused it." } }
         private let answers = NSLock()
         private var next: [String: Answer] = [:]
@@ -404,6 +652,7 @@ struct OneBadPictureLinkTests {
             switch answers.withLock({ next[path] }) {
             case .fails: throw Refused()
             case .absent: return nil
+            case .unversioned: return try await super.read(path: path).map { LampSyncRemoteFile(data: $0.data, revision: nil) }
             case .body(let data, let revision): return LampSyncRemoteFile(data: data, revision: revision)
             case nil: return try await super.read(path: path)
             }
@@ -447,12 +696,36 @@ struct OneBadPictureLinkTests {
             try await save(.anotherWriting, in: place, at: start + 30, on: a)
             try await save("fine", "Fine", in: place, at: start + 30, on: a)
             store.answer(place.path, .body(old.data, try #require(old.revision)))
-            _ = try await a.pass()
-            #expect(try serverRow("w", place, in: store) == row)
+            for _ in 1...3 {
+                _ = try await a.pass()
+                #expect(try serverRow("w", place, in: store) == row)
+                #expect(a.lastResult?.needsAnotherPass == true)
+            }
             store.answer(place.path, nil)
             try await pass(a, held: ["w"])
             #expect(try serverRow("w", place, in: store) == row)
             #expect(try serverRow("fine", place, in: store)?.contentJSON == "Fine")
+            #expect(a.lastResult?.needsAnotherPass == false)
+        }
+    }
+
+    /// Some servers name no revision with a file. What was last agreed can
+    /// then be told by its bytes.
+    @Test(arguments: Place.allCases) func aServerThatNamesNoRevisionStillTakesTheOthers(in place: Place) async throws {
+        let store = FaultyStore()
+        try await pair(place, store: store) { a, _ in
+            try await save("w", "First", in: place, at: start + 10, on: a)
+            try await pass(a)
+            let row = try #require(try serverRow("w", place, in: store))
+            store.answer(place.path, .unversioned)
+            for round in 1...2 {
+                try await save(.anotherWriting, in: place, at: start + 20 + round, on: a)
+                try await save("fine", "Fine \(round)", in: place, at: start + 20 + round, on: a)
+                try await pass(a, held: ["w"])
+                #expect(a.lastResult?.needsAnotherPass == false)
+                #expect(try serverRow("w", place, in: store) == row)
+                #expect(try serverRow("fine", place, in: store)?.contentJSON == "Fine \(round)")
+            }
         }
     }
 
@@ -488,7 +761,97 @@ struct OneBadPictureLinkTests {
             try await pass(a, held: ["w"])
             #expect(a.store.reads(of: Place.collection.path) == reads)
             #expect(await a.library.personalArchiveCompiles == compiles)
+            // Nor does each save while it waits.
+            for round in 1...3 {
+                try await save("fine", "Fine \(round)", at: start + 30 + round, on: a)
+                try await pass(a, held: ["w"])
+                #expect(try serverRow("fine", in: a.store)?.contentJSON == "Fine \(round)")
+            }
+            #expect(a.store.reads(of: Place.collection.path) == reads)
         }
+    }
+
+    /// The picture is lost everywhere. The writing's list was only ever made
+    /// from its links as it went out, so nothing of it is waiting.
+    @Test func wordsTheServerHasDoNotWaitForWantOfAList() async throws {
+        try await pair { a, _ in
+            try await save(.missingLinked, at: start + 10, on: a)
+            let file = try place("sun.png", on: a)
+            try await pass(a)
+            #expect(try await a.library.personalDevotional(id: "w")?.mediaJSON == nil)
+            try FileManager.default.removeItem(at: file)
+            try await a.store.delete(path: "WritingMedia/writing/w/sun.png", condition: .unconditional)
+            try await save("fine", "Fine", at: start + 20, on: a)
+            try await pass(a)
+            #expect(a.lastResult?.passedOnWritings.map(\.title) == ["w"])
+        }
+    }
+
+    /// What an app asks before it lets another device answer for a writing.
+    @Test(arguments: Place.allCases) func oneWaitingWritingDoesNotMakeTheOthersUnsent(in place: Place) async throws {
+        try await pair(place) { a, _ in
+            func unsent(_ id: String) async throws -> Bool {
+                try await a.library.isWritingUnsent(
+                    id, inModule: place.moduleID, agreedDigest: a.record(place.path)?.uploadedDigest
+                )
+            }
+            try await save("fine", "Fine", in: place, at: start + 10, on: a)
+            #expect(try await unsent("fine"))
+            try await pass(a)
+            #expect(try await !unsent("fine"))
+            try await save(.anotherWriting, in: place, at: start + 20, on: a)
+            #expect(try await unsent("w"))
+            try await pass(a, held: ["w"])
+            #expect(try await unsent("w"))
+            #expect(try await !unsent("fine"))
+            try await save("fine", "Finer", in: place, at: start + 30, on: a)
+            #expect(try await unsent("fine"))
+        }
+    }
+
+    // MARK: - What the person is told
+
+    @Test func eachMessageNamesTheTroubleAndWhatMendsIt() throws {
+        let client = try Client()
+        defer { client.remove() }
+        _ = try place("moon.png", on: client)
+        func said(_ text: String, media: String? = nil, _ onServer: LampWritingPictureFault.ServerCopy? = LampWritingPictureFault.ServerCopy.none) throws -> (String, String) {
+            var own = writing("w", text, media: media, at: start)
+            own = LampDevotional(id: "w", moduleID: own.moduleID, moduleName: "", title: "Lent", content: text, mediaJSON: media,
+                                 created: own.created, lastModified: own.lastModified)
+            do {
+                _ = try LampPersonalWritingFile.row(for: own, normalizingMediaIn: client.library.rootURL)
+                Issue.record("Nothing wrong with \(text)")
+                return ("", "")
+            } catch {
+                var fault = LampWritingPictureFault(own, error: error, mediaRootURL: client.library.rootURL)
+                let left = fault.leftOut
+                fault.onServer = onServer
+                return (fault.waitingToSync, left)
+            }
+        }
+        let other = try said("![Sun](lamp-media://other/the%20sun.png \"Dawn\")", .earlier)
+        #expect(other.0 == "“Lent” is waiting to sync. It links to another writing’s picture, “the sun.png”. "
+            + "Take the link out, and add the picture to this writing if you want it here. "
+            + "Your other devices still show the earlier version.")
+        #expect(other.1 == "“Lent” was included, but it links to another writing’s picture, “the sun.png”.")
+        #expect(try said("![Sun](lamp-media://w/sun.png)").0 == "“Lent” is waiting to sync. "
+            + "Its file “sun.png” can’t be found here or on the server. Take it out, and add it again if you have it. It’s only on this device.")
+        #expect(try said("![Sun](lamp-media://w/sun.png)").1 == "“Lent” was included, but its file “sun.png” can’t be found.")
+        // Taken out of the words, a listed file would still be missing.
+        #expect(try said("![Sun](media/pic)", media: Fault.missingListed.media).0.contains(
+            "can’t be found here or on the server. Copy its words into a new writing and add the pictures there."
+        ))
+        #expect(try said("![Sun](lamp-media://w)", .later).0 == "“Lent” is waiting to sync. Lamp can’t follow this link in it: `lamp-media://w`. "
+            + "Take it out and add the picture again. Your other devices show a version saved later.")
+        #expect(try said("![Moon](lamp-media://w/moon.png \"Night\")").0.contains(
+            "Older versions of Lamp can’t read a picture link with a title: `lamp-media://w/moon.png \"Night\"`. Take it out and add the picture again."
+        ))
+        #expect(try said("Words", media: Fault.unreadableList.media).0.contains(
+            "Its list of pictures can’t be read. Copy its words into a new writing and add the pictures there."
+        ))
+        let long = try said("![Sun](lamp-media://w/a/" + String(repeating: "b", count: 200) + ".png)").0
+        #expect(long.contains("`lamp-media://w/a/bbb") && long.contains("b…`") && long.count < 230)
     }
 
     /// One bad link used to hide the writing's own pictures too.
@@ -516,6 +879,9 @@ struct OneBadPictureLinkTests {
         let faults = try await a.library.exportModuleAsWritten(moduleID: "daily", format: .lamp, to: file)
         #expect(faults.map(\.title) == ["w"])
         #expect(faults.first?.reason == fault.reason)
+        let alone = a.root.appendingPathComponent("writing.lamp")
+        let mine = try await a.library.exportPersonalModule(.writing, format: .lamp, to: alone)
+        #expect(mine.map(\.title) == ["mine"])
         #expect(try await a.library.exportPortableBackup(to: backup).pictureFaults.map(\.title) == ["w", "mine"])
 
         try await b.library.importEditableModule(from: file)

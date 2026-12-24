@@ -333,7 +333,7 @@ struct SyncModelConformanceTests {
             let decision = LampSyncMerge.decide(
                 localModified: Int(f[1]), incomingModified: Int(f[2]), sameContent: f[3] == "true"
             )
-            return "\(LampSyncMerge.importOutcome(decision, forSync: f[0] == "true"))" == f[4]
+            return "\(LampSyncMerge.importOutcome(decision, forSync: f[0] == "true", neverSent: f[4] == "true"))" == f[5]
         }
     }
 

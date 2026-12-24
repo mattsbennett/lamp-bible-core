@@ -1170,11 +1170,12 @@ public actor LampLibrary {
     /// Exports one of the default editable collections as a portable module.
     /// Unlike installed-module exports, this archive is assembled from the
     /// current contents of the user's library at export time.
+    @discardableResult
     public func exportPersonalModule(
         _ personalModule: LampPersonalModule,
         format: LampModuleExportFormat,
         to destinationURL: URL
-    ) throws {
+    ) throws -> [LampWritingPictureFault] {
         guard Self.supportedExportFormats(for: personalModule).contains(format) else {
             throw LampLibraryError.invalidPersonalContent(
                 "\(personalModule.name) cannot be represented as Markdown. Export it as a Lamp module instead."
@@ -1187,6 +1188,9 @@ public actor LampLibrary {
         case .lamp:
             try personalModuleArchive(for: personalModule)
                 .write(to: destinationURL, options: [.atomic])
+            return personalModule == .writing ? try personalDevotionals().compactMap { writing in
+                try LampPersonalWritingFile.exportedRow(for: writing, moduleID: writing.moduleID, mediaRootURL: rootURL).fault
+            } : []
         case .markdown:
             let markdown: String
             switch personalModule {
@@ -1207,6 +1211,7 @@ public actor LampLibrary {
             }
             try (markdown.trimmingCharacters(in: .whitespacesAndNewlines) + "\n")
                 .write(to: destinationURL, atomically: true, encoding: .utf8)
+            return []
         }
     }
 
@@ -4366,10 +4371,14 @@ public actor LampLibrary {
                 // only one who can say which version they meant. An import
                 // they asked for still stops and says so, because there is
                 // someone right there to tell.
-                let outcome = LampSyncMerge.importOutcome(decision, forSync: forSync)
+                let waits = try forSync && LampWaitingWritings.holds(db, local.id)
+                let outcome = LampSyncMerge.importOutcome(
+                    decision, forSync: forSync, neverSent: waits && !sameContent
+                )
                 if forSync && !LampSyncMerge.fileAnswers(
                     outcome, localModified: localTime, incomingModified: remoteTime, sameContent: sameContent
                 ) { answered.remove(key) }
+                if waits && sameContent { try LampWaitingWritings.end(db, [LampExactID(local.id)]) }
                 switch outcome {
                 case .stop:
                     throw LampLibraryError.importConflict("Your writing “\(local.title)”")
@@ -7649,7 +7658,7 @@ public actor LampLibrary {
         if toMove { (rows.moving, rows.awaiting) = ([], []) }
         let moving = Set(rows.moving.map(LampBookMediaFiles.fileSystemKey))
         rows.held += earlier.filter { moving.isEmpty || !moving.contains(LampBookMediaFiles.fileSystemKey($0)) }
-        return .init(rows: rows, inUse: inUse)
+        return .init(rows: rows, inUse: inUse, apart: try database.read(LampWaitingWritings.deletedElsewhere))
     }
 
     /// Runs `act` with what a sweep may take, which stands until it is done.
@@ -12326,6 +12335,11 @@ public actor LampLibrary {
                 let id: String = row["id"]
                 if ledger.isDeleted(.devotional, id, itemModified: row["last_modified"]) {
                     let module: String = row["module_id"]
+                    // That device deleted a version without these words.
+                    if try LampWaitingWritings.holds(db, id) {
+                        try returnIfMended(db, id, module: module)
+                        continue
+                    }
                     if module != LampPersonalModule.writing.id { removed[LampExactID(module), default: []].append(id) }
                     try LampAbsentWritings.note(db, removing: id, deletedHere: false)
                     try db.execute(sql: "DELETE FROM personal_devotionals WHERE id = ?", arguments: [id])
@@ -12374,6 +12388,16 @@ public actor LampLibrary {
             }
             return (removed, items)
         }
+    }
+
+    /// Puts back a waiting writing another device deleted, once its picture
+    /// has been found. A save of the person's own does so by itself.
+    private func returnIfMended(_ db: Database, _ id: String, module: String) throws {
+        guard let writing = try storedWriting(db, moduleID: module, id: id),
+              try !LampWaitingWritings.hasLaterCopyAside(db, id, than: writing.lastModified.map(Self.wholeSecond)),
+              (try? LampPersonalWritingFile.row(for: writing, moduleID: module, normalizingMediaIn: rootURL)) != nil
+        else { return }
+        try Self.recordPresence(db, .devotional, id)
     }
 
     /// What every chapter introduction is called unless it has its own title.
@@ -12801,6 +12825,7 @@ public actor LampLibrary {
             """)
         try prepareWritingFileMoves(db)
         try db.execute(sql: LampAbsentWritings.schema)
+        try db.execute(sql: LampWaitingWritings.schema)
         // Forget the link even if the ID is reused before another removal.
         // All writers, including a pass applying the ledger, delete through SQLite.
         try db.execute(sql: """
@@ -13680,14 +13705,20 @@ public actor LampLibrary {
         /// Set where a writing couldn't go out as it is here. Only
         /// `writingsForSync` may answer with such a file.
         var mixed: MixedWritings? = nil
+        /// The writings that waited until now and whose words are in this
+        /// file, to be told apart no longer once the server has it.
+        var sending: Set<LampExactID> = []
     }
 
     private struct MixedWritings: Sendable {
         let asWritten: Bool
+        let digest: String
+        let apart: Set<LampExactID>
         /// What was asked of the server's file, and what it held.
         let asked: Set<LampExactID>
         let rows: [LampExactID: LampPersonalWritingFile.Row]
         let held: [LampWritingPictureFault]
+        let passedOn: [LampWritingPictureFault]
         let unsent: Set<LampExactID>
     }
 
@@ -13715,7 +13746,10 @@ public actor LampLibrary {
         let bytes: Data
         /// The writings whose words here are not in the file.
         var held: [LampWritingPictureFault] = []
-        /// Those, and any saved again here with the server's own words.
+        /// Those with such a link whose words here are the server's own.
+        var passedOn: [LampWritingPictureFault] = []
+        /// Any not in the file as saved here: `held`, those another device
+        /// deleted or saved later, and any saved again with the same words.
         var unsent: Set<LampExactID> = []
     }
 
@@ -13733,11 +13767,17 @@ public actor LampLibrary {
     /// `serverRows` reads the copy of the file this export is to replace.
     /// With `asWritten` the words go out whatever their links, and only a
     /// writing whose picture list can't be read is held.
+    ///
+    /// Words held back are recorded (`LampWaitingWritings`) until
+    /// `noteWritingsOnServer` finds them sent. One another device has since
+    /// deleted, or saved later, is held back however sound its links are.
     func writingsForSync(
         editableID: String?, publishedID: String, asWritten: Bool,
         serverRows: (Set<LampExactID>) async throws -> [LampExactID: LampPersonalWritingFile.Row]
     ) async throws -> SyncWritings {
         let key: String, stamp: Int64, rowID: Int64?, media: String
+        // Read beside the stamp, with nothing awaited between.
+        let waited = try waitingWritings(inModule: editableID ?? LampPersonalModule.writing.id)
         var pending: Set<LampExactID> = []
         if let editableID {
             let found = try editableArchiveStamp(id: editableID)
@@ -13754,18 +13794,21 @@ public actor LampLibrary {
             media = devotionalMediaFingerprint()
         }
         let known = personalArchives[key].flatMap {
-            $0.mixed?.asWritten == asWritten && $0.stamp == stamp && $0.media == media && $0.moduleRowID == rowID ? $0 : nil
+            $0.mixed?.asWritten == asWritten && $0.mixed?.apart == waited.apart
+                && $0.stamp == stamp && $0.media == media && $0.moduleRowID == rowID ? $0 : nil
         }
         if let known, let mixed = known.mixed {
             let rows = mixed.asked.isEmpty ? [:] : try await serverRows(mixed.asked)
             if rows == mixed.rows {
                 personalArchives[key]?.editable?.pending.formUnion(pending)
-                return SyncWritings(bytes: known.bytes, held: mixed.held, unsent: mixed.unsent)
+                return SyncWritings(bytes: known.bytes, held: mixed.held, passedOn: mixed.passedOn, unsent: mixed.unsent)
             }
-        } else {
+        } else if waited.apart.isEmpty {
             do {
-                if let editableID { return SyncWritings(bytes: try await editableModuleArchive(id: editableID)) }
-                return SyncWritings(bytes: try await personalArchive(.writing, moduleID: publishedID))
+                let bytes = if let editableID { try await editableModuleArchive(id: editableID) }
+                    else { try await personalArchive(.writing, moduleID: publishedID) }
+                if personalArchives[key]?.stamp == stamp { personalArchives[key]?.sending = waited.ids }
+                return SyncWritings(bytes: bytes)
             } catch {
                 // Whatever is wrong with the file as a whole is met again below.
                 try Task.checkCancellation()
@@ -13785,13 +13828,14 @@ public actor LampLibrary {
         let root = rootURL
         let prepared = await Task.detached(priority: .utility) {
             writings.map { writing -> (row: LampPersonalWritingFile.Row?, fault: LampWritingPictureFault?) in
+                let staysHere = waited.apart.contains(LampExactID(writing.id))
                 do {
-                    return (try LampPersonalWritingFile.row(
-                        for: writing, moduleID: publishedID, normalizingMediaIn: root
-                    ), nil)
+                    let row = try LampPersonalWritingFile.row(for: writing, moduleID: publishedID, normalizingMediaIn: root)
+                    return (staysHere ? nil : row, nil)
                 } catch {
                     let fault = LampWritingPictureFault(writing, error: error, mediaRootURL: root)
-                    return (asWritten ? try? LampPersonalWritingFile.rowAsWritten(for: writing, moduleID: publishedID) : nil, fault)
+                    return (asWritten && !staysHere
+                        ? try? LampPersonalWritingFile.rowAsWritten(for: writing, moduleID: publishedID) : nil, fault)
                 }
             }
         }.value
@@ -13800,22 +13844,28 @@ public actor LampLibrary {
 
         var rows: [LampPersonalWritingFile.Row] = []
         var versions: [(key: String, second: Int)] = []
-        var held: [LampWritingPictureFault] = []
-        var unsent = Set<LampExactID>()
+        var held: [LampWritingPictureFault] = [], passedOn: [LampWritingPictureFault] = []
+        var unsent = Set<LampExactID>(), waits = Set<LampExactID>(), sentBefore = Set<LampExactID>()
         for (writing, own) in zip(writings, prepared) {
-            let second = writing.lastModified.map { Int($0.timeIntervalSince1970) }
+            let second = writing.lastModified.map { Int($0.timeIntervalSince1970) }, id = LampExactID(writing.id)
             var agreed = true
             if let row = own.row {
                 rows.append(row)
             } else {
-                let theirs = server[LampExactID(writing.id)]
+                let theirs = server[id]
                 if let theirs { rows.append(theirs) }
-                let sameWords = theirs.map {
-                    Self.compareWriting(writing, LampPersonalWritingFile.writing(from: $0)).sameContent
-                } ?? false
+                let sameWords = theirs.map { Self.saysTheSame(writing, as: $0) } ?? false
                 agreed = sameWords && theirs?.lastModified == second
-                if !agreed { unsent.insert(LampExactID(writing.id)) }
-                if !sameWords, let fault = own.fault { held.append(fault) }
+                if !agreed { unsent.insert(id) }
+                if sameWords { sentBefore.insert(id) } else { waits.insert(id) }
+                if var fault = own.fault {
+                    if sameWords {
+                        passedOn.append(fault)
+                    } else {
+                        fault.onServer = theirs.map { ($0.lastModified ?? 0) < second ?? 0 ? .earlier : .later } ?? LampWritingPictureFault.ServerCopy.none
+                        held.append(fault)
+                    }
+                }
             }
             // A version the server never took must still be rescued if
             // another device deletes the module.
@@ -13834,13 +13884,81 @@ public actor LampLibrary {
             return (bytes, LampSyncContentRevision.digest(for: bytes))
         }.value
         if generation == personalArchiveGeneration {
+            let new = waits.subtracting(waited.ids), over = sentBefore.intersection(waited.ids)
+            try noteWaitingWritings(new, noLonger: over)
             personalArchives[key] = PersonalArchive(
                 stamp: stamp, media: media, bytes: bytes, moduleRowID: rowID,
                 editable: editableID == nil ? nil : EditableExport(digest: digest, versions: sent, pending: waiting),
-                mixed: MixedWritings(asWritten: asWritten, asked: asked, rows: server, held: held, unsent: unsent)
+                mixed: MixedWritings(
+                    asWritten: asWritten, digest: digest, apart: waited.apart, asked: asked, rows: server,
+                    held: held, passedOn: passedOn, unsent: unsent
+                ),
+                sending: waited.ids.subtracting(waits)
             )
         }
-        return SyncWritings(bytes: bytes, held: held, unsent: unsent)
+        return SyncWritings(bytes: bytes, held: held, passedOn: passedOn, unsent: unsent)
+    }
+
+    private func waitingWritings(inModule moduleID: String) throws -> LampWaitingWritings.Held {
+        try openUserDatabase().read { try LampWaitingWritings.held($0, inModule: moduleID) }
+    }
+
+    private func noteWaitingWritings(_ ids: Set<LampExactID>, noLonger others: Set<LampExactID>) throws {
+        guard !ids.isEmpty || !others.isEmpty else { return }
+        try openUserDatabase().write { db in
+            try LampWaitingWritings.add(db, ids)
+            try LampWaitingWritings.end(db, others)
+        }
+    }
+
+    /// Whether the server's row has these words. Its list of pictures can be
+    /// one made from the links as the row went out.
+    private static func saysTheSame(_ writing: LampDevotional, as row: LampPersonalWritingFile.Row) -> Bool {
+        let theirs = LampPersonalWritingFile.writing(from: row)
+        if compareWriting(writing, theirs).sameContent { return true }
+        guard let listed = try? LampPersonalWritingFile.rowAsWritten(for: writing).mediaJSON else { return false }
+        var asSent = writing
+        asSent.mediaJSON = listed
+        return compareWriting(asSent, theirs).sameContent
+    }
+
+    /// Told that the server holds the last file made for sync here, if
+    /// `digest` is that file's: its waiting words that went have arrived
+    /// (`allSent`), and the rows it repeated can be repeated again without
+    /// reading the server's copy at `revision`.
+    func noteWritingsOnServer(
+        editableID: String?, publishedID: String, digest: String, allSent: Bool, revision: String?, under serverKey: String
+    ) throws {
+        let key = editableID.map { "editable:\($0)" } ?? "\(LampPersonalItemKind.devotional.rawValue):\(publishedID)"
+        guard let archive = personalArchives[key], archive.mixed != nil || !archive.sending.isEmpty,
+              archive.mixed?.digest ?? LampSyncContentRevision.digest(for: archive.bytes) == digest else { return }
+        if let mixed = archive.mixed, let revision {
+            noteServerWritingRows(mixed.rows, asked: mixed.asked, serverKey, revision: revision)
+        }
+        guard allSent, !archive.sending.isEmpty else { return }
+        let sent = archive.sending
+        try openUserDatabase().write { try LampWaitingWritings.end($0, sent) }
+        personalArchives[key]?.sending = []
+    }
+
+    /// Whether a writing's words here have still to reach the server, whose
+    /// copy of the module was last agreed as `agreedDigest`. The others in
+    /// the module don't count where the last file sync made is still current.
+    /// Until a pass has made one, a module with a writing that can't go out
+    /// says yes for each.
+    public func isWritingUnsent(_ id: String, inModule moduleID: String, agreedDigest: String?) async throws -> Bool {
+        let editableID = try editableModule(id: moduleID) == nil ? nil : moduleID
+        let published = editableID ?? LampSyncLibrarySide.remoteWritingModuleID
+        let key = editableID.map { "editable:\($0)" } ?? "\(LampPersonalItemKind.devotional.rawValue):\(published)"
+        let stamp = if let editableID { try editableArchiveStamp(id: editableID).revision }
+            else { try personalTableRevision(.devotional) }
+        if let archive = personalArchives[key], let mixed = archive.mixed, archive.stamp == stamp {
+            return mixed.unsent.contains(LampExactID(id)) || mixed.digest != agreedDigest
+        }
+        if try await openUserDatabase().read({ try LampWaitingWritings.holds($0, id) }) { return true }
+        let bytes = if let editableID { try? await editableModuleArchive(id: editableID) }
+            else { try? await personalArchive(.writing, moduleID: published) }
+        return bytes.map { LampSyncContentRevision.digest(for: $0) != agreedDigest } ?? true
     }
 
     /// How many times rows of one kind have changed in this library, as the

@@ -5,7 +5,14 @@ import LampModuleKit
 /// leads to no file here. Its words are whole.
 public struct LampWritingPictureFault: Codable, Equatable, Sendable {
     public enum Reason: String, Codable, Sendable {
-        case anotherWriting, brokenLink, missingFile, unreadableList, other
+        case anotherWriting, brokenLink, titledLink, missingFile, unreadableList, other
+    }
+
+    /// The writing as the server has it, where its words here wait.
+    public enum ServerCopy: String, Codable, Sendable {
+        case none, earlier
+        /// Saved elsewhere since, and set aside here for the person to choose.
+        case later
     }
 
     /// The writing's own module here, not the name it is published under.
@@ -13,61 +20,112 @@ public struct LampWritingPictureFault: Codable, Equatable, Sendable {
     public let id: String
     public let title: String
     public let reason: Reason
+    /// The link that can't be followed, as written.
+    public let link: String?
+    /// The file that `link` or the list names, for showing.
+    public let file: String?
+    /// Whether the writing's picture list names `file`. Taking the picture
+    /// out of the words leaves it listed.
+    public let isListed: Bool
     /// The files it names that aren't here, by filename.
     public let missingFiles: [String]
+    /// Nil for a file the person asked for.
+    public internal(set) var onServer: ServerCopy?
 
-    init(_ writing: LampDevotional, error: Error, mediaRootURL: URL, fileManager: FileManager = .default) {
+    init(_ writing: LampDevotional, error: Error, mediaRootURL: URL) {
         moduleID = writing.moduleID
         id = writing.id
         title = writing.title
-        let folder = LampPortableDevotionalMedia.folderURL(rootURL: mediaRootURL, scope: .devotional, ownerID: writing.id)
         let content = (try? LampPersonalWritingFile.contentJSON(for: writing)) ?? writing.content
-        let named = LampPortableDevotionalMedia.ownReferences(
-            in: LampPortableDevotionalMedia.plainMarkdown(from: content) ?? content, devotionalID: writing.id
-        ).map(\.filename) + LampPortableDevotionalMedia.usableFilenames(in: writing.mediaJSON)
+        let markdown = LampPortableDevotionalMedia.plainMarkdown(from: content) ?? content
+        let listed = LampPortableDevotionalMedia.usableFilenames(in: writing.mediaJSON)
+        let named = LampPortableDevotionalMedia.ownReferences(in: markdown, devotionalID: writing.id).map(\.filename)
+        missingFiles = Self.missing(named + listed, of: writing.id, mediaRootURL: mediaRootURL)
+        let titled = LampPortableDevotionalMedia.firstTitledLink(in: markdown, devotionalID: writing.id)
+        reason = switch error {
+        case LampPortableDevotionalMedia.ReferenceError.wrongDevotional: .anotherWriting
+        case is LampPortableDevotionalMedia.ReferenceError: .brokenLink
+        case LampWebDAVCompatibilityError.missingDevotionalMedia:
+            !missingFiles.isEmpty ? .missingFile : titled != nil ? .titledLink : .other
+        default: (try? LampPortableDevotionalMedia.filenames(in: writing.mediaJSON)) == nil ? .unreadableList : .other
+        }
+        link = switch reason {
+        case .anotherWriting, .brokenLink:
+            LampPortableDevotionalMedia.firstUnreadableLink(in: markdown, devotionalID: writing.id)
+        case .titledLink: titled
+        case .missingFile, .unreadableList, .other: nil
+        }
+        file = reason == .missingFile ? missingFiles.first : link.flatMap(LampPortableDevotionalMedia.filename(inLink:))
+        isListed = file.map { name in listed.contains { LampExactID.same($0, name) } } ?? false
+    }
+
+    /// The names, once each, with no file of this writing's here.
+    private static func missing(_ names: [String], of id: String, mediaRootURL: URL) -> [String] {
+        let folder = LampPortableDevotionalMedia.folderURL(rootURL: mediaRootURL, scope: .devotional, ownerID: id)
         var seen = Set<LampExactID>()
-        missingFiles = named.filter { name in
+        return names.filter { name in
             guard seen.insert(LampExactID(name)).inserted else { return false }
             let values = try? folder?.appendingPathComponent(name)
                 .resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey])
             return values?.isRegularFile != true || values?.isSymbolicLink == true
         }
-        reason = switch error {
-        case LampPortableDevotionalMedia.ReferenceError.wrongDevotional: .anotherWriting
-        case is LampPortableDevotionalMedia.ReferenceError: .brokenLink
-        // A title kept in the link reads as part of the filename, so the
-        // file it asks for is missing while the picture is right here.
-        case LampWebDAVCompatibilityError.missingDevotionalMedia: missingFiles.isEmpty ? .brokenLink : .missingFile
-        default: (try? LampPortableDevotionalMedia.filenames(in: writing.mediaJSON)) == nil ? .unreadableList : .other
-        }
+    }
+
+    /// Whether everything it waited for has since come.
+    func isMended(mediaRootURL: URL) -> Bool {
+        reason == .missingFile && Self.missing(missingFiles, of: id, mediaRootURL: mediaRootURL).isEmpty
     }
 
     private var name: String { title.isEmpty ? "Untitled" : title }
 
-    private var because: String {
+    private static func shown(_ text: String?, upTo length: Int = 60) -> String {
+        guard let text else { return "" }
+        return text.count > length ? text.prefix(length - 1) + "…" : text
+    }
+
+    private var problem: String {
         switch reason {
-        case .anotherWriting: "it links to a picture that belongs to another writing"
-        case .brokenLink: "one of its picture links isn’t written correctly"
-        case .missingFile: "a picture or recording it uses can’t be found"
+        case .anotherWriting:
+            "it links to another writing’s picture" + (file == nil ? "" : ", “\(Self.shown(file))”")
+        case .brokenLink: "Lamp can’t follow this link in it: `\(Self.shown(link))`"
+        case .titledLink: "older versions of Lamp can’t read a picture link with a title: `\(Self.shown(link))`"
+        case .missingFile:
+            "its file “\(Self.shown(file))” can’t be found" + (onServer == nil ? "" : " here or on the server")
         case .unreadableList: "its list of pictures can’t be read"
-        case .other: "it couldn’t be prepared"
+        case .other: "Lamp couldn’t prepare it"
         }
     }
 
-    /// Why sync left this writing's words here.
+    /// A picture added again has a new filename, so the old link has to go
+    /// as well. Nothing in an editor takes a file off the list.
+    private var remedy: String {
+        switch reason {
+        case .anotherWriting: "Take the link out, and add the picture to this writing if you want it here."
+        case .brokenLink, .titledLink: "Take it out and add the picture again."
+        case .missingFile where !isListed: "Take it out, and add it again if you have it."
+        case .missingFile, .unreadableList: "Copy its words into a new writing and add the pictures there."
+        case .other: "Copy its words into a new writing."
+        }
+    }
+
+    /// Why sync left this writing's words here, and what to do.
     public var waitingToSync: String {
-        "“\(name)” hasn’t synced because \(because). It’s safe here and will sync once that’s fixed"
+        let elsewhere = switch onServer {
+        case .earlier: " Your other devices still show the earlier version."
+        case .later: " Your other devices show a version saved later."
+        case ServerCopy.none?: " It’s only on this device."
+        case nil: ""
+        }
+        return "“\(name)” is waiting to sync. \(problem.prefix(1).uppercased() + problem.dropFirst()). \(remedy)\(elsewhere)"
     }
 
     /// What a backup or an export the person asked for is missing.
-    public var leftOut: String {
-        "“\(name)” was included, but \(because)"
-    }
+    public var leftOut: String { "“\(name)” was included, but \(problem)." }
 
     /// One line for several writings, naming the first two.
     public static func line(_ sentences: [String]) -> String? {
         guard !sentences.isEmpty else { return nil }
         let more = sentences.count - 2
-        return sentences.prefix(2).joined(separator: ". ") + (more > 0 ? ". And \(more) more" : "")
+        return sentences.prefix(2).joined(separator: " ") + (more > 0 ? " And \(more) more." : "")
     }
 }

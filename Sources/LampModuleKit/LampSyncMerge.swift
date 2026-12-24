@@ -26,12 +26,17 @@ public extension LampSyncMerge {
     /// one record two devices disagree about is no reason to stop a library
     /// syncing, and only the person can say which version they meant. An
     /// import they asked for still stops, because they are there to be told.
+    ///
+    /// `neverSent` says sync has been holding this device's words back. The
+    /// other device saved without seeing them, however long they have waited,
+    /// so its later copy is set aside too.
     static func importOutcome(
         _ decision: LampSyncMergeDecision,
-        forSync: Bool
+        forSync: Bool,
+        neverSent: Bool = false
     ) -> LampSyncImportOutcome {
         switch decision {
-        case .incoming: .takeIncoming
+        case .incoming: forSync && neverSent ? .setAside : .takeIncoming
         case .local: .keepLocal
         case .conflict: forSync ? .setAside : .stop
         }

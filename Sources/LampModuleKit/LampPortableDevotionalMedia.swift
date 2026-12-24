@@ -239,30 +239,70 @@ public enum LampPortableDevotionalMedia {
         let range = NSRange(markdown.startIndex..<markdown.endIndex, in: markdown)
         let matches = pattern.matches(in: markdown, range: range)
         var references: [Reference] = []
-        for match in matches {
-            guard let urlRange = Range(match.range(at: 2), in: markdown) else {
-                throw ReferenceError.malformedReference
-            }
-            let parts = LampPath.components((markdown as NSString).substring(with: match.range(at: 3)))
-            guard let id = parts.first, parts.count > 1 else { throw ReferenceError.malformedReference }
-            let filename = parts.dropFirst().joined(separator: "/")
-            guard id == devotionalID else { throw ReferenceError.wrongDevotional(id) }
-            guard isSafePathComponent(filename) else {
-                throw ReferenceError.unsafeFilename(filename)
-            }
-            let reference = Reference(
-                id: String(markdown[urlRange]),
-                devotionalID: id,
-                filename: filename,
-                kind: match.range(at: 1).length == 1 ? .image : .audio
-            )
-            if let prior = references.first(where: { $0.id == reference.id }) {
-                guard prior.kind == reference.kind else { throw ReferenceError.malformedReference }
-            } else {
-                references.append(reference)
+        for match in matches { try read(match, of: markdown, devotionalID: devotionalID, into: &references) }
+        return references
+    }
+
+    /// The link `references` stops at, as written.
+    public static func firstUnreadableLink(in markdown: String, devotionalID: String) -> String? {
+        var references: [Reference] = []
+        for match in pattern.matches(in: markdown, range: NSRange(markdown.startIndex..<markdown.endIndex, in: markdown)) {
+            do {
+                try read(match, of: markdown, devotionalID: devotionalID, into: &references)
+            } catch {
+                return (markdown as NSString).substring(with: match.range(at: 2))
             }
         }
-        return references
+        return nil
+    }
+
+    /// The filename at the end of a link, without the link's title.
+    public static func filename(inLink link: String) -> String? {
+        guard let rest = LampPath.removingPrefix("lamp-media://", from: withoutTitle(link)) else { return nil }
+        let parts = LampPath.components(rest)
+        guard parts.count > 1, let name = parts.last, !name.isEmpty else { return nil }
+        return name.removingPercentEncoding ?? name
+    }
+
+    /// The first link to one of this writing's own files that has a title,
+    /// as written. `references` takes the title for part of the filename.
+    public static func firstTitledLink(in markdown: String, devotionalID: String) -> String? {
+        let text = markdown as NSString
+        return pattern.matches(in: markdown, range: NSRange(location: 0, length: text.length)).lazy
+            .map { text.substring(with: $0.range(at: 2)) }
+            .first { withoutTitle($0) != $0 && !ownReferences(in: "[](\($0))", devotionalID: devotionalID).isEmpty }
+    }
+
+    private static func read(
+        _ match: NSTextCheckingResult, of markdown: String, devotionalID: String, into references: inout [Reference]
+    ) throws {
+        guard let urlRange = Range(match.range(at: 2), in: markdown) else {
+            throw ReferenceError.malformedReference
+        }
+        let parts = LampPath.components((markdown as NSString).substring(with: match.range(at: 3)))
+        guard let id = parts.first, parts.count > 1 else { throw ReferenceError.malformedReference }
+        let filename = parts.dropFirst().joined(separator: "/")
+        guard id == devotionalID else { throw ReferenceError.wrongDevotional(id) }
+        guard isSafePathComponent(filename) else {
+            throw ReferenceError.unsafeFilename(filename)
+        }
+        let reference = Reference(
+            id: String(markdown[urlRange]),
+            devotionalID: id,
+            filename: filename,
+            kind: match.range(at: 1).length == 1 ? .image : .audio
+        )
+        if let prior = references.first(where: { $0.id == reference.id }) {
+            guard prior.kind == reference.kind else { throw ReferenceError.malformedReference }
+        } else {
+            references.append(reference)
+        }
+    }
+
+    private static func withoutTitle(_ link: String) -> String {
+        linkTitle.stringByReplacingMatches(
+            in: link, range: NSRange(location: 0, length: (link as NSString).length), withTemplate: ""
+        )
     }
 
     private static let linkTitle = try! NSRegularExpression(pattern: #"\s+("[^"]*"|'[^']*')\s*$"#)
@@ -275,10 +315,7 @@ public enum LampPortableDevotionalMedia {
         let text = markdown as NSString
         var references: [Reference] = []
         for match in pattern.matches(in: markdown, range: NSRange(location: 0, length: text.length)) {
-            let written = text.substring(with: match.range(at: 2))
-            let link = linkTitle.stringByReplacingMatches(
-                in: written, range: NSRange(location: 0, length: (written as NSString).length), withTemplate: ""
-            )
+            let link = withoutTitle(text.substring(with: match.range(at: 2)))
             let parts = LampPath.components(String(link.dropFirst("lamp-media://".count)))
             guard parts.count == 2, parts[0] == devotionalID, isSafePathComponent(parts[1]),
                   !references.contains(where: { $0.id == link }) else { continue }

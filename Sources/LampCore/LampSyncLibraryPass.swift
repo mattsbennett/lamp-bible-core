@@ -34,6 +34,16 @@ public struct LampSyncLibraryPass {
         /// link or list. Everything else synced, and each goes out by itself
         /// once that is mended. Not failures, and `gaps` doesn't repeat them.
         public let heldWritings: [LampWritingPictureFault]
+        /// Writings with such a link or list that came from the server and go
+        /// back as they came. Nothing here is waiting, and it is the device
+        /// they were written on that can mend them, so a person needn't be
+        /// told. `gaps` leaves these out too.
+        public let passedOnWritings: [LampWritingPictureFault]
+        /// Whether another pass has something to do already: a picture came
+        /// for a writing in `heldWritings`' place, or a file waits because the
+        /// server's answer was out of date. Try again as for
+        /// `outcome.deferred`, waiting longer each time.
+        public let needsAnotherPass: Bool
         public let skippedHighlightSets: [String]
         public let foldedHighlightSets: [LampLibrary.HighlightSetFold]
         public let adoption: [(
@@ -506,7 +516,8 @@ public struct LampSyncLibraryPass {
         passLibrary.checksPictureOwners = true
         passLibrary.serverWritings = .init(
             source: source, read: { try await store.read(path: $0) },
-            agreedRevision: { agreedAtStart.record($0, in: source)?.effectiveRevision }
+            agreedRevision: { agreedAtStart.record($0, in: source)?.effectiveRevision },
+            agreedDigest: { agreedAtStart.record($0, in: source)?.uploadedDigest }
         )
 
         // What `receiving` prepared against. A contribution is computed from
@@ -569,9 +580,13 @@ public struct LampSyncLibraryPass {
         // An agreement belongs to the recorded export, even if a save
         // changed the library during the pass. Losing the list is safe.
         func saveAgreements(_ paths: [String]) async {
-            for path in paths where !installedWithoutAgreement.contains(LampExactID(path)) {
+            for path in paths {
+                let agrees = !installedWithoutAgreement.contains(LampExactID(path))
+                if let record = records.record(path, in: source) {
+                    try? await passLibrary.noteWritingsOnServer(path: path, record: record, allSent: agrees)
+                }
                 let kind = LampSyncFolderLayout.kind(of: path)
-                guard kind == .module(.notes) || kind == .module(.devotionals),
+                guard agrees, kind == .module(.notes) || kind == .module(.devotionals),
                       let digest = records.record(path, in: source)?.uploadedDigest else { continue }
                 try? await passLibrary.noteAgreed(path: path, digest: digest)
             }
@@ -881,21 +896,32 @@ public struct LampSyncLibraryPass {
             inventory?.logTotals(log)
         }
         returnsResult = true
-        // A picture on the server arrives by itself, and then its writing goes.
-        var heldWritings: [LampWritingPictureFault] = []
-        var heldPictures = Set<String>()
-        for (path, faults) in passLibrary.gathered.heldWritings {
+        var heldWritings: [LampWritingPictureFault] = [], passedOn: [LampWritingPictureFault] = []
+        var needsAnotherPass = passLibrary.gathered.heldBackUnverified
+        var theirPictures = Set<String>()
+        for (path, export) in passLibrary.gathered.writings {
             guard let module = LampSyncFolderLayout.remoteModuleID(of: path) else { continue }
-            for fault in faults {
-                let pictures = fault.missingFiles.compactMap {
+            func pictures(_ fault: LampWritingPictureFault) -> [String] {
+                fault.missingFiles.compactMap {
                     try? LampPortableDevotionalMedia.iOSRemotePath(moduleID: module, devotionalID: fault.id, filename: $0)
                 }
-                heldPictures.formUnion(pictures)
+            }
+            for fault in export.held + export.passedOn {
+                theirPictures.formUnion(pictures(fault))
                 // A list the gather can't read either is reported by title.
-                if fault.reason == .unreadableList { heldPictures.insert(fault.title.isEmpty ? fault.id : fault.title) }
-                if fault.reason == .missingFile, pictures.count == fault.missingFiles.count,
-                   pictures.allSatisfy({ manifest.entry(at: $0)?.isMember == true }) { continue }
-                heldWritings.append(fault)
+                if fault.reason == .unreadableList { theirPictures.insert(fault.title.isEmpty ? fault.id : fault.title) }
+            }
+            passedOn += export.passedOn
+            for fault in export.held {
+                if fault.isMended(mediaRootURL: library.rootURL) {
+                    needsAnotherPass = true
+                } else if fault.reason != .missingFile || !pictures(fault).contains(where: { picture in
+                    // One that couldn't be fetched is a failure already, and
+                    // may well be there.
+                    outcome.failures.contains { $0.hasPrefix(picture + ": ") }
+                }) {
+                    heldWritings.append(fault)
+                }
             }
         }
         let removed = removals.report(besides: outcome.deletedLocally)
@@ -904,8 +930,9 @@ public struct LampSyncLibraryPass {
         ) ?? .init()
         return Result(
             outcome: outcome, refusals: refused,
-            gaps: gaps.filter { !outcome.withheld.contains($0.path) && !heldPictures.contains($0.path) },
-            heldWritings: heldWritings, skippedHighlightSets: skippedHighlightSets,
+            gaps: gaps.filter { !outcome.withheld.contains($0.path) && !theirPictures.contains($0.path) },
+            heldWritings: heldWritings, passedOnWritings: passedOn, needsAnotherPass: needsAnotherPass,
+            skippedHighlightSets: skippedHighlightSets,
             foldedHighlightSets: learned.foldedHighlightSets,
             adoption: adoption.map { ($0.module.id, $0.module.kind, $0.verdict, $0.skipped) },
             skippedItems: learned.skippedItems, rescued: learned.rescued,

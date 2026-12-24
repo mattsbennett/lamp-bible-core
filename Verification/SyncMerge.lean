@@ -1480,10 +1480,12 @@ inductive ImportOutcome where
   | keepLocal | takeIncoming | setAside | stop
   deriving DecidableEq, Repr
 
+-- `neverSent`: sync has been holding this device's words back, and they
+-- differ. Nobody who saved a later copy had seen them.
 def portableImportOutcome (forSync : Bool) (current incoming : Int)
-    (sameContent : Bool) : ImportOutcome :=
+    (sameContent : Bool) (neverSent : Bool := false) : ImportOutcome :=
   match decide current incoming sameContent with
-  | .incoming => .takeIncoming
+  | .incoming => if forSync && neverSent then .setAside else .takeIncoming
   | .local => .keepLocal
   | .conflict => if forSync then .setAside else .stop
 
@@ -1504,12 +1506,28 @@ theorem theRowLeftBehindNeverReplacesTheWordsHere
   have h : ¬ here.1 < server.1 := by omega
   simp [portableImportOutcome, decide, h, earlier]
 
--- Rows are repeated only from the revision the upload is to replace.
-def repeatsServerRows (read agreed : Option Nat) : Bool :=
-  read.isSome && read == agreed
+theorem wordsHeldBackAreNeverReplaced (current incoming : Int) :
+    portableImportOutcome true current incoming false true ≠ .takeIncoming := by
+  unfold portableImportOutcome
+  split <;> simp
+
+-- A deletion in the ledger takes the copy here only if whoever deleted the
+-- writing could have seen these words.
+def ledgerTakesWriting (deleted neverSent : Bool) : Bool := deleted && !neverSent
+
+theorem aDeletionElsewhereLeavesWordsHeldBack (deleted : Bool) :
+    ledgerTakesWriting deleted true = false := by
+  simp [ledgerTakesWriting]
+
+theorem aDeletionTakesWordsTheServerHas : ledgerTakesWriting true false = true := rfl
+
+-- Rows are repeated only from the revision the upload is to replace, or
+-- from the very bytes last agreed.
+def repeatsServerRows (read agreed : Option Nat) (sameBytes : Bool) : Bool :=
+  read.isSome && read == agreed || sameBytes
 
 theorem anOutOfDateReadIsNeverRepeated (read agreed : Option Nat) (different : read ≠ agreed) :
-    repeatsServerRows read agreed = false := by
+    repeatsServerRows read agreed false = false := by
   simp [repeatsServerRows, different]
 
 theorem syncImportNeverStops (current incoming : Int) (same : Bool) :
@@ -8020,9 +8038,10 @@ def fieldName (fresh : Nat) : Option PrefField → String
           [toString c, toString i, toString same,
            decisionName (decide (Int.ofNat c) (Int.ofNat i) same)]
         for forSync in [true, false] do
-          IO.println <| conformanceLine "importOutcome"
-            [toString forSync, toString c, toString i, toString same,
-             importOutcomeName (portableImportOutcome forSync (Int.ofNat c) (Int.ofNat i) same)]
+          for neverSent in [true, false] do
+            IO.println <| conformanceLine "importOutcome"
+              [toString forSync, toString c, toString i, toString same, toString neverSent,
+               importOutcomeName (portableImportOutcome forSync (Int.ofNat c) (Int.ofNat i) same neverSent)]
 
 #eval show IO Unit from do
   for same in [true, false] do

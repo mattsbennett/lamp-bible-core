@@ -201,7 +201,8 @@ struct LampSyncLibraryPassInstallChecksTests {
         let result = try #require(b.lastResult)
         #expect(result.outcome.failures == [])
         #expect(result.heldWritings.map(\.waitingToSync) == [
-            "“Mine” hasn’t synced because a picture or recording it uses can’t be found. It’s safe here and will sync once that’s fixed"
+            "“Mine” is waiting to sync. Its file “sun.png” can’t be found here or on the server. "
+                + "Copy its words into a new writing and add the pictures there. It’s only on this device."
         ])
         #expect(result.gaps.isEmpty)
         #expect(a.store.body(at: path) == server)
