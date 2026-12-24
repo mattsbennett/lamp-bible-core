@@ -168,6 +168,9 @@ struct LampSyncOpenFile {
         return (info.st_mode & S_IFMT) == S_IFREG
     }
 
+    /// A test counts what is read.
+    @TaskLocal static var didDigest: (@Sendable (URL) -> Void)?
+
     /// SHA-256 of this file's bytes, read from the descriptor.
     ///
     /// Read rather than mapped. A mapping of a file that is truncated under it
@@ -175,6 +178,7 @@ struct LampSyncOpenFile {
     /// live files in the library that a pane or an agent may be writing; a
     /// read that runs out of file is a short read.
     func digest() throws -> String {
+        Self.didDigest?(url)
         var hash = SHA256()
         try eachRunOfBytes { bytes in hash.update(bufferPointer: bytes) }
         return hash.finalize().map { String(format: "%02x", $0) }.joined()

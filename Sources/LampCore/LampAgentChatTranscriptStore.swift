@@ -621,6 +621,27 @@ public enum LampAgentChatTranscriptMerge {
         ).removing(turns: removed)
     }
 
+    /// Two conversations as one, for a writing whose chat follows it to
+    /// where another has begun. The earlier messages go first. The later
+    /// conversation carries on, so its ID and session stay.
+    ///
+    /// Joining the same two again adds nothing.
+    public static func joining(
+        _ earlier: LampAgentChatTranscript, before later: LampAgentChatTranscript
+    ) -> LampAgentChatTranscript {
+        var joined = later
+        var seen = Set<UUID>()
+        joined.messages = (earlier.messages + later.messages).filter { seen.insert($0.id).inserted }
+        joined.events = mergedEvents(local: earlier, incoming: later)
+        let removed = Set((earlier.removedTurns ?? []) + (later.removedTurns ?? []))
+        joined.removedAt = [earlier.removedAt, later.removedAt].compactMap { $0 }.max()
+        guard !removed.isEmpty else { return joined }
+        joined.removedTurns = removed.sorted { $0.uuidString < $1.uuidString }
+        // Neither copy has the turns it undid itself. Only one that the
+        // other had undone is still to go.
+        return joined.turns.contains { removed.contains($0.id) } ? joined.removing(turns: Array(removed)) : joined
+    }
+
     /// The same union, for events.
     ///
     /// Absent on one side is silence, not emptiness: a device from before

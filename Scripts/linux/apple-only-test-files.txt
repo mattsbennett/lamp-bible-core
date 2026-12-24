@@ -6,3 +6,4 @@
 Tests/LampPresentationUITests/ — LampPresentationUI draws with Core Graphics, Core Text, ImageIO and AVFoundation, which only Apple has.
 Tests/LampIntelligenceTests/LampReadingPlanAssistantTests.swift — it asks Apple's on-device model (FoundationModels).
 Tests/LampCoreTests/LampWorkspaceSourceOffloadTests.swift — Offloading requires trusted Apple file identities and known attributes.
+Tests/LampCoreTests/LampLockedWritingMediaTests.swift — Finder's Locked flag is a file flag only Apple's file systems have.

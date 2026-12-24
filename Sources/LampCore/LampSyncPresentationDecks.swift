@@ -211,10 +211,28 @@ public enum LampPresentationDeckSync {
     /// The ID a plain file gives itself. Read apart from the slides, so a
     /// later version's deck is known too.
     static func statedID(at url: URL) -> String? {
-        struct Header: Decodable { let id: String }
         guard (try? url.resourceValues(forKeys: [.isRegularFileKey]))?.isRegularFile == true,
               let data = try? Data(contentsOf: url) else { return nil }
+        return statedID(in: data)
+    }
+
+    static func statedID(in data: Data) -> String? {
+        struct Header: Decodable { let id: String }
         return try? JSONDecoder().decode(Header.self, from: data).id
+    }
+
+    /// The ID a deck gives itself and the writing it says it was made from,
+    /// known for a later version's deck too. Nil for one of no writing.
+    static func stated(in data: Data) -> (id: String, writingID: String)? {
+        struct Header: Decodable {
+            struct Source: Decodable { let kind: String, id: String }
+            let id: String, source: Source?
+        }
+        guard let deck = try? JSONDecoder().decode(Header.self, from: data), let source = deck.source else { return nil }
+        switch LampPresentationSource.Kind(rawValue: source.kind) {
+        case .scripture, .standalone: return nil
+        case .devotional, .writing, nil: return (deck.id, source.id)
+        }
     }
 
     /// Folds another device's record into this library's and carries out

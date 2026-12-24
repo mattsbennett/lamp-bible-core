@@ -276,6 +276,16 @@ public struct LampSyncWorkspaceGate {
                 result.gaps.append(gap)
             }
         }
+        // A copy can wait for a download after its documents have moved.
+        do {
+            for link in try LampWorkspaceCopies.incomplete(db) {
+                owners.protect(link.old)
+                owners.protect(link.new)
+            }
+        } catch {
+            rowsReadable = false
+            result.gaps.append(.moves)
+        }
         var entries: [LampExactID: Entry] = [:]
         var ambiguous = Set<LampExactID>()
         var ledgerReadable = true

@@ -96,7 +96,8 @@ struct LampPersonalErasureTests {
             var result: [String: [String]] = [:]
             for table in ["highlight_sets", "highlights", "highlight_themes", "personal_notes", "personal_devotionals",
                           "editable_modules", "personal_revisions", "personal_sync_ledger", "sync_conflicts",
-                          "absent_writings"] {
+                          "absent_writings", "writing_workspace_copies", "copied_workspace_files"]
+                where try db.tableExists(table) {
                 result[table] = try Row.fetchAll(db, sql: "SELECT rowid, * FROM \(table) ORDER BY rowid").map(\.description)
             }
             // Each erase of the highlights gives this row another number.
@@ -495,6 +496,31 @@ struct LampPersonalErasureTests {
         #expect(try await library.pendingWritingMoveSourceIDs().isEmpty)
     }
 
+    /// The files go with everything else, so nothing is left to copy, and no
+    /// document saved beside an old ID is left to follow it.
+    @Test(arguments: [false, true]) func erasingTheWritingsForgetsTheirWorkspaceCopies(includingLedger: Bool) async throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let library = LampLibrary(rootURL: root, movesWritingFiles: true)
+        try await save(library, id: "new", module: LampPersonalModule.writing.id, body: "Body")
+        try await database().write { db in
+            try LampWorkspaceCopies.record(db, from: "old", to: "new")
+            try db.execute(sql: "INSERT INTO copied_workspace_files VALUES ('old', 'new', 'Table.csv', '')")
+            try LampAbsentWritings.keepWaiting(db, "old", savedAt: 5)
+            #expect(try LampWorkspaceCopies.lateSaves(db).map(\.old) == ["old"])
+        }
+        _ = try await library.erasePersonalData(kinds: [.notes])
+        var left = try await tables()
+        #expect(left["writing_workspace_copies"]?.count == 1 && left["copied_workspace_files"]?.count == 1)
+        #expect(left["absent_writings"]?.count == 1)
+        _ = try await library.erasePersonalData(kinds: [.writing], includingLedger: includingLedger)
+        left = try await tables()
+        #expect(left["writing_workspace_copies"] == [] && left["copied_workspace_files"] == [])
+        let absent = try await database().read {
+            try String.fetchAll($0, sql: "SELECT id || ' ' || deleted_here || ' ' || COALESCE(saved_at, '-') FROM absent_writings ORDER BY id")
+        }
+        #expect(absent == (includingLedger ? [] : ["new 1 -", "old 1 -"]))
+    }
+
     /// "OLD" has a document whose name is taken where it's going, so it
     /// can't move until a pass says which device to name the copy after.
     /// The two can share a folder, so its pictures and both moves wait.
@@ -518,6 +544,31 @@ struct LampPersonalErasureTests {
     }
 
     #if canImport(Darwin)
+    /// Neither move can clear what the other has still to copy.
+    @Test func picturesWaitForEveryMoveThatCopiesThem() async throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let library = LampLibrary(rootURL: root, movesWritingFiles: true), fm = FileManager.default
+        let saved = try await waitingMove(LampLibrary(rootURL: root, movesWritingFiles: false))
+        try await database().write {
+            try $0.execute(sql: "INSERT INTO writing_file_moves (old_id, new_id) VALUES ('OLD', 'other')")
+        }
+        let original = picture("Devotionals/old"), blocked = picture("Devotionals/other").deletingLastPathComponent()
+        try Data("in the way".utf8).write(to: blocked)
+        for _ in 0..<2 { try await library.moveRescuedWritingFiles(device: "Mac") }
+        #expect(fm.fileExists(atPath: original.path))
+        #expect(Set(try await library.pendingWritingMoveSourceIDs()) == ["old", "OLD"])
+        try fm.removeItem(at: blocked)
+        let bytes = try Data(contentsOf: original)
+        try await library.moveRescuedWritingFiles(device: "Mac")
+        #expect(try Data(contentsOf: picture("Devotionals/other")) == bytes)
+        // The kept writing has its own picture of that name.
+        let spare = picture("Devotionals/\(saved)").deletingLastPathComponent()
+            .appendingPathComponent(LampMovedWritingMedia.spareName(for: "picture.png", from: "old"))
+        #expect(try Data(contentsOf: spare) == bytes)
+        #expect(!fm.fileExists(atPath: original.path))
+        #expect(try await library.pendingWritingMoveSourceIDs().isEmpty)
+    }
+
     @Test func aRetryKeepsTheMoveWhenRemovingItsPicturesFails() async throws {
         defer { try? FileManager.default.removeItem(at: root) }
         final class RefuseOld: FileManager, @unchecked Sendable {

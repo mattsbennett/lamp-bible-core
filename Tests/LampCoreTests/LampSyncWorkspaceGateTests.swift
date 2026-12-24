@@ -186,6 +186,21 @@ struct LampSyncWorkspaceGateTests {
         }
     }
 
+    /// A copy can wait for a download after the documents have moved.
+    @Test(arguments: [false, true]) func aWorkspaceStillToBeCopiedIsProtected(complete: Bool) async throws {
+        try await fixture(["old", "new"]) { c in
+            try await c.library.savePersonalDevotional(writing("new"))
+            try await database(c).write {
+                try $0.execute(sql: LampWorkspaceCopies.schema)
+                try LampWorkspaceCopies.record($0, from: "old", to: "new")
+                if complete { try $0.execute(sql: "UPDATE writing_workspace_copies SET complete = 1") }
+            }
+            let result = try await count(c, 1)
+            #expect(result.gaps.isEmpty)
+            #expect(result.owned == Set((complete ? ["new"] : ["old", "new"]).map(name)))
+        }
+    }
+
     @Test func bothModuleSpellingsProtect() async throws {
         try await fixture(["first", "second"]) { c in
             try await install(c, module: "caf\u{e9}", id: "first")

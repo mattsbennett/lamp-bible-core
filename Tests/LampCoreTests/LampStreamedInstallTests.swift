@@ -362,4 +362,21 @@ struct LampStreamedInstallTests {
 
         #expect(try FileManager.default.contentsOfDirectory(atPath: staging.path) == ["young"])
     }
+
+    #if canImport(Darwin)
+    /// As a copy of a file with Finder's Locked flag was once left there.
+    @Test func aStaleLockedFileIsClearedFromStaging() async throws {
+        let fixture = try Fixture()
+        defer { fixture.remove() }
+        let staging = fixture.library.rootURL.appendingPathComponent(LampLibrary.importStagingFolderName)
+        let stale = staging.appendingPathComponent("stale"), fm = FileManager.default
+        try fm.createDirectory(at: staging, withIntermediateDirectories: true)
+        try Data("picture".utf8).write(to: stale)
+        try fm.setAttributes([.modificationDate: Date().addingTimeInterval(-2 * 86_400)], ofItemAtPath: stale.path)
+        try fm.setAttributes([.immutable: true], ofItemAtPath: stale.path)
+        defer { try? fm.setAttributes([.immutable: false], ofItemAtPath: stale.path) }
+        _ = try await fixture.library.install(from: fixture.module(translation(name: "Alpha")))
+        #expect(try fm.contentsOfDirectory(atPath: staging.path).isEmpty)
+    }
+    #endif
 }

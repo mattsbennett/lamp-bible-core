@@ -460,7 +460,7 @@ public struct LampSyncWritingFiles: Sendable {
     /// tell the next pass which member to remove. A collision needs the pass's
     /// device name, so leave the journal entry until every file is placed.
     func move(
-        from old: String, to new: String, device: String?, at date: Date,
+        from old: String, to new: String, media: LampMovedWritingMedia, device: String?, at date: Date,
         queuedRemovals: @autoclosure () throws -> Set<String>,
         queue: ([String: Int64]) throws -> Void
     ) throws -> Bool {
@@ -505,7 +505,7 @@ public struct LampSyncWritingFiles: Sendable {
         if !paths.isEmpty { try queue(paths) }
         var waitingForDocument = false
         for (file, review) in pairs {
-            if try !moveDocument(file, review: review, from: old, to: new, device: device, at: date) {
+            if try !moveDocument(file, review: review, from: old, to: new, media: media, device: device, at: date) {
                 waitingForDocument = true
                 if review != nil { waitingForMarks = true }
             }
@@ -517,7 +517,10 @@ public struct LampSyncWritingFiles: Sendable {
         return !waitingForDocument && !waitingForMarks
     }
 
-    private func moveMarks(_ path: String, from old: String, to new: String, document: String?) throws {
+    private func moveMarks(
+        _ path: String, from old: String, to new: String, document: String?,
+        change: LampMovedWritingMedia.TextChange? = nil
+    ) throws {
         let source = reviews.rootURL.appendingPathComponent(path)
         try LampWritingReviewStore.locks.holding(source) {
             guard try LampWritingDocumentStore.regularFileIsPresent(at: source) else { return }
@@ -525,6 +528,7 @@ public struct LampSyncWritingFiles: Sendable {
             guard LampExactID.same(incoming.writingID, old),
                   try reviews.url(writingID: old, document: incoming.document) == source
             else { throw LampWritingReviewStore.StoreError.notThisDocument }
+            if let change { incoming = incoming.relinked(change) }
             incoming.writingID = new
             let document = document ?? incoming.document
             incoming.document = document
@@ -545,7 +549,8 @@ public struct LampSyncWritingFiles: Sendable {
     @TaskLocal static var afterCopy: (@Sendable (URL) throws -> Void)?
 
     private func moveDocument(
-        _ source: URL, review: String?, from old: String, to new: String, device: String?, at date: Date
+        _ source: URL, review: String?, from old: String, to new: String, media: LampMovedWritingMedia,
+        device: String?, at date: Date
     ) throws -> Bool {
         let fm = FileManager.default
         let locks = LampWritingDocumentStore.locks
@@ -554,6 +559,7 @@ public struct LampSyncWritingFiles: Sendable {
         return try locks.holding(source) {
             guard try LampWritingDocumentStore.regularFileIsPresent(at: source) else { return review == nil }
             let data = try Data(contentsOf: source)
+            let moved = media.document(data)
             let before = LampDocumentPublication.Observation(at: source, data: data)
             try fm.createDirectory(at: folder, withIntermediateDirectories: true)
 
@@ -561,15 +567,24 @@ public struct LampSyncWritingFiles: Sendable {
                 let target = try documents.url(writingID: new, name: candidate)
                 return try locks.holding(target) {
                     let empty = LampDocumentPublication.Observation(at: target, data: nil)
-                    // Keep the original until its marks are safe. A retry
-                    // can then find a kept copy by its bytes and timestamp.
-                    let renamed = review == nil && Self.rename(source.path, target.path) == 0
+                    // Keep the original until its marks are safe, and until a
+                    // copy with changed links stands. A retry can then find
+                    // that copy by its bytes and timestamp.
+                    let renamed = review == nil && moved.change == nil && Self.rename(source.path, target.path) == 0
                     var placed = renamed
                     if !renamed && !fm.fileExists(atPath: target.path) {
                         // Staging beside the target also works across volumes.
                         let staged = folder.appendingPathComponent(".move-\(UUID().uuidString)")
                         defer { try? fm.removeItem(at: staged) }
-                        try fm.copyItem(at: source, to: staged)
+                        if moved.change == nil {
+                            try fm.copyItem(at: source, to: staged)
+                            LampExclusivePlacement.unlock(staged)
+                        } else {
+                            // Nobody edited it, so it keeps its date.
+                            let date = try fm.attributesOfItem(atPath: source.path)[.modificationDate]
+                            try moved.data.write(to: staged)
+                            if let date { try fm.setAttributes([.modificationDate: date], ofItemAtPath: staged.path) }
+                        }
                         let status = LampExclusivePlacement.Moves.system.moveExclusively(staged, to: target)
                         guard status == 0 || status == EEXIST else {
                             throw POSIXError(POSIXErrorCode(rawValue: status) ?? .EIO)
@@ -579,14 +594,15 @@ public struct LampSyncWritingFiles: Sendable {
                     }
                     if !renamed {
                         guard try LampWritingDocumentStore.regularFileIsPresent(at: target),
-                              try Data(contentsOf: target) == data else { return false }
+                              try Data(contentsOf: target) == moved.data else { return false }
                         guard try Data(contentsOf: source) == data else { throw CocoaError(.fileReadUnknown) }
-                        if let review { try moveMarks(review, from: old, to: new, document: candidate) }
+                        if let review { try moveMarks(review, from: old, to: new, document: candidate, change: moved.change) }
+                        LampExclusivePlacement.unlock(source)
                         try fm.removeItem(at: source)
                     }
                     if placed {
                         LampDocumentPublication.record(at: target, from: empty,
-                            to: data, source: candidate == name ? .creation : .keptCopy)
+                            to: moved.data, source: candidate == name ? .creation : .keptCopy)
                     }
                     LampDocumentPublication.record(at: source, from: before, to: nil, source: .localRemoval)
                     return true
@@ -601,7 +617,7 @@ public struct LampSyncWritingFiles: Sendable {
                 let url = folder.appendingPathComponent($0)
                 guard fm.fileExists(atPath: url.path) else { return false }
                 return (try? LampWritingDocumentStore.regularFileIsPresent(at: url)) != true
-                    || (try? Data(contentsOf: url)) != data
+                    || (try? Data(contentsOf: url)) != moved.data
             }
             guard try place(copy) else { throw CocoaError(.fileWriteFileExists) }
             return true

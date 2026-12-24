@@ -472,5 +472,8 @@ next opened, and why it can take another number.
 0207 (a document saved after its writing was deleted elsewhere brings the
 writing back) covers whose save counts, why it is recorded before the bytes
 land, and why each device keeps a list of the writings deleted on it.
+0208 (a rescued writing's workspace is copied) covers why sources, chats
+and decks are copied to the new ID rather than moved, and what stays under
+the old one.
 0209 (the iPhone's Library is a view beneath Lamp's own bar) covers why the
 phone has no system tab bar, and what Back leads to.

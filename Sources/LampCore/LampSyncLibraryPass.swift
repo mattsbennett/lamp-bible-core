@@ -904,6 +904,13 @@ public struct LampSyncLibraryPass {
             try Task.checkCancellation()
             log(.warning, "Could not finish moving rescued writing files. Sync will retry.", String(describing: error))
         }
+        do {
+            try await library.copyWorkspaces(
+                manifest: manifest, syncsFiles: syncsWorkspaceFiles, syncsDecks: syncsDecks, log: log)
+        } catch {
+            try Task.checkCancellation()
+            log(.warning, "Could not copy a rescued writing’s workspace. Sync will retry.", String(describing: error))
+        }
         var result = GatheredLibrary()
         let modules = try await library.installedModuleFiles()
         let placed = LampSyncLocalFiles.installedModules(modules, here: here)
@@ -1297,9 +1304,12 @@ public struct LampSyncLibraryPass {
             // A deck tombstone can accompany the writing deletion that
             // produced it, even if this device never swept the deck.
             for file in decks.candidates where file.kind == .deck {
-                guard let data = try? Data(contentsOf: file.url),
-                      let id = try? LampPresentationDeckStore.decode(data).writingID,
-                      sweep.isDraft(id) else { continue }
+                if let data = try? Data(contentsOf: file.url) {
+                    guard let deck = LampPresentationDeckSync.stated(in: data), sweep.isDraft(deck.writingID) else { continue }
+                } else {
+                    // It may be a draft's, and the person has to be told.
+                    result.gathered.refused[file.path] = "its file could not be read"
+                }
                 draftDecks.insert(file.path)
             }
             result.gathered.withheld.formUnion(draftDecks)

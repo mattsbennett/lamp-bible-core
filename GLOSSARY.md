@@ -227,6 +227,11 @@ A **Writing**'s folder on the Mac beside its text: its **Documents**, its
 _Avoid_: project folder, context folder
 _In code_: agent workspace (`AgentWorkspaces/Writing/<folder>`)
 
+**In use**:
+Of a **Writing**: an editor has it open, a **Writing chat** is running in its
+**Workspace**, or an import is still placing its files.
+_Avoid_: busy, locked
+
 **Document**:
 A Markdown or text file in a **Workspace** that the writer goes on editing
 beside the **Writing**, such as an outline or notes for a leader; it syncs to
@@ -287,8 +292,8 @@ _In code_: `EditableModuleAdoption`, `adoptsEditableModules`, `adoptsInstalled`,
 **Rescue**:
 Keeping a **Personal note** in My Notes or a **Writing** in My Writing
 when a deleted **Module**'s last agreed copy never held it in its current form.
-A rescued **Writing** has a new ID and keeps its **Documents** and review
-marks, while **Sources** and **Writing chats** stay under the original ID.
+A rescued **Writing** has a new ID. Its **Documents** and review marks move
+there, and it gets a copy of its **Sources**, **Writing chats** and decks.
 _In code_: `recoverNote` and `recoverWriting` name the open editor's separate save.
 
 ## Chat

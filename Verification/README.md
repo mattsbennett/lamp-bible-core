@@ -540,10 +540,12 @@ for the path, along with any unpublished export and its pictures. On
 each bundle update attempt Swift checks the original queued time again.
 A cancelled removal neither tombstones the path nor reaps its bytes.
 The check and the server write are separate operations.
-For a module or writing document that is still absent,
+For a module, a writing document or a writing's marks still absent here,
 `queuedDeletionStamp` advances the deletion past a manifest write of the
 recorded revision unless the listing shows a different copy. This covers
-an upload that finished after the deletion (`aModuleDeletedInFlightIsReaped`).
+an upload that finished after the deletion (`aModuleDeletedInFlightIsReaped`),
+and marks that a rescue moved in the pass that first sent them
+(`marksMovedInFlightAreReaped`).
 
 A device applying that deletion first applies the ledger.
 The module survives if its record time or the latest ledger presence of

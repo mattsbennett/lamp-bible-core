@@ -21,7 +21,8 @@ public struct LampRescueNotice: Identifiable, Codable, Equatable, Sendable {
     public var noteReferences: [Int] { destinations?.noteReferences ?? [] }
     /// New My Writing IDs, in the order of `writingTitles`. Older notices have no destinations.
     public var writingIDs: [String] { destinations?.writingIDs ?? [] }
-    /// At least one original writing still has sources or chats.
+    /// At least one original writing has sources or chats that the new one
+    /// lacks, in a library that doesn't copy them.
     public var workspaceStayedUnderOldID: Bool { destinations?.workspaceStayedUnderOldID ?? false }
 
     struct Destinations: Codable, Equatable, Sendable {
@@ -32,7 +33,7 @@ public struct LampRescueNotice: Identifiable, Codable, Equatable, Sendable {
     let destinations: Destinations?
 }
 
-/// An open editor's saved copy in My Writing. Sources and chats stay under the original ID.
+/// An open editor's saved copy in My Writing. Its workspace is copied to the new ID.
 public struct LampWritingRecovery: Sendable {
     public enum Destination: Sendable {
         case rescuedCopy
@@ -322,7 +323,7 @@ struct LampModuleRescue {
 /// Publish a complete copy only where nothing is. A volume without either
 /// exclusive move reports a missing picture instead of trying a plain rename.
 final class LampRescueFiles {
-    private let root: URL
+    let root: URL
     private let placement: LampExclusivePlacement
     private var placed: [(URL, LampExclusivePlacement.FileIdentity)] = []
     private var newFolders: [URL] = []
@@ -368,21 +369,75 @@ final class LampRescueFiles {
         else { return false }
         let file = source.appendingPathComponent(filename)
         let destination = folder.appendingPathComponent(filename)
-        let staging = placement.stagingFolder
-        let staged = staging.appendingPathComponent(UUID().uuidString)
         do {
             guard try fm.attributesOfItem(atPath: file.path)[.type] as? FileAttributeType == .typeRegular else {
                 return false
             }
             if LampExactID.same(old, new) { return true }
-            try fm.createDirectory(at: staging, withIntermediateDirectories: true)
+            let staged = try placement.stage(copyOf: file)
             defer { try? fm.removeItem(at: staged) }
-            try fm.copyItem(at: file, to: staged)
             if !fm.fileExists(atPath: folder.path) { newFolders.append(folder) }
             let result = try placement.placeIdentifying(staged: staged, at: destination)
             if let identity = result.moved { placed.append((destination, identity)) }
             return result.outcome == .placed || result.outcome == .alreadyHere
         } catch { return false }
+    }
+
+    enum Copied {
+        case placed
+        /// The same bytes are there.
+        case same
+        /// A file of the same size and date is there, and neither was read.
+        case alike
+        /// Something else is there.
+        case taken
+        /// The original isn't a file, or can't be copied now.
+        case notAFile, failed
+    }
+
+    private func mediaFile(_ id: String, _ name: String) -> URL? {
+        guard let folder = LampPortableDevotionalMedia.folderURL(rootURL: root, scope: .devotional, ownerID: id),
+              LampSyncLocalWork.isReachedWithoutALink(folder, from: root, fileManager: .default) else { return nil }
+        return folder.appendingPathComponent(name)
+    }
+
+    /// Whether anything stands under a name in a writing's media folder.
+    func holds(_ name: String, of id: String) -> Bool {
+        guard let file = mediaFile(id, name) else { return false }
+        return LampExclusivePlacement.FileIdentity(of: file) != nil
+    }
+
+    /// Copies one of a writing's files to `name` in another's folder. Nothing
+    /// is read to learn that an earlier copy stands: its size and date say so,
+    /// which is not yet proof (`isCopied`).
+    func copy(_ filename: String, from old: String, to new: String, as name: String) -> Copied {
+        guard let file = mediaFile(old, filename), let target = mediaFile(new, name),
+              let type = try? FileManager.default.attributesOfItem(atPath: file.path)[.type] as? FileAttributeType
+        else { return .failed }
+        guard type == .typeRegular else { return .notAFile }
+        do {
+            if LampExclusivePlacement.FileIdentity(of: target) != nil {
+                guard let there = try? LampFileIdentity(regularFileAt: target) else { return .taken }
+                let here = try LampFileIdentity(regularFileAt: file)
+                guard there.size == here.size else { return .taken }
+                if there.modifiedSeconds == here.modifiedSeconds, there.modifiedNanoseconds == here.modifiedNanoseconds {
+                    return .alike
+                }
+                return try LampExclusivePlacement.sameBytes(file, target) ? .same : .taken
+            }
+            return switch try placement.place(copyOf: file, at: target) {
+            case .placed: .placed
+            case .alreadyHere: .same
+            case .leftAlone: .taken
+            }
+        } catch { return .failed }
+    }
+
+    /// Whether the file under `name` holds the original's bytes. Nil when
+    /// either can't be read.
+    func isCopied(_ filename: String, from old: String, to new: String, as name: String) -> Bool? {
+        guard let file = mediaFile(old, filename), let target = mediaFile(new, name) else { return nil }
+        return try? LampExclusivePlacement.sameBytes(file, target)
     }
 
     func commit() {

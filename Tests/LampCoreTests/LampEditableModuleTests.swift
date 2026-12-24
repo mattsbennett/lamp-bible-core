@@ -1496,6 +1496,13 @@ struct LampEditableModuleTests {
             // Workspace lookup and sweeps need all held IDs and dates.
             "select id from personal_devotionals",
             "select id, last_modified from personal_devotionals",
+            "select id from personal_devotionals where id = ?",
+            // A rescued writing's links and moves are kept while its ID isn't held,
+            // whichever module would hold it.
+            "select old_id from writing_file_moves where new_id not in (select id from personal_devotionals)",
+            "delete from writing_workspace_copies where old_id in (select id from personal_devotionals)",
+            "insert or ignore into writing_workspace_copies (old_id, new_id) select item_key, new_key from rescued_items where kind = 'devotional' and item_key not in (select id from personal_devotionals)",
+            "create trigger if not exists copied_writing_stored after insert on personal_devotionals begin delete from writing_workspace_copies where old_id = new.id",
             // Ownership, revision and retained fields are checked by the global writing ID.
             // Conditional writes read the same key back. Ledger deletions span modules.
             "select module_id from personal_devotionals where id = ?",

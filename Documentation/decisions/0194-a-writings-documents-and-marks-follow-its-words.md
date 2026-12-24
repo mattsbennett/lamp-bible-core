@@ -2,10 +2,9 @@
 
 Rescuing a writing under a fresh ID used to leave its documents and review
 marks where the writer could no longer reach them. They follow the words
-into My Writing. Sources, chats and the workspace's revision history for
-the draft and its documents stay under the old ID, along with the last
-synced draft. Sync cannot retire every member of a renamed workspace and
-would fetch the old tree again.
+into My Writing. The rest of the workspace is copied there instead (0208).
+Sync cannot retire every member of a renamed workspace and would fetch the
+old tree again.
 
 An open editor still needs the original files and may save its draft
 beside the rescue. Once the row goes, the editor owns its marks,

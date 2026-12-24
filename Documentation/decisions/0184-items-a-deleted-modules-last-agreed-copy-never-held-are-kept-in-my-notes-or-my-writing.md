@@ -45,8 +45,8 @@ agreed copy does not hold as it is now.
   those items until both phones delete item by item.
 - A personal note goes to My Notes on its verse, under a divider if a
   note is already there. A writing goes to My Writing under a fresh UUID
-  with its text, pictures, documents and review marks. Sources and chats
-  stay under the old ID. The old media folder is swept after commit
+  with its text, pictures, documents and review marks. The rest of its
+  workspace is copied there (0208). The old media folder is swept after commit
   unless still shared. Even if the server holds a picture under the old
   ID, it cannot supply it under the new one. If the device cannot place
   a picture, it drops the metadata entry, replaces the link with its alt

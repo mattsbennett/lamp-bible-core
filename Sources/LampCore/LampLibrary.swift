@@ -890,6 +890,7 @@ public actor LampLibrary {
             let leftover = parent.appendingPathComponent(name)
             if let date = (try? fileManager.attributesOfItem(atPath: leftover.path))?[.modificationDate] as? Date,
                date < dayAgo {
+                LampExclusivePlacement.unlock(leftover)
                 try? fileManager.removeItem(at: leftover)
             }
         }
@@ -5059,47 +5060,13 @@ public actor LampLibrary {
                       let attributes = try? fileManager.attributesOfItem(atPath: item.path),
                       let date = attributes[.modificationDate] as? Date, date < cutoff else { continue }
                 if attributes[.type] as? FileAttributeType == .typeDirectory {
-                    Self.unlockAttachment(item.appendingPathComponent("file"), using: fileManager)
+                    LampExclusivePlacement.unlock(item.appendingPathComponent("file"))
                 } else {
-                    Self.unlockAttachment(item, using: fileManager)
+                    LampExclusivePlacement.unlock(item)
                 }
                 try? fileManager.removeItem(at: item)
             }
         }
-    }
-
-    private static func unlockAttachment(_ url: URL, using fm: FileManager) {
-        #if canImport(Darwin)
-        guard let attributes = try? fm.attributesOfItem(atPath: url.path),
-              attributes[.type] as? FileAttributeType == .typeRegular else { return }
-        // First, since a locked file's access list can't be changed.
-        if attributes[.immutable] as? Bool == true {
-            try? fm.setAttributes([.immutable: false], ofItemAtPath: url.path)
-        }
-        // Take away only what denies deletion. Another entry may be all that
-        // lets the file be read.
-        guard let list = acl_get_file(url.path, ACL_TYPE_EXTENDED) else { return }
-        defer { acl_free(UnsafeMutableRawPointer(list)) }
-        var denying: [acl_entry_t] = []
-        var entry: acl_entry_t?
-        var next = ACL_FIRST_ENTRY.rawValue
-        while acl_get_entry(list, Int32(next), &entry) == 0, let found = entry {
-            next = ACL_NEXT_ENTRY.rawValue
-            var tag = ACL_UNDEFINED_TAG
-            var permissions: acl_permset_t?
-            guard acl_get_tag_type(found, &tag) == 0, tag == ACL_EXTENDED_DENY,
-                  acl_get_permset(found, &permissions) == 0, let permissions,
-                  acl_get_perm_np(permissions, ACL_DELETE) == 1 else { continue }
-            denying.append(found)
-        }
-        guard !denying.isEmpty else { return }
-        for found in denying {
-            var permissions: acl_permset_t?
-            guard acl_get_permset(found, &permissions) == 0, let permissions else { continue }
-            acl_delete_perm(permissions, ACL_DELETE)
-        }
-        acl_set_file(url.path, ACL_TYPE_EXTENDED, list)
-        #endif
     }
 
     // Never wait for a provider under the module lock. Stage outside every
@@ -5119,7 +5086,7 @@ public actor LampLibrary {
         try stage(staged)
         // Finder's Locked flag, and an access list that denies deletion,
         // travel with the copy and prevent rename.
-        unlockAttachment(staged, using: fileManager)
+        LampExclusivePlacement.unlock(staged)
         try Task.checkCancellation()
         let lock = try lockModuleIDs(at: root, using: fileManager)
         defer { lock.unlock() }
@@ -7348,6 +7315,8 @@ public actor LampLibrary {
     /// their metadata. Recovery can move the writing and sweep its old folder.
     /// No sync notice or old-key save is made. A writing deleted on this device,
     /// alone or with its module, returns nil too: nothing may bring it back.
+    /// Then call `copyRecoveredWorkspace(of:)`, once nothing else can open
+    /// the new writing.
     public func recoverWriting(_ draft: LampDevotional, savedAt: Date?) throws -> LampWritingRecovery? {
         try recoverWriting(draft, savedAt: savedAt, mayFollow: { _ in true })
     }
@@ -7364,6 +7333,18 @@ public actor LampLibrary {
             reserved = link.id
         }
         return try recoverWriting(draft, savedAt: savedAt, mayFollow: { LampExactID.same($0, reserved) })
+    }
+
+    /// Gives a recovered writing its chats, versions and skill choice, from
+    /// the ID its draft had. The editor waits for these, so that its chat is
+    /// there when it opens. The rest needs the server's names and comes with
+    /// the next pass, as does whatever fails here.
+    public func copyRecoveredWorkspace(of id: String) async {
+        do {
+            try await copyWorkspaces(only: id, manifest: nil) { _, message, detail in
+                Self.logWritingCleanupFailure([message, detail].compactMap { $0 }.joined(separator: " "))
+            }
+        } catch { Self.logWritingCleanupFailure("Could not copy a recovered writing’s workspace. Sync will retry.") }
     }
 
     private func recoverWriting(
@@ -7404,8 +7385,8 @@ public actor LampLibrary {
                     copy.writing, preserveLastModified: false, condition: nil,
                     notNewerThan: Date(timeIntervalSince1970: Double(link.newSecond)),
                     mustBeStored: true, importingIn: db)
-                if !claimed, case .written(_, let stored?) = write {
-                    try Self.recordWritingMove(db, from: draft.id, to: stored.id)
+                if case .written(_, let stored?) = write {
+                    try recordWritingMove(db, from: draft.id, to: stored.id, movesFiles: !claimed)
                 }
                 return write
             }
@@ -7420,7 +7401,7 @@ public actor LampLibrary {
         let saved = try queue.write { [writing = copy.writing] db -> LampDevotional? in
             if try LampAbsentWritings.isDeletedHere(db, draft.id) { return nil }
             let stored = try saveRescuedWriting(db, writing)
-            if !claimed { try Self.recordWritingMove(db, from: draft.id, to: stored.id) }
+            try recordWritingMove(db, from: draft.id, to: stored.id, movesFiles: !claimed)
             return stored
         }
         guard let saved else { return nil }
@@ -7451,10 +7432,18 @@ public actor LampLibrary {
     }
 
     // An open editor may save beside a rescue. Its own destination then
-    // takes the place of the one waiting for the editor to close.
-    private static func recordWritingMove(_ db: Database, from old: String, to new: String) throws {
-        try db.execute(sql: "INSERT OR REPLACE INTO writing_file_moves (old_id, new_id) VALUES (?, ?)",
-                       arguments: [old, new])
+    // takes the place of the one waiting for the editor to close. A writing
+    // held under another case of the old ID keeps the files. The workspace
+    // is by exact ID, and is copied to both destinations.
+    private func recordWritingMove(_ db: Database, from old: String, to new: String, movesFiles: Bool = true) throws {
+        if movesFiles {
+            try db.execute(sql: "INSERT OR REPLACE INTO writing_file_moves (old_id, new_id) VALUES (?, ?)",
+                           arguments: [old, new])
+            // What still waits to go to a writing goes on with it.
+            try db.execute(sql: "UPDATE writing_file_moves SET new_id = :new WHERE new_id = :old AND old_id <> :new",
+                           arguments: ["old": old, "new": new])
+        }
+        if movesWritingFiles { try LampWorkspaceCopies.record(db, from: old, to: new) }
     }
 
     private var workspaceAttempt: LampSyncWorkspaceGate.Attempt?
@@ -7499,6 +7488,9 @@ public actor LampLibrary {
             for row in try Row.fetchAll(db, sql: "SELECT old_id, new_id FROM writing_file_moves") {
                 owners.moving.insert(LampExactID(row["old_id"]))
                 owners.moving.insert(LampExactID(row["new_id"]))
+            }
+            for link in try LampWorkspaceCopies.incomplete(db) {
+                owners.moving.formUnion([LampExactID(link.old), LampExactID(link.new)])
             }
             owners.awaiting = Set(try LampAbsentWritings.awaiting(db).map { LampExactID($0) })
             let rows = try Row.fetchCursor(db, sql: """
@@ -7556,10 +7548,11 @@ public actor LampLibrary {
 
     // A recovery writes its new row and the move together. Read both in
     // one snapshot under the module lock, including moves left by a retry.
+    // What a workspace's first copy still needs is as good as on its way.
     private static func writingSweepRows(in database: DatabaseQueue) throws -> WritingSweepRows {
         try database.read { db in
             (try String.fetchAll(db, sql: "SELECT id FROM personal_devotionals"),
-             try pendingWritingMoveSourceIDs(db),
+             try pendingWritingMoveSourceIDs(db) + LampWorkspaceCopies.incomplete(db).map(\.old),
              // Read-only, a library no build with this table has opened.
              try db.tableExists("absent_writings") ? LampAbsentWritings.awaiting(db) : [])
         }
@@ -7620,12 +7613,41 @@ public actor LampLibrary {
                              queuedRemovals: queuedRemovals, queueRemovals: queueRemovals)
     }
 
+    /// Moves whose destination has gone, for documents the person saved since.
+    private static func writingMovesToNowhere(_ db: Database) throws -> [String] {
+        let waiting = Set(try LampAbsentWritings.awaiting(db).map(LampExactID.init))
+        guard !waiting.isEmpty else { return [] }
+        return try String.fetchAll(db, sql: """
+            SELECT old_id FROM writing_file_moves WHERE new_id NOT IN (SELECT id FROM personal_devotionals)
+            """).filter { waiting.contains(LampExactID($0)) }
+    }
+
+    /// The journal, with a move added for each document saved after its own
+    /// move had ended. One saved while a move waits must not follow it to a
+    /// writing deleted since. It goes to the last one still kept, or stays.
+    private func writingMovesDue() throws -> [String] {
+        let queue = try openUserDatabase()
+        if try queue.read({ try !LampWorkspaceCopies.lateSaves($0).isEmpty || !Self.writingMovesToNowhere($0).isEmpty }) {
+            try queue.write { db in
+                for old in try Self.writingMovesToNowhere(db) {
+                    try db.execute(sql: "DELETE FROM writing_file_moves WHERE old_id = ?", arguments: [old])
+                }
+                for link in try LampWorkspaceCopies.lateSaves(db) {
+                    // One still waiting has the later destination.
+                    try db.execute(sql: "INSERT OR IGNORE INTO writing_file_moves (old_id, new_id) VALUES (?, ?)",
+                                   arguments: [link.old, link.new])
+                }
+            }
+        }
+        return try queue.read(Self.pendingWritingMoveSourceIDs)
+    }
+
     func replayWritingMoves(
         device: String?, open: inout Set<String>, openWritings: (@MainActor @Sendable () -> Set<String>)?
     ) async throws {
         guard movesWritingFiles else { return }
         let lock = try lockModuleIDs()
-        let ids = try pendingWritingMoveSourceIDs()
+        let ids = try writingMovesDue()
         guard !ids.isEmpty else { return }
         try await replayWritingMoves(
             try openUserDatabase(), device: device, open: &open, openWritings: openWritings,
@@ -7645,6 +7667,19 @@ public actor LampLibrary {
         try moveWritingFiles(queue, in: nil, device: device, open: editors, cleanup: cleanup, queueRemovals: nil)
     }
 
+    /// Gives each rescued writing what `LampWorkspaceCopies` hasn't copied
+    /// yet. Pass the manifest from a pass, or nil outside one.
+    func copyWorkspaces(
+        only id: String? = nil, manifest: LampSyncLibraryManifest?, syncsFiles: Bool = true, syncsDecks: Bool = true,
+        log: @escaping LampSyncLog
+    ) async throws {
+        guard movesWritingFiles else { return }
+        try await LampWorkspaceCopies.run(.init(
+            root: rootURL, queue: openUserDatabase(), fileManager: fileManager,
+            manifest: manifest, syncsFiles: syncsFiles, syncsDecks: syncsDecks, log: log
+        ), only: id.map(LampExactID.init))
+    }
+
     // A file failure after commit cannot undo a save. Retry at gather, when
     // the client can also tell us which other editors are still open.
     private nonisolated func finishWritingMoves(
@@ -7662,10 +7697,22 @@ public actor LampLibrary {
         queuedRemovals: Set<String>? = nil,
         queueRemovals: (@Sendable ([String: Int64]) throws -> Void)?
     ) throws {
+        // A writing's own documents go before the ones it was still to be
+        // given, and so keep their names. Its links say which are which, in
+        // the order they were made. The journal's own order doesn't: a late
+        // save puts an earlier move back in it.
         let moves = try queue.read { db in
-            try Row.fetchAll(db, sql: "SELECT old_id, new_id FROM writing_file_moves").map {
-                (old: $0["old_id"] as String, new: $0["new_id"] as String)
+            let links = try LampWorkspaceCopies.links(db).enumerated().map {
+                ([LampExactID($0.element.old), LampExactID($0.element.new)], $0.offset)
             }
+            let place = Dictionary(links, uniquingKeysWith: { first, _ in first })
+            return try Row.fetchAll(db, sql: "SELECT old_id, new_id FROM writing_file_moves ORDER BY rowid DESC").map {
+                (old: $0["old_id"] as String, new: $0["new_id"] as String)
+            }.enumerated().sorted {
+                let one = place[[LampExactID($0.element.old), LampExactID($0.element.new)]] ?? .max
+                let other = place[[LampExactID($1.element.old), LampExactID($1.element.new)]] ?? .max
+                return (one, $0.offset) < (other, $1.offset)
+            }.map(\.element)
         }
         guard !moves.isEmpty else { return }
         // An import can still roll back. Leave its move in the journal
@@ -7685,7 +7732,9 @@ public actor LampLibrary {
         func retire(_ db: Database, _ old: String, _ new: String) throws {
             try db.execute(sql: "DELETE FROM writing_file_moves WHERE old_id = ? AND new_id = ?", arguments: [old, new])
         }
-        var finished = [(old: String, new: String)]()
+        let pictures = LampRescueFiles(root: rootURL, staging: rootURL.appendingPathComponent(
+            Self.importStagingFolderName, isDirectory: true))
+        var finished = [(old: String, new: String, media: LampMovedWritingMedia)]()
         for (old, new) in moves where ids?.contains(LampExactID(old)) != false {
             do {
                 if cleanup.importingKeys.contains(LampBookMediaFiles.fileSystemKey(old)) || owners.isDraft(old) { continue }
@@ -7693,8 +7742,15 @@ public actor LampLibrary {
                     try queue.write { try retire($0, old, new) }
                     continue
                 }
+                // Before the documents, whose links then name the copies.
+                let media = LampMovedWritingMedia(from: old, to: new, using: pictures) {
+                    (try? files.documents.documents(writingID: new).map(\.data)) ?? []
+                }
+                if !media.isComplete {
+                    Self.logWritingCleanupFailure("Could not copy a rescued writing’s pictures and recordings. Sync will retry.")
+                }
                 let done = try files.move(
-                    from: old, to: new, device: device, at: now, queuedRemovals: try waitingRemovals()
+                    from: old, to: new, media: media, device: device, at: now, queuedRemovals: try waitingRemovals()
                 ) { paths in
                     if let queueRemovals { return try queueRemovals(paths) }
                     try LampSyncRemovedModules.update(inLibraryAt: rootURL) { removals in
@@ -7705,18 +7761,25 @@ public actor LampLibrary {
                         }
                     }
                 }
-                if done { finished.append((old, new)) }
+                if done { finished.append((old, new, media)) }
             } catch { failure = error }
         }
-        // Pictures were copied at commit. Two IDs can share the folder of
-        // originals, so it stays until every move naming it has finished.
-        // Only these rows name it, so each goes once the pictures have, or
-        // once they are known to belong to an installed module.
+        // Two IDs can share the folder of originals, so it stays until every
+        // move naming it has finished and has all its copies. Only these rows
+        // name it, so each goes once the pictures have, or once they are known
+        // to belong to an installed module.
         if !finished.isEmpty {
             let done = Set(finished.map { LampExactID($0.old) })
             let waiting = Set(try queue.read(Self.pendingWritingMoveSourceIDs)
                 .filter { !done.contains(LampExactID($0)) }.map(LampBookMediaFiles.fileSystemKey))
-            for (old, new) in finished {
+            let sharing = Dictionary(grouping: finished) { LampBookMediaFiles.fileSystemKey($0.old) }.mapValues { $0.map(\.media) }
+            // Reading them all can take a while, so before the transactions,
+            // and only for a folder that could go now.
+            for (key, media) in sharing where !waiting.contains(key) && !cleanup.unsure.contains(key)
+                && media.allSatisfy(\.isComplete) {
+                for one in media { one.proveCopies() }
+            }
+            for (old, new, _) in finished {
                 let key = LampBookMediaFiles.fileSystemKey(old)
                 do {
                     // Looked for and retired in one transaction. A document
@@ -7726,8 +7789,9 @@ public actor LampLibrary {
                     try queue.write { db in
                         guard !files.holdsFiles(of: old) else { return }
                         Self.afterMoveLook?()
-                        try LampAbsentWritings.endWait(db, old)
-                        if waiting.contains(key) { return }
+                        try LampAbsentWritings.endWait(db, old, keptAs: new)
+                        // One added since the copy goes with the next move.
+                        guard !waiting.contains(key), sharing[key]?.allSatisfy({ $0.canClear() }) == true else { return }
                         // Another writing can want the shared folder by now.
                         // It keeps the pictures, and this move is still done.
                         let cleared = try cleanup.unsure.contains(key)
@@ -7777,7 +7841,7 @@ public actor LampLibrary {
             guard let date = saved.lastModified else {
                 throw LampLibraryError.invalidPersonalContent("The writing has no save time.")
             }
-            try Self.recordWritingMove(db, from: origin.id, to: saved.id)
+            try recordWritingMove(db, from: origin.id, to: saved.id)
             try Self.linkRescue(db, kind: rescue.module.kind, moduleID: rescue.module.id, key: origin.id,
                                 oldSecond: origin.second, to: saved.id, at: date)
         }
@@ -7857,7 +7921,8 @@ public actor LampLibrary {
                 if holds.contains(LampBookMediaFiles.fileSystemKey(old)) { return .changed }
             }
         }
-        if !rescued.isEmpty { rescue.workspaceStayedUnderOldID = files.hasWorkspace(for: rescued) }
+        // A library that moves files copies the workspace at its next pass.
+        if !rescued.isEmpty, !movesWritingFiles { rescue.workspaceStayedUnderOldID = files.hasWorkspace(for: rescued) }
         defer { files.discardUncommittedCopies() }
         try rescue.copyPictures(using: files)
         let result = try queue.write { db -> (writings: [String]?, notice: LampRescueNotice?)? in
@@ -8252,8 +8317,7 @@ public actor LampLibrary {
         }
     }
 
-    // Pictures have already been copied at commit. Documents and marks can
-    // still be waiting for an editor, a device name or a retry.
+    // Call only once a rescued writing's pictures have been copied.
     // Says whether none are left that this ID has to answer for.
     @discardableResult
     private nonisolated func removeDeletedWritingMedia(_ id: String, cleanup: WritingCleanup) -> Bool {
@@ -8267,6 +8331,9 @@ public actor LampLibrary {
               fileManager.fileExists(atPath: folder.path)
         else { return !hasWritingPictures(id, fileManager: fileManager) }
         do {
+            for name in try fileManager.contentsOfDirectory(atPath: folder.path) {
+                LampExclusivePlacement.unlock(folder.appendingPathComponent(name))
+            }
             try fileManager.removeItem(at: folder)
             return true
         } catch {
@@ -8573,7 +8640,10 @@ public actor LampLibrary {
             try db.execute(sql: "DELETE FROM items_held_elsewhere WHERE kind = ?", arguments: [item.rawValue])
             try db.execute(sql: "DELETE FROM rescued_items WHERE kind = ?", arguments: [module.rawValue])
             // Each row goes once its pictures have.
-            if !notes { change.moveSources = try Self.pendingWritingMoveSourceIDs(db) }
+            if !notes {
+                change.moveSources = try Self.pendingWritingMoveSourceIDs(db)
+                try LampWorkspaceCopies.erase(db)
+            }
             try db.execute(sql: """
                 DELETE FROM rescue_notices
                 WHERE CASE WHEN json_valid(CAST(notice AS TEXT))
@@ -12397,6 +12467,7 @@ public actor LampLibrary {
         personalDatabaseGeneration += 1
         personalArchiveGeneration += 1
         try queue.writeWithoutTransaction(Self.prepareUserTables)
+        if movesWritingFiles { try queue.writeWithoutTransaction(LampWorkspaceCopies.prepare) }
         // Asked before anything is written here: a copy from before a fold
         // can later count as many changes as the file that held it.
         if !highlightRedirects.isEmpty, let history = try queue.read(HighlightHistory.init) {

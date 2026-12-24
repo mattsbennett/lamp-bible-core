@@ -1530,13 +1530,14 @@ struct SyncModelConformanceTests {
         }
     }
 
-    /// Date a deletion past the recorded write only for a document or
-    /// a notes or writing module no longer held here.
+    /// Date a deletion past the recorded write only for a document, marks
+    /// or a notes or writing module no longer held here.
     @Test func queuedDeletionStamp() throws {
         try conform("queuedDeletionStamp") { f in
             let path: String
             switch f[0] {
             case "document": path = try LampWritingWorkspaceLayout.documentPath(writingID: "w", name: "a.md")
+            case "marks": path = try LampSyncFolderLayout.writingReviewPath(writingID: "w")
             case "notes": path = try LampSyncFolderLayout.modulePath(kind: .notes, moduleID: "study")
             case "writing": path = try LampSyncFolderLayout.modulePath(kind: .devotionals, moduleID: "study")
             case "other": path = try LampSyncFolderLayout.modulePath(kind: .translations, moduleID: "kjv")

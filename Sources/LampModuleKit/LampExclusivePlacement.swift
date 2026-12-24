@@ -131,13 +131,69 @@ public struct LampExclusivePlacement: Sendable {
 
     /// Places a copy of the file at `source`, which is left as it is.
     public func place(copyOf source: URL, at destination: URL) throws -> Outcome {
-        let fileManager = FileManager.default
         try Self.requireRegularFile(source)
         if let held = try held(source, at: destination) { return held }
+        return try place(staged: stage(copyOf: source), at: destination)
+    }
+
+    /// A copy of `source` in the staging folder, dated as it is. A copy keeps
+    /// Finder's Locked flag, and could then be neither moved nor removed.
+    package func stage(copyOf source: URL) throws -> URL {
+        let fileManager = FileManager.default
         try fileManager.createDirectory(at: stagingFolder, withIntermediateDirectories: true)
         let staged = stagingFolder.appendingPathComponent(UUID().uuidString)
-        try fileManager.copyItem(at: source, to: staged)
-        return try place(staged: staged, at: destination)
+        do {
+            try fileManager.copyItem(at: source, to: staged)
+        } catch {
+            Self.unlock(staged)
+            try? fileManager.removeItem(at: staged)
+            throw error
+        }
+        Self.unlock(staged)
+        _ = LampPlatformFile.copyModificationTime(from: source.path, to: staged.path)
+        return staged
+    }
+
+    /// Lets a regular file be moved and removed: takes off Finder's Locked
+    /// flag, and whatever in its access list denies deletion.
+    package static func unlock(_ url: URL) {
+        #if canImport(Darwin)
+        let fileManager = FileManager.default
+        guard let attributes = try? fileManager.attributesOfItem(atPath: url.path),
+              attributes[.type] as? FileAttributeType == .typeRegular else { return }
+        // First, since a locked file's access list can't be changed.
+        if attributes[.immutable] as? Bool == true {
+            try? fileManager.setAttributes([.immutable: false], ofItemAtPath: url.path)
+        }
+        // Take away only what denies deletion. Another entry may be all that
+        // lets the file be read.
+        guard let list = acl_get_file(url.path, ACL_TYPE_EXTENDED) else { return }
+        defer { acl_free(UnsafeMutableRawPointer(list)) }
+        var denying: [acl_entry_t] = []
+        var entry: acl_entry_t?
+        var next = ACL_FIRST_ENTRY.rawValue
+        while acl_get_entry(list, Int32(next), &entry) == 0, let found = entry {
+            next = ACL_NEXT_ENTRY.rawValue
+            var tag = ACL_UNDEFINED_TAG
+            var permissions: acl_permset_t?
+            guard acl_get_tag_type(found, &tag) == 0, tag == ACL_EXTENDED_DENY,
+                  acl_get_permset(found, &permissions) == 0, let permissions,
+                  acl_get_perm_np(permissions, ACL_DELETE) == 1 else { continue }
+            denying.append(found)
+        }
+        guard !denying.isEmpty else { return }
+        for found in denying {
+            var permissions: acl_permset_t?
+            guard acl_get_permset(found, &permissions) == 0, let permissions else { continue }
+            acl_delete_perm(permissions, ACL_DELETE)
+        }
+        acl_set_file(url.path, ACL_TYPE_EXTENDED, list)
+        #endif
+    }
+
+    /// Whether two files hold the same bytes, by reading both.
+    package static func sameBytes(_ one: URL, _ other: URL) throws -> Bool {
+        try LampSyncOpenFile.with(one) { try $0.digest() } == LampSyncOpenFile.with(other) { try $0.digest() }
     }
 
     /// Places `staged`, a file the caller made for this in `stagingFolder`,
@@ -229,9 +285,7 @@ public struct LampExclusivePlacement: Sendable {
             throw POSIXError(POSIXErrorCode(rawValue: failure) ?? .EIO)
         }
         guard info.st_mode & S_IFMT == S_IFREG else { return .leftAlone(.notAFile) }
-        let here = try LampSyncOpenFile.with(destination) { try $0.digest() }
-        let incoming = try LampSyncOpenFile.with(file) { try $0.digest() }
-        return here == incoming ? .alreadyHere : .leftAlone(.otherBytes)
+        return try Self.sameBytes(destination, file) ? .alreadyHere : .leftAlone(.otherBytes)
     }
 
     private static func requireRegularFile(_ url: URL) throws {

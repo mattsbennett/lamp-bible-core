@@ -8,7 +8,7 @@ import Testing
 struct LampModuleRescueTests {
     private typealias Client = LampSyncLibraryPassInstallChecksTests.Client
     private let first = 1_001_001
-    private let deletion: Int64 = 1_800_000_000_000
+    private let deletion: Int64 = 4_000_000_000_000
     private let path = "Notes/study.lamp"
 
     private func withClients(
@@ -1902,9 +1902,11 @@ struct LampModuleRescueTests {
                 .removing(path, at: swept, revision: nil)
             try await b.store.seed(.init(personalDeletions: ledger.encoded(), manifest: manifest))
 
-            _ = try await b.pass()
-            #expect(b.lastOutcome?.written?.bundle.manifest.entry(at: path)?.deletedAt == swept)
-            _ = try await c.pass()
+            try await LampLibrary.$fixedMilliseconds.withValue(swept + 60_000) {
+                _ = try await b.pass()
+                #expect(b.lastOutcome?.written?.bundle.manifest.entry(at: path)?.deletedAt == swept)
+                _ = try await c.pass()
+            }
             try #require(c.store.body(at: doc) == Data([3]))
             #expect(c.store.body(at: path) != nil)
             #expect(try survivor.reviews.review(writingID: "original", document: "Outline.md") == review)
@@ -2802,7 +2804,8 @@ struct LampModuleRescueTests {
             let prior = try Data(contentsOf: file)
             try await remove(a, kind: .devotional)
             let notice = try #require(try await a.library.pendingRescueNotices().first)
-            #expect(notice.workspaceStayedUnderOldID == (item == "source" || item == "chat"))
+            // A library that moves files copies its sources and chats.
+            #expect(!notice.workspaceStayedUnderOldID)
             if ["document", "review", "cleared"].contains(item) {
                 #expect(!FileManager.default.fileExists(atPath: file.path))
             } else {

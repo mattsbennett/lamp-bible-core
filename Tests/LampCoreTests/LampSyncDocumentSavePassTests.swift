@@ -1125,16 +1125,15 @@ struct LampSyncDocumentSavePassTests {
             let id = try #require(recovered).writing.id
             #expect(try documents.documents(writingID: id).map(\.data) == [edit])
             if again {
-                let rows = try LampLibrary.deckSweepRows(at: b.library.rootURL, using: .default)
-                #expect(rows.awaiting == ["w"] && rows.moving == ["w"])
+                let (waiting, moving) = (try awaiting(b), try await b.library.pendingWritingMoveSourceIDs())
+                #expect(waiting == ["w"] && moving == ["w"])
                 #expect(FileManager.default.fileExists(atPath: pictures.path))
                 try await b.library.moveRescuedWritingFiles(device: nil)
                 #expect(try documents.documents(writingID: id).map(\.name).contains("later.md") == (also == .savedAgain))
                 #expect(try reviews.review(writingID: id).marks == (also == .markedAgain ? since.marks : []))
             }
-            let rows = try LampLibrary.deckSweepRows(at: b.library.rootURL, using: .default)
-            #expect(rows.awaiting == (also == .siblingWaits ? ["W"] : []))
-            #expect(rows.moving.isEmpty)
+            #expect(try awaiting(b) == (also == .siblingWaits ? ["W"] : []))
+            #expect(try await b.library.pendingWritingMoveSourceIDs().isEmpty)
             #expect(FileManager.default.fileExists(atPath: pictures.path) == (also == .siblingWaits))
             #expect(try documents.documents(writingID: "w").isEmpty)
         }
@@ -1186,14 +1185,15 @@ struct LampSyncDocumentSavePassTests {
 
     enum Late: CaseIterable {
         case savedBeforeTheLook, anEarlierSaveHeardOfBeforeTheLook, savedDuringTheLook, writtenAfterTheMove
-        var followsAtTheNextMove: Bool { self == .savedBeforeTheLook || self == .anEarlierSaveHeardOfBeforeTheLook }
+        var keepsTheMove: Bool { self == .savedBeforeTheLook || self == .anEarlierSaveHeardOfBeforeTheLook }
     }
 
     /// A document the move never listed stays beside the old ID. It is still
     /// owed to the copy, so nothing may stop waiting for it or sweep it, and
-    /// the next move takes it, if there is one. Told from the folder, whatever
-    /// the clock says. The library is one save's or the look's at a time, so
-    /// a save during the look is told of once it has ended.
+    /// the next move takes it. If none is left, the next pass makes one, where
+    /// the library remembers the copy. Told from the folder, whatever the clock
+    /// says. The library is one save's or the look's at a time, so a save
+    /// during the look is told of once it has ended.
     @Test(arguments: Late.allCases, [true, false])
     func aDocumentTheMoveDidNotListIsStillOwed(_ late: Late, oneClock: Bool) async throws {
         try await withClients { clients in
@@ -1214,7 +1214,7 @@ struct LampSyncDocumentSavePassTests {
             var recovered: LampWritingRecovery?
             func recover() async throws {
                 recovered = try await LampSyncWritingFiles.$afterCopy.withValue({ _ in
-                    guard late.followsAtTheNextMove, seen.value == nil else { return }
+                    guard late.keepsTheMove, seen.value == nil else { return }
                     if late == .savedBeforeTheLook {
                         guard case .recorded(.awaitsItsWriting)? = try write() else { return }
                     } else {
@@ -1239,7 +1239,7 @@ struct LampSyncDocumentSavePassTests {
             if late == .writtenAfterTheMove {
                 let outcome = try await save(edit, name: "later.md", in: b, at: time(deletion + 5_700)) {
                     try await recover()
-                    #expect(try LampLibrary.deckSweepRows(at: b.library.rootURL, using: .default).moving.isEmpty)
+                    #expect(try await b.library.pendingWritingMoveSourceIDs().isEmpty)
                 }
                 guard case .recorded(.awaitsItsWriting)? = outcome else { Issue.record("still owed"); return }
             } else {
@@ -1253,20 +1253,14 @@ struct LampSyncDocumentSavePassTests {
             let id = try #require(recovered).writing.id
             #expect(try store.documents(writingID: id).map(\.name) == ["outline.md"])
             #expect(try store.documents(writingID: "w").map(\.name) == ["later.md"])
-            let rows = try LampLibrary.deckSweepRows(at: b.library.rootURL, using: .default)
-            #expect(rows.awaiting == ["w"])
-            #expect(rows.moving == (late.followsAtTheNextMove ? ["w"] : []))
+            #expect(try awaiting(b) == ["w"])
+            #expect(try await b.library.pendingWritingMoveSourceIDs() == (late.keepsTheMove ? ["w"] : []))
             // Its editor has switched to the copy.
             try await pass([b, b], at: deletion + 20_000)
             let after = try LampLibrary.deckSweepRows(at: b.library.rootURL, using: .default)
-            if !late.followsAtTheNextMove {
-                #expect(try store.documents(writingID: "w").map(\.data) == [edit])
-                #expect(after.awaiting == ["w"])
-            } else {
-                #expect(try store.documents(writingID: id).map(\.name) == ["later.md", "outline.md"])
-                #expect(try store.documents(writingID: "w").isEmpty)
-                #expect(after.awaiting.isEmpty && after.moving.isEmpty)
-            }
+            #expect(try store.documents(writingID: id).map(\.name) == ["later.md", "outline.md"])
+            #expect(try store.documents(writingID: "w").isEmpty)
+            #expect(after.awaiting.isEmpty && after.moving.isEmpty)
         }
     }
 
@@ -1307,14 +1301,18 @@ struct LampSyncDocumentSavePassTests {
 
     /// The writing is here as its save is first recorded. Its module then
     /// goes, deleted elsewhere, and the writing is rescued with its files,
-    /// before the bytes land beside the old ID.
-    @Test func aDocumentWrittenAfterItsWritingWasRescuedIsWaitedFor() async throws {
+    /// before the bytes land beside the old ID. The next pass takes them to
+    /// the copy, unless the library has no record of it.
+    @Test(arguments: [true, false])
+    func aDocumentWrittenAfterItsWritingWasRescuedIsWaitedFor(copyKnown: Bool) async throws {
         try await withClients(onTheMac: false, module: "study") { clients in
-            let b = clients[1]
+            let (a, b) = (clients[0], clients[1])
             try await at(deletion - 2_000) {
                 _ = try await b.library.savePersonalDevotional(LampDevotional(
                     id: "w", moduleID: "study", moduleName: "Study", title: "Dawn", content: "Unsent"))
             }
+            _ = try await at(deletion - 1_000) { try await a.library.deleteEditableModule(id: "study") }
+            try await pass([a], onTheMac: false, at: deletion - 500)
             let outcome = try await save(edit, name: "later.md", in: b, at: deletion) {
                 let removed = try await b.library.removeEditableModuleDeletedElsewhere(
                     id: "study", kind: .devotional, ifUnchangedSince: nil)
@@ -1325,8 +1323,11 @@ struct LampSyncDocumentSavePassTests {
             let copy = try #require(try await b.library.personalDevotionals().first)
             #expect(try documents(b).documents(writingID: copy.id).map(\.name) == ["outline.md"])
             #expect(try awaiting(b) == ["w"])
+            if !copyKnown { try await database(b).write { try $0.execute(sql: "DELETE FROM writing_workspace_copies") } }
             try await pass([b, b], onTheMac: false, at: deletion + 10_000)
-            #expect(try documents(b).documents(writingID: "w").map(\.data) == [edit])
+            #expect(try documents(b).documents(writingID: "w").map(\.data) == (copyKnown ? [] : [edit]))
+            #expect(try documents(b).documents(writingID: copy.id).map(\.name) == (copyKnown ? ["later.md"] : []) + ["outline.md"])
+            #expect(try awaiting(b) == (copyKnown ? [] : ["w"]))
         }
     }
 

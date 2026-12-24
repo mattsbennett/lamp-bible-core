@@ -4884,10 +4884,10 @@ theorem aSweepRemovesTheWriteItIsDatedAfter (m now : Nat) (r : Option Nat) :
   simp [entryIsMember, ManifestEntry.withStamps, documentDeletionStamp]
   omega
 
-/-! ### A document or module deleted while a pass sent it
+/-! ### A document, marks or module deleted while a pass sent it
 
 A writing document or a notes or writing module can be deleted after
-gathering. If this client no longer holds the path and its record identifies
+gathering, and a rescue can move a writing's marks away. If this client no longer holds the path and its record identifies
 the manifest write, date the deletion past that write. A different listed
 revision can be a later upload elsewhere. Leave the deletion at its original
 time in that case. Other kinds can retain a deletion across re-creation.
@@ -4895,7 +4895,7 @@ A dated installed archive picked again has left the pass's removal queue
 before this is asked. -/
 
 inductive QueuedPath where
-  | document | notes | writing | other
+  | document | marks | notes | writing | other
   deriving DecidableEq, Repr
 
 def queuedDeletionStamp (kind : QueuedPath) (held : Bool) (deletedAt : Nat)
@@ -4937,6 +4937,12 @@ theorem aModuleDeletedInFlightIsReaped (kind : QueuedPath) (modulePath : kind = 
         (some (queuedDeletionStamp kind false 2 (some (4, 3)) (some 3) (some 3))) (some 3)
       = { tombstone := some 5, reap := some 3 } := by
   rcases modulePath with h | h <;> subst h <;> decide
+
+-- Marks a rescue took to a new ID, in the pass that first sent them.
+theorem marksMovedInFlightAreReaped :
+    filePlanAction .listed (some ⟨some 4, some 3, none, none⟩) none
+        (some (queuedDeletionStamp .marks false 2 (some (4, 3)) (some 3) (some 3))) (some 3)
+      = { tombstone := some 5, reap := some 3 } := by decide
 
 -- Unstamped, the same deletion lost to the write and the document came back.
 theorem anUnstampedDeletionLosesToTheUpload :
@@ -8690,9 +8696,10 @@ def documentDecisionName : DocumentDecision → String
         [memberWrite.map toString |>.getD "none", toString now, toString (documentDeletionStamp memberWrite now)]
   -- A member written at 5000 as revision 7, or none; the record and the
   -- server's copy 7, 8 or none.
-  for kind in [QueuedPath.document, .notes, .writing, .other] do
+  for kind in [QueuedPath.document, .marks, .notes, .writing, .other] do
     let name := match kind with
       | .document => "document"
+      | .marks => "marks"
       | .notes => "notes"
       | .writing => "writing"
       | .other => "other"

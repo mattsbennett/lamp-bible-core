@@ -1557,8 +1557,10 @@ public struct LampSyncBundlePass {
         reconciled && (!takenTogether || treeIn)
     }
 
-    /// A queued deletion of a writing document or a notes or writing
-    /// module covers the copy this client took or sent while deleting it.
+    /// A queued deletion of a writing document, a writing's marks or a notes
+    /// or writing module covers the copy this client took or sent while
+    /// deleting it. A rescue queues its marks before the pass that rescued
+    /// them has recorded sending them.
     /// Advance past that write only while the path is absent here and the
     /// listing shows no different revision. Other kinds can keep a ledger
     /// entry even after re-creation (`queuedDeletionStamp`).
@@ -1566,7 +1568,8 @@ public struct LampSyncBundlePass {
         kind: LampSyncFileKind?, deletedAt: Int64, held: Bool,
         entry: LampSyncLibraryManifest.Entry?, recorded: String?, listed: String?
     ) -> Int64 {
-        guard kind == .writingDocument || kind == .module(.notes) || kind == .module(.devotionals),
+        guard kind == .writingDocument || kind == .writingReview
+                || kind == .module(.notes) || kind == .module(.devotionals),
               !held, let entry, entry.isMember,
               let written = entry.presentSince, let revision = entry.revision, let recorded,
               LampSyncConditionalWrite.namesSameRevision(revision, recorded),

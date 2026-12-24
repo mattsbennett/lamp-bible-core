@@ -50,7 +50,15 @@ wait, and never worked out from times. The move is done only once that look
 finds nothing. Each pass looks too, for a wait no move will end: a write that
 failed, or a document since removed. A save's second record takes the same
 write lock, so it comes before the look, which then sees the file, or after
-it, and the save waits again.
+it, and the save waits again. Where the library remembers the new ID (0208),
+the next pass journals another move for such a save. An editor open on the old
+ID holds up the move, not the journal. If the writing it names is deleted
+before the move is made, the move is dropped and the document goes to the last
+writing still kept from that ID, or stays where it is.
+
+The writing the document moves to takes the time of the save, in the
+transaction that ends the wait. A deletion of it made earlier on another
+device, and heard of later, would otherwise take the document.
 
 ## Considered options
 

@@ -110,7 +110,8 @@ public enum LampDocumentSaveFate: Equatable, Sendable {
     /// The writing was deleted on another device before the save, and its row
     /// has gone. Its files are kept here until the row returns, which only an
     /// editor still holding the text can bring about
-    /// (`LampLibrary.putBackWriting`).
+    /// (`LampLibrary.putBackWriting`). Where the writing is kept under a new
+    /// ID, a pass moves the document there.
     case awaitsItsWriting
     /// The writing, or the module that held it, was deleted on this device.
     /// Nothing may bring it back.
@@ -263,7 +264,16 @@ enum LampAbsentWritings {
     /// Call only where the writing's folder was found to hold no document in
     /// this same transaction. A save whose bytes come later records itself
     /// after them, and waits again.
-    static func endWait(_ db: Database, _ writingID: String) throws {
+    ///
+    /// `keptAs` is the writing the documents were moved to. The save says it
+    /// was wanted at that time, so a deletion made elsewhere before then
+    /// doesn't take it.
+    static func endWait(_ db: Database, _ writingID: String, keptAs new: String? = nil) throws {
+        if let new, let savedAt = try Int64.fetchOne(
+            db, sql: "SELECT saved_at FROM absent_writings WHERE id = ?", arguments: [writingID]
+        ) {
+            try LampPersonalLedgerStore.joinDocumentSave(db, beside: new, at: savedAt)
+        }
         try db.execute(sql: "UPDATE absent_writings SET saved_at = NULL WHERE id = ?", arguments: [writingID])
     }
 
@@ -271,10 +281,16 @@ enum LampAbsentWritings {
     /// its record, or a document since removed or moved. Marks don't count,
     /// since it is the wait that keeps them. With the library busy the waits
     /// stay, and the next pass asks again.
+    ///
+    /// Not where the documents' move is still in the journal: it ends the wait
+    /// itself, once the writing they went to has the save's time.
     static func endWaitsForNothing(inLibraryAt root: URL, files: LampSyncWritingFiles) {
         guard let database = try? LampDocumentSaveFate.connection(inLibraryAt: root) else { return }
         try? database.write { db in
-            for id in try awaiting(db) where !files.holdsDocuments(of: id) { try endWait(db, id) }
+            let moving = Set(try String.fetchAll(db, sql: "SELECT old_id FROM writing_file_moves").map(LampExactID.init))
+            for id in try awaiting(db) where !moving.contains(LampExactID(id)) && !files.holdsDocuments(of: id) {
+                try endWait(db, id)
+            }
         }
     }
 

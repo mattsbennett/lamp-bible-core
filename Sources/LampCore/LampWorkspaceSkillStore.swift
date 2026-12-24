@@ -1505,6 +1505,17 @@ public enum LampWorkspaceSkillStore {
         }
     }
 
+    private static func selection(from data: Data) throws -> LampWorkspaceSkillSelection {
+        let selection = try JSONDecoder().decode(LampWorkspaceSkillSelection.self, from: data)
+        guard selection.formatVersion == 1 else {
+            throw CocoaError(.fileReadCorruptFile)
+        }
+        return selection
+    }
+
+    /// Whether this build can read a selection at all.
+    static func canApplySelectionData(_ data: Data) -> Bool { (try? selection(from: data)) != nil }
+
     @LampWritingWorkspaceFiles
     public static func applySelectionData(
         _ data: Data,
@@ -1519,10 +1530,7 @@ public enum LampWorkspaceSkillStore {
             fileManager: fileManager,
             createIfNeeded: true
         )
-        let selection = try JSONDecoder().decode(LampWorkspaceSkillSelection.self, from: data)
-        guard selection.formatVersion == 1 else {
-            throw CocoaError(.fileReadCorruptFile)
-        }
+        let selection = try selection(from: data)
         let names = Set(selection.names.filter {
             isValidSkillName($0) && !builtInSkillNames.contains($0)
         })
