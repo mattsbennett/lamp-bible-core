@@ -9,8 +9,7 @@ import Testing
 /// its translation. A deletion of one must not reach the other.
 ///
 /// Each is run through the real pass, over two servers that only `traveller`
-/// visits. What sync does today is wrong, so what it should do is wrapped as
-/// a known issue: a wrapper fails once its fact comes true, and goes then.
+/// visits.
 @MainActor
 struct LampSyncDeletionsByServerTests {
     private typealias Client = LampSyncLibraryPassInstallChecksTests.Client
@@ -104,12 +103,12 @@ struct LampSyncDeletionsByServerTests {
         try await deletedDefaultSetMeetsAnother(devices)
         let sent = try records(.highlightSet, defaultSet, deletedAt: devices.native.store)
         let arrived = try await highlights(devices.traveller, verse: 19_001_002)
-        withKnownIssue("the deletion is sent to a server that never had the set") { #expect(!sent) }
-        withKnownIssue("the other library's set is passed over here") { #expect(arrived == 1) }
+        #expect(!sent)
+        #expect(arrived == 1)
 
         _ = try await devices.native.pass()
         let kept = try await highlights(devices.native, verse: 19_001_002)
-        withKnownIssue("the other library loses its highlights") { #expect(kept == 1) }
+        #expect(kept == 1)
     }
 
     @Test func aDeletedDefaultSetLeavesAnotherLibrarysFileOnItsServer() async throws {
@@ -121,7 +120,7 @@ struct LampSyncDeletionsByServerTests {
         #expect(setFiles(devices.native.store).count == 1)
         _ = try await devices.traveller.pass(secondStore: devices.native.store)
         let files = setFiles(devices.native.store)
-        withKnownIssue("the next pass deletes the other library's file") { #expect(files.count == 1) }
+        #expect(files.count == 1)
     }
 
     @Test func aDeletedNoteLeavesAnotherLibrarysNoteOnTheVerseAlone() async throws {
@@ -137,15 +136,15 @@ struct LampSyncDeletionsByServerTests {
         _ = try await traveller.pass(secondStore: native.store)
 
         let arrived = try await note(traveller)
-        withKnownIssue("the other library's note is passed over here") { #expect(arrived == "Theirs") }
+        #expect(arrived == "Theirs")
         // Nobody else syncs there yet: this is the only copy of the note that
         // server has.
         let onServer = try await native.reading(notes).verseNotes(reference: verse).first?.content
-        withKnownIssue("the note is left out of the file sent back") { #expect(onServer == "Theirs") }
+        #expect(onServer == "Theirs")
 
         _ = try await native.pass()
         let kept = try await note(native)
-        withKnownIssue("the other library loses its note") { #expect(kept == "Theirs") }
+        #expect(kept == "Theirs")
     }
 
     // MARK: - A new server's old deletions, met by what is held here
@@ -165,17 +164,17 @@ struct LampSyncDeletionsByServerTests {
 
         _ = try await traveller.pass(secondStore: native.store)
         let kept = try await note(traveller)
-        withKnownIssue("the note held here goes") { #expect(kept == "Mine") }
+        #expect(kept == "Mine")
 
         // And from there the loss goes home, as though it were made here.
         _ = try await traveller.pass()
         let sent = try records(
             .note, LampLibrary.noteID(moduleID: LampPersonalModule.notes.id, reference: verse), deletedAt: traveller.store
         )
-        withKnownIssue("the deletion is carried to this device's own server") { #expect(!sent) }
+        #expect(!sent)
         _ = try await home.pass()
         let atHome = try await note(home)
-        withKnownIssue("a device that never met the other server loses the note") { #expect(atHome == "Mine") }
+        #expect(atHome == "Mine")
     }
 
     @Test func anotherServersOldDeletionLeavesTheDefaultSetHeldHere() async throws {
@@ -193,13 +192,13 @@ struct LampSyncDeletionsByServerTests {
 
         _ = try await traveller.pass(secondStore: native.store)
         let kept = try await highlights(traveller, verse: 19_001_001)
-        withKnownIssue("the set held here goes") { #expect(kept == 1) }
+        #expect(kept == 1)
 
         _ = try await traveller.pass()
         let files = setFiles(traveller.store)
-        withKnownIssue("its file is deleted from this device's own server") { #expect(files.count == 1) }
+        #expect(files.count == 1)
         _ = try await home.pass()
         let atHome = try await highlights(home, verse: 19_001_001)
-        withKnownIssue("a device that never met the other server loses the set") { #expect(atHome == 1) }
+        #expect(atHome == 1)
     }
 }

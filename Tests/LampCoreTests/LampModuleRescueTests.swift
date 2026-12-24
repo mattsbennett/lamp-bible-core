@@ -21,6 +21,7 @@ struct LampModuleRescueTests {
         defer { remote.remove() }
         try await LampLibrary.$fixedMilliseconds.withValue(deletion - 10_000) {
             try await local.library.createEditableModule(kind: kind, name: "Study", id: "study", renamedAt: 1_000)
+            for client in [local, remote] { try await client.hasSyncedBefore() }
             try await body(local, remote)
         }
     }

@@ -656,9 +656,10 @@ public struct LampSyncLibraryPass {
             }
         }
 
+        let place = LampSyncServersMet.Place(source: source, account: workspaceAccount, highlightModuleIDs: highlightModuleIDs)
         var outcome: LampSyncBundlePass.Outcome
         do {
-        outcome = try await reportingWeakRevision {
+        outcome = try await LampLibrary.$syncingAt.withValue(place) { try await reportingWeakRevision {
             try await LampSyncBundlePass(
             store: store, library: passLibrary, source: source, now: LampLibrary.nowMilliseconds
         ).run(
@@ -850,7 +851,7 @@ public struct LampSyncLibraryPass {
                 }
             }
         )
-        }
+        } }
         } catch {
             forgetUnpublishedNames()
             // Kept even so: a pass that stopped after writing files leaves
@@ -1380,6 +1381,27 @@ public struct LampSyncLibraryPass {
             }
             result.workspaceGate = gate
             gate.logTotals(log)
+        }
+        // A writing or a note deleted here before this server had it leaves
+        // its files on this device alone. Nothing is said of them there.
+        let setAside = try await library.deletionsSetAside()
+        if !setAside.isEmpty {
+            let unsent = LampSyncWritingFiles.unknown(
+                LampWritingReviewStore.deletedWritingTimes(in: setAside), toAServerWith: manifestTimes.keys
+            ).filter { deletedAt[$0.key] == nil }
+            if !unsent.isEmpty {
+                _ = try await library.sweepWritingFiles(
+                    writingFiles, deletedAt: unsent, held: held, inUse: inUse, asking: openWritings,
+                    members: [:], sweepPictures: true, recordedPictures: [], log: log
+                )
+            }
+            let named = Set(manifestTimes.keys.compactMap(LampSyncNotePictures.verse))
+            let verses = LampSyncNotePictures.deletedVerses(in: setAside).filter { !named.contains($0.key) }
+            if let openNotes, !verses.isEmpty {
+                _ = try await library.sweepNotePictures(
+                    deletedAt: verses, open: openNotes, members: [:], recordedPictures: []
+                )
+            }
         }
         // A move deferred for an editor that closed during gather must
         // still get its turn before the next sweep.

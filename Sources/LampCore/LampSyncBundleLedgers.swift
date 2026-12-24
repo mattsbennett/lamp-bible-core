@@ -163,11 +163,15 @@ extension LampSyncBundleLedgers {
     /// before the pass publishes, or this device would republish the very
     /// items it was told were deleted.
     ///
+    /// `place` is the server the bundle is from, or nil for one that is no
+    /// server's, whose deletions then count as this device's own.
+    ///
     /// `afterRemovingDecks` is `LampPresentationDeckSync.removeDecksOfDeletedWritings`'s:
     /// what the client keeps beside its decks, once some have gone.
     @discardableResult
     public static func apply(
         _ bundle: LampSyncSettingsBundle,
+        from place: LampSyncServersMet.Place?,
         to library: LampLibrary,
         fileManager: FileManager = .default,
         syncsDecks: Bool = true,
@@ -176,11 +180,13 @@ extension LampSyncBundleLedgers {
         log: LampSyncLog = { _, _, _ in },
         afterRemovingDecks: () throws -> Void
     ) async throws -> Applied {
-        try await apply(
-            bundle, to: library, fileManager: fileManager, syncsDecks: syncsDecks,
-            syncsPlanProgress: syncsPlanProgress, inUse: inUse, removals: nil,
-            log: log, afterRemovingDecks: afterRemovingDecks
-        )
+        try await LampLibrary.$syncingAt.withValue(place) {
+            try await apply(
+                bundle, to: library, fileManager: fileManager, syncsDecks: syncsDecks,
+                syncsPlanProgress: syncsPlanProgress, inUse: inUse, removals: nil,
+                log: log, afterRemovingDecks: afterRemovingDecks
+            )
+        }
     }
 
     /// `removals` hears of the items as soon as they are removed, so they are
@@ -197,7 +203,7 @@ extension LampSyncBundleLedgers {
             // but it is a reason not to pretend a deletion was applied.
             let incoming = try? LampPersonalDeletionLedger.decode(data)
             if let incoming {
-                try await library.mergePersonalDeletionLedger(incoming, forSync: true)
+                try await library.takeDeletionLedger(incoming)
                 let removed = try await library.applyLedgerReportingRemovals()
                 applied.removedModuleWritings = removed.moduleWritings
                 removals?.note(removed.items)
@@ -215,6 +221,7 @@ extension LampSyncBundleLedgers {
 
         guard syncsDecks else { return applied }
         let ledger = try await library.personalDeletionLedger()
+        let gone = try await library.deletionsMadeHere()
         let unreadable = bundle.personalDeletions != nil && !applied.personalDeletionsApplied
         // Asked only now that the rows have gone: an editor can have opened on
         // one since the pass began.
@@ -228,7 +235,7 @@ extension LampSyncBundleLedgers {
             )
             // A writing deleted on the phone leaves its decks for a Mac to sweep.
             return (removed, try LampPresentationDeckSync.removeDecksOfDeletedWritings(
-                sweep: sweep, deletedWritings: ledger, in: library.rootURL, fileManager: fileManager,
+                sweep: sweep, deletedWritings: gone, in: library.rootURL, fileManager: fileManager,
                 keeps: keeps, manifest: bundle.manifest, log: log, afterRemovingDecks: afterRemovingDecks
             ))
         }
@@ -241,7 +248,26 @@ extension LampSyncBundleLedgers {
     ///
     /// Read before the pass's update rather than inside it, because the
     /// update's change must be synchronous and may run more than once.
+    ///
+    /// `place` is the server the bundle is for, which gets only the deletions
+    /// that are its own, or nil for a bundle that is no server's.
     public static func prepareContribution(
+        for place: LampSyncServersMet.Place?,
+        from library: LampLibrary,
+        fileManager: FileManager = .default,
+        readingState: LampBookReadingStateStore = LampBookReadingStateStore(),
+        syncsDecks: Bool = true,
+        syncsPlanProgress: Bool = true
+    ) async throws -> Contribution {
+        try await LampLibrary.$syncingAt.withValue(place) {
+            try await prepareContribution(
+                from: library, fileManager: fileManager, readingState: readingState,
+                syncsDecks: syncsDecks, syncsPlanProgress: syncsPlanProgress
+            )
+        }
+    }
+
+    static func prepareContribution(
         from library: LampLibrary,
         fileManager: FileManager = .default,
         readingState: LampBookReadingStateStore = LampBookReadingStateStore(),
@@ -268,11 +294,12 @@ extension LampSyncBundleLedgers {
     /// Reads this library's records and merges them in, for a caller that can
     /// await.
     public static func contribute(
+        for place: LampSyncServersMet.Place?,
         from library: LampLibrary,
         to bundle: inout LampSyncSettingsBundle,
         fileManager: FileManager = .default
     ) async throws {
-        try await prepareContribution(from: library, fileManager: fileManager)
+        try await prepareContribution(for: place, from: library, fileManager: fileManager)
             .apply(to: &bundle)
     }
 }

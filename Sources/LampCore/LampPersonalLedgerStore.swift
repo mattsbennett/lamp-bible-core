@@ -18,6 +18,18 @@ public enum LampPersonalLedgerStore {
             .map { LampPersonalDeletionLedger.Entry(presentSince: $0["present_since"], deletedAt: $0["deleted_at"]) }
     }
 
+    /// Puts the entry in place of any there is. For a caller that has joined
+    /// them itself.
+    static func write(
+        _ db: Database, _ kind: LampPersonalItemKind, _ key: String, _ entry: LampPersonalDeletionLedger.Entry
+    ) throws {
+        try db.execute(sql: """
+            INSERT INTO personal_sync_ledger (kind, item_key, present_since, deleted_at) VALUES (?, ?, ?, ?)
+            ON CONFLICT(kind, item_key) DO UPDATE SET
+                present_since = excluded.present_since, deleted_at = excluded.deleted_at
+            """, arguments: [kind.rawValue, key, entry.presentSince, entry.deletedAt])
+    }
+
     /// Records a save of the item at `time`, keeping the later of it and any
     /// save already recorded, and never at or before the deletion it undoes:
     /// a device whose clock is behind the one that recorded the deletion

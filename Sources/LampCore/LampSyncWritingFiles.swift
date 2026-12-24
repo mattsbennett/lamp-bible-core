@@ -316,6 +316,27 @@ public struct LampSyncWritingFiles: Sendable {
         return dates
     }
 
+    /// Those of the deleted writings none of whose files this server has. What
+    /// it does have, another library there may be using.
+    static func unknown(_ deletedAt: [String: Int64], toAServerWith members: some Sequence<String>) -> [String: Int64] {
+        guard !deletedAt.isEmpty else { return [:] }
+        var folders: Set<String> = [], owners: Set<String> = []
+        for path in members {
+            if let document = LampWritingWorkspaceLayout.document(ofPath: path) {
+                folders.insert(document.folder)
+                continue
+            }
+            switch LampSyncLocalDeletion.target(of: path) {
+            case .writingReview(let id, _), .writingMedia(let id): owners.insert(LampBookMediaFiles.fileSystemKey(id))
+            default: break
+            }
+        }
+        return deletedAt.filter { id, _ in
+            !folders.contains(LampWritingWorkspaceLayout.directoryName(for: id))
+                && !owners.contains(LampBookMediaFiles.fileSystemKey(id))
+        }
+    }
+
     // A sweep plans from the opening ledger. A competing save can reach
     // the bundle before these paths do, even after the local files went.
     // Nor does a save waiting for its row reach the ledger, or a row its

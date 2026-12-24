@@ -41,9 +41,10 @@ extension LampLibrary {
 extension LampSyncBundleLedgers {
     @discardableResult
     static func apply(
-        _ bundle: LampSyncSettingsBundle, to library: LampLibrary, afterRemovingDecks: () throws -> Void
+        _ bundle: LampSyncSettingsBundle, from place: LampSyncServersMet.Place? = nil, to library: LampLibrary,
+        afterRemovingDecks: () throws -> Void
     ) async throws -> Applied {
-        try await apply(bundle, to: library, inUse: { [] }, afterRemovingDecks: afterRemovingDecks)
+        try await apply(bundle, from: place, to: library, inUse: { [] }, afterRemovingDecks: afterRemovingDecks)
     }
 }
 

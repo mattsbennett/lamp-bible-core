@@ -1993,6 +1993,12 @@ struct LampSyncLibraryPassInstallChecksTests {
                                   movesWritingFiles: movesWritingFiles)
         }
 
+        /// As one that finished a pass here before: a deletion made from now
+        /// on is the server's to be told.
+        func hasSyncedBefore() async throws {
+            try await library.meetServer(source: source, account: nil)
+        }
+
         func remove() {
             temporary.remove()
             try? FileManager.default.removeItem(at: root)

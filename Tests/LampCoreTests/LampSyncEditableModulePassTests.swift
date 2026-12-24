@@ -1359,7 +1359,7 @@ extension LampSyncEditableModulePassTests {
         }, records: &records, plannedKinds: plannedKinds, receiving: { snapshot in
             manifest = snapshot.bundle.manifest
             if let ledger = LampSyncBundleLedgers.personalDeletions(in: snapshot.bundle) {
-                try await side.applyPersonalDeletionLedger(ledger)
+                try await side.applyPersonalDeletionLedger(ledger, from: .init(source: client.source))
             }
             try await receiving(side)
         })
@@ -1394,7 +1394,7 @@ extension LampSyncEditableModulePassTests {
             try await publishDeletion(.notes, from: a)
             let bundle = try #require(a.lastOutcome?.written?.bundle)
             let incoming = try #require(LampSyncBundleLedgers.personalDeletions(in: bundle))
-            try await side.applyPersonalDeletionLedger(incoming)
+            try await side.applyPersonalDeletionLedger(incoming, from: .init(source: b.source))
             #expect(side.noteInstalledArchive(
                 file, identity: identity, records: records, source: b.source, removedHere: true
             ) == (picked ? pick : nil))
@@ -1800,7 +1800,7 @@ extension LampSyncEditableModulePassTests {
             let outcome = try await foreignPass(b, kinds: [.highlights], receiving: { side in
                 var ledger = LampPersonalDeletionLedger()
                 ledger.recordDeletion(.highlightSet, "set-1", at: deletion)
-                try await side.applyPersonalDeletionLedger(ledger)
+                try await side.applyPersonalDeletionLedger(ledger, from: .init(source: b.source))
                 try #require(try await b.library.highlightSets().isEmpty)
             }, check: { collections, gathered in
                 #expect(collections.candidates.isEmpty)
@@ -1897,10 +1897,10 @@ extension LampSyncEditableModulePassTests {
             return gathered
         }, records: &records, receiving: { snapshot in
             let incoming = try #require(LampSyncBundleLedgers.personalDeletions(in: snapshot.bundle))
-            try await side.applyPersonalDeletionLedger(incoming)
+            try await side.applyPersonalDeletionLedger(incoming, from: .init(source: client.source))
             // Applying the same ledger again removes no rows. The side
             // still needs the IDs from the first application.
-            try await side.applyPersonalDeletionLedger(incoming)
+            try await side.applyPersonalDeletionLedger(incoming, from: .init(source: client.source))
         })
 
         #expect(outcome.failures.isEmpty)
@@ -2878,6 +2878,7 @@ extension LampSyncEditableModulePassTests {
         var ledger = LampPersonalDeletionLedger()
         if kind == .notes { ledger.recordDeletion(.note, "study:1001001", at: deletion) }
         else { ledger.recordDeletion(.devotional, "a", at: deletion) }
+        try await client.hasSyncedBefore()
         try await client.library.mergePersonalDeletionLedger(ledger)
         _ = try await client.pass()
     }
@@ -2905,6 +2906,7 @@ extension LampSyncEditableModulePassTests {
             try await publishDeletion(kind, from: a)
             try await create(kind, in: a)
             if picked { try LampSyncFileRecords().save(toLibraryAt: b.library.rootURL) }
+            try await b.hasSyncedBefore()
             try await install(maker.library.editableModuleArchive(id: "study"), in: b)
             try placePicture(kind, in: b)
             let expected = picked ? ["a", "b"] : ["b"]
@@ -2959,6 +2961,7 @@ extension LampSyncEditableModulePassTests {
             try placePicture(.devotional, in: a)
             try await add("a", kind: .devotional, in: a, picture: true)
             if picked { try LampSyncFileRecords().save(toLibraryAt: b.library.rootURL) }
+            try await b.hasSyncedBefore()
             try await install(a.library.editableModuleArchive(id: "study"), in: b)
             try placePicture(.devotional, in: b)
             try await b.library.savePersonalDevotional(LampDevotional(
@@ -3253,6 +3256,41 @@ extension LampSyncEditableModulePassTests {
             #expect(a.lastOutcome?.uploaded.contains(notes) == true)
             #expect(a.store.body(at: notes) == pick)
             #expect(queued(a) == nil)
+        }
+    }
+
+    /// The one way a server counts as having this device's copy where its own
+    /// was never taken in: a read-only file picked after it was removed goes
+    /// up over the server's unmerged. The server's words on a verse go with
+    /// its file then. If the module is made editable here before the other
+    /// device's copy comes back, a note deleted from it is deleted there too,
+    /// though nobody here has seen that one.
+    @Test func aLaterPickSentOverTheServersCopyCountsAsAgreed() async throws {
+        try await withClients { a, b in
+            try await install(olderFile(), in: b)
+            _ = try await b.pass(adoptsEditableModules: true)
+            try await b.library.setPersonalVerseNote(reference: first, moduleID: "study", content: "Theirs")
+            _ = try await b.pass()
+            let pick = try olderFile(flag: 0.databaseValue)
+            try await install(pick, in: a)
+            try await repick(pick, in: a)
+            _ = try await a.pass(adoptsEditableModules: true)
+            try #require(a.lastOutcome?.keptLocal == [notes])
+            let server = try #require(try await a.library.syncServersMet().server(source: a.source, account: nil))
+            #expect(server.number(ofCollection: notes) == server.number)
+
+            try await repick(olderFile(), in: a)
+            _ = try await a.pass(adoptsEditableModules: true)
+            let note = LampLibrary.noteID(moduleID: "study", reference: first)
+            try #require(try await a.library.verseNotes(reference: first, moduleID: "study").map(\.content) == ["a"])
+            try await LampLibrary.$fixedMilliseconds.withValue(deletion + 20_000) {
+                try await a.library.deleteVerseNote(id: note)
+            }
+            _ = try await a.pass()
+            let bundle = try #require(a.lastOutcome?.written?.bundle)
+            #expect(LampSyncBundleLedgers.personalDeletions(in: bundle)?.isDeleted(.note, note, itemModified: nil) == true)
+            _ = try await b.pass()
+            #expect(try await b.library.verseNotes(reference: first, moduleID: "study").isEmpty)
         }
     }
 

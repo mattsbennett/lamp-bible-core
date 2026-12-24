@@ -407,7 +407,7 @@ struct LampSyncLocalWorkTests {
 
         let before = try await work(library, root)
         var bundle = LampSyncSettingsBundle()
-        try await LampSyncBundleLedgers.contribute(from: library, to: &bundle)
+        try await LampSyncBundleLedgers.contribute(for: nil, from: library, to: &bundle)
         // Each branch of `apply` has something to do, so none of them passes
         // by being skipped.
         #expect(bundle.personalDeletions != nil)

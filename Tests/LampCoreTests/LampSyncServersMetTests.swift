@@ -5,8 +5,8 @@ import GRDB
 import Testing
 
 /// The list of servers this device has met: how it starts in a library from
-/// before there was one, which passes add to it, and that nothing a pass does
-/// depends on it.
+/// before there was one, and which passes add to it. What a pass does by it is
+/// in `LampSyncLedgerTurnTests`.
 @MainActor
 struct LampSyncServersMetTests {
     private typealias Met = LampSyncServersMet
@@ -713,50 +713,5 @@ struct LampSyncServersMetTests {
         _ = try await client.pass()
         // A number is never given twice.
         #expect(try await client.library.syncServersMet().servers == [.init(number: 2, source: client.source)])
-    }
-
-    // MARK: - Nothing reads it
-
-    /// The same library and server, passed with the list as it stands and with
-    /// one that says the opposite, come out the same to the byte.
-    @Test func whatAPassPublishesDoesNotDependOnTheList() async throws {
-        let client = try Client()
-        defer { client.remove() }
-        let now: Int64 = 4_000_000_000_000
-        _ = try await client.holding(.notes)
-        _ = try await client.holding(.highlights)
-        _ = try await client.library.setPersonalVerseNote(reference: 1_001_002, content: "Goes")
-        _ = try await client.pass()
-        try await LampLibrary.$fixedMilliseconds.withValue(now) {
-            _ = try await client.library.deleteHighlightSet(id: "set-1")
-            try await client.library.deleteVerseNote(
-                id: LampLibrary.noteID(moduleID: LampPersonalModule.notes.id, reference: 1_001_002)
-            )
-        }
-        var published: [[String: Data?]] = []
-        for change in ["", "DELETE FROM sync_servers_met WHERE number > 0", """
-            UPDATE sync_servers_met SET source = 'elsewhere' WHERE number > 0;
-            INSERT INTO sync_servers_met (server, collection, settled) VALUES (1, 'Notes/notes.lamp', 0)
-            """, """
-            INSERT INTO sync_deletion_marks (kind, item_key, deleted_at)
-            SELECT kind, item_key, deleted_at FROM personal_sync_ledger WHERE deleted_at IS NOT NULL;
-            INSERT INTO sync_deletions_set_aside (kind, item_key, deleted_at)
-            VALUES ('note', 'personal-notes:1001001', 4000000000000)
-            """] {
-            let store = client.store.copy()
-            let copy = try Client(sharing: store)
-            defer { copy.remove() }
-            try? FileManager.default.removeItem(at: copy.library.rootURL)
-            try FileManager.default.copyItem(at: client.library.rootURL, to: copy.library.rootURL)
-            try await database(copy).write { try $0.execute(sql: change.isEmpty ? "SELECT 1" : change) }
-            _ = try await LampLibrary.$fixedMilliseconds.withValue(now + 60_000) { try await copy.pass() }
-            #expect(copy.lastOutcome?.failures == [])
-            #expect(copy.lastOutcome?.tombstoned.count == 1)
-            published.append(Dictionary(uniqueKeysWithValues: store.paths.map { ($0, store.body(at: $0)) }))
-        }
-        #expect(published[0].count > 2)
-        #expect(published[1] == published[0])
-        #expect(published[2] == published[0])
-        #expect(published[3] == published[0])
     }
 }

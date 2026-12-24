@@ -10,8 +10,8 @@ extension LampSyncLibraryPass {
     /// not counted. Nothing here is saved or published, and no client should
     /// start a pass because of it.
     public struct Removals: Equatable, Sendable {
-        /// A note, a writing or a highlight. A highlight set's own row and
-        /// its themes are not counted, only the highlights it held.
+        /// A note, a writing, a highlight, or a highlight set or theme. What
+        /// went with a set is named beside it.
         public struct Item: Hashable, Comparable, Sendable {
             public let kind: LampPersonalItemKind
             /// As the deletion ledger names it, compared byte for byte.

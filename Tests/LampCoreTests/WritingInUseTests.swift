@@ -15,6 +15,7 @@ struct WritingInUseTests {
     private func withClient(_ body: (Client) async throws -> Void) async throws {
         let a = try Client()
         defer { a.remove() }
+        try await a.hasSyncedBefore()
         try await LampLibrary.$fixedMilliseconds.withValue(deletion - 10_000) { try await body(a) }
     }
 

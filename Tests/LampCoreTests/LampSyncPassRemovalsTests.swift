@@ -105,7 +105,9 @@ struct LampSyncPassRemovalsTests {
             try await pass(b)
 
             let result = try #require(b.lastResult)
-            #expect(result.removed.items.map(\.kind) == [.highlight, .highlight, .highlight, .note])
+            #expect(result.removed.items.map(\.kind) == [
+                .highlight, .highlight, .highlight, .highlightSet, .highlightTheme, .note,
+            ])
             #expect(result.removed.items.last?.id.string == "personal-notes:\(verse)")
             let sets = result.removed.items.prefix(3).map { $0.id.string.prefix(4) }
             #expect(sets == ["gone", "gone", "kept"])

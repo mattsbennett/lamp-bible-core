@@ -484,3 +484,5 @@ why two decks can be given one filename, why neither is moved, and which
 files a save, a sync, a restore and a deletion leave alone. It also covers
 what becomes of a damaged deck file, and of the version that loses when two
 devices changed one deck.
+0212 (a deletion goes only to the servers that had the item) covers why a
+deletion is set aside at some servers, and why an item can come back once.

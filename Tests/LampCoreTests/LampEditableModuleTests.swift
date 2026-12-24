@@ -1496,6 +1496,8 @@ struct LampEditableModuleTests {
             // Workspace lookup and sweeps need all held IDs and dates.
             "select id from personal_devotionals",
             "select id, last_modified from personal_devotionals",
+            // A deletion coming back to the ledger asks whether its item is held, by its key.
+            "select id, last_modified from personal_notes",
             "select id from personal_devotionals where id = ?",
             // A rescued writing's links and moves are kept while its ID isn't held,
             // whichever module would hold it.

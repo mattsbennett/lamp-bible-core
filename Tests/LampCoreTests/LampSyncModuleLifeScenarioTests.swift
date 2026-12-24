@@ -70,11 +70,18 @@ struct LampSyncModuleLifeScenarioTests {
     @Test func aFetchedCopyKeepsOnlySurvivorsAndDoesNotReviveTheDeletedModule() async throws {
         try await withLibraries { a, b in
             _ = try await a.holding(.notesModule)
+            _ = try await b.pass()
+            // Both sources have had what this device holds.
+            try await b.library.meetServer(
+                source: LampSyncFileRecords.webDAVSource(URL(string: "https://second.example.com/sync/")!), account: nil
+            )
             try await LampLibrary.$fixedMilliseconds.withValue(deletion) {
                 try await a.library.deleteEditableModule(id: "study")
                 _ = try await a.pass()
             }
             try #require(a.lastOutcome?.tombstoned == [path])
+            // Deleted on this device as well, so its other source is owed it.
+            try await b.library.mergePersonalDeletionLedger(a.library.personalDeletionLedger())
             _ = try await b.pass()
 
             // Another source still has the deleted note and one A never held.

@@ -306,6 +306,7 @@ extension LampSyncServersMet {
     /// server's, or 0 where there was none.
     static func name(_ db: Database, source: String?, account: String?) throws -> Int64 {
         try markStarted(db)
+        try LampSyncLedgerTurn.forget(db)
         guard let source else { return 0 }
         if let listed = try Self(db).server(source: source, account: account), listed.source != nil {
             return listed.number
@@ -353,6 +354,7 @@ extension LampSyncServersMet {
     /// still name servers, and aren't asked again.
     static func forget(_ db: Database) throws {
         try db.execute(sql: "DELETE FROM sync_servers_met")
+        try LampSyncLedgerTurn.forget(db)
         try markStarted(db)
     }
 }

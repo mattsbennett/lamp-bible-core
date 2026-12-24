@@ -2598,6 +2598,303 @@ theorem theNextNumberOwnsNoDeletionBeforeIt (highest next deletedAt : Nat) (h : 
     belongsToServer (some next) (markWhenNumbered highest deletedAt none).lastMet = false :=
   aServerMetLaterOwnsNoEarlierDeletion next highest h
 
+/-! What becomes of a deletion in the ledger as it is turned to a server
+(`LampSyncLedgerTurn`), and what the ledger may take once the server's own has
+been joined to it. `belongs` is `belongsToServer`'s answer for a deletion of
+this device's own. `standing` is no save recorded after it. One heard from a
+server goes aside as that server's when it is left, unless the item is held
+here: then it was never carried out, and is to be heard again. -/
+
+inductive DeletionPlace where
+  | inForce | aside | forgotten
+  deriving DecidableEq, Repr
+
+def turnedDeletion (heard sameServer standing held belongs : Bool) : DeletionPlace :=
+  if heard then
+    if sameServer then .inForce
+    else if standing && !held then .aside else .forgotten
+  else if standing && !belongs then .aside else .inForce
+
+/-- Whether the item held here stays, though the ledger has it deleted.
+`number` is the server's for its collection. -/
+def arrivedDeletionKeeps (heard : Bool) (number : Option Nat) : Bool :=
+  heard && number.isNone
+
+theorem noDeletionOfThisDevicesOwnIsEverForgotten (sameServer standing held belongs : Bool) :
+    turnedDeletion false sameServer standing held belongs ≠ .forgotten := by
+  cases standing <;> cases belongs <;> simp [turnedDeletion]
+
+-- The server a device always uses, with nothing apart there, owns every
+-- deletion since: `theOnlyServerOwnsEveryDeletionSince`.
+theorem turningToTheOnlyServerMovesNothing (heard standing held : Bool) (n : Nat) :
+    turnedDeletion heard true standing held (belongsToServer (some n) none) = .inForce := by
+  cases heard <;> simp [turnedDeletion, belongsToServer]
+
+theorem whatIsSentToAServerIsItsOwn (standing held : Bool) (server lastMet : Option Nat)
+    (h : turnedDeletion false false standing held (belongsToServer server lastMet) = .inForce) :
+    standing = false ∨ belongsToServer server lastMet = true := by
+  cases standing <;> cases hb : belongsToServer server lastMet <;> simp_all [turnedDeletion]
+
+theorem aServerThatHasTheCopyMayDeleteIt (heard : Bool) (n : Nat) :
+    arrivedDeletionKeeps heard (some n) = false := by simp [arrivedDeletionKeeps]
+
+/-! One ID held by two libraries. A traveller syncs with server A, where a
+device at home is too, and with B, where a native is. An item is the set of
+the libraries whose words are in it, as bits: 1 is A's and 2 is B's, and two
+copies that meet hold both. Each pass is a turn, the merge of the server's
+ledger, the removals, and the exchange of the file and the ledger; a stopped
+one ends before the exchange. A stop inside the first three is the same as
+none, since each is a transaction that the next pass does again.
+
+Checked to a bound, over every run:
+- `firstMeetingLosesNothing`: whatever either library held when the two first
+  met is held by everyone in the end, however many passes stopped before.
+- `aDeletionGoesEverywhere`: one made by anyone, once both servers have the
+  item, takes it from everyone.
+- `oneServerIsAsItWas`: with B never visited, the server gets the traveller's
+  whole ledger joined to its own, and nothing is set aside.
+
+A collection apart, the collections themselves, sets and their names, other
+clocks and an older build are held by Swift tests. -/
+namespace Servers
+
+structure Copy where
+  words : Nat := 0
+  saved : Nat := 0
+  deriving DecidableEq
+
+structure Resident where
+  copy : Copy := {}
+  ledger : Tombstone := ⟨none, none⟩
+  deriving DecidableEq
+
+structure Own where
+  said : Tombstone
+  lastMet : Option Nat
+  deriving DecidableEq
+
+structure Traveller where
+  copy : Copy := {}
+  ledger : Tombstone := ⟨none, none⟩
+  heard : Bool := false
+  lastMet : Option Nat := none
+  ownAside : Option Own := none
+  heardAtA : Option Tombstone := none
+  heardAtB : Option Tombstone := none
+  atB : Option Bool := none
+  metA : Option Nat := none
+  metB : Option Nat := none
+  deriving DecidableEq
+
+structure World where
+  clock : Nat := 10
+  me : Traveller := {}
+  home : Resident := {}
+  native : Resident := {}
+  a : Resident := {}
+  b : Resident := {}
+  deriving DecidableEq
+
+/-- `remembers` keeps what was heard from a server aside as its own. -/
+structure Rules where
+  turns : Bool := true
+  keeps : Bool := true
+  remembers : Bool := true
+
+def standing (t : Tombstone) : Bool := tombstoneDeletes t none
+
+def gone (t : Tombstone) (c : Copy) : Bool := tombstoneDeletes t (some c.saved)
+
+def join (one other : Copy) : Copy := ⟨one.words ||| other.words, max one.saved other.saved⟩
+
+def saveHere (now words : Nat) (d : Resident) : Resident :=
+  let time := max now ((d.ledger.deletedAt.map Nat.succ).getD 0)
+  ⟨⟨d.copy.words ||| words, time⟩, ⟨later d.ledger.presentSince (some time), d.ledger.deletedAt⟩⟩
+
+def deleteHere (now : Nat) (d : Resident) : Resident :=
+  if d.copy.words == 0 then d else
+  let time := max now ((d.ledger.presentSince.map Nat.succ).getD 0)
+  ⟨{}, ⟨d.ledger.presentSince, later d.ledger.deletedAt (some time)⟩⟩
+
+/-- The exchange every device ends with. -/
+def exchange (d server : Resident) : Resident × Resident :=
+  let taken := if server.copy.words == 0 || gone d.ledger server.copy then d.copy
+    else if d.copy.words == 0 then server.copy else join d.copy server.copy
+  (⟨taken, d.ledger⟩, ⟨taken, mergeTombstone server.ledger d.ledger⟩)
+
+def residentPass (d server : Resident) : Resident × Resident :=
+  let ledger := mergeTombstone d.ledger server.ledger
+  exchange ⟨if gone ledger d.copy then {} else d.copy, ledger⟩ server
+
+def number (me : Traveller) (toB : Bool) : Option Nat := if toB then me.metB else me.metA
+
+/-- Its own save of a copy still held outlives a deletion taken from the row. -/
+def takeOut (me : Traveller) : Traveller :=
+  let present := if me.copy.words == 0 then none else me.ledger.presentSince
+  { me with ledger := ⟨present, none⟩, heard := false, lastMet := none }
+
+/-- An own deletion the server's own stands over goes aside, to reach the
+other server, if that has been met. -/
+def hear (others : Bool) (said : Tombstone) (me : Traveller) : Traveller :=
+  let joined := mergeTombstone me.ledger said
+  if joined.deletedAt == me.ledger.deletedAt then { me with ledger := joined } else
+  let aside := if others && !me.heard && me.ledger.deletedAt.isSome && standing me.ledger then
+      some ⟨me.ledger, me.lastMet⟩ else me.ownAside
+  { me with ledger := joined, heard := true, lastMet := none, ownAside := aside }
+
+/-- A copy held as its deletion comes back was taken in elsewhere. -/
+def keepWhatIsHeld (now : Nat) (me : Traveller) : Traveller :=
+  if me.copy.words == 0 || !gone me.ledger me.copy then me else
+  let time := max now ((me.ledger.deletedAt.map Nat.succ).getD 0)
+  { me with ledger := ⟨later me.ledger.presentSince (some time), me.ledger.deletedAt⟩ }
+
+def turn (rules : Rules) (now : Nat) (toB : Bool) (start : Traveller) : Traveller := Id.run do
+  let mut me := start
+  let same := me.atB == some toB
+  let mine := number me toB
+  if me.ledger.deletedAt.isSome then
+    match turnedDeletion me.heard same (standing me.ledger) (me.copy.words != 0)
+        (belongsToServer mine me.lastMet) with
+    | .inForce => pure ()
+    | .forgotten => me := takeOut me
+    | .aside =>
+      if !me.heard then me := takeOut { me with ownAside := some ⟨me.ledger, me.lastMet⟩ }
+      else
+        let left := me.atB.bind (number me)
+        if rules.remembers && left.isSome then
+          me := if toB then { me with heardAtA := some me.ledger } else { me with heardAtB := some me.ledger }
+        me := takeOut me
+  if mine.isSome then
+    if let some said := if toB then me.heardAtB else me.heardAtA then
+      me := keepWhatIsHeld now (hear true said me)
+      me := if toB then { me with heardAtB := none } else { me with heardAtA := none }
+  if let some own := me.ownAside then
+    if belongsToServer mine own.lastMet then
+      unless me.heard && Decidable.decide (own.said.deletedAt.getD 0 ≤ me.ledger.deletedAt.getD 0) do
+        let last := if me.ledger.deletedAt.isSome && !me.heard then
+            own.lastMet.bind fun one => me.lastMet.map (max one) else own.lastMet
+        me := keepWhatIsHeld now
+          { me with ledger := mergeTombstone me.ledger own.said, heard := false, lastMet := last, ownAside := none }
+  return { me with atB := some toB }
+
+def carryOut (rules : Rules) (now : Nat) (toB : Bool) (me : Traveller) : Traveller :=
+  if me.copy.words == 0 || !gone me.ledger me.copy then me
+  else if rules.keeps && arrivedDeletionKeeps me.heard (number me toB) then
+    keepWhatIsHeld now me
+  else { me with copy := {}, heard := false, lastMet := if me.heard then none else me.lastMet }
+
+def meet (toB : Bool) (me : Traveller) : Traveller :=
+  if (number me toB).isSome then me else
+  let highest := max (me.metA.getD 0) (me.metB.getD 0)
+  let last := if me.ledger.deletedAt.isSome && !me.heard then some (me.lastMet.getD highest) else me.lastMet
+  let aside := me.ownAside.map fun own => { own with lastMet := some (own.lastMet.getD highest) }
+  let me := { me with lastMet := last, ownAside := aside }
+  if toB then { me with metB := some (highest + 1) } else { me with metA := some (highest + 1) }
+
+def travellerPass (rules : Rules) (toB stops : Bool) (w : World) : World :=
+  let server := if toB then w.b else w.a
+  let turned := if rules.turns then turn rules w.clock toB w.me else w.me
+  let heard := if rules.turns then hear (number w.me !toB).isSome server.ledger turned
+    else { turned with ledger := mergeTombstone turned.ledger server.ledger }
+  let me := carryOut rules w.clock toB heard
+  if stops then { w with me := me } else
+  let (mine, sent) := exchange ⟨me.copy, me.ledger⟩ server
+  let me := meet toB { me with copy := mine.copy }
+  if toB then { w with me := me, b := sent } else { w with me := me, a := sent }
+
+inductive Step where
+  | pass (toB stops : Bool) | save | delete
+  | homePass | homeSave | homeDelete | nativePass | nativeSave | nativeDelete
+  deriving DecidableEq
+
+def step (rules : Rules) (before : World) (s : Step) : World :=
+  let w := { before with clock := before.clock + 10 }
+  let mine : Resident := ⟨w.me.copy, w.me.ledger⟩
+  match s with
+  | .pass toB stops => travellerPass rules toB stops w
+  | .save => let d := saveHere w.clock 1 mine
+    { w with me := { w.me with copy := d.copy, ledger := d.ledger } }
+  | .delete => let d := deleteHere w.clock mine
+    if d == mine then w else
+    { w with me := { w.me with copy := d.copy, ledger := d.ledger, heard := false, lastMet := none } }
+  | .homePass => let (d, s) := residentPass w.home w.a; { w with home := d, a := s }
+  | .homeSave => { w with home := saveHere w.clock 1 w.home }
+  | .homeDelete => { w with home := deleteHere w.clock w.home }
+  | .nativePass => let (d, s) := residentPass w.native w.b; { w with native := d, b := s }
+  | .nativeSave => { w with native := saveHere w.clock 2 w.native }
+  | .nativeDelete => { w with native := deleteHere w.clock w.native }
+
+def run (rules : Rules) (w : World) (steps : List Step) : World := steps.foldl (step rules) w
+
+def round : List Step := [.pass false false, .homePass, .pass true false, .nativePass]
+
+def runs (steps : List Step) : Nat → List (List Step)
+  | 0 => [[]]
+  | n + 1 => (runs steps n).flatMap fun rest => steps.map (· :: rest)
+
+def everyone (w : World) : List Copy := [w.me.copy, w.home.copy, w.native.copy, w.a.copy, w.b.copy]
+
+/-- What each library holds as its device and server agree, before the two
+have met. -/
+def firstMeetingLosesNothing (rules : Rules) (before : List Step) : Bool :=
+  let apart := run rules {} (before ++ [.pass false false, .homePass, .pass false false, .nativePass])
+  let words := apart.a.copy.words ||| apart.b.copy.words
+  (everyone (run rules apart (.pass true false :: round ++ round ++ round))).all (·.words == words)
+
+/-- Both servers met and holding it. -/
+def bothHold : World := run {} {} ([.save] ++ round ++ round)
+
+def aDeletionGoesEverywhere (rules : Rules) (before : List Step) (deletes : Step) (after : List Step) : Bool :=
+  (everyone (run rules bothHold (before ++ [deletes] ++ after ++ round ++ round ++ round))).all (·.words == 0)
+
+def isAsItWas (before after : World) : Bool :=
+  after.a.ledger == mergeTombstone before.a.ledger before.me.ledger &&
+    after.me.ownAside == none && after.me.heardAtA == none && after.me.metA == some 1
+
+def oneServerIsAsItWas (steps : List Step) : Bool := Id.run do
+  let mut w := run {} {} [.pass false false]
+  for s in steps do
+    let next := step {} w s
+    if s == .pass false false && !isAsItWas w next then return false
+    w := next
+  return true
+
+-- Without the turn, or either rule kept with it, one of the two libraries
+-- loses its item.
+#guard firstMeetingLosesNothing {} [.nativeSave, .save, .pass false false, .delete]
+#guard !firstMeetingLosesNothing { turns := false } [.nativeSave, .save, .pass false false, .delete]
+#guard !firstMeetingLosesNothing { keeps := false } [.save, .nativeSave, .nativePass, .nativeDelete]
+#guard !firstMeetingLosesNothing { remembers := false } [.nativeSave, .homeSave, .homePass, .homeDelete, .homePass]
+
+#eval show IO Unit from do
+  let mut made := 0
+  let mut failed := 0
+  let apart : List Step :=
+    [.pass false false, .pass false true, .pass true true, .save, .delete, .homePass, .homeSave, .homeDelete,
+     .nativePass, .nativeSave, .nativeDelete]
+  for steps in runs apart 5 do
+    made := made + 1
+    unless firstMeetingLosesNothing {} steps do failed := failed + 1
+  IO.println s!"SYSTEMCHECK firstMeetingLosesNothing {made} {failed}"
+  made := 0
+  failed := 0
+  let passes : List Step :=
+    [.pass false false, .pass false true, .pass true false, .pass true true, .homePass, .nativePass]
+  for deletes in [Step.delete, .homeDelete, .nativeDelete] do
+    for before in runs passes 2 do
+      for after in runs passes 3 do
+        made := made + 1
+        unless aDeletionGoesEverywhere {} before deletes after do failed := failed + 1
+  IO.println s!"SYSTEMCHECK aDeletionGoesEverywhere {made} {failed}"
+  made := 0
+  failed := 0
+  for steps in runs [.pass false false, .pass false true, .save, .delete, .homePass, .homeSave, .homeDelete] 6 do
+    made := made + 1
+    unless oneServerIsAsItWas steps do failed := failed + 1
+  IO.println s!"SYSTEMCHECK oneServerIsAsItWas {made} {failed}"
+
+end Servers
+
 /-! ## Did a refused write land?
 
 `LampSyncConditionalWrite.landing` judges, after a write reported failure,
@@ -9557,5 +9854,18 @@ def bundleCopies : List BundleCopy :=
         IO.println <| conformanceLine "markWhenNumbered"
           [toString highest, toString deletedAt, code mark,
            code (some (markWhenNumbered highest deletedAt mark))]
+  let bools := [false, true]
+  for heard in bools do
+    for sameServer in bools do
+      for standing in bools do
+        for held in bools do
+          for belongs in bools do
+            let place := match turnedDeletion heard sameServer standing held belongs with
+              | .inForce => "inForce" | .aside => "aside" | .forgotten => "forgotten"
+            IO.println <| conformanceLine "turnedDeletion"
+              ([heard, sameServer, standing, held, belongs].map toString ++ [place])
+    for number in [none, some 1] do
+      IO.println <| conformanceLine "arrivedDeletionKeeps"
+        [toString heard, optNat number, toString (arrivedDeletionKeeps heard number)]
 
 end LampSyncVerification

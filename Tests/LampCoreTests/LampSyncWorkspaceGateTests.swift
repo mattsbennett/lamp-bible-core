@@ -23,6 +23,7 @@ struct LampSyncWorkspaceGateTests {
         let c = try Client(movesWritingFiles: false)
         defer { c.remove() }
         try await LampLibrary.$fixedMilliseconds.withValue(100 * day) {
+            try await c.hasSyncedBefore()
             var ledger = LampPersonalDeletionLedger()
             for id in ids {
                 ledger.recordDeletion(.devotional, id, at: 90_000)

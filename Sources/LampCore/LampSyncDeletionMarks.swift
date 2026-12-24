@@ -16,9 +16,11 @@ import LampModuleKit
 /// the ledger has the same. An item can come back and be deleted again, by a
 /// build that knows nothing of marks, and that deletion is a new one.
 ///
-/// `sync_deletions_set_aside` holds this device's own deletions that aren't in
-/// force at the server the ledger is turned to, each with its number, or none
-/// where none has been given since.
+/// `sync_deletions_set_aside` holds the deletions that aren't in force at the
+/// server the ledger is turned to, and `LampSyncLedgerTurn` moves them out of
+/// the ledger and back. This device's own have server 0, and a number, or none
+/// where none has been given since. One heard has the number of the server it
+/// was heard from.
 ///
 /// This device's alone. No export, backup or bundle holds either.
 enum LampSyncDeletionMarks {
@@ -33,9 +35,11 @@ enum LampSyncDeletionMarks {
         CREATE TABLE IF NOT EXISTS sync_deletions_set_aside (
             kind TEXT NOT NULL,
             item_key TEXT NOT NULL,
+            server INTEGER NOT NULL DEFAULT 0,
+            present_since INTEGER,
             deleted_at INTEGER NOT NULL,
             last_met INTEGER,
-            PRIMARY KEY (kind, item_key)
+            PRIMARY KEY (kind, item_key, server)
         );
         """
 
@@ -78,11 +82,11 @@ enum LampSyncDeletionMarks {
                 deleted_at = excluded.deleted_at, last_met = excluded.last_met
                 WHERE sync_deletion_marks.deleted_at <> excluded.deleted_at
             """, arguments: [highest])
-        try db.execute(sql: "UPDATE sync_deletions_set_aside SET last_met = ? WHERE last_met IS NULL",
+        try db.execute(sql: "UPDATE sync_deletions_set_aside SET last_met = ? WHERE last_met IS NULL AND server = 0",
                        arguments: [highest])
     }
 
-    private static func highestNumber(_ db: Database) throws -> Int64 {
+    static func highestNumber(_ db: Database) throws -> Int64 {
         try Int64.fetchOne(db, sql: "SELECT COALESCE(MAX(number), 0) FROM sync_servers_met") ?? 0
     }
 
@@ -94,14 +98,81 @@ enum LampSyncDeletionMarks {
         _ db: Database, _ kind: LampPersonalItemKind, _ key: String, deletedAt: Int64, lastMet: Int64
     ) throws {
         guard try LampPersonalLedgerStore.entry(db, kind, key)?.deletedAt == deletedAt else { return }
-        guard try lastMet < highestNumber(db) else {
-            try db.execute(sql: "DELETE FROM sync_deletion_marks WHERE kind = ? AND item_key = ?",
-                           arguments: [kind.rawValue, key])
-            return
+        try mark(db, kind, key, deletedAt: deletedAt, lastMet: lastMet < highestNumber(db) ? lastMet : nil)
+    }
+
+    /// Leaves the item's deletion as this device's own, with its number, or
+    /// with none given since.
+    static func mark(
+        _ db: Database, _ kind: LampPersonalItemKind, _ key: String, deletedAt: Int64?, lastMet: Int64?
+    ) throws {
+        guard let deletedAt, let lastMet else {
+            return try db.execute(sql: "DELETE FROM sync_deletion_marks WHERE kind = ? AND item_key = ?",
+                                  arguments: [kind.rawValue, key])
         }
         try db.execute(sql: """
             INSERT OR REPLACE INTO sync_deletion_marks (kind, item_key, deleted_at, last_met) VALUES (?, ?, ?, ?)
             """, arguments: [kind.rawValue, key, deletedAt, lastMet])
+    }
+
+    static func markHeard(_ db: Database, _ kind: LampPersonalItemKind, _ key: String, deletedAt: Int64) throws {
+        try db.execute(sql: """
+            INSERT OR REPLACE INTO sync_deletion_marks (kind, item_key, deleted_at, last_met) VALUES (?, ?, ?, NULL)
+            """, arguments: [kind.rawValue, key, deletedAt])
+    }
+
+    /// Call as a deletion takes a copy held here, in the same transaction. One
+    /// that was only heard is this device's own from then on, and belongs to
+    /// every server that had the copy.
+    static func tookACopy(_ db: Database, _ kind: LampPersonalItemKind, _ key: String) throws {
+        try db.execute(sql: "DELETE FROM sync_deletion_marks WHERE kind = ? AND item_key = ? AND last_met IS NULL",
+                       arguments: [kind.rawValue, key])
+    }
+
+    /// Of two numbers for one item, the one more servers are owed.
+    static func wider(_ one: Int64?, _ other: Int64?) -> Int64? {
+        guard let one, let other else { return nil }
+        return max(one, other)
+    }
+
+    /// Beside one already there, the later time stands, for every server
+    /// either belongs to.
+    static func setAside(_ db: Database, _ item: LampSyncLedgerTurn.Item) throws {
+        try db.execute(sql: """
+            INSERT INTO sync_deletions_set_aside (kind, item_key, server, present_since, deleted_at, last_met)
+            VALUES (?, ?, ?, ?, ?, ?)
+            ON CONFLICT(kind, item_key, server) DO UPDATE SET
+                present_since = MAX(COALESCE(present_since, excluded.present_since),
+                                    COALESCE(excluded.present_since, present_since)),
+                deleted_at = MAX(deleted_at, excluded.deleted_at),
+                last_met = CASE WHEN last_met IS NULL OR excluded.last_met IS NULL THEN NULL
+                                ELSE MAX(last_met, excluded.last_met) END
+            """, arguments: [
+                item.kind.rawValue, item.key, item.server, item.presentSince, item.deletedAt, item.lastMet,
+            ])
+    }
+
+    /// This device's own that are set aside, or the one of an item.
+    ///
+    /// Such an item was still deleted here. Its files go, and a backup or a
+    /// file opened by hand doesn't bring it back.
+    static func ownAside(
+        _ db: Database, _ kind: LampPersonalItemKind? = nil, _ key: String? = nil
+    ) throws -> LampPersonalDeletionLedger {
+        var ledger = LampPersonalDeletionLedger()
+        for row in try Row.fetchAll(db, sql: """
+            SELECT * FROM sync_deletions_set_aside
+            WHERE server = 0 AND kind = COALESCE(?, kind) AND item_key = COALESCE(?, item_key)
+            """, arguments: [kind?.rawValue, key]) {
+            guard let item = LampSyncLedgerTurn.Item(row) else { continue }
+            ledger.set(item.entry, kind: item.kind, key: item.key)
+        }
+        return ledger
+    }
+
+    static func dropAside(_ db: Database, _ item: LampSyncLedgerTurn.Item) throws {
+        try db.execute(sql: "DELETE FROM sync_deletions_set_aside WHERE kind = ? AND item_key = ? AND server = ?",
+                       arguments: [item.kind.rawValue, item.key, item.server])
     }
 
     /// Takes a mark along with the deletion it is on, once the ledger row has
@@ -121,11 +192,29 @@ enum LampSyncDeletionMarks {
                        arguments: [kind.rawValue, old])
     }
 
+    /// Moves what is set aside of one set to another's name, as a fold of the
+    /// two moves the ledger. The set's own deletion, and those it made, belong
+    /// to its earlier incarnation and go.
+    static func moveAside(
+        _ db: Database, folding source: String, renaming: (LampPersonalItemKind, String) -> String
+    ) throws {
+        let rows = try Row.fetchAll(db, sql: """
+            SELECT * FROM sync_deletions_set_aside WHERE kind IN ('highlightSet', 'highlight', 'highlightTheme')
+            """).compactMap(LampSyncLedgerTurn.Item.init)
+        let folded = rows.filter { !LampExactID.same(renaming($0.kind, $0.key), $0.key) }
+        let ownSets = folded.filter { $0.kind == .highlightSet && LampExactID.same($0.key, source) }
+        for item in folded {
+            try dropAside(db, item)
+            let setDeletion = ownSets.first { $0.server == item.server }?.deletedAt ?? .min
+            guard item.kind != .highlightSet, item.deletedAt > setDeletion else { continue }
+            try setAside(db, item.renamed(renaming(item.kind, item.key)))
+        }
+    }
+
     /// With the kind's ledger, in the transaction that erases it.
     static func erase(_ db: Database, _ kind: LampPersonalItemKind) throws {
-        for table in ["sync_deletion_marks", "sync_deletions_set_aside"] {
-            try db.execute(sql: "DELETE FROM \(table) WHERE kind = ?", arguments: [kind.rawValue])
-        }
+        try db.execute(sql: "DELETE FROM sync_deletion_marks WHERE kind = ?", arguments: [kind.rawValue])
+        try db.execute(sql: "DELETE FROM sync_deletions_set_aside WHERE kind = ?", arguments: [kind.rawValue])
     }
 
     // MARK: - The collection an item was in

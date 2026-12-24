@@ -30,7 +30,7 @@ public typealias LampSyncLog = @Sendable (
 /// as `pendingErasure` and forward `heldBack(from:)` to this side so an erase
 /// since that snapshot can stop publication. Once the records are saved,
 /// call `clearPendingErasure(_:)` with the same snapshot.
-/// Apply the incoming personal ledger only through `applyPersonalDeletionLedger(_:)`
+/// Apply the incoming personal ledger only through `applyPersonalDeletionLedger(_:from:)`
 /// and record each installed archive with `noteInstalledArchive`, passing
 /// your records and removal status for its save time.
 /// Call `noteAgreed(path:digest:)` when saving records for editable modules.
@@ -589,9 +589,15 @@ public struct LampSyncLibrarySide: LampSyncSourceLibrary {
     /// `LampSyncBundleLedgers.apply` or `library.applyPersonalDeletionLedger()`
     /// runs first, this side loses the IDs of the writings already removed
     /// and a later module deletion leaves their media folders behind.
-    public func applyPersonalDeletionLedger(_ incoming: LampPersonalDeletionLedger) async throws {
-        try await library.mergePersonalDeletionLedger(incoming, forSync: true)
-        gathered.appliedLedger(removing: try await library.applyLedgerReportingRemovals().moduleWritings)
+    ///
+    /// `place` is the server it came from.
+    public func applyPersonalDeletionLedger(
+        _ incoming: LampPersonalDeletionLedger, from place: LampSyncServersMet.Place
+    ) async throws {
+        try await LampLibrary.$syncingAt.withValue(place) {
+            try await library.takeDeletionLedger(incoming)
+            gathered.appliedLedger(removing: try await library.applyLedgerReportingRemovals().moduleWritings)
+        }
     }
 
     /// Describe every installed archive you put in `gathered.local` with

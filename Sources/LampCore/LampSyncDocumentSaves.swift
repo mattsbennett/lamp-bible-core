@@ -300,6 +300,15 @@ enum LampAbsentWritings {
         try String.fetchOne(db, sql: "SELECT module_id FROM absent_writings WHERE id = ?", arguments: [writingID])
     }
 
+    /// The same for every writing whose module is known.
+    static func modules(_ db: Database) throws -> [LampExactID: String] {
+        var modules: [LampExactID: String] = [:]
+        for row in try Row.fetchAll(db, sql: "SELECT id, module_id FROM absent_writings WHERE module_id IS NOT NULL") {
+            modules[LampExactID(row["id"])] = row["module_id"]
+        }
+        return modules
+    }
+
     static func isDeletedHere(_ db: Database, _ writingID: String) throws -> Bool {
         try Bool.fetchOne(
             db, sql: "SELECT deleted_here FROM absent_writings WHERE id = ?", arguments: [writingID]

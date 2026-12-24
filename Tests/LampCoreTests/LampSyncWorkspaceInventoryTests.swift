@@ -15,6 +15,7 @@ struct LampSyncWorkspaceInventoryTests {
         let c = try Client(movesWritingFiles: false)
         defer { c.remove() }
         try await LampLibrary.$fixedMilliseconds.withValue(now) {
+            try await c.hasSyncedBefore()
             try await body(c)
         }
     }

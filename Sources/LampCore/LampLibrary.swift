@@ -4329,6 +4329,7 @@ public actor LampLibrary {
         _ devotionals: [LampDevotional], destination: String, forSync: Bool, firstConversion: Bool,
         presentAt: Int64? = nil, refusedIDs: Set<LampExactID> = [], in db: Database
     ) throws -> (result: WritingImportResult, offers: [String: String]) {
+        if forSync { try turnLedger(db) }
         var answered = refusedIDs
         var heldItems: [HeldItem] = []
         let imported: [LampDevotional] = try devotionals.compactMap { devotional in
@@ -4448,16 +4449,22 @@ public actor LampLibrary {
                                 arguments: [moduleID, id]).map { makePersonalDevotional($0, moduleName: name) }
     }
 
-    /// What the deletion ledger says of a writing, if anything.
+    /// What the deletion ledger says of a writing, if anything, or a deletion
+    /// made here that is set aside.
     public func writingDeletion(id: String) throws -> LampPersonalDeletionLedger.Entry? {
-        try openUserDatabase().read { db in
-            try Row.fetchOne(db, sql: """
-                SELECT present_since, deleted_at FROM personal_sync_ledger
-                WHERE kind = ? AND item_key = ?
-                """, arguments: [LampPersonalItemKind.devotional.rawValue, id])
-        }.map { LampPersonalDeletionLedger.Entry(presentSince: $0["present_since"], deletedAt: $0["deleted_at"]) }
+        try openUserDatabase().read { try Self.deletion($0, .devotional, id, includingAside: true) }
     }
 
+    /// `includingAside` counts this device's own deletions of items the
+    /// server the ledger is turned to never had from it.
+    private static func deletion(
+        _ db: Database, _ kind: LampPersonalItemKind, _ key: String, includingAside: Bool
+    ) throws -> LampPersonalDeletionLedger.Entry? {
+        let entry = try LampPersonalLedgerStore.entry(db, kind, key)
+        guard includingAside, let own = try LampSyncDeletionMarks.ownAside(db, kind, key).entry(kind, key)
+        else { return entry }
+        return entry?.merged(with: own) ?? own
+    }
 
     private static func compareWriting(
         _ local: LampDevotional, _ incoming: LampDevotional
@@ -7705,7 +7712,7 @@ public actor LampLibrary {
         inUse: @escaping LampSyncWritingFiles.InUse, fileManager: FileManager = .default,
         afterRemovingDecks: @Sendable () throws -> Void
     ) async throws -> [String] {
-        let ledger = try await personalDeletionLedger()
+        let ledger = try await deletionsMadeHere()
         return try await sweepingWritings(asking: inUse, fileManager: fileManager) { sweep in
             try LampPresentationDeckSync.removeDecksOfDeletedWritings(
                 sweep: sweep, deletedWritings: ledger, in: rootURL, fileManager: fileManager,
@@ -8533,8 +8540,10 @@ public actor LampLibrary {
     /// and a stale copy would differ on every retry. Starting fresh on a
     /// provider switch keeps the ledger and editable modules, so arrivals merge
     /// into them; clearing the ledger then would bring back items this device
-    /// deleted. A debug reset clears both, and with every kind's ledger the
-    /// list of servers met (`LampSyncServersMet`).
+    /// deleted. Those stay deletions of the servers that had the items, and a
+    /// server first met after the erase is told of none. A debug reset clears
+    /// both, and with every kind's ledger the list of servers met
+    /// (`LampSyncServersMet`).
     ///
     /// A client can take the return as its commit point. Every kind, its
     /// ledger and what is left to retry commit together, so a throw means
@@ -10144,7 +10153,9 @@ public actor LampLibrary {
                 """, arguments: [into, from, later])
             try db.execute(sql: "DELETE FROM highlight_themes WHERE set_id = ?", arguments: [from])
 
-            try Self.moveRenamedSetKeys(db, by: [LampExactID(from): into], folding: from)
+            let renamed = [LampExactID(from): into]
+            try Self.moveRenamedSetKeys(db, by: renamed, folding: from)
+            try LampSyncDeletionMarks.moveAside(db, folding: from) { Self.renamingSet(in: $1, kind: $0, by: renamed) }
             // Check the joined deletion so a refold makes the same decision.
             // Dating presence past the set deletion keeps even a slow clock's
             // next removal beyond the reach of this rule.
@@ -10174,7 +10185,9 @@ public actor LampLibrary {
     /// A deletion in either set can now reach a mark or theme in the other.
     private static func sweepFoldedHighlights(_ db: Database, setID: String) throws {
         for row in try Row.fetchAll(db, sql: "SELECT * FROM highlights WHERE set_id = ?", arguments: [setID]) {
-            if try isDeleted(db, .highlight, highlightKey(row), itemModified: nil) {
+            let key = highlightKey(row)
+            if try isDeleted(db, .highlight, key, itemModified: nil) {
+                try LampSyncDeletionMarks.tookACopy(db, .highlight, key)
                 try db.execute(sql: "DELETE FROM highlights WHERE id = ?", arguments: [row["id"] as Int64])
             }
         }
@@ -10182,6 +10195,7 @@ public actor LampLibrary {
             let color: String = row["color"], style: Int = row["style"]
             let key = highlightThemeKey(setID: setID, color: color, style: style)
             if try isDeleted(db, .highlightTheme, key, itemModified: nil) {
+                try LampSyncDeletionMarks.tookACopy(db, .highlightTheme, key)
                 try db.execute(sql: "DELETE FROM highlight_themes WHERE set_id = ? AND color = ? AND style = ?",
                                arguments: [setID, color, style])
             }
@@ -11102,6 +11116,14 @@ public actor LampLibrary {
     /// imports and pictures already held here.
     @discardableResult
     public func restorePortableBackup(from directory: URL) throws -> PortableBackupImport {
+        try Self.$restoresABackup.withValue(true) { try mergePortableBackup(from: directory) }
+    }
+
+    /// A backup is this device's own, so what was deleted here since stays
+    /// deleted, whichever servers are told.
+    @TaskLocal private static var restoresABackup = false
+
+    private func mergePortableBackup(from directory: URL) throws -> PortableBackupImport {
         let scope = LampSecurityScope(directory)
         defer { scope.end() }
         let backup = try LampPortableBackupFolder(directory: directory, fileManager: fileManager)
@@ -11449,6 +11471,7 @@ public actor LampLibrary {
         _ notes: [LampVerseNote], destination: String, forSync: Bool, firstConversion: Bool,
         presentAt: Int64? = nil, carriesMedia: Bool, refusedVerses: Set<Int> = [], in db: Database
     ) throws -> (importedCount: Int, skippedCount: Int, heldItems: [HeldItem], offers: [String: String]) {
+        if forSync { try turnLedger(db) }
         var answered = refusedVerses
         var heldItems: [HeldItem] = []
         let importTimestamp = Int(Date().timeIntervalSince1970)
@@ -11596,6 +11619,7 @@ public actor LampLibrary {
         var skippedCount = 0
         var beyond: [LampExactID: [String: String]] = [:]
         try queue.write { db in
+            if forSync { try turnLedger(db) }
             for (setID, metadata) in sets {
                 var answeredMarks = Set<String>()
                 var answeredThemes = Set<String>()
@@ -12223,8 +12247,91 @@ public actor LampLibrary {
 
     /// Every recorded save and deletion of personal content on this device,
     /// merged with those synced from others.
+    ///
+    /// During a pass, only the deletions that are its server's: one made
+    /// since the pass began is judged before it is read
+    /// (`LampSyncLedgerTurn`).
     public func personalDeletionLedger() throws -> LampPersonalDeletionLedger {
-        try openUserDatabase().read(Self.personalDeletionLedger)
+        let queue = try openUserDatabase()
+        guard let place = Self.syncingAt, try queue.read({ try LampSyncLedgerTurn.isNeeded($0, at: place) })
+        else { return try queue.read(Self.personalDeletionLedger) }
+        return try queue.write { db in
+            try turnLedger(db)
+            return try Self.personalDeletionLedger(db)
+        }
+    }
+
+    /// The server the pass running this task is at, or nil outside one.
+    /// Whatever reads the deletion ledger there turns it to that server
+    /// first, in the same transaction.
+    @TaskLocal static var syncingAt: LampSyncServersMet.Place?
+
+    /// Call before a pass's import asks the ledger what was deleted. A
+    /// deletion made since the pass began can be of another server's item.
+    private func turnLedger(_ db: Database) throws {
+        guard let place = Self.syncingAt, try LampSyncLedgerTurn.isNeeded(db, at: place) else { return }
+        let renamed = try highlightSetRenamings(in: db)
+        try LampSyncLedgerTurn.turn(
+            db, to: place, now: Self.nowMilliseconds(),
+            renaming: { Self.renamingSet(in: $1, kind: $0, by: renamed) }
+        ) { kind in
+            var held: [LampExactID: LampSyncLedgerTurn.Held] = [:]
+            switch kind {
+            case .note, .devotional, .highlightSet:
+                let saved = switch kind {
+                case .note: "SELECT id, last_modified FROM personal_notes"
+                case .devotional: "SELECT id, last_modified FROM personal_devotionals"
+                default: "SELECT id, last_modified FROM highlight_sets"
+                }
+                for row in try Row.fetchAll(db, sql: saved) {
+                    held[LampExactID(row["id"])] = .init(second: row["last_modified"])
+                }
+            case .highlight:
+                for row in try Row.fetchAll(db, sql: "SELECT set_id, ref, sc, ec, style, color FROM highlights") {
+                    held[LampExactID(Self.highlightKey(row))] = .init()
+                }
+            case .highlightTheme:
+                for row in try Row.fetchAll(db, sql: "SELECT set_id, color, style FROM highlight_themes") {
+                    held[LampExactID(Self.highlightThemeKey(
+                        setID: row["set_id"], color: row["color"], style: row["style"]
+                    ))] = .init()
+                }
+            }
+            return held
+        }
+    }
+
+    /// This device's own deletions that are set aside.
+    func deletionsSetAside() throws -> LampPersonalDeletionLedger {
+        try openUserDatabase().read { try LampSyncDeletionMarks.ownAside($0) }
+    }
+
+    /// The ledger with none of this device's own deletions set aside: what is
+    /// gone from here, whichever servers are told.
+    func deletionsMadeHere() throws -> LampPersonalDeletionLedger {
+        var ledger = try personalDeletionLedger()
+        try ledger.merge(deletionsSetAside())
+        return ledger
+    }
+
+    /// Takes in the ledger of the server the pass is at, turned to it first
+    /// (`LampSyncLedgerTurn.take`).
+    func takeDeletionLedger(_ incoming: LampPersonalDeletionLedger) throws {
+        guard let place = Self.syncingAt else {
+            return try mergePersonalDeletionLedger(incoming) { db in
+                try self.noteWordsNeverSent(db, before: incoming)
+                return nil
+            }
+        }
+        try openUserDatabase().write { db in
+            // The turn can date an item present past a deletion that comes
+            // back, which is no save of its words.
+            try noteWordsNeverSent(db, before: incoming)
+            try turnLedger(db)
+            let renamed = try highlightSetRenamings(in: db)
+            try LampSyncLedgerTurn.take(incoming, from: place, db) { Self.renamingSet(in: $1, kind: $0, by: renamed) }
+            try Self.moveRenamedSetKeys(db, by: renamed)
+        }
     }
 
     private static func personalDeletionLedger(_ db: Database) throws -> LampPersonalDeletionLedger {
@@ -12246,18 +12353,10 @@ public actor LampLibrary {
     }
 
     /// Takes in another device's record; for each item, the later save and the
-    /// later deletion are kept.
+    /// later deletion are kept. Its deletions count as this device's own. A
+    /// pass takes its server's by `takeDeletionLedger`.
     public func mergePersonalDeletionLedger(_ incoming: LampPersonalDeletionLedger) throws {
-        try mergePersonalDeletionLedger(incoming, forSync: false)
-    }
-
-    /// `forSync` where `incoming` is the server's, whose deletions are about
-    /// to be applied (`noteWordsNeverSent`).
-    func mergePersonalDeletionLedger(_ incoming: LampPersonalDeletionLedger, forSync: Bool) throws {
-        try mergePersonalDeletionLedger(incoming) { db in
-            if forSync { try self.noteWordsNeverSent(db, before: incoming) }
-            return nil
-        }
+        try mergePersonalDeletionLedger(incoming) { _ in nil }
     }
 
     /// Takes in the ledger a client kept in a store of its own before this
@@ -12282,7 +12381,7 @@ public actor LampLibrary {
         _ incoming: LampPersonalDeletionLedger, lastMet: (Database) throws -> Int64?
     ) throws {
         let queue = try openUserDatabase()
-        let renamed = try highlightSetRenamings()
+        let renamed = try queue.read(highlightSetRenamings)
         try queue.write { db in
             let lastMet = try lastMet(db)
             for (kind, entries) in incoming.entries {
@@ -12435,8 +12534,9 @@ public actor LampLibrary {
 
     @TaskLocal static var beforeApplyingDeletions: (@Sendable () -> Void)?
 
-    /// The writings removed from each editable module, and every note,
-    /// writing and highlight removed.
+    /// The writings removed from each editable module, and every item
+    /// removed. During a pass, one the server's own deletion can't mean stays
+    /// (`LampSyncArrivedDeletions`).
     func applyLedgerReportingRemovals() throws
         -> (moduleWritings: [LampExactID: [String]], items: [LampSyncPassRemovals.Item]) {
         let queue = try openUserDatabase()
@@ -12448,17 +12548,24 @@ public actor LampLibrary {
             // Read where the rows go. A document save records itself on a
             // connection of its own, and one landing between the two would
             // lose its writing to the deletion it was made after.
+            try turnLedger(db)
             let ledger = try Self.personalDeletionLedger(db)
+            let arrived = try LampSyncArrivedDeletions(db, at: Self.syncingAt)
             var removed: [LampExactID: [String]] = [:]
             var items: [LampSyncPassRemovals.Item] = []
+            func took(_ kind: LampPersonalItemKind, _ id: String, moduleID: String? = nil) throws {
+                try LampSyncDeletionMarks.tookACopy(db, kind, id)
+                items.append(.init(kind: kind, id: id, moduleID: moduleID))
+            }
             for row in try Row.fetchAll(db, sql: """
                 SELECT id, module_id, last_modified FROM personal_devotionals WHERE id IN (
                     SELECT item_key FROM personal_sync_ledger WHERE kind = 'devotional' AND deleted_at IS NOT NULL
                 )
                 """) {
                 let id: String = row["id"]
-                if ledger.isDeleted(.devotional, id, itemModified: row["last_modified"]) {
-                    let module: String = row["module_id"]
+                let module: String = row["module_id"]
+                if ledger.isDeleted(.devotional, id, itemModified: row["last_modified"]),
+                   try !arrived.keeps(db, .devotional, id, writingModule: module) {
                     // That device deleted a version without these words.
                     if try LampWaitingWritings.holds(db, id) {
                         try returnIfMended(db, id, module: module)
@@ -12467,7 +12574,7 @@ public actor LampLibrary {
                     if module != LampPersonalModule.writing.id { removed[LampExactID(module), default: []].append(id) }
                     try LampAbsentWritings.note(db, removing: id, deletedHere: false)
                     try db.execute(sql: "DELETE FROM personal_devotionals WHERE id = ?", arguments: [id])
-                    items.append(.init(kind: .devotional, id: id, moduleID: module))
+                    try took(.devotional, id, moduleID: module)
                 }
             }
             for row in try Row.fetchAll(db, sql: """
@@ -12476,19 +12583,26 @@ public actor LampLibrary {
                 )
                 """) {
                 let id: String = row["id"]
-                if ledger.isDeleted(.note, id, itemModified: row["last_modified"]) {
+                if ledger.isDeleted(.note, id, itemModified: row["last_modified"]), try !arrived.keeps(db, .note, id) {
                     try Self.deleteNoteRow(db, id: id)
-                    items.append(.init(kind: .note, id: id, moduleID: row["module_id"]))
+                    try took(.note, id, moduleID: row["module_id"])
                 }
             }
             for row in try Row.fetchAll(db, sql: "SELECT id, last_modified FROM highlight_sets") {
                 let id: String = row["id"]
-                if ledger.isDeleted(.highlightSet, id, itemModified: row["last_modified"]) {
-                    items += try Row.fetchAll(db, sql: """
+                if ledger.isDeleted(.highlightSet, id, itemModified: row["last_modified"]),
+                   try !arrived.keeps(db, .highlightSet, id) {
+                    try took(.highlightSet, id)
+                    for mark in try Row.fetchAll(db, sql: """
                         SELECT set_id, ref, sc, ec, style, color FROM highlights WHERE set_id = ?
-                        """, arguments: [id]).map {
-                            .init(kind: .highlight, id: Self.highlightKey($0), moduleID: nil)
-                        }
+                        """, arguments: [id]) { try took(.highlight, Self.highlightKey(mark)) }
+                    for theme in try Row.fetchAll(db, sql: """
+                        SELECT color, style FROM highlight_themes WHERE set_id = ?
+                        """, arguments: [id]) {
+                        try took(.highlightTheme, Self.highlightThemeKey(
+                            setID: id, color: theme["color"], style: theme["style"]
+                        ))
+                    }
                     try db.execute(sql: "DELETE FROM highlights WHERE set_id = ?", arguments: [id])
                     try db.execute(sql: "DELETE FROM highlight_themes WHERE set_id = ?", arguments: [id])
                     try db.execute(sql: "DELETE FROM highlight_sets WHERE id = ?", arguments: [id])
@@ -12496,15 +12610,18 @@ public actor LampLibrary {
             }
             for row in try Row.fetchAll(db, sql: """
                 SELECT id, set_id, ref, sc, ec, style, color FROM highlights
-                """) where ledger.isDeleted(.highlight, Self.highlightKey(row), itemModified: nil) {
+                """) {
+                let key = Self.highlightKey(row)
+                guard ledger.isDeleted(.highlight, key, itemModified: nil), try !arrived.keeps(db, .highlight, key)
+                else { continue }
                 try db.execute(sql: "DELETE FROM highlights WHERE id = ?", arguments: [row["id"] as Int64])
-                items.append(.init(kind: .highlight, id: Self.highlightKey(row), moduleID: nil))
+                try took(.highlight, key)
             }
             for row in try Row.fetchAll(db, sql: "SELECT set_id, color, style FROM highlight_themes") {
                 let setID: String = row["set_id"], color: String = row["color"], style: Int = row["style"]
-                if ledger.isDeleted(.highlightTheme, Self.highlightThemeKey(
-                    setID: setID, color: color, style: style
-                ), itemModified: nil) {
+                let key = Self.highlightThemeKey(setID: setID, color: color, style: style)
+                if ledger.isDeleted(.highlightTheme, key, itemModified: nil), try !arrived.keeps(db, .highlightTheme, key) {
+                    try took(.highlightTheme, key)
                     try db.execute(sql: """
                         DELETE FROM highlight_themes WHERE set_id = ? AND color = ? AND style = ?
                         """, arguments: [setID, color, style])
@@ -12568,8 +12685,8 @@ public actor LampLibrary {
     /// to the set named by its first ID, exactly as
     /// `canonicalHighlightSetID` sends a file's contents there: a deletion
     /// must land in the set its highlight did.
-    private func highlightSetRenamings() throws -> [LampExactID: String] {
-        let sets = try highlightSets()
+    private func highlightSetRenamings(in db: Database) throws -> [LampExactID: String] {
+        let sets = try highlightSets(in: db, translationID: nil)
         let present = Set(sets.map { LampExactID($0.id) })
         var renamings: [LampExactID: String] = [:]
         for set in sets {
@@ -12651,14 +12768,7 @@ public actor LampLibrary {
         _ key: String,
         itemModified: Int?
     ) throws -> Bool {
-        guard let row = try Row.fetchOne(db, sql: """
-            SELECT present_since, deleted_at FROM personal_sync_ledger
-            WHERE kind = ? AND item_key = ?
-            """, arguments: [kind.rawValue, key]) else { return false }
-        return LampPersonalDeletionLedger.Entry(
-            presentSince: row["present_since"],
-            deletedAt: row["deleted_at"]
-        ).isDeleted(itemModified: itemModified)
+        try deletion(db, kind, key, includingAside: restoresABackup)?.isDeleted(itemModified: itemModified) == true
     }
 
     /// How a highlight is named in the deletion ledger: its set, verse,
@@ -12922,6 +13032,7 @@ public actor LampLibrary {
         #endif
         try db.execute(sql: LampSyncServersMet.schema)
         try db.execute(sql: LampSyncDeletionMarks.schema)
+        try db.execute(sql: LampSyncLedgerTurn.schema)
         try db.execute(sql: Self.personalRevisionsSchema)
         let personalNoteColumns = try Row.fetchAll(db, sql: "PRAGMA table_info(personal_notes)")
             .compactMap { $0["name"] as String? }

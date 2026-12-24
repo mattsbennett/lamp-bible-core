@@ -1855,6 +1855,7 @@ extension LampSyncConflictTests {
         let verse = 43_003_016
         let key = "personal-notes:\(verse)"
         try await LampLibrary.$fixedMilliseconds.withValue(1_800_000_000_000) {
+            try await client.hasSyncedBefore()
             try await library.setPersonalVerseNote(reference: verse, content: "Here")
             try await peer.library.setPersonalVerseNote(reference: verse, content: "There")
             let file = client.root.appendingPathComponent("notes.json")

@@ -371,6 +371,7 @@ struct LampHighlightSetFoldTests {
         let mac = try Client()
         let other = try Client(sharing: mac.store)
         defer { mac.remove(); other.remove() }
+        try await mac.hasSyncedBefore()
         let key = try await mark(mac, "a")
         _ = try await LampLibrary.$fixedMilliseconds.withValue(early) {
             try await mac.library.deleteHighlightSet(id: "a")
@@ -412,6 +413,7 @@ struct LampHighlightSetFoldTests {
         let third = try Client(sharing: mac.store)
         defer { mac.remove(); phone.remove(); third.remove() }
         for c in [mac, third] {
+            try await c.hasSyncedBefore()
             try await mark(c, reader, 1)
             try await mark(c, reader)
             try record(c, [reader])
@@ -556,6 +558,7 @@ struct LampHighlightSetFoldTests {
         try await mark(b, "a")
         try await mark(b, "b", 1)
         try record(b, ["a", "b"])
+        for c in [a, b] { try await c.hasSyncedBefore() }
         try await LampLibrary.$fixedMilliseconds.withValue(early) {
             try await a.library.deleteHighlightSet(id: "b")
         }
@@ -1010,6 +1013,7 @@ struct LampHighlightSetFoldTests {
         defer { phone.remove(); mac.remove() }
         try await phoneSet(phone)
         _ = try await phone.pass()
+        try await mac.hasSyncedBefore()
         let key = try await recreate(mac, reader, offset: 1)
         _ = try await mac.pass()
         _ = try await mac.pass()

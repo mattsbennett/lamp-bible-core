@@ -124,6 +124,7 @@ struct SyncModelConformanceTests {
         "workspaceStatus", "workspaceDue", "workspaceStep",
         "writingFilesSwept", "documentSaveFate", "joinDocumentSave", "documentDeletionStamp", "queuedDeletionStamp", "defersDeletion",
         "belongsToServer", "collectionNumber", "unknownCollectionNumber", "markWhenNumbered",
+        "turnedDeletion", "arrivedDeletionKeeps",
         "setForModule", "foldSurvivor", "foldsIntoDefault", "pathDeletion",
     ]
 
@@ -150,6 +151,7 @@ struct SyncModelConformanceTests {
             "converges", "quiet", "noLostEdit", "deletionSticks", "neverDeleted",
             "aNamedDeletionSticks", "aLaterPickIsKept", "settles", "quietMeansTheSame", "eraseNeverEmptiesTheServer",
             "noUnsyncedRowIsLost", "SetFold", "DefaultFold",
+            "firstMeetingLosesNothing", "aDeletionGoesEverywhere", "oneServerIsAsItWas",
         ])
         for check in checks {
             #expect(check.count == 4 && (Int(check[2]) ?? 0) > 0 && check[3] == "0", "\(check.joined(separator: " "))")
@@ -532,6 +534,59 @@ struct SyncModelConformanceTests {
                 return try String.fetchOne(db, sql: """
                     SELECT deleted_at || ':' || COALESCE(last_met, '-') FROM sync_deletion_marks
                     """) == f[3]
+            }
+        }
+    }
+
+    /// This library's ledger with one deletion of a note in it, turned last to
+    /// server `last`. `a` and `b` are met, unless `a` never was.
+    private func ledger(
+        _ db: Database, last: String, heard: Bool, belongs: Bool = true, standing: Bool = true, meetsA: Bool = true
+    ) throws {
+        try db.execute(sql: "CREATE TABLE personal_devotionals (id TEXT, module_id TEXT);" + LampAbsentWritings.schema
+            + LampSyncServersMet.schema + LampSyncDeletionMarks.schema + LampSyncLedgerTurn.schema + """
+                CREATE TABLE personal_sync_ledger (
+                    kind TEXT, item_key TEXT, present_since INTEGER, deleted_at INTEGER, PRIMARY KEY (kind, item_key)
+                );
+                INSERT INTO sync_servers_met (number, source) VALUES (2, 'b');
+                """)
+        if meetsA { try db.execute(sql: "INSERT INTO sync_servers_met (number, source) VALUES (1, 'a')") }
+        try db.execute(sql: "INSERT INTO sync_ledger_turned (id, source, highest) VALUES (1, ?, 1)", arguments: [last])
+        try db.execute(sql: "INSERT INTO personal_sync_ledger VALUES ('note', 'a:1', ?, 5)", arguments: [standing ? 4 : 6])
+        if heard || !belongs {
+            try db.execute(sql: "INSERT INTO sync_deletion_marks VALUES ('note', 'a:1', 5, ?)", arguments: [heard ? nil : 0])
+        }
+    }
+
+    @Test func turnedDeletion() throws {
+        try conform("turnedDeletion") { f in
+            let place = LampSyncServersMet.Place(source: "a")
+            return try DatabaseQueue().write { db in
+                try ledger(db, last: f[1] == "true" ? "a" : "b", heard: f[0] == "true",
+                           belongs: f[4] == "true", standing: f[2] == "true")
+                try LampSyncLedgerTurn.turn(db, to: place, now: 9, renaming: { $1 }, holdings: { _ in
+                    f[3] == "true" ? [LampExactID("a:1"): .init()] : [:]
+                })
+                let inForce = try Int.fetchOne(
+                    db, sql: "SELECT COUNT(*) FROM personal_sync_ledger WHERE deleted_at IS NOT NULL") == 1
+                let aside = try Int64.fetchAll(db, sql: "SELECT server FROM sync_deletions_set_aside")
+                switch f[5] {
+                case "inForce": return inForce && aside.isEmpty
+                case "aside": return !inForce && aside == [f[0] == "true" ? 2 : 0]
+                default: return !inForce && aside.isEmpty
+                }
+            }
+        }
+    }
+
+    @Test func arrivedDeletionKeeps() throws {
+        try conform("arrivedDeletionKeeps") { f in
+            try DatabaseQueue().write { db in
+                try ledger(db, last: "a", heard: f[0] == "true", meetsA: f[1] != "-")
+                let keeps = try LampSyncArrivedDeletions(db, at: .init(source: "a")).keeps(db, .note, "a:1")
+                let entry = try LampPersonalLedgerStore.entry(db, .note, "a:1")
+                // What stays is recorded past the deletion.
+                return "\(keeps)" == f[2] && entry?.isDeleted(itemModified: nil) == !keeps
             }
         }
     }

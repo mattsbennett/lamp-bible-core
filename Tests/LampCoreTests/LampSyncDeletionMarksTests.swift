@@ -5,7 +5,8 @@ import GRDB
 import Testing
 
 /// What is kept beside the deletion ledger, and which servers a deletion is
-/// judged to belong to by it. No pass decides by the answer yet.
+/// judged to belong to by it. `LampSyncLedgerTurnTests` has what a pass does
+/// with the answer.
 @MainActor
 struct LampSyncDeletionMarksTests {
     private typealias Marks = LampSyncDeletionMarks
@@ -39,15 +40,23 @@ struct LampSyncDeletionMarksTests {
     }
 
     /// Whether this device's own deletion belongs to the server, read as the
-    /// library holds it.
+    /// library holds it, in force or set aside.
     private func belongs(
         _ client: Client, _ kind: LampPersonalItemKind, _ key: String, at source: String,
         setPaths: [LampExactID: String] = [:]
     ) async throws -> Bool {
         let server = try #require(try await client.library.syncServersMet().server(source: source, account: nil))
         let module = try await database(client).read { try LampAbsentWritings.module(of: key, $0) }
-        guard case .own(let lastMet) = try await origin(client, kind, key) else {
-            throw LampLibraryError.moduleNotFound(key)
+        let aside = try await database(client).read {
+            try Row.fetchOne($0, sql: """
+                SELECT last_met FROM sync_deletions_set_aside WHERE kind = ? AND item_key = ? AND server = 0
+                """, arguments: [kind.rawValue, key])
+        }
+        let lastMet: Int64?
+        switch (aside, try await origin(client, kind, key)) {
+        case (let row?, nil): lastMet = row["last_met"]
+        case (nil, .own(let own)): lastMet = own
+        default: throw LampLibraryError.moduleNotFound(key)
         }
         let path = Marks.collection(of: kind, key, writingModule: module, setPaths: setPaths)
         return LampSyncServersMet.belongs(
@@ -122,10 +131,10 @@ struct LampSyncDeletionMarksTests {
         _ = try await client.pass(secondStore: Refusing())
         #expect(try await belongs(client, .note, key(1_001_002), at: client.source))
         #expect(try await !belongs(client, .note, key(1_001_002), at: second))
-        #expect(try await kept(client) == ["note \(key(1_001_001)) 0", "note \(key(1_001_002)) 1"])
+        #expect(try await kept(client) == ["aside note \(key(1_001_001)) 0", "aside note \(key(1_001_002)) 1"])
         // The first number written is the one it keeps.
         try await client.library.meetServer(source: "third", account: nil)
-        #expect(try await kept(client) == ["note \(key(1_001_001)) 0", "note \(key(1_001_002)) 1"])
+        #expect(try await kept(client) == ["aside note \(key(1_001_001)) 0", "aside note \(key(1_001_002)) 1"])
     }
 
     /// Most people have one server and nothing apart there.
@@ -372,7 +381,10 @@ struct LampSyncDeletionMarksTests {
         try await library.mergePersonalDeletionLedger(ledger)
         try await library.meetServer(source: "a", account: nil)
         try await database(client).write {
-            try $0.execute(sql: "INSERT INTO sync_deletions_set_aside SELECT * FROM sync_deletion_marks")
+            try $0.execute(sql: """
+                INSERT INTO sync_deletions_set_aside (kind, item_key, deleted_at, last_met)
+                SELECT kind, item_key, deleted_at, last_met FROM sync_deletion_marks
+                """)
         }
         let every = LampPersonalItemKind.allCases.flatMap { ["\($0.rawValue) gone 0", "aside \($0.rawValue) gone 0"] }.sorted()
         #expect(try await kept(client) == every)

@@ -62,7 +62,7 @@ struct LampSyncBundleLedgersLibraryTests {
 
         var bundle = LampSyncSettingsBundle()
         try await LampSyncBundleLedgers.prepareContribution(
-            from: library, readingState: readingState
+            for: nil, from: library, readingState: readingState
         ).apply(to: &bundle)
 
         let carried = try #require(LampSyncBundleLedgers.bookReading(in: bundle))
@@ -131,7 +131,7 @@ struct LampSyncBundleLedgersLibraryTests {
         var bundle = LampSyncSettingsBundle()
         bundle.deckDeletions = try theirs.encoded()
 
-        try await LampSyncBundleLedgers.contribute(from: library, to: &bundle)
+        try await LampSyncBundleLedgers.contribute(for: nil, from: library, to: &bundle)
 
         let merged = LampPresentationDeckDeletionLedger.decoded(
             from: try #require(bundle.deckDeletions)
@@ -149,7 +149,7 @@ struct LampSyncBundleLedgersLibraryTests {
         bundle.deckDeletions = try theirs.encoded()
         let before = bundle.deckDeletions
 
-        try await LampSyncBundleLedgers.contribute(from: library, to: &bundle)
+        try await LampSyncBundleLedgers.contribute(for: nil, from: library, to: &bundle)
 
         #expect(bundle.deckDeletions == before, "nothing of our own is not a reason to clear theirs")
     }
@@ -164,7 +164,7 @@ struct LampSyncBundleLedgersLibraryTests {
 
         var bundle = LampSyncSettingsBundle()
         bundle.userSettings = Data("the phone's settings database".utf8)
-        try await LampSyncBundleLedgers.contribute(from: library, to: &bundle)
+        try await LampSyncBundleLedgers.contribute(for: nil, from: library, to: &bundle)
         _ = try await LampSyncBundleLedgers.apply(bundle, to: library, afterRemovingDecks: {})
 
         #expect(bundle.userSettings == Data("the phone's settings database".utf8))

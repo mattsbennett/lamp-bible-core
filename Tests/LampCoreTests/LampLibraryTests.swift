@@ -1651,7 +1651,7 @@ struct LampLibraryTests {
             )
         }
         var bundle = LampSyncSettingsBundle()
-        try await LampSyncBundleLedgers.contribute(from: phone, to: &bundle)
+        try await LampSyncBundleLedgers.contribute(for: nil, from: phone, to: &bundle)
 
         var choices = try await phone.planProgressLedger()
         choices.recordDeselection("p", at: 2_000)
@@ -1662,11 +1662,11 @@ struct LampLibraryTests {
         try await LampSyncBundleLedgers.apply(bundle, to: mac, afterRemovingDecks: {})
         #expect(try await mac.selectedPlanIDs() == ["p"])
         #expect(try await storedSelection(in: macURL) == Date(timeIntervalSince1970: 1))
-        try await LampSyncBundleLedgers.contribute(from: mac, to: &bundle)
+        try await LampSyncBundleLedgers.contribute(for: nil, from: mac, to: &bundle)
         #expect(LampSyncBundleLedgers.planProgress(in: bundle)?.selections["p"]?.presentSince == 1_000)
 
         try await LampSyncBundleLedgers.apply(bundle, to: phone, afterRemovingDecks: {})
-        try await LampSyncBundleLedgers.contribute(from: phone, to: &bundle)
+        try await LampSyncBundleLedgers.contribute(for: nil, from: phone, to: &bundle)
         try await LampSyncBundleLedgers.apply(bundle, to: mac, afterRemovingDecks: {})
         for library in [phone, mac] {
             #expect(try await library.selectedPlanIDs().isEmpty)
