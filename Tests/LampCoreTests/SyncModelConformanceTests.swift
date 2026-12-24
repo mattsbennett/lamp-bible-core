@@ -108,7 +108,7 @@ struct SyncModelConformanceTests {
         "selectedCandidateIndex", "moduleFolderListing", "initialSync",
         "mediaBatchComplete", "macHighlightAllowsPublish", "archiveCaptureChoice",
         "sameColumn", "manifestMerge", "recordWrite", "adoptFile", "pruneTombstone",
-        "filePlanAction", "fetchModulePicture", "installedModuleSavedAt", "prefersLocalInstall", "deleteTarget", "listedRevision", "fetchedAgain", "recordsAdeletion",
+        "filePlanAction", "fetchModulePicture", "installedModuleSavedAt", "prefersLocalInstall", "deleteTarget", "deckFileAction", "listedRevision", "fetchedAgain", "recordsAdeletion",
         "reviewWording", "reviewRouting", "reviewFate",
         "deletionNotCarriedOut", "settingsUpdate", "bundlePathHolds", "directoryWrite",
         "directoryDelete", "emptyBundlePath", "versionMerges", "settingsWrite", "versionMerge",
@@ -1452,6 +1452,19 @@ struct SyncModelConformanceTests {
                 let target = LampSyncLocalDeletion.target(of: path)
                 return name(target, at: path) == f[1] && String(target.isAllowed) == f[2]
             }
+        }
+    }
+
+    @Test func deckFileAction() throws {
+        let changes: [String: LampPresentationDeckFileChange] = [
+            "save": .save, "delete": .delete, "install:own": .install(ownName: true), "install:other": .install(ownName: false),
+            "pathDeletion:named": .pathDeletion(ledgerNames: true), "pathDeletion:unnamed": .pathDeletion(ledgerNames: false),
+        ]
+        let held: [String: LampPresentationDeckStore.HeldFile] = [
+            "nothing": .nothing, "own": .own, "unstated": .another(nil), "another": .another(.init(id: "a_b", title: nil)),
+        ]
+        try conform("deckFileAction") { f in
+            try #require(changes[f[0]]).action(over: #require(held[f[1]])).rawValue == f[2]
         }
     }
 

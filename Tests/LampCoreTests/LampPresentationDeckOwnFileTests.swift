@@ -1,0 +1,253 @@
+import Foundation
+import LampModuleKit
+import Testing
+@testable import LampCore
+
+/// A deck is the ID written inside its file. Its file's name is made from
+/// that ID with some characters replaced and the rest cut off, so two decks
+/// can be given one name, and a file can be renamed by hand: a name never
+/// says whose file it is.
+struct LampPresentationDeckOwnFileTests {
+    private func library() throws -> (store: LampPresentationDeckStore, root: URL) {
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("lamp-deck-own-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        return (vouched(root), root)
+    }
+
+    /// Answers from the cache whatever volume the tests run on.
+    private func vouched(_ root: URL) -> LampPresentationDeckStore {
+        LampPresentationDeckStore(rootURL: root) { try? LampDatabaseFileRevision.identity(of: $0).device }
+    }
+
+    private func deck(_ id: String, title: String) -> LampPresentationDeck {
+        LampPresentationDeck(
+            id: id, title: title, slides: [.init(layout: .title, blocks: [.init(kind: .title, text: title)])]
+        )
+    }
+
+    private func files(in store: LampPresentationDeckStore) throws -> [String] {
+        try FileManager.default.contentsOfDirectory(atPath: store.decksDirectoryURL.path).sorted()
+    }
+
+    private static let long = String(repeating: "x", count: 96)
+
+    /// Pairs of IDs the store gives one name.
+    static let sharingAName = [["a_b", "a/b"], ["a/b", "a_b"], [long, long + "x"], [long + "x", long]]
+
+    // MARK: - Saving
+
+    @Test(arguments: sharingAName)
+    func savingNeverWritesOverAnotherDecksFile(ids: [String]) throws {
+        let (store, root) = try library()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let url = try store.save(deck(ids[0], title: "Good Friday"))
+        let before = try Data(contentsOf: url)
+        // From the file, then again with the listing's copy of it held.
+        for _ in 0..<2 {
+            let refusal = #expect(throws: LampPresentationDeckStoreError.self) {
+                try store.save(deck(ids[1], title: "Easter Talk"))
+            }
+            #expect(refusal?.localizedDescription == "“Easter Talk” wasn’t saved. Lamp would keep it in the same file as "
+                + "“Good Friday”, which was left as it is.")
+            #expect(try Data(contentsOf: url) == before)
+            #expect(try store.decks().map(\.id) == [ids[0]])
+        }
+        #expect(try files(in: store) == [url.lastPathComponent])
+    }
+
+    @Test(arguments: ["sunday", "a/b", "caf\u{E9}", String(repeating: "x", count: 97)])
+    func savingADeckAgainReplacesIt(id: String) throws {
+        let (store, root) = try library()
+        defer { try? FileManager.default.removeItem(at: root) }
+        for title in ["First", "Second", "Third"] {
+            let url = try store.save(deck(id, title: title))
+            #expect(try store.deck(id: id)?.title == title)
+            #expect(try files(in: store) == [url.lastPathComponent])
+        }
+    }
+
+    /// Studio saves an open deck every few seconds. Whose file it is comes
+    /// from the listing's copy while the file has not moved, not a read.
+    @Test func whoseFileItIsComesFromTheListingWhileItHasNotMoved() throws {
+        let (store, root) = try library()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let url = try store.save(deck("a_b", title: "Good Friday"))
+        #expect(try store.held(for: "a_b") == .own)
+        // What only the cache says.
+        let revision = try LampDatabaseFileRevision(url: url)
+        LampPresentationDeckCache.shared.remember(
+            deck("a/b", title: "Easter Talk"), at: url, revision: revision, on: revision.device
+        )
+        #expect(try store.held(for: "a/b") == .own)
+        // Rewritten, it is read.
+        try LampPresentationDeckStore.encodedUnvalidated(deck("a_b", title: "Good Friday 2")).write(to: url)
+        #expect(try store.held(for: "a/b") == .another(.init(id: "a_b", title: "Good Friday 2")))
+    }
+
+    /// Another writer puts its deck in the name once it was seen empty.
+    @Test func aDeckThatArrivesDuringASaveIsKept() throws {
+        let (store, root) = try library()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let theirs = try LampPresentationDeckStore.encodedUnvalidated(deck("a_b", title: "Good Friday"))
+        #expect(throws: LampPresentationDeckStoreError.fileHoldsAnotherDeck(saving: "Easter Talk", holding: "Good Friday")) {
+            try store.save(deck("a/b", title: "Easter Talk"), beforePlacing: { try? theirs.write(to: $0) })
+        }
+        #expect(try Data(contentsOf: store.deckFileURL(for: "a_b")) == theirs)
+        // Its own, saved by the other process a moment sooner, is replaced.
+        let url = try store.save(deck("a_b", title: "Good Friday 2"), beforePlacing: { _ in })
+        try FileManager.default.removeItem(at: url)
+        try store.save(deck("a_b", title: "Good Friday 3"), beforePlacing: { try? theirs.write(to: $0) })
+        #expect(try store.deck(id: "a_b")?.title == "Good Friday 3")
+        #expect(try files(in: store) == ["a_b.lampdeck"])
+    }
+
+    /// Nothing can be read from it, so nothing is lost with it, and a deck
+    /// whose file was damaged could otherwise never be saved again. A
+    /// deletion has no deck in hand to put in its place, and leaves it.
+    @Test func aFileThatStatesNoIDIsSavedOverAndNeverDeleted() throws {
+        let (store, root) = try library()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let url = try store.save(deck("sunday", title: "Sunday"))
+        try Data(#"{"id":"sun"#.utf8).write(to: url)
+        let refusal = #expect(throws: LampPresentationDeckStoreError.self) { try store.delete(id: "sunday") }
+        #expect(refusal?.localizedDescription
+            == "“sunday” wasn’t deleted: Lamp can’t tell which presentation its file holds.")
+        #expect(FileManager.default.fileExists(atPath: url.path))
+        try store.save(deck("sunday", title: "Sunday"))
+        #expect(try store.deck(id: "sunday")?.title == "Sunday")
+    }
+
+    // MARK: - Reading and deleting
+
+    @Test(arguments: sharingAName)
+    func deletingLeavesAFileThatHoldsAnotherDeck(ids: [String]) throws {
+        let (store, root) = try library()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let url = try store.save(deck(ids[0], title: "Good Friday"))
+        let before = try Data(contentsOf: url)
+        let refusal = #expect(throws: LampPresentationDeckStoreError.self) { try store.delete(id: ids[1]) }
+        #expect(refusal?.localizedDescription
+            == "“\(ids[1])” wasn’t deleted: its file holds another presentation, “Good Friday”.")
+        #expect((try? Data(contentsOf: url)) == before)
+        try store.delete(id: ids[0])
+        #expect(try files(in: store) == [])
+        // Already gone is what the deletion wanted.
+        try store.delete(id: ids[0])
+    }
+
+    @Test(arguments: sharingAName)
+    func aDeckReadByIDIsThatDeckOrNothing(ids: [String]) throws {
+        let (store, root) = try library()
+        defer { try? FileManager.default.removeItem(at: root) }
+        try store.save(deck(ids[0], title: "Good Friday"))
+        // The first asks the file and the second the cache.
+        for _ in 0..<2 {
+            #expect(try store.deck(id: ids[1]) == nil)
+            #expect(try store.deck(id: ids[0])?.title == "Good Friday")
+        }
+        let untrusted = LampPresentationDeckStore(rootURL: root) { _ in nil }
+        #expect(try untrusted.deck(id: ids[1]) == nil)
+    }
+
+    /// A rescued writing's copy of a deck shares its file with no other.
+    @Test func aCopiedDecksIDIsItsOwnFilename() {
+        let store = LampPresentationDeckStore(rootURL: URL(fileURLWithPath: "/library"))
+        let ids = ["a/b", "a_b", "", "deck", "caf\u{E9}", Self.long, Self.long + "x"]
+        let copies = ids.map { LampWorkspaceCopies.copiedDeckID($0, to: "writing/1") }
+        #expect(Set(copies).count == ids.count)
+        for copy in copies {
+            #expect(store.deckFileURL(for: copy).lastPathComponent == "\(copy).lampdeck")
+        }
+    }
+
+    // MARK: - Deletions from elsewhere
+
+    /// A deck kept with its writing is dated past the write the manifest
+    /// holds, which is at the path of the deck's file. Its ID gives another.
+    @Test(arguments: ["a b", "a/b", "sunday"])
+    func aKeptDecksDateIsReadWhereItIsPublished(id: String) throws {
+        let (store, root) = try library()
+        defer { try? FileManager.default.removeItem(at: root) }
+        var kept = deck(id, title: "Easter Talk")
+        kept.source = .init(kind: .writing, id: "talk")
+        let url = try store.save(kept)
+        try FileManager.default.setAttributes(
+            [.modificationDate: Date(timeIntervalSince1970: 1_000)], ofItemAtPath: url.path
+        )
+        var writings = LampPersonalDeletionLedger()
+        writings.recordDeletion(.devotional, "talk", at: 2_000_000)
+        // Published after its writing was deleted, then swept elsewhere at
+        // the first moment that covers that write.
+        let manifest = try LampSyncLibraryManifest().recordingWrite(
+            "Workspaces/Presentations/\(url.lastPathComponent)", revision: "r", replacing: nil, at: 3_000_000
+        )
+        let removed = try LampPresentationDeckSync.applyDeletions(
+            .init(deletedAt: [id: Date(timeIntervalSince1970: 3_000.001)]), in: root, fileManager: .default,
+            keeping: nil, keeps: .init(held: ["talk"], ledger: writings), manifest: manifest
+        )
+        #expect(removed == [])
+        #expect(FileManager.default.fileExists(atPath: url.path))
+    }
+
+    // MARK: - A backup
+
+    private func backup(_ decks: [(name: String, deck: LampPresentationDeck)], at seconds: TimeInterval, in root: URL) throws -> URL {
+        let backup = root.appendingPathComponent("backup-\(UUID().uuidString)", isDirectory: true)
+        let folder = backup.appendingPathComponent(LampPresentationDeckPortableLayout.directoryPath, isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        for (name, deck) in decks {
+            let url = folder.appendingPathComponent(name)
+            try LampPresentationDeckStore.encodedUnvalidated(deck).write(to: url)
+            try FileManager.default.setAttributes(
+                [.modificationDate: Date(timeIntervalSince1970: seconds)], ofItemAtPath: url.path
+            )
+        }
+        return backup
+    }
+
+    @Test func aRestoredDeckNeverReplacesAnotherDecksFile() throws {
+        let (store, root) = try library()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let mine = try store.save(deck("a_b", title: "Good Friday"))
+        let before = try Data(contentsOf: mine)
+        // Under its own name here, and under one made up for it by hand.
+        for name in ["a_b.lampdeck", "easter.lampdeck"] {
+            let backup = try backup([(name, deck("a/b", title: "Easter Talk"))], at: 4_000_000_000, in: root)
+            let leftOut = try LampPresentationDeckSync.importDecks(from: backup, into: root)
+            #expect(leftOut == [.fileHoldsAnotherDeck(saving: "Easter Talk", holding: "Good Friday")])
+            #expect(try Data(contentsOf: mine) == before)
+            #expect(try files(in: store) == ["a_b.lampdeck"])
+        }
+    }
+
+    @Test func aRestoredDeckGoesToItsOwnName() throws {
+        let (store, root) = try library()
+        defer { try? FileManager.default.removeItem(at: root) }
+        try store.save(deck("advent", title: "Advent"))
+        let backup = try backup([("advent.lampdeck", deck("easter", title: "Easter"))], at: 4_000_000_000, in: root)
+        #expect(try LampPresentationDeckSync.importDecks(from: backup, into: root) == [])
+        #expect(try files(in: store) == ["advent.lampdeck", "easter.lampdeck"])
+        #expect(try store.deck(id: "easter")?.title == "Easter")
+        #expect(try store.deck(id: "advent")?.title == "Advent")
+    }
+
+    /// A deletion that names a deck takes its own file only, by either road.
+    @Test func aDeletionLeavesACopyMadeByHand() throws {
+        let (store, root) = try library()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let file = try store.save(deck("sunday", title: "Sunday"))
+        // One listed before it and one after.
+        let copies = ["sunday copy.lampdeck", "sunday2.lampdeck"]
+        for copy in copies {
+            try FileManager.default.copyItem(at: file, to: store.decksDirectoryURL.appendingPathComponent(copy))
+        }
+        let gone = LampPresentationDeckDeletionLedger(deletedAt: ["sunday": Date(timeIntervalSince1970: 4_000_000_000)])
+        #expect(try LampPresentationDeckSync.applyDeletions(gone, in: root) == ["sunday"])
+        #expect(try Set(files(in: store)).isSuperset(of: copies))
+        #expect(!FileManager.default.fileExists(atPath: file.path))
+        let backup = try backup([], at: 0, in: root)
+        #expect(try LampPresentationDeckSync.importDecks(from: backup, into: root) == [])
+        #expect(try Set(files(in: store)).isSuperset(of: copies))
+    }
+}

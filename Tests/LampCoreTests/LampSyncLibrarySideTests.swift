@@ -435,7 +435,7 @@ struct LampSyncLibrarySideTests {
         let (library, root, workspace) = try makeLibrary()
         defer { try? FileManager.default.removeItem(at: root) }
         let incoming = workspace.appendingPathComponent("incoming")
-        try Data("a deck".utf8).write(to: incoming)
+        try Data(#"{"id":"sunday"}"#.utf8).write(to: incoming)
         let pass = passLibrary(library, workspace: workspace)
         let store = LampPresentationDeckStore(rootURL: root)
 
@@ -444,7 +444,7 @@ struct LampSyncLibrarySideTests {
 
         #expect(
             try Data(contentsOf: store.decksDirectoryURL.appendingPathComponent("sunday.lampdeck"))
-                == Data("a deck".utf8)
+                == Data(#"{"id":"sunday"}"#.utf8)
         )
         #expect(
             FileManager.default.fileExists(
@@ -458,8 +458,8 @@ struct LampSyncLibrarySideTests {
         defer { try? FileManager.default.removeItem(at: root) }
         let first = workspace.appendingPathComponent("first")
         let second = workspace.appendingPathComponent("second")
-        try Data("first".utf8).write(to: first)
-        try Data("second".utf8).write(to: second)
+        try Data(#"{"id":"sunday","title":"First"}"#.utf8).write(to: first)
+        try Data(#"{"id":"sunday","title":"Second"}"#.utf8).write(to: second)
         let pass = passLibrary(library, workspace: workspace)
 
         try await pass.install("Workspaces/Presentations/sunday.lampdeck", from: first)
@@ -467,17 +467,18 @@ struct LampSyncLibrarySideTests {
 
         let installed = LampPresentationDeckStore(rootURL: root)
             .decksDirectoryURL.appendingPathComponent("sunday.lampdeck")
-        #expect(try Data(contentsOf: installed) == Data("second".utf8))
+        #expect(try Data(contentsOf: installed) == Data(#"{"id":"sunday","title":"Second"}"#.utf8))
     }
 
     @Test func aDeckDeletedElsewhereIsRemovedAndAMissingOneIsNotAnError() async throws {
         let (library, root, workspace) = try makeLibrary()
         defer { try? FileManager.default.removeItem(at: root) }
         let incoming = workspace.appendingPathComponent("incoming")
-        try Data("a deck".utf8).write(to: incoming)
+        try Data(#"{"id":"sunday"}"#.utf8).write(to: incoming)
         let pass = passLibrary(library, workspace: workspace)
         try await pass.install("Workspaces/Presentations/sunday.lampdeck", from: incoming)
 
+        try LampPresentationDeckSync.recordDeletion(of: "sunday", in: root)
         try await pass.deleteLocally("Workspaces/Presentations/sunday.lampdeck")
         #expect(
             !FileManager.default.fileExists(
@@ -487,6 +488,65 @@ struct LampSyncLibrarySideTests {
         )
         // Already gone is the outcome the deletion wanted.
         try await pass.deleteLocally("Workspaces/Presentations/sunday.lampdeck")
+    }
+
+    /// `a/b` and `a_b` are kept in one file, `a_b.lampdeck`.
+    @Test func aPathDeletionTakesOnlyADeckTheLedgerNames() async throws {
+        let (library, root, workspace) = try makeLibrary()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let store = LampPresentationDeckStore(rootURL: root)
+        var deck = LampPresentationDeck.starter(title: "Easter Talk")
+        deck.id = "a/b"
+        let file = try store.save(deck)
+        let side = passLibrary(library, workspace: workspace), path = "Workspaces/Presentations/a_b.lampdeck"
+        for named in [nil, "a_b", "caf\u{E9}"] {
+            if let named { try LampPresentationDeckSync.recordDeletion(of: named, in: root) }
+            await #expect(throws: LampSyncLibrarySide.PassError.anotherDeckIsHere("Easter Talk")) {
+                try await side.deleteLocally(path)
+            }
+            #expect(FileManager.default.fileExists(atPath: file.path))
+        }
+        // One ID in two Unicode forms is two decks in one file.
+        deck.id = "cafe\u{301}"
+        let accented = try store.save(deck)
+        await #expect(throws: LampSyncLibrarySide.PassError.anotherDeckIsHere("Easter Talk")) {
+            try await side.deleteLocally("Workspaces/Presentations/cafe\u{301}.lampdeck")
+        }
+        #expect(FileManager.default.fileExists(atPath: accented.path))
+    }
+
+    /// Another writer saves its deck in the name as this one goes in.
+    @Test func aDeckSavedDuringAnInstallIsKept() async throws {
+        let (library, root, workspace) = try makeLibrary()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let theirs = Data(#"{"id":"a/b","title":"Easter Talk"}"#.utf8)
+        let side = LampSyncLibrarySide(
+            library: library, workspace: workspace,
+            beforePlacingAPicture: { try? theirs.write(to: $0) }
+        ) { _ in Data() }
+        let incoming = workspace.appendingPathComponent("incoming")
+        try Data(#"{"id":"a_b"}"#.utf8).write(to: incoming)
+        await #expect(throws: LampSyncDeckRefusal.self) {
+            try await side.install("Workspaces/Presentations/a_b.lampdeck", from: incoming)
+        }
+        let file = LampPresentationDeckStore(rootURL: root).deckFileURL(for: "a_b")
+        #expect(try Data(contentsOf: file) == theirs)
+    }
+
+    @Test(arguments: ["a/b", "sunday"])
+    func aDeletedDecksOwnFileStillGoes(id: String) async throws {
+        let (library, root, workspace) = try makeLibrary()
+        defer { try? FileManager.default.removeItem(at: root) }
+        var deck = LampPresentationDeck.starter(title: "Easter Talk")
+        deck.id = id
+        let file = try LampPresentationDeckStore(rootURL: root).save(deck)
+        try LampPresentationDeckSync.recordDeletion(of: id, in: root)
+        let side = passLibrary(library, workspace: workspace)
+        let path = "Workspaces/Presentations/\(file.lastPathComponent)"
+        try await side.deleteLocally(path)
+        #expect(!FileManager.default.fileExists(atPath: file.path))
+        // Already gone is the outcome the deletion wanted.
+        try await side.deleteLocally(path)
     }
 
     /// Installed under the root the reader checks second, which is the only

@@ -196,7 +196,8 @@ public struct LampSyncBundlePass {
         /// A file the server would not take, or one whose work failed. The
         /// pass carries on and reports, rather than abandoning the rest.
         public var failures: [String] = []
-        // Only failed arrivals at absent paths can become refusals.
+        // Only a failed arrival at an absent path can become a refusal, and
+        // a deck's anywhere: what is in its file here is another deck.
         // Prefer the body's revision because the listing can be stale.
         package var failedInstalls: [(path: String, revision: String, error: Error)] = []
         package var withheld: Set<String> = []
@@ -341,7 +342,7 @@ public struct LampSyncBundlePass {
         /// transfers, deletions, records and failure or missing reports for
         /// these paths, but pruning still needs the whole listing.
         public var withheld: Set<String> = []
-        /// A module stays out until the listing shows a different revision.
+        /// A module or a deck stays out until the listing shows a different revision.
         /// Folder listings use the member's manifest revision so comparison
         /// never downloads an evicted member. Check the body again because
         /// a listing can go stale before the download.
@@ -781,7 +782,7 @@ public struct LampSyncBundlePass {
                             path, from: downloaded.url, agreedDigest: records.record(path, in: source)?.uploadedDigest
                         )
                     } catch {
-                        if let incoming, !heldUnderAnySpelling(path) {
+                        if let incoming, LampSyncFolderLayout.kind(of: path) == .deck || !heldUnderAnySpelling(path) {
                             outcome.failedInstalls.append((path, incoming, error))
                         }
                         throw error
@@ -1530,8 +1531,19 @@ public struct LampSyncBundlePass {
         outcome.alreadyInStep.append(contentsOf: unchanged)
         guard !downloaded.isEmpty else { return (ahead, fetchedRevisions) }
         // A merge always has a local copy. Withholding a failed merge
-        // would also hide its pending edits from every following pass.
-        let republish = try await library.reconcile(downloaded)
+        // would also hide its pending edits from every following pass. A
+        // deck's file here can be another deck's, though, whose edits must
+        // not go up over the one that failed.
+        let republish: [String: URL]
+        do {
+            republish = try await library.reconcile(downloaded)
+        } catch {
+            for path in downloaded.keys where LampSyncFolderLayout.kind(of: path) == .deck {
+                guard let incoming = fetchedRevisions[path] ?? listing[path] else { continue }
+                outcome.failedInstalls.append((path, incoming, error))
+            }
+            throw error
+        }
         // Recorded only once the merge is in. Recorded before it, a merge
         // that failed left the records naming the server's copy as taken
         // over a copy here that never took it, and the next pass sent this

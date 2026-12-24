@@ -246,13 +246,16 @@ public enum LampWorkspaceSync {
     /// skills selection — the same files a pane's writes and a preparation
     /// rewrite whole. A pane preparing while a pass lands simply waits for it,
     /// which is file work either way.
+    ///
+    /// Answers each deck left out because its file here holds another one.
+    @discardableResult
     @LampWritingWorkspaceFiles
     public static func importPortableWorkspaces(
         from backupRoot: URL,
         into libraryRoot: URL,
         writingFolder: WritingFolder = .backup,
         fileManager: FileManager = .default
-    ) throws {
+    ) throws -> [LampPresentationDeckStoreError] {
         // Preserve and catalog any pre-centralization local skills before
         // applying an incoming workspace selection.
         try prepareLibraryForSync(at: libraryRoot, fileManager: fileManager)
@@ -271,10 +274,10 @@ public enum LampWorkspaceSync {
             )
         }
 
-        try LampPresentationDeckSync.importDecks(from: backupRoot, into: libraryRoot, fileManager: fileManager)
+        let leftOut = try LampPresentationDeckSync.importDecks(from: backupRoot, into: libraryRoot, fileManager: fileManager)
 
         let sourceRoot = appending([portableDirectoryName, writingFolder.rawValue], to: backupRoot)
-        guard fileManager.fileExists(atPath: sourceRoot.path) else { return }
+        guard fileManager.fileExists(atPath: sourceRoot.path) else { return leftOut }
 
         let destinationRoot = LampWritingWorkspace.root(libraryRootURL: libraryRoot, fileManager: fileManager)
         for portableWorkspace in try childDirectories(of: sourceRoot, fileManager: fileManager) {
@@ -439,6 +442,7 @@ public enum LampWorkspaceSync {
                 fileManager: fileManager
             )
         }
+        return leftOut
     }
 
     /// Chat transcripts travel; the providers' own session stores do not. A

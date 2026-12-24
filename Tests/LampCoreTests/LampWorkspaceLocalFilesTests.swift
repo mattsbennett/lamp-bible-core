@@ -108,7 +108,7 @@ struct LampWorkspaceLocalFilesTests {
         try FileManager.default.createDirectory(
             at: store.decksDirectoryURL, withIntermediateDirectories: true
         )
-        try Data("a deck".utf8).write(
+        try Data(#"{"id":"sunday"}"#.utf8).write(
             to: store.decksDirectoryURL.appendingPathComponent("sunday.lampdeck")
         )
 
@@ -186,7 +186,7 @@ struct LampWorkspaceLocalFilesTests {
         try FileManager.default.createDirectory(
             at: store.assetsDirectoryURL, withIntermediateDirectories: true
         )
-        try Data("a deck".utf8).write(
+        try Data(#"{"id":"sunday"}"#.utf8).write(
             to: store.decksDirectoryURL.appendingPathComponent("sunday.lampdeck")
         )
         try Data("an image".utf8).write(
@@ -239,7 +239,7 @@ struct LampWorkspaceLocalFilesTests {
         try FileManager.default.createDirectory(
             at: store.assetsDirectoryURL, withIntermediateDirectories: true
         )
-        try Data("a deck".utf8).write(
+        try Data(#"{"id":"sunday"}"#.utf8).write(
             to: store.decksDirectoryURL.appendingPathComponent("sunday.lampdeck")
         )
         try Data("an image".utf8).write(

@@ -418,6 +418,7 @@ public struct LampSyncLibraryPass {
         }.value
         var records = loaded ?? LampSyncFileRecords()
         var refusals = LampSyncModuleRefusals(root: recordsRoot, fileManager: recordsFiles, log: log)
+        var deckRefusals = LampSyncDeckRefusals(root: recordsRoot, log: log)
         let erased = try await library.pendingErasure()
         erased.apply(to: &records)
         var migratedInstalledDates = false
@@ -602,6 +603,11 @@ public struct LampSyncLibraryPass {
                 // of the item deletions committed before it was queued.
                 var files = gathered.gathered
                 refusals.gather(setAside, source: source, editablePaths: gathered.editablePaths, into: &files)
+                if syncsDecks {
+                    deckRefusals.gather(
+                        source: source, store: .init(rootURL: library.rootURL), here: here, into: &files
+                    )
+                }
                 files.revisionMismatch = { [log] path, listed, received in
                     log(.warning, "The server used different revision tags or the module changed since the listing.",
                         "\(path) listed \(listed), GET \(received)")
@@ -831,6 +837,7 @@ public struct LampSyncLibraryPass {
         }
         try clientCommit.get()
         let refused = await refusals.record(outcome, source: source, library: library)
+        if syncsDecks { deckRefusals.record(&outcome, source: source) }
         // Wait for imports and retries to finish. Nothing in this report
         // feeds the file plan, the removal queue or the committed manifest.
         // Cancelled here, the pass has already committed: it goes without a
@@ -1284,10 +1291,15 @@ public struct LampSyncLibraryPass {
         }
 
         let decks = syncsDecks
-            ? LampSyncLocalFiles.decks(inLibraryAt: library.rootURL, fileManager: fileManager)
-            : (candidates: [], unplaceable: [])
+            ? LampSyncLocalFiles.decks(inLibraryAt: library.rootURL, fileManager: fileManager, here: here)
+            : .init()
         candidates += decks.candidates
         result.gaps += decks.unplaceable
+        // Nothing is planned at a refused path, a removal included: the
+        // path is some other deck's.
+        for refusal in decks.refused {
+            result.gathered.refused[refusal.path] = refusal.reason
+        }
 
         candidates += LampSyncLocalFiles.writingReviews(inLibraryAt: library.rootURL, fileManager: fileManager)
         if sweep.hasDrafts {
@@ -1472,8 +1484,7 @@ public struct LampSyncLibraryPass {
             var removals = deckLedger.deletedAt
             for file in decks.candidates {
                 guard var date = LampFileModification.date(of: file.url) else { continue }
-                if file.kind == .deck {
-                    let id = file.url.deletingPathExtension().lastPathComponent
+                if let id = decks.ids[file.path] {
                     // An editor can put its writing back between applying
                     // the ledger and gathering the files.
                     if !keeps.isEmpty, deckLedger.deletes(id, modifiedAt: date),
@@ -1492,14 +1503,16 @@ public struct LampSyncLibraryPass {
                     // A local deletion takes precedence over any save in the
                     // file plan. Only ask for one the ledger still upholds.
                     if !deckLedger.deletes(id, modifiedAt: date) { removals[id] = nil }
-                    // A file renamed by hand can have the deleted deck's name and hold another deck.
-                    if removals[id] != nil, let stated = LampPresentationDeckSync.statedID(at: file.url),
-                       !LampExactID.same(stated, id) { removals[id] = nil }
                 }
                 deckDates.append((file.path, date))
             }
             for (deckID, deletedAt) in removals {
-                guard let path = try? LampSyncFolderLayout.deckPath(deckID: deckID) else { continue }
+                // Any other ID's deck was published under a name that several
+                // IDs are given, so the path could be any of theirs. So could
+                // this one, where the file under it now states another ID.
+                guard LampPresentationDeckStore.isItsOwnFilename(deckID),
+                      let path = try? LampSyncFolderLayout.deckPath(deckID: deckID),
+                      decks.ids[path].map({ LampExactID.same($0, deckID) }) ?? true else { continue }
                 if !result.gathered.isWithheld(path) {
                     // The deck ledger is capped at the clock for local edits.
                     // A swept path must also beat a late manifest write.

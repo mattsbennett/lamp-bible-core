@@ -1,0 +1,295 @@
+import Foundation
+import LampModuleKit
+import Testing
+@testable import LampCore
+
+/// Whole passes over decks that share a filename, or whose file was renamed
+/// by hand: no deck is sent over, taken over or removed for another.
+@MainActor
+struct LampSyncDeckFilePassTests {
+    private typealias Client = LampSyncLibraryPassInstallChecksTests.Client
+    private typealias MemoryStore = LampSyncLibraryPassInstallChecksTests.MemoryStore
+
+    private func deck(_ id: String, title: String, writing: String? = nil) -> LampPresentationDeck {
+        LampPresentationDeck(
+            id: id, title: title, source: writing.map { .init(kind: .writing, id: $0) },
+            slides: [.init(layout: .title, blocks: [.init(kind: .title, text: title)])]
+        )
+    }
+
+    private func store(_ client: Client) -> LampPresentationDeckStore {
+        LampPresentationDeckStore(rootURL: client.library.rootURL)
+    }
+
+    @discardableResult
+    private func save(_ deck: LampPresentationDeck, in client: Client, at seconds: TimeInterval) throws -> URL {
+        let url = try store(client).save(deck)
+        try date(url, at: seconds)
+        return url
+    }
+
+    private func date(_ url: URL, at seconds: TimeInterval) throws {
+        try FileManager.default.setAttributes(
+            [.modificationDate: Date(timeIntervalSince1970: seconds)], ofItemAtPath: url.path
+        )
+    }
+
+    /// A file named for one deck that holds another, as renaming one leaves it.
+    private func place(_ deck: LampPresentationDeck, named name: String, in client: Client, at seconds: TimeInterval) throws -> URL {
+        let folder = store(client).decksDirectoryURL
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let url = folder.appendingPathComponent(name)
+        try LampPresentationDeckStore.encodedUnvalidated(deck).write(to: url)
+        try date(url, at: seconds)
+        return url
+    }
+
+    private func delete(_ id: String, in client: Client, at seconds: TimeInterval) throws {
+        try LampPresentationDeckSync.recordDeletion(
+            of: id, in: client.library.rootURL, at: Date(timeIntervalSince1970: seconds)
+        )
+        try store(client).delete(id: id)
+    }
+
+    private func manifest(_ store: MemoryStore) async throws -> LampSyncLibraryManifest {
+        try #require(try await LampSyncSettingsStore.read(from: store)).bundle.manifest
+    }
+
+    private func said(_ client: Client, about path: String) -> [String] {
+        client.lastOutcome?.failures.filter { $0.hasPrefix("\(path): ") } ?? []
+    }
+
+    private let shared = "Workspaces/Presentations/a_b.lampdeck"
+    private let advent = "Workspaces/Presentations/advent.lampdeck"
+
+    @Test func aRenamedDeckIsNeitherSentNorDownloadedOverNorRemoved() async throws {
+        let mac = try Client()
+        defer { mac.remove() }
+        let other = try Client(sharing: mac.store)
+        defer { other.remove() }
+        let renamed = try place(deck("easter", title: "Easter"), named: "advent.lampdeck", in: mac, at: 1_000)
+        let mine = try Data(contentsOf: renamed)
+
+        _ = try await mac.pass()
+        #expect(mac.store.body(at: advent) == nil)
+        #expect(said(mac, about: advent) == [
+            "\(advent): it holds “Easter”, so it stays on this Mac and isn’t synced.",
+        ])
+
+        // The deck the name does belong to arrives.
+        try save(deck("advent", title: "Advent"), in: other, at: 1_000)
+        _ = try await other.pass()
+        let theirs = try #require(mac.store.body(at: advent))
+        for _ in 0..<2 {
+            _ = try await mac.pass()
+            #expect(try Data(contentsOf: renamed) == mine)
+            #expect(mac.store.body(at: advent) == theirs)
+            #expect(mac.store.downloads(of: advent) == 0)
+            #expect(said(mac, about: advent).count == 1)
+        }
+
+        // Its deletion here, by its ID, is not this Mac's to publish.
+        try LampPresentationDeckSync.recordDeletion(
+            of: "advent", in: mac.library.rootURL, at: Date(timeIntervalSince1970: 4_000_000_000)
+        )
+        _ = try await mac.pass()
+        #expect(mac.store.body(at: advent) == theirs)
+        #expect(try await manifest(mac.store).entry(at: advent)?.isMember == true)
+
+        // Nor does one elsewhere, of either deck, take the file here.
+        try LampPresentationDeckSync.recordDeletion(
+            of: "easter", in: other.library.rootURL, at: Date(timeIntervalSince1970: 4_000_000_000)
+        )
+        try delete("advent", in: other, at: 4_000_000_000)
+        _ = try await other.pass()
+        for _ in 0..<2 { _ = try await mac.pass() }
+        #expect((try? Data(contentsOf: renamed)) == mine)
+    }
+
+    @Test(arguments: [["a/b", "a_b"], ["a_b", "a/b"]])
+    func anArrivingDeckNeverReplacesAnotherDecksFile(ids: [String]) async throws {
+        let mac = try Client()
+        defer { mac.remove() }
+        let other = try Client(sharing: mac.store)
+        defer { other.remove() }
+        try save(deck(ids[1], title: "Good Friday"), in: other, at: 3_000_000_000)
+        _ = try await other.pass()
+        let theirs = try #require(mac.store.body(at: shared))
+        let mine = try save(deck(ids[0], title: "Easter Talk"), in: mac, at: 1_000)
+        let before = try Data(contentsOf: mine)
+
+        for _ in 0..<3 {
+            _ = try await mac.pass()
+            #expect(try Data(contentsOf: mine) == before)
+            #expect(mac.store.body(at: shared) == theirs)
+            #expect(said(mac, about: shared) == [
+                "\(shared): “Good Friday” on the server wasn’t installed. Lamp would keep it in the same file as "
+                    + "“Easter Talk” on this Mac, which was left as it is and isn’t synced.",
+            ])
+            // Refused once, it isn't fetched again to be refused again.
+            #expect(mac.store.downloads(of: shared) == 1)
+        }
+        // An edit here is no reason to write over the deck there either.
+        try save(deck(ids[0], title: "Easter Talk 2"), in: mac, at: 4_000_000_000)
+        _ = try await mac.pass()
+        #expect(mac.store.body(at: shared) == theirs)
+        #expect(try store(mac).deck(id: ids[0])?.title == "Easter Talk 2")
+        // Another revision of it is looked at, and refused in its turn.
+        try save(deck(ids[1], title: "Good Friday 2"), in: other, at: 4_000_000_000)
+        _ = try await other.pass()
+        for _ in 0..<2 { _ = try await mac.pass() }
+        #expect(mac.store.downloads(of: shared) == 2)
+        #expect(said(mac, about: shared).count == 1)
+
+        // Deleting the deck here makes room for it. The deletion is not
+        // published at the path, which is known to hold the other one.
+        try delete(ids[0], in: mac, at: 4_100_000_000)
+        _ = try await mac.pass()
+        #expect(try store(mac).deck(id: ids[1])?.title == "Good Friday 2")
+        #expect(said(mac, about: shared) == [])
+        try await mac.expectQuietPass()
+        #expect(mac.store.body(at: shared) != nil)
+        #expect(try await manifest(mac.store).entry(at: shared)?.isMember == true)
+    }
+
+    /// A deck refused for its name holds up nothing else both sides changed.
+    @Test func aRefusedDeckLeavesTheMergesBesideItAlone() async throws {
+        let mac = try Client()
+        defer { mac.remove() }
+        let other = try Client(sharing: mac.store)
+        defer { other.remove() }
+        for (client, id, verse) in [(other, "a_b", 1_001_001), (mac, "a/b", 1_001_002)] {
+            try save(deck(id, title: id), in: client, at: 1_000)
+            try await client.library.setPersonalVerseNote(reference: verse, content: id)
+            _ = try await client.pass()
+        }
+        #expect(said(mac, about: shared).count == 1)
+        for (id, verse) in [("a_b", 1_001_001), ("a/b", 1_001_002)] {
+            #expect(try await mac.library.verseNotes(reference: verse).map(\.content) == [id])
+        }
+    }
+
+    /// A deck on the server under a name that is not its own, and one that
+    /// states no ID, are refused and said so, without a download a pass.
+    @Test func aServersMisnamedOrDamagedDeckIsNotInstalled() async throws {
+        let mac = try Client()
+        defer { mac.remove() }
+        let torn = "Workspaces/Presentations/torn.lampdeck"
+        let easter = try LampPresentationDeckStore.encodedUnvalidated(deck("easter", title: "Easter"))
+        try await mac.store.write(easter, to: advent, condition: .ifAbsent)
+        try await mac.store.write(Data(#"{"id":"to"#.utf8), to: torn, condition: .ifAbsent)
+        for pass in 1...4 {
+            _ = try await mac.pass()
+            #expect(LampSyncLocalFiles.decks(inLibraryAt: mac.library.rootURL).candidates.isEmpty)
+            #expect(said(mac, about: advent) == [
+                "\(advent): the server’s copy holds “Easter”, which Lamp keeps under another name, so it wasn’t installed.",
+            ])
+            #expect(said(mac, about: torn) == [
+                "\(torn): Lamp can’t tell which presentation the server’s copy holds, so it wasn’t installed.",
+            ])
+            #expect(mac.store.downloads(of: advent) == 1)
+            // Twice, in case the first came short.
+            #expect(mac.store.downloads(of: torn) == min(pass, 2))
+        }
+        #expect(mac.store.body(at: advent) == easter)
+    }
+
+    /// The server's copy at a path this Mac last published, replaced there
+    /// by an older Lamp with the other deck.
+    @Test func aDeckThatReplacedOursOnTheServerIsNotTakenOverIt() async throws {
+        let mac = try Client()
+        defer { mac.remove() }
+        let old = try Client(sharing: mac.store)
+        defer { old.remove() }
+        let mine = try save(deck("a/b", title: "Easter Talk"), in: mac, at: 1_000)
+        let before = try Data(contentsOf: mine)
+        _ = try await mac.pass()
+        _ = try await old.pass()
+        _ = try place(deck("a_b", title: "Good Friday"), named: "a_b.lampdeck", in: old, at: 3_000_000_000)
+        _ = try await old.pass()
+        let theirs = try #require(mac.store.body(at: shared))
+        try #require(theirs != before)
+
+        let fetched = mac.store.downloads(of: shared)
+        for _ in 0..<3 {
+            _ = try await mac.pass()
+            #expect(try Data(contentsOf: mine) == before)
+            #expect(mac.store.body(at: shared) == theirs)
+            #expect(said(mac, about: shared) == [
+                "\(shared): “Good Friday” on the server wasn’t installed. Lamp would keep it in the same file as "
+                    + "“Easter Talk” on this Mac, which was left as it is and isn’t synced.",
+            ])
+            #expect(mac.store.downloads(of: shared) == fetched + 1)
+        }
+    }
+
+    @Test(arguments: ["sunday", "a/b"])
+    func anArrivingDeckReplacesItsOwnOlderCopy(id: String) async throws {
+        let mac = try Client()
+        defer { mac.remove() }
+        let other = try Client(sharing: mac.store)
+        defer { other.remove() }
+        try save(deck(id, title: "First"), in: other, at: 1_000)
+        _ = try await other.pass()
+        _ = try await mac.pass()
+        #expect(try store(mac).deck(id: id)?.title == "First")
+        try save(deck(id, title: "Second"), in: other, at: 3_000_000_000)
+        _ = try await other.pass()
+        _ = try await mac.pass()
+        #expect(try store(mac).deck(id: id)?.title == "Second")
+        #expect(mac.lastOutcome?.failures == [])
+        try await mac.expectQuietPass()
+    }
+
+    /// Another Mac's deletion of the deck this Mac's deck shares a name with.
+    @Test func aDeletionElsewhereLeavesTheDeckItDoesNotName() async throws {
+        let mac = try Client()
+        defer { mac.remove() }
+        let other = try Client(sharing: mac.store)
+        defer { other.remove() }
+        try save(deck("a_b", title: "Good Friday"), in: other, at: 1_000)
+        _ = try await other.pass()
+        let mine = try save(deck("a/b", title: "Easter Talk"), in: mac, at: 1_000)
+        let before = try Data(contentsOf: mine)
+        try delete("a_b", in: other, at: 4_000_000_000)
+        _ = try await other.pass()
+        for _ in 0..<2 {
+            _ = try await mac.pass()
+            #expect((try? Data(contentsOf: mine)) == before)
+            #expect(said(mac, about: shared) == [
+                "\(shared): the presentation deleted on another device isn’t the one on this Mac, “Easter Talk”, "
+                    + "which was left as it is and syncs once it’s changed.",
+            ])
+        }
+        try save(deck("a/b", title: "Easter Talk 2"), in: mac, at: 4_100_000_000)
+        _ = try await mac.pass()
+        #expect(said(mac, about: shared) == [])
+        #expect(mac.store.body(at: shared) != nil)
+    }
+
+    @Test func onlyAnIDThatIsItsOwnFilenameIsTombstoned() async throws {
+        let mac = try Client()
+        defer { mac.remove() }
+        let other = try Client(sharing: mac.store)
+        defer { other.remove() }
+        // Kept by an older Lamp under a name the store would not give it.
+        let spaced = "Workspaces/Presentations/a b.lampdeck"
+        try save(deck("sunday", title: "Sunday"), in: mac, at: 1_000)
+        _ = try await mac.pass()
+        for id in ["a b", "sunday"] { try delete(id, in: mac, at: 4_000_000_000) }
+        _ = try await mac.pass()
+        let after = try await manifest(mac.store)
+        #expect(after.entry(at: spaced) == nil)
+        #expect(after.entry(at: "Workspaces/Presentations/sunday.lampdeck")?.isMember == false)
+
+        // The deck in the file is the one the ledger is asked about, not
+        // the one the file is named for.
+        try save(deck("a/b", title: "Easter Talk"), in: mac, at: 1_000)
+        try LampPresentationDeckSync.recordDeletion(
+            of: "a_b", in: mac.library.rootURL, at: Date(timeIntervalSince1970: 4_000_000_000)
+        )
+        _ = try await mac.pass()
+        #expect(try await manifest(mac.store).entry(at: shared)?.isMember == true)
+        #expect(mac.store.body(at: shared) != nil)
+    }
+}

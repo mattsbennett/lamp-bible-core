@@ -444,9 +444,14 @@ struct LampSyncLibraryPassSettingsTests {
         let named = decks.deckFileURL(for: "sunday")
         try FileManager.default.moveItem(at: other, to: named)
         try FileManager.default.setAttributes([.modificationDate: Date(timeIntervalSince1970: 1_000)], ofItemAtPath: named.path)
-        _ = try await mac.pass()
+        // As an older Lamp published it.
         let path = try LampSyncFolderLayout.deckPath(deckID: "sunday")
-        let body = try #require(mac.store.body(at: path))
+        let body = try Data(contentsOf: named)
+        let revision = try await mac.store.write(body, to: path, condition: .ifAbsent)
+        try await mac.store.seed(.init(manifest: LampSyncLibraryManifest().recordingWrite(
+            path, revision: revision, replacing: nil, at: 1_000_000
+        )))
+        _ = try await mac.pass()
 
         try deleteFromMirror(of: phone, at: 2_000_000_000)
         _ = try await phone.pass(syncsDecks: false, mirroredDecksRoot: mirror(phone), settings: .client(Part()))

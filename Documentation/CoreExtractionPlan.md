@@ -251,8 +251,6 @@ values handed to the pass.
    - An incoming selection is written before it is validated, so a bad one
      blocks later imports.
    - A catalog-only import doesn't refresh enabled workspaces.
-   - An unknown deck ID is installed at the incoming filename, even over a
-     different deck.
    - The skill importer uses the standard defaults, not the pass's.
    - Off Apple, a decomposed document name is published in NFC and then
      missed at intake and removal.

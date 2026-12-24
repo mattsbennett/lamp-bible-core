@@ -31,7 +31,7 @@ the code it describes:
   any error or warning.
 - **The model and Swift answer alike.** The model's last section prints a table
   for each decision that has a Swift counterpart: its inputs and the model's
-  answer, 13,389 cases across 111 decisions. `SyncModelConformanceTests` asks the
+  answer, 48,659 cases across 122 decisions. `SyncModelConformanceTests` asks the
   shipped Swift decision every one of those questions. A decision changed on one
   side and not the other fails the suite and names the case that differs. So
   does a table with no Swift check, or a check with no table.
@@ -337,6 +337,15 @@ the ledger (`aCollectionIsNeverDeletedWhole`). Any other notes or writing
 module is a module, and so is a highlight set: deleting a set on one device
 deletes it on the others. A module removal names the ID its path carries
 (`aModuleRemovalNamesItsPathsID`).
+
+A deck's path names a file, and a deck's filename can stand for more than
+one ID. So a path deleted elsewhere takes a deck's file only where the deck
+ledger names the ID that file states
+(`aPathsDeletionNeverTakesADeckTheLedgerLacks`), and no save, download or
+deletion touches a file that states another deck's
+(`anotherDecksFileIsNeverTouched`). The `deckFileAction` table holds the
+store, the install and the deletion to one decision. Reading what a file
+states, and the moment between that and the change, are Swift's.
 
 The `deleteTarget` table checks concrete document, source and skill paths,
 including parts beginning with marks, against the same abstract kinds.
@@ -1017,6 +1026,7 @@ and writes a literal leading U+FEFF behind one so it survives reopening.
 | Per-file library and settings bundle | `LampSyncFolderLayout`, `LampSyncLibraryManifest`, `LampSyncFilePlan`, `LampSyncSettingsBundle`, `LampSyncSettingsStore`, conditional `delete(path:condition:)` | `mergeManifestEntry`, `recordWrite`, `adoptFile`, `pruneTombstone`, `filePlanAction`, `listedRevision`, `settingsUpdate` and `bundlePathHolds` (conformance), `bundleRead`, `mayClaim` and `settingsWrite` (conformance), `deletingNeedsATombstone`, `anUnknownFileIsAdopted`, `noRecordNeverOverwrites`, `aRecordedMemberIsNeverRead`, `tombstoneLifetimeCost` | Revisions are compared within one provider; a value-equal import must not mark content changed, which each app's importer keeps |
 | Pass engine | `LampSyncBundlePass`, `LampSyncFileRecords`, `LampSyncLocalFile`, `LampSyncLibraryLayout`, `LampSyncBundleLedgers` | `passTrace` (conformance), `aPassKeepsTheOrder`, `aPassStartsByClaimingTheBundle`, `aPublishPassesTheGate`, `oneBundleWriteAtMost`, `aReapComesWithItsBundleWrite` | The settings a client supplies, and what it shows of the result, are the client's |
 | Deleting a copy here | `LampSyncLocalDeletion`, the plan's `deletable` | `deleteTarget` (conformance), `mayRecordRemoval`, `everyRecordedRemovalIsCarriedOut`, `aCollectionIsNeverDeletedWhole`, `aModuleRemovalNamesItsPathsID`, `thePlanNeverAsksForARefusedDeletion`, `aRefusedDeletionGoesBackUp`, `aRefusedTombstoneHidesNothing`, `aWriteSupersedesATombstoneFromAFastClock` | Each app must call it on both sides; its library carries the deletion out |
+| Whose file a deck's name is | `LampPresentationDeckFileChange`, `LampPresentationDeckStore.held(for:)`, `LampSyncDeckRefusals` | `deckFileAction` (conformance), `anotherDecksFileIsNeverTouched`, `aPathsDeletionNeverTakesADeckTheLedgerLacks`, `onlyASaveReplacesAFileThatStatesNoID` | What a file states is read in Swift. Another process can still write between the read and a replacement. The phone's mirror doesn't ask |
 | Save times and quiet passes | `LampSyncSavedAt`, `LampSyncFilePlan`, `LampSyncFileRecords`, `LampSyncLibrarySide` | `arrivalAgreed`, `installedChoice`, `installedModuleSavedAt` and `prefersLocalInstall` (conformance), `anAgreedCopyIsNeverAChoice`, `aPathRemovedHereAgreesNothing`, `unreadableRecordsAgreeNothing`, `aSaveAfterTheDeletionSurvives`, `anUnreportedSaveLosesToADeletion`, `aSettledFileNeedsNothing`, `aSettledDeletionNeedsNothing` | Which kinds report a save time is the gather's, held by Swift tests |
 | Moving an earlier library | `LampSyncSettingsStore.earlierLibrary`, `migratePhoneLibrary`, `LampSyncLibraryMigration`, `LampSyncArchiveRemote.read`, `LampSyncFolderPublisher.capture` | `earlierLibrary`, `archiveKeeper`, `entryFate` and `macMigrationStep` (conformance), `onlyAnEmptyLibraryIsNew`, `anEntryThePhoneNeverWritesSettlesIt`, `everySettingAndLedgerIsCarried`, `onlyBookkeepingIsDropped`, `theMigrationWritesOnlyOverTheArchiveItImported`, `aMigratedLibraryIsLeftAlone` | Reading the old files is format conversion, tested against captured fixtures |
 | Writes and revisions | `LampSyncConditionalWrite`, `LampWebDAVStorage`, `LampSyncRemoteDirectories`, `LampSyncContentRevision` | `conditionalWrite`, `landing` (conformance), `landingIsSound`, `settleByBytes`, `confirmWrite`, `writeOutcome` (conformance), `namesSameRevision` (conformance), `collectionConfirmed`, `combinedETagsCannotAuthorizeWrite`, `forbiddenWebDAVHeadIsNotAbsence` | The server must honour strong ETag preconditions; transport behaviour is Swift-tested |

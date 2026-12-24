@@ -74,6 +74,9 @@ public struct LampSyncLibrarySide: LampSyncSourceLibrary {
         /// Another picture is already where it goes, which a picture's path,
         /// fixed at its bytes, never replaces.
         case anotherPictureIsHere(String, here: String = LampSyncLibraryPass.defaultHere)
+        /// The deck deleted elsewhere is not the one in the file here, named
+        /// by its title, or nil where the file does not say.
+        case anotherDeckIsHere(String?, here: String = LampSyncLibraryPass.defaultHere)
 
         public var errorDescription: String? {
             switch self {
@@ -91,6 +94,12 @@ public struct LampSyncLibrarySide: LampSyncSourceLibrary {
                 "\(path) was not installed: a folder or a link is where it goes on \(here), so it was left alone."
             case .anotherPictureIsHere(let path, let here):
                 "\(path) was not installed: a different picture is already where it goes on \(here), so it was left alone."
+            case .anotherDeckIsHere(let title?, let here):
+                "the presentation deleted on another device isn\u{2019}t the one on \(here), \u{201C}\(title)\u{201D}, "
+                    + "which was left as it is and syncs once it\u{2019}s changed."
+            case .anotherDeckIsHere(nil, let here):
+                "a presentation was deleted on another device, and Lamp can\u{2019}t tell whether it\u{2019}s the one "
+                    + "on \(here), which was left as it is."
             }
         }
     }
@@ -766,7 +775,7 @@ public struct LampSyncLibrarySide: LampSyncSourceLibrary {
             if kind.usesPlainNames { placement.existing(kind)?.add(installed.id) }
             return nil
         case .deck:
-            try installFile(from: url, to: deckStore.decksDirectoryURL, named: path)
+            try installDeck(from: url, remotePath: path)
             return nil
         case .deckAsset:
             try installFile(from: url, to: deckStore.assetsDirectoryURL, named: path)
@@ -1077,6 +1086,29 @@ public struct LampSyncLibrarySide: LampSyncSourceLibrary {
         }
     }
 
+    /// Puts a deck in its own file: where nothing is, or over an older copy
+    /// of itself. The name it came under says nothing about which deck it
+    /// is, or which is here.
+    private func installDeck(from url: URL, remotePath path: String) throws {
+        let name = LampPath.splitLast(path).name
+        let arriving = LampPresentationDeckStore.stated(in: try Data(contentsOf: url))
+        func check() throws {
+            if let refusal = try LampSyncDeckRefusal(arriving, named: name, in: deckStore, here: here) { throw refusal }
+        }
+        try check()
+        let placement = LampExclusivePlacement(
+            stagingFolder: library.rootURL.appendingPathComponent(Self.stagingFolderName, isDirectory: true),
+            moves: exclusiveMoves, beforeMoving: beforePlacingAPicture
+        )
+        switch try placement.place(copyOf: url, at: deckStore.decksDirectoryURL.appendingPathComponent(name)) {
+        case .placed, .alreadyHere: return
+        case .leftAlone: break
+        }
+        // Its own older copy, or a file another writer put there just now.
+        try check()
+        try installFile(from: url, to: deckStore.decksDirectoryURL, named: path)
+    }
+
     private func installFile(from url: URL, to directory: URL, named path: String) throws {
         guard let filename = LampPath.components(path).last else {
             throw PassError.unsupported(path)
@@ -1158,9 +1190,14 @@ public struct LampSyncLibrarySide: LampSyncSourceLibrary {
 
     @TaskLocal static var beforeMergeExport: (@Sendable (String) async throws -> Void)?
 
+    /// Decks too: one refused for its name must not stop the notes and
+    /// writings merged beside it.
     public func reconcilesIndependently(_ path: String) -> Bool {
-        guard case .module = LampSyncFolderLayout.kind(of: path) else { return false }
-        return !Self.mergedIntoTheLibrary(path)
+        switch LampSyncFolderLayout.kind(of: path) {
+        case .deck: true
+        case .module: !Self.mergedIntoTheLibrary(path)
+        default: false
+        }
     }
 
     /// Takes in files both sides changed. Merged collections, editable modules
@@ -1796,7 +1833,7 @@ public struct LampSyncLibrarySide: LampSyncSourceLibrary {
         case .unsupported:
             throw PassError.unsupported(path)
         case .deck(let filename):
-            try removeFile(named: filename, from: deckStore.decksDirectoryURL)
+            try removeDeck(named: filename)
         case .deckAsset(let filename):
             try removeFile(named: filename, from: deckStore.assetsDirectoryURL)
         case .writingMedia, .noteMedia:
@@ -2036,6 +2073,22 @@ public struct LampSyncLibrarySide: LampSyncSourceLibrary {
     /// Resolve on each access so a legacy workspace is migrated before use.
     private var documentsRoot: URL {
         LampWritingWorkspace.root(libraryRootURL: library.rootURL, fileManager: fileManager)
+    }
+
+    /// Removes a deck's file for a path deleted elsewhere, which names no
+    /// deck: only where the ledger, joined before the plan is made, names
+    /// the one the file states. The dates are the file plan's to weigh.
+    private func removeDeck(named filename: String) throws {
+        let url = deckStore.decksDirectoryURL.appendingPathComponent(filename)
+        guard fileManager.fileExists(atPath: url.path) else { return }
+        let stated = LampPresentationDeckStore.stated(in: try Data(contentsOf: url))
+        let ledger = try LampPresentationDeckSync.deletions(in: library.rootURL, fileManager: fileManager)
+        let own = stated.map { LampPresentationDeckStore.isOwn(filename: filename, stating: $0.id) } ?? false
+        let change = LampPresentationDeckFileChange.pathDeletion(ledgerNames: stated.map { ledger.names($0.id) } ?? false)
+        guard change.action(over: own ? .own : .another(stated)) == .remove else {
+            throw PassError.anotherDeckIsHere(stated?.name, here: here)
+        }
+        try fileManager.removeItem(at: url)
     }
 
     private func removeFile(named filename: String, from directory: URL) throws {

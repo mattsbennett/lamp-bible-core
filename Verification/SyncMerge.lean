@@ -6005,6 +6005,54 @@ theorem aCollectionIsNeverDeletedWhole (id : Option Nat) :
 theorem aModuleRemovalNamesItsPathsID (id : Nat) :
     deleteTarget .module (some id) = .module id := rfl
 
+/-! ### Whose file a deck's name is
+
+`LampPresentationDeckFileChange.action`: what a change may do to the one file
+a deck's name gives. The name is made from the ID with characters replaced
+and the rest cut off, so two IDs can share one, and only the ID inside says
+which deck a file holds. A path deleted elsewhere names no deck, so the
+ledger has to. -/
+
+inductive DeckFileHeld where
+  -- `unstated` is a file that states no ID.
+  | nothing | own | another | unstated
+  deriving DecidableEq, Repr
+
+inductive DeckFileChange where
+  | save | install (ownName : Bool) | delete | pathDeletion (ledgerNames : Bool)
+  deriving DecidableEq, Repr
+
+inductive DeckFileAction where
+  | nothing | place | replace | remove | refuse
+  deriving DecidableEq, Repr
+
+def deckFileAction : DeckFileChange → DeckFileHeld → DeckFileAction
+  | .install false, _ => .refuse
+  | _, .another => .refuse
+  | .save, .nothing | .install true, .nothing => .place
+  | .delete, .nothing | .pathDeletion _, .nothing => .nothing
+  | .save, .unstated => .replace
+  | _, .unstated => .refuse
+  | .save, .own | .install true, .own => .replace
+  | .delete, .own | .pathDeletion true, .own => .remove
+  | .pathDeletion false, .own => .refuse
+
+theorem anotherDecksFileIsNeverTouched (change : DeckFileChange) :
+    deckFileAction change .another = .refuse := by
+  rcases change with _ | (_ | _) | _ | _ <;> rfl
+
+theorem aPathsDeletionNeverTakesADeckTheLedgerLacks (ledger : List Nat) (id : Nat) (held : DeckFileHeld)
+    (lacks : id ∉ ledger) :
+    deckFileAction (.pathDeletion (ledger.contains id)) held ≠ .remove := by
+  have named : ledger.contains id = false := by simpa using lacks
+  rw [named]
+  cases held <;> simp [deckFileAction]
+
+-- Only a save, which has the deck in hand, goes over a file nobody can read.
+theorem onlyASaveReplacesAFileThatStatesNoID (change : DeckFileChange)
+    (replaced : deckFileAction change .unstated = .replace) : change = .save := by
+  rcases change with _ | (_ | _) | _ | _ <;> simp_all [deckFileAction]
+
 -- A copy no library deletes survives any tombstone and goes back up, which
 -- supersedes the tombstone; the plan never asks for a deletion the library
 -- refuses, which would be refused again on every pass.
@@ -8485,6 +8533,15 @@ def localDeletionName : LocalDeletion → String
     IO.println <| conformanceLine "deleteTarget"
       [localKindName kind, localDeletionName (deleteTarget kind (some 7)),
        toString (mayRecordRemoval kind (some 7))]
+
+#eval show IO Unit from do
+  for (change, name) in [(DeckFileChange.save, "save"), (.install true, "install:own"), (.install false, "install:other"),
+                         (.delete, "delete"), (.pathDeletion true, "pathDeletion:named"),
+                         (.pathDeletion false, "pathDeletion:unnamed")] do
+    for (held, holds) in [(DeckFileHeld.nothing, "nothing"), (.own, "own"), (.another, "another"), (.unstated, "unstated")] do
+      let action := match deckFileAction change held with
+        | .nothing => "nothing" | .place => "place" | .replace => "replace" | .remove => "remove" | .refuse => "refuse"
+      IO.println <| conformanceLine "deckFileAction" [name, holds, action]
 
 -- One copy of a review over marks 1 and 2 and a clearance 10 of mark 1, as
 -- a copy really is: a retired mark is not held, and neither is a clearance

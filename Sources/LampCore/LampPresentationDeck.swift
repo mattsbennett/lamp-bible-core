@@ -704,22 +704,45 @@ public struct LampPresentationDeckStore: Sendable {
             .sorted { $0.title.localizedStandardCompare($1.title) == .orderedAscending }
     }
 
+    /// The deck with this ID, or nil where its file holds another deck.
     public func deck(id: String) throws -> LampPresentationDeck? {
         let url = deckFileURL(for: id)
         guard FileManager.default.fileExists(atPath: url.path) else { return nil }
         let cache = LampPresentationDeckCache.shared
-        if let revision = try? LampDatabaseFileRevision(url: url) {
-            let trusted = trustedDevice(decksDirectoryURL)
-            if let held = cache.deck(at: url, revision: revision, on: trusted) { return held }
-            let decoded = try decode(Data(contentsOf: url))
-            cache.remember(decoded, at: url, revision: revision, on: trusted, counting: true)
-            return decoded
+        let revision = try? LampDatabaseFileRevision(url: url)
+        let trusted = trustedDevice(decksDirectoryURL)
+        let found: LampPresentationDeck
+        if let revision, let held = cache.deck(at: url, revision: revision, on: trusted) {
+            found = held
+        } else {
+            let data = try Data(contentsOf: url)
+            do {
+                found = try decode(data)
+            } catch {
+                // What is wrong with another deck is nothing to say of this one.
+                if let stated = Self.stated(in: data), !LampExactID.same(stated.id, id) { return nil }
+                throw error
+            }
+            if let revision {
+                cache.remember(found, at: url, revision: revision, on: trusted, counting: true)
+            }
         }
-        return try decode(Data(contentsOf: url))
+        return LampExactID.same(found.id, id) ? found : nil
     }
 
+    /// Writes a deck to its own file, and never over another deck's: that
+    /// throws `fileHoldsAnotherDeck` and leaves the file as it was. A file
+    /// that states no ID is replaced, or a deck whose file was damaged could
+    /// never be saved again.
     @discardableResult
     public func save(_ deck: LampPresentationDeck) throws -> URL {
+        try save(deck, beforePlacing: nil)
+    }
+
+    /// `beforePlacing` runs once the name has been seen empty and before the
+    /// deck goes in, for a test to put a file there in between.
+    @discardableResult
+    func save(_ deck: LampPresentationDeck, beforePlacing: (@Sendable (URL) -> Void)?) throws -> URL {
         let errors = LampPresentationDeckValidator.errors(in: deck)
         guard errors.isEmpty else {
             throw LampPresentationDeckStoreError.invalidDeck(errors)
@@ -730,7 +753,7 @@ public struct LampPresentationDeckStore: Sendable {
         )
         let data = try Self.encoder.encode(deck)
         let destination = deckFileURL(for: deck.id)
-        try data.write(to: destination, options: [.atomic])
+        try write(data, of: deck, to: destination, beforePlacing: beforePlacing)
         // What was held for this file is dropped, and the next listing reads
         // the file.
         //
@@ -744,6 +767,46 @@ public struct LampPresentationDeckStore: Sendable {
         // decks nobody touched.
         LampPresentationDeckCache.shared.forget(at: destination)
         return destination
+    }
+
+    /// Puts a deck's bytes in its own file. An empty name is filled only
+    /// while it is still empty, and a file already the deck's is replaced
+    /// whole.
+    func write(
+        _ data: Data, of deck: LampPresentationDeck, to destination: URL, beforePlacing: (@Sendable (URL) -> Void)? = nil
+    ) throws {
+        // Looked at again where a file came or went in between: the app and
+        // its MCP server write here, each without the other.
+        for _ in 0..<3 {
+            guard try refusingAnothersFile(for: deck) == .place else {
+                return try data.write(to: destination, options: [.atomic])
+            }
+            // Hidden, and not named as a deck: no listing shows it if a stop
+            // leaves it behind.
+            let staged = decksDirectoryURL.appendingPathComponent(".saving-\(UUID().uuidString)")
+            try data.write(to: staged)
+            let placement = LampExclusivePlacement(stagingFolder: decksDirectoryURL, beforeMoving: beforePlacing)
+            switch try placement.place(staged: staged, at: destination) {
+            case .placed, .alreadyHere: return
+            case .leftAlone: continue
+            }
+        }
+        throw CocoaError(.fileWriteFileExists, userInfo: [NSFilePathErrorKey: destination.path])
+    }
+
+    /// How this deck would go into its file, or throws where another deck
+    /// is in it.
+    @discardableResult
+    func refusingAnothersFile(for deck: LampPresentationDeck) throws -> LampPresentationDeckFileChange.Action {
+        let held = try held(for: deck.id)
+        let action = LampPresentationDeckFileChange.save.action(over: held)
+        guard action == .refuse else { return action }
+        var other: StatedDeck?
+        if case .another(let stated) = held { other = stated }
+        throw LampPresentationDeckStoreError.fileHoldsAnotherDeck(
+            saving: Self.name(ofDeck: deck.id, titled: deck.title),
+            holding: other?.name ?? deckFileURL(for: deck.id).lastPathComponent
+        )
     }
 
     /// Copies the images a deck names from a folder delivered beside it into
@@ -810,10 +873,17 @@ public struct LampPresentationDeckStore: Sendable {
         return (imported, missing)
     }
 
+    /// Removes the deck's own file. One that holds another deck, or does not
+    /// say which it holds, is left, and that throws.
     public func delete(id: String) throws {
-        let url = deckFileURL(for: id)
-        if FileManager.default.fileExists(atPath: url.path) {
-            try FileManager.default.removeItem(at: url)
+        let held = try held(for: id)
+        switch LampPresentationDeckFileChange.delete.action(over: held) {
+        case .remove:
+            try FileManager.default.removeItem(at: deckFileURL(for: id))
+        case .refuse:
+            guard case .another(let other) = held else { return }
+            throw LampPresentationDeckStoreError.notDeleted(id, holding: other?.name)
+        case .nothing, .place, .replace: return
         }
     }
 
@@ -862,11 +932,12 @@ public struct LampPresentationDeckStore: Sendable {
     /// to reproduce the naming rule.
     public func deckFileURL(for id: String) -> URL {
         decksDirectoryURL
-            .appendingPathComponent(storageKey(for: id))
+            .appendingPathComponent(Self.storageKey(for: id))
             .appendingPathExtension(LampPresentationDeckPortableLayout.deckExtension)
     }
 
-    private func storageKey(for id: String) -> String {
+    /// Several IDs can be given one name: see `held(for:)`.
+    static func storageKey(for id: String) -> String {
         let allowed = CharacterSet.alphanumerics.union(CharacterSet(charactersIn: "-_"))
         let readable = id.unicodeScalars.map { allowed.contains($0) ? Character(String($0)) : "_" }
         let result = String(readable.prefix(96))
@@ -884,12 +955,25 @@ public struct LampPresentationDeckStore: Sendable {
 
 public enum LampPresentationDeckStoreError: LocalizedError, Equatable {
     case invalidDeck([LampPresentationDeckIssue])
+    /// The name this deck is saved under is taken by another deck, named
+    /// here as the person knows them both.
+    case fileHoldsAnotherDeck(saving: String, holding: String)
+    /// The file kept for this deck holds another one, or, where that is nil,
+    /// does not say which it holds.
+    case notDeleted(String, holding: String?)
 
     public var errorDescription: String? {
         switch self {
         case .invalidDeck(let issues):
             let details = issues.map { "\($0.path): \($0.message)" }.joined(separator: "\n")
             return "The presentation deck is invalid.\n\(details)"
+        case .fileHoldsAnotherDeck(let saving, let holding):
+            return "\u{201C}\(saving)\u{201D} wasn\u{2019}t saved. Lamp would keep it in the same file as "
+                + "\u{201C}\(holding)\u{201D}, which was left as it is."
+        case .notDeleted(let deck, let holding?):
+            return "\u{201C}\(deck)\u{201D} wasn\u{2019}t deleted: its file holds another presentation, \u{201C}\(holding)\u{201D}."
+        case .notDeleted(let deck, nil):
+            return "\u{201C}\(deck)\u{201D} wasn\u{2019}t deleted: Lamp can\u{2019}t tell which presentation its file holds."
         }
     }
 }

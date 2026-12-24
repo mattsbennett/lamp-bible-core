@@ -217,8 +217,12 @@ public enum LampPresentationDeckSync {
     }
 
     static func statedID(in data: Data) -> String? {
-        struct Header: Decodable { let id: String }
-        return try? JSONDecoder().decode(Header.self, from: data).id
+        LampPresentationDeckStore.stated(in: data)?.id
+    }
+
+    /// Whether this file is the own file of the deck it was read as.
+    private static func isOwn(_ file: DeckFile, of deck: LampPresentationDeck) -> Bool {
+        LampPresentationDeckStore.isOwn(filename: file.url.lastPathComponent, stating: deck.id)
     }
 
     /// The ID a deck gives itself and the writing it says it was made from,
@@ -246,7 +250,9 @@ public enum LampPresentationDeckSync {
     /// A deck file that does not decode and validate is skipped, as it is
     /// everywhere else here, which means a deletion can never be applied to
     /// one. Worth knowing before concluding a deletion was ignored: the
-    /// planner only ever sees decks it could read.
+    /// planner only ever sees decks it could read. A file that is not its
+    /// deck's own is skipped too: a copy made or renamed by hand is the
+    /// person's, and sync never sent it.
     @discardableResult
     public static func applyDeletions(
         _ incoming: LampPresentationDeckDeletionLedger,
@@ -272,14 +278,15 @@ public enum LampPresentationDeckSync {
         var local: [LampPresentationDeckRevision] = []
         for file in try deckFiles(in: directory, fileManager: fileManager) {
             guard let data = try? Data(contentsOf: file.url),
-                  let deck = try? LampPresentationDeckStore.decode(data)
+                  let deck = try? LampPresentationDeckStore.decode(data), isOwn(file, of: deck)
             else { continue }
             // Another device may have swept the deck along with its writing.
             if let id = deck.writingID, sweep?.isDraft(id) == true { continue }
             var modified = file.modified
             if let keeps, deletions.deletes(deck.id, modifiedAt: modified) {
                 if let id = deck.writingID, keeps.withholds(id) { continue }
-                let path = try? LampSyncFolderLayout.deckPath(deckID: deck.id)
+                // Published under its file's name, which its ID need not be.
+                let path = try? LampSyncFolderLayout.deckPath(deckID: file.url.deletingPathExtension().lastPathComponent)
                 modified = keptModificationDate(
                     of: file, writingID: deck.writingID, keeps: keeps,
                     written: path.flatMap { manifest.entry(at: $0)?.presentSince },
@@ -531,40 +538,42 @@ public extension LampPresentationDeckSync {
         )
     }
 
+    /// Takes a backup's decks into the library, and answers what it left
+    /// out: each deck whose file here holds another one, which stays.
+    @discardableResult
     static func importDecks(
         from backupRoot: URL,
         into libraryRoot: URL,
         fileManager: FileManager = .default
-    ) throws {
+    ) throws -> [LampPresentationDeckStoreError] {
         let source = portableDirectory(in: backupRoot)
         let destination = decksDirectory(in: libraryRoot)
-        guard isPlainDirectory(source, fileManager: fileManager) else { return }
+        guard isPlainDirectory(source, fileManager: fileManager) else { return [] }
         if fileManager.fileExists(atPath: destination.path) {
-            guard isPlainDirectory(destination, fileManager: fileManager) else { return }
+            guard isPlainDirectory(destination, fileManager: fileManager) else { return [] }
         }
+        let store = LampPresentationDeckStore(rootURL: libraryRoot)
 
         var deletions = try loadDeletions(in: destination, fileManager: fileManager)
         deletions.merge(try loadDeletions(in: source, fileManager: fileManager))
 
-        // Found by the deck's ID rather than its filename, so each deck keeps
-        // the one file the store would give it.
-        var localFiles: [String: URL] = [:]
+        // Only decks in their own files: a copy made or renamed by hand is
+        // the person's, and neither holds off a newer deck nor goes with one.
         var local: [LampPresentationDeckRevision] = []
         for file in try deckFiles(in: destination, fileManager: fileManager) {
             guard let data = try? Data(contentsOf: file.url),
-                  let deck = try? LampPresentationDeckStore.decode(data)
+                  let deck = try? LampPresentationDeckStore.decode(data), isOwn(file, of: deck)
             else { continue }
-            localFiles[deck.id] = file.url
             local.append(.init(deck: deck, data: data, modifiedAt: file.modified))
         }
 
-        var incomingFilenames: [String: String] = [:]
+        // Read by the ID inside. A backup's filename is no more than where
+        // the deck was when it was made.
         var incoming: [LampPresentationDeckRevision] = []
         for file in try deckFiles(in: source, fileManager: fileManager) {
             guard let data = try? Data(contentsOf: file.url),
                   let deck = try? LampPresentationDeckStore.decode(data)
             else { continue }
-            incomingFilenames[deck.id] = file.url.lastPathComponent
             incoming.append(.init(deck: deck, data: data, modifiedAt: file.modified))
         }
 
@@ -574,24 +583,28 @@ public extension LampPresentationDeckSync {
             local: local
         )
 
+        var leftOut: [LampPresentationDeckStoreError] = []
         for revision in plan.decksToSave {
-            let target = localFiles[revision.id]
-                ?? destination.appendingPathComponent(
-                    incomingFilenames[revision.id] ?? "\(revision.id).\(deckExtension)"
+            do {
+                let target = store.deckFileURL(for: revision.id)
+                try fileManager.createDirectory(at: destination, withIntermediateDirectories: true)
+                try store.write(revision.data, of: revision.deck, to: target)
+                try fileManager.setAttributes(
+                    [.modificationDate: revision.modifiedAt],
+                    ofItemAtPath: target.path
                 )
-            try fileManager.createDirectory(at: destination, withIntermediateDirectories: true)
-            try revision.data.write(to: target, options: .atomic)
-            try fileManager.setAttributes(
-                [.modificationDate: revision.modifiedAt],
-                ofItemAtPath: target.path
-            )
-            localFiles[revision.id] = target
+            } catch let refusal as LampPresentationDeckStoreError {
+                leftOut.append(refusal)
+            }
         }
 
         // Deleted elsewhere since this copy was last saved.
         for id in plan.deckIDsToDelete {
-            guard let url = localFiles[id] else { continue }
-            try fileManager.removeItem(at: url)
+            do {
+                try store.delete(id: id)
+            } catch let refusal as LampPresentationDeckStoreError {
+                leftOut.append(refusal)
+            }
         }
 
         if !deletions.isEmpty {
@@ -607,6 +620,7 @@ public extension LampPresentationDeckSync {
             to: assetsDirectory(in: libraryRoot),
             fileManager: fileManager
         )
+        return leftOut
     }
 
     // MARK: - Files

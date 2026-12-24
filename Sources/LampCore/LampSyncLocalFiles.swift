@@ -361,44 +361,78 @@ extension LampSyncLocalFiles {
     ///
     /// A symbolic link is skipped in both: what it points at is not this
     /// library's to publish.
+    ///
+    /// Only a deck's own file is a candidate. One that states another ID
+    /// than its name is made from, or none, is `refused`: published, it
+    /// would stand on the server for a deck it is not.
     public static func decks(
         inLibraryAt libraryRoot: URL,
-        fileManager: FileManager = .default
-    ) -> (candidates: [Candidate], unplaceable: [Unreadable]) {
+        fileManager: FileManager = .default,
+        here: String = LampSyncLibraryPass.defaultHere
+    ) -> Decks {
         let store = LampPresentationDeckStore(rootURL: libraryRoot)
-        var candidates: [Candidate] = []
-        var unplaceable: [Unreadable] = []
+        let trusted = store.trustedDevice(store.decksDirectoryURL)
+        var found = Decks()
 
         for url in plainFiles(in: store.decksDirectoryURL, fileManager: fileManager)
         where url.pathExtension.lowercased() == LampSyncFolderLayout.deckExtension {
-            let deckID = url.deletingPathExtension().lastPathComponent
+            let name = url.deletingPathExtension().lastPathComponent
+            let path: String
             do {
-                candidates.append(Candidate(
-                    path: try LampSyncFolderLayout.deckPath(deckID: deckID),
-                    kind: .deck,
-                    url: url
-                ))
+                path = try LampSyncFolderLayout.deckPath(deckID: name)
             } catch {
-                unplaceable.append(Unreadable(
-                    path: deckID, reason: error.localizedDescription
-                ))
+                found.unplaceable.append(Unreadable(path: name, reason: error.localizedDescription))
+                continue
             }
+            let stated: LampPresentationDeckStore.StatedDeck?
+            do {
+                stated = try store.statedDeck(at: url, on: trusted)
+            } catch {
+                found.refused.append(Unreadable(path: path, reason: "its file could not be read"))
+                continue
+            }
+            guard let stated else {
+                found.refused.append(Unreadable(
+                    path: path,
+                    reason: "Lamp can\u{2019}t tell which presentation it holds, so it stays on \(here) and isn\u{2019}t synced."
+                ))
+                continue
+            }
+            guard LampPresentationDeckStore.isOwn(filename: url.lastPathComponent, stating: stated.id) else {
+                found.refused.append(Unreadable(
+                    path: path, reason: "it holds \u{201C}\(stated.name)\u{201D}, so it stays on \(here) and isn\u{2019}t synced."
+                ))
+                continue
+            }
+            found.candidates.append(Candidate(path: path, kind: .deck, url: url))
+            found.ids[path] = stated.id
         }
 
         for url in plainFiles(in: store.assetsDirectoryURL, fileManager: fileManager) {
             do {
-                candidates.append(Candidate(
+                found.candidates.append(Candidate(
                     path: try LampSyncFolderLayout.deckAssetPath(filename: url.lastPathComponent),
                     kind: .deckAsset,
                     url: url
                 ))
             } catch {
-                unplaceable.append(Unreadable(
+                found.unplaceable.append(Unreadable(
                     path: url.lastPathComponent, reason: error.localizedDescription
                 ))
             }
         }
-        return (candidates, unplaceable)
+        return found
+    }
+
+    /// The decks and pictures a library holds.
+    public struct Decks: Sendable {
+        public var candidates: [Candidate] = []
+        public var unplaceable: [Unreadable] = []
+        /// Files at a deck's path that are not that deck's own, and why.
+        public var refused: [Unreadable] = []
+        /// The deck each candidate states, by its path: the path is made
+        /// from the file's name, which can stand for more than one ID.
+        var ids: [String: String] = [:]
     }
 
     /// Each writing's review marks, one file each, kept at the path the

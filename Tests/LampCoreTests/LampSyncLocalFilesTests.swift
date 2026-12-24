@@ -610,13 +610,14 @@ struct LampSyncLocalFilesTests {
             at: store.assetsDirectoryURL, withIntermediateDirectories: true
         )
         for (name, directory) in [
-            ("sunday-evening.lampdeck", store.decksDirectoryURL),
             ("deleted-decks.json", store.decksDirectoryURL),
             ("notes.txt", store.decksDirectoryURL),
             ("a1b2c3.jpg", store.assetsDirectoryURL),
         ] {
             try Data(name.utf8).write(to: directory.appendingPathComponent(name))
         }
+        try Data(#"{"id":"sunday-evening"}"#.utf8)
+            .write(to: store.decksDirectoryURL.appendingPathComponent("sunday-evening.lampdeck"))
 
         let found = LampSyncLocalFiles.decks(inLibraryAt: library)
 
@@ -635,6 +636,28 @@ struct LampSyncLocalFilesTests {
         defer { try? FileManager.default.removeItem(at: library) }
         let found = LampSyncLocalFiles.decks(inLibraryAt: library)
         #expect(found.candidates.isEmpty)
+        #expect(found.unplaceable.isEmpty)
+    }
+
+    /// A name never says whose file it is: the ID inside does, and the
+    /// name has to be the one that ID is given.
+    @Test func aFileNotNamedForItsDeckIsNotOffered() throws {
+        let library = try makeDirectory()
+        defer { try? FileManager.default.removeItem(at: library) }
+        let decks = LampPresentationDeckStore(rootURL: library).decksDirectoryURL
+        try FileManager.default.createDirectory(at: decks, withIntermediateDirectories: true)
+        for (name, contents) in [
+            ("a_b", #"{"id":"a/b"}"#), ("advent", #"{"id":"easter","title":"Easter"}"#),
+            ("caf\u{E9}", #"{"id":"caf\u00e9"}"#), ("deck", #"{"id":""}"#),
+            ("later", #"{"id":"later","slides":[{"layout":"later"}]}"#), ("torn", #"{"id":"to"#),
+            ("Talk", #"{"id":"talk"}"#),
+        ] {
+            try Data(contents.utf8).write(to: decks.appendingPathComponent("\(name).lampdeck"))
+        }
+        let found = LampSyncLocalFiles.decks(inLibraryAt: library)
+        #expect(found.candidates.map(\.path) == ["a_b", "cafe\u{301}", "deck", "later"].map {
+            "Workspaces/Presentations/\($0).lampdeck"
+        })
         #expect(found.unplaceable.isEmpty)
     }
 

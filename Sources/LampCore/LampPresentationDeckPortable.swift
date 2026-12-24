@@ -40,6 +40,136 @@ public enum LampPresentationDeckPortableLayout {
     }
 }
 
+// MARK: - Whose file it is
+
+/// A deck is the ID written inside its file. Its file's name is made from
+/// that ID with some characters replaced and the rest cut off, so two decks
+/// can be given one name, and a file can be renamed by hand: a name never
+/// says whose file it is. Whatever reads, replaces, removes, dates or
+/// publishes a file as a deck's asks here first.
+public extension LampPresentationDeckStore {
+    /// What a deck's file says it is. Read apart from the slides, so a later
+    /// version's deck is known too.
+    struct StatedDeck: Decodable, Equatable, Sendable {
+        public let id: String
+        public let title: String?
+
+        /// What to call it to the person: its title, or its ID without one.
+        public var name: String { LampPresentationDeckStore.name(ofDeck: id, titled: title) }
+
+        init(id: String, title: String?) {
+            (self.id, self.title) = (id, title)
+        }
+
+        private enum CodingKeys: CodingKey { case id, title }
+
+        public init(from decoder: any Decoder) throws {
+            let container = try decoder.container(keyedBy: CodingKeys.self)
+            id = try container.decode(String.self, forKey: .id)
+            title = try? container.decode(String.self, forKey: .title)
+        }
+
+        public static func == (lhs: Self, rhs: Self) -> Bool {
+            LampExactID.same(lhs.id, rhs.id) && lhs.title == rhs.title
+        }
+    }
+
+    /// What is in the one file the store keeps a deck in.
+    enum HeldFile: Equatable, Sendable {
+        case nothing
+        /// The deck's own file: it states that ID.
+        case own
+        /// Another deck, or a file that states no ID, which could be anybody's.
+        case another(StatedDeck?)
+    }
+
+    /// The ID and title these bytes give themselves, or nil for no ID.
+    static func stated(in data: Data) -> StatedDeck? {
+        try? JSONDecoder().decode(StatedDeck.self, from: data)
+    }
+
+    /// Whether a file of this name is the own file of the deck it states:
+    /// its name is the one the store gives that ID.
+    ///
+    /// Both names go through a URL, which spells an accent one way on Apple
+    /// whichever way it was written, as the names of listed files are.
+    static func isOwn(filename: String, stating id: String) -> Bool {
+        let root = LampPresentationDeckStore(rootURL: URL(fileURLWithPath: "/"))
+        return LampExactID.same(
+            root.decksDirectoryURL.appendingPathComponent(filename).lastPathComponent,
+            root.deckFileURL(for: id).lastPathComponent
+        )
+    }
+
+    /// Whether the store keeps this ID under itself, unchanged. A path made
+    /// from any other ID is some other deck's, or nobody's.
+    static func isItsOwnFilename(_ id: String) -> Bool {
+        LampExactID.same(storageKey(for: id), id)
+    }
+
+    /// What the file kept for this ID holds. A file that is there and cannot
+    /// be read throws: it may be another deck's.
+    func held(for id: String) throws -> HeldFile {
+        do {
+            let stated = try statedDeck(at: deckFileURL(for: id), on: trustedDevice(decksDirectoryURL))
+            return stated.map { LampExactID.same($0.id, id) } == true ? .own : .another(stated)
+        } catch CocoaError.fileReadNoSuchFile {
+            return .nothing
+        }
+    }
+
+    /// What this file says it holds: from the listing's copy of the deck
+    /// while the file has not moved since, and otherwise by reading it.
+    internal func statedDeck(at url: URL, on trustedDevice: Int64?) throws -> StatedDeck? {
+        if let revision = try? LampDatabaseFileRevision(url: url),
+           let held = LampPresentationDeckCache.shared.deck(at: url, revision: revision, on: trustedDevice) {
+            return StatedDeck(id: held.id, title: held.title)
+        }
+        return Self.stated(in: try Data(contentsOf: url))
+    }
+
+    internal static func name(ofDeck id: String, titled title: String?) -> String {
+        guard let title, title.contains(where: { !$0.isWhitespace }) else { return id }
+        return title
+    }
+}
+
+/// What a change may do to the one file a deck's name gives, by what that
+/// file holds. Another deck's file is refused to every change.
+/// (`Verification/SyncMerge.lean`: `deckFileAction`.)
+enum LampPresentationDeckFileChange: Equatable, Sendable {
+    case save
+    /// A deck off a server, and whether the name it came under is its own.
+    case install(ownName: Bool)
+    case delete
+    /// A path deleted elsewhere, which names no deck, and whether the deck
+    /// ledger names the one the file states.
+    case pathDeletion(ledgerNames: Bool)
+
+    enum Action: String, Sendable {
+        /// Already as it was wanted.
+        case nothing
+        /// Put a file where none is, and only while none is.
+        case place
+        case replace, remove, refuse
+    }
+
+    func action(over held: LampPresentationDeckStore.HeldFile) -> Action {
+        switch (self, held) {
+        case (.install(ownName: false), _), (_, .another(.some)): .refuse
+        case (.save, .nothing), (.install, .nothing): .place
+        case (.delete, .nothing), (.pathDeletion, .nothing): .nothing
+        // Whatever it was, no deck can be read from it, and the deck being
+        // saved is in hand. A deletion or a download has less to go on.
+        case (.save, .another(nil)): .replace
+        case (_, .another(nil)): .refuse
+        case (.save, .own), (.install, .own): .replace
+        case (.delete, .own), (.pathDeletion(ledgerNames: true), .own): .remove
+        case (.pathDeletion(ledgerNames: false), .own): .refuse
+        }
+    }
+}
+
 /// Records that a deck was deleted, so sync does not resurrect it from a copy
 /// that predates the deletion.
 ///
@@ -86,6 +216,12 @@ public struct LampPresentationDeckDeletionLedger: Codable, Equatable, Sendable {
         for (id, date) in other.deletedAt {
             record(id, at: date)
         }
+    }
+
+    /// Whether this records a deletion of the deck with exactly this ID,
+    /// whenever it was made.
+    func names(_ deckID: String) -> Bool {
+        deletedAt.index(forKey: deckID).map { LampExactID.same(deletedAt[$0].key, deckID) } ?? false
     }
 
     /// A deck is deleted only when the deletion is at least as new as the copy

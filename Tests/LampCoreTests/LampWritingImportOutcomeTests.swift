@@ -234,6 +234,35 @@ struct LampWritingImportOutcomeTests {
         #expect(plan.items.last?.deck?.slides == 1)
     }
 
+    /// `a/b` and `a_b` are kept in one file. The one in Lamp stays, and
+    /// nothing of the other goes in, its pictures included.
+    @Test func aDeckWhoseFileHoldsAnotherDeckFailsAndSaysSo() async throws {
+        let root = try scratch()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let folder = root.appendingPathComponent("talks")
+        try write("# Easter Talk\n\nHe is risen.", to: "easter.md", in: folder)
+        try picture("Assets/tomb.png", in: folder)
+        try write(try deckJSON(LampPresentationDeck(id: "a/b", title: "Easter Talk", slides: [
+            LampPresentationSlide(layout: .image, blocks: [.init(kind: .image, assetPath: "Assets/tomb.png", altText: "A tomb")]),
+        ])), to: "easter.lampdeck", in: folder)
+        let library = LampLibrary(rootURL: root.appendingPathComponent("Library"))
+        let store = LampPresentationDeckStore(rootURL: library.rootURL)
+        let mine = try store.save(LampPresentationDeck(id: "a_b", title: "Good Friday", slides: [
+            LampPresentationSlide(layout: .title, blocks: [.init(kind: .title, text: "Good Friday")]),
+        ]))
+        let before = try Data(contentsOf: mine)
+
+        let plan = try await library.planWritingImport(LampWritingImport.files(at: folder))
+        #expect(plan.items.first { $0.kind == .deck }?.action == .create)
+        let result = try await library.applyWritingImport(plan, selecting: Set(plan.items.map(\.id)))
+        let outcome = try #require(result.outcomes.first { $0.item.kind == .deck })
+        #expect(outcome.state == .failed)
+        #expect(outcome.reason
+            == "“Easter Talk” wasn’t saved. Lamp would keep it in the same file as “Good Friday”, which was left as it is.")
+        #expect(try Data(contentsOf: mine) == before)
+        #expect(!FileManager.default.fileExists(atPath: store.assetsDirectoryURL.path))
+    }
+
     @Test func thePictureOnlyWarningNamesTheSlidesAndIsStrongerForMostOfADeck() {
         func warning(_ slides: Int, _ numbers: [Int]) -> String? {
             LampWritingImport.pictureOnlyWarning(.init(

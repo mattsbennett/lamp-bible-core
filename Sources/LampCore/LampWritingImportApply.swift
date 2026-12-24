@@ -1718,6 +1718,8 @@ extension LampLibrary: LampWritingImportStore {
         _ deck: LampPresentationDeck, assets: [String: URL], expecting current: LampPresentationDeck?
     ) throws -> Bool {
         let store = LampPresentationDeckStore(rootURL: rootURL)
+        // Before its pictures go in, since the save would refuse it after.
+        try store.refusingAnothersFile(for: deck)
         for (path, source) in assets.sorted(by: { $0.key < $1.key }) {
             guard LampPresentationDeckValidator.isSafeAssetPath(path) else { continue }
             let destination = store.decksDirectoryURL.appendingPathComponent(path)
