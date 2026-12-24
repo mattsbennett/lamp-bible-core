@@ -103,8 +103,9 @@ One item at a time, each landing green. Per item:
   the full gate before each push catches it.
 - **Before each push, the full gate, once**, on the revision you will push,
   after the last review round's fixes and the last rebase. Never before a
-  review round, and never between rounds: run the full suites once per
-  change, not once per round. Five days of logs in December 2026 held 57
+  review round, and never between rounds. A change that could lose or expose
+  data runs the gate itself; others share one, by
+  `Documentation/SharedTestRuns.md` in core. Five days of logs in December 2026 held 57
   hours of builds and tests, about half from agents running the full suites
   before review and again after the fixes. The gate:
   - the full core and Mac suites, each run by `Scripts/lampsuite` through

@@ -1,0 +1,49 @@
+# Tests known to fail for reasons outside the change
+
+Run a failing test alone, on a quiet machine, before calling it a flake. A
+name here doesn't prove that a new failure is the same one. Add a test with
+what it does and why, and take it out once it is mended.
+
+## Mac and core
+- The rest shard ending with signal 13
+- `anOpenCodeRunIsInterruptedFromItsStart`
+- `aBurstOfSavesSplitsTheWritingOnce` (a 400 ms sleep)
+- `aRunAlreadyStoppingIsNotStoppedAgain`
+- `LampSlideMovingCanvasTests`: starts counting before the slide has finished
+  appearing, on a very busy machine
+- `proseRunsIndependentlyAndDocumentWritesPrecedeRenameEvenAfterRelease`
+- `readingManyModulesDoesNotHoldADescriptorForEachForEver`
+- `theWaitingDotsAreInViewAsAMessageIsPrepared`
+- `LampVisuallyLosslessVideo.encode` can stall
+- Under load: the WebGPU page tests, `aPageCannotOpenAPeerConnection`
+- `TipTapReviewMarksPageTests` fails 30 times at line 378 on minitail, on
+  unchanged main too. The page's height drops by 17 points as the editor's
+  parts mount, the width of a scroll bar that is always shown. Judge it by a
+  `--here` run until the tests set the scroll bar style themselves
+- Watch: `NotesAtCloseTests/theMeasuredNoteKeepsItsTab`, line 477
+
+## iPhone and iPad
+- `testEditorServesOnlyRegisteredPicturesFromUnclaimedDocuments`
+- `StrongsIndexTests/testTheAppsIndexIsBuiltAtLaunchAndMakesASearchALookup` (0.2 s limit, under load)
+- `NoteEditorPageTests/testAPageWhoseProcessEndsAnswersEveryRequestOnce` (10 s limit, under load: the page's process once took 11.9 s to launch)
+- iPad: `testALinkToAnOpenWritingGoesBackToItAsItWasLeft`
+- `testAnEntryOpenedFromTheReaderKeepsItsWayToTheList`: a rare 350 s stall; take a `sample` in its first minute
+- Watch: `VerseListFocusTests/testOpeningAnotherNoteAsTheOpenOneIsDeleted`
+  failed once, unexplained, before a18c0e06. A failure now is to be treated as
+  real: keep the log, whose message says what state the editor was in
+
+## Not the test at all
+- "Critical process Lamp Bible crashed in (null)": XCTest matches crash reports by process name across the Mac, so it can be another simulator's app. Compare the pids.
+- "TEST SUCCEEDED" with "Executed 0 tests" follows an XCTest timeout. Always read the count.
+- Unit tests after screen tests on the same simulator fail at `UserModulesFixture.swift:30` until it is erased.
+- Many tests failing with `settingsNotPersisted` ("The pending sync settings
+  could not be saved."): that Mac's settings service is refusing writes. Check
+  with a small program that sets a value and synchronizes. It has passed by
+  itself once the load fell, and at other times needed a restart, which is the
+  owner's to approve.
+- A full disk on minitail fails `FinalConversionTests` as a group.
+- Many web pages open at once overload the machine and fail tests that wait
+  for a page. The Mac's tests leave pages open until their process ends, so
+  they pile up over a long run: narrow the filter. Capping how many tests run
+  at once (`SWT_EXPERIMENTAL_MAXIMUM_PARALLELIZATION_WIDTH=8`) doesn't help:
+  231 were still open with it.

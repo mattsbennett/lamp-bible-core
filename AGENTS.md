@@ -29,8 +29,10 @@ it, while you work.
 - Take timings only on this Mac, with `--here`, and only while the machine is
   quiet (`uptime`, and no `swift-frontend` running).
 - Each commit runs the focused suites (`Scripts/lampcheck`). The full suites
-  run once per change, after the last review round and before the push,
-  never once per round. Batch mutation checks, and stop a run that stalls
+  run after the last review round and before the push, never once per round.
+  Finished changes share one run of them, except those that could lose or
+  expose data: see [Sharing the long test runs](Documentation/SharedTestRuns.md).
+  Batch mutation checks, and stop a run that stalls
   for about 20 minutes. The `lamp-change-workflow` skill has the details.
 - Run a full suite, core's or the Mac's, with core's `Scripts/lampsuite`,
   in that repo's folder and through `anybuild`
