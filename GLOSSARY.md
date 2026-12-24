@@ -306,6 +306,12 @@ _Avoid_: study chat, reading assistant
 A **Chat** working in a **Writing**'s own folder, which can edit it.
 _Avoid_: devotional chat, editor chat
 
+**Hand-off note**:
+What an agent in one **Chat** leaves for a **Writing chat** when it asks Lamp
+to open that **Writing**: a short text the reader sees there, sent with their
+next message in it.
+_Avoid_: note (alone), handoff, handover, brief
+
 **Provider**:
 The agent tool a **Chat** runs: Claude, Codex, OpenCode or Antigravity.
 _Avoid_: model, backend, engine
