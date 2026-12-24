@@ -271,7 +271,7 @@ struct LampSyncWorkspaceInventoryTests {
             let pass = LampSyncLibraryPass(
                 library: c.library, store: c.store, source: c.source, preferenceSource: c.source,
                 workspace: c.root.appendingPathComponent("cancelled"), defaults: c.defaults, defaultsDomain: c.suiteName,
-                deviceName: "Test", syncsWorkspaceFiles: true,
+                deviceName: "Test", syncsWorkspaceFiles: true, openWritings: { [] },
                 observe: { observation in
                     if observation.members.contains(sent) { withUnsafeCurrentTask { $0?.cancel() } }
                 })

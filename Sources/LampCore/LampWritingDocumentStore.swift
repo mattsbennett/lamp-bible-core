@@ -425,7 +425,7 @@ public struct LampWritingDocumentStore: Sendable {
     public func deletions(
         deletedAt: [String: Int64], held: Set<String>, members: [String: Int64]
     ) throws -> [String: Int64] {
-        let sweep = LampSyncWritingFiles.Sweep(held: held, open: [])
+        let sweep = LampSyncWritingFiles.Sweep(rows: (Array(held), [], []), inUse: [])
         return try removeFiles(of: deletedAt.filter { sweep.sweeps($0.key) }, members: members)
     }
 

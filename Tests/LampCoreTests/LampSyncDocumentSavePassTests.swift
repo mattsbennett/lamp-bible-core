@@ -612,7 +612,7 @@ struct LampSyncDocumentSavePassTests {
                 try db.execute(sql: "DELETE FROM personal_devotionals")
             }
             #expect(try await save(a, edit, replacing: draft, at: deletion) == .awaitsItsWriting)
-            #expect(try LampLibrary.deckSweepRows(at: a.library.rootURL, using: .default).awaiting == ["w"])
+            #expect(try a.library.sweepRows().awaiting == ["w"])
             _ = try await a.library.savePersonalDevotional(writing(), preserveLastModified: true)
             #expect(try await entry(a)?.presentSince == deletion)
         }
@@ -1257,7 +1257,7 @@ struct LampSyncDocumentSavePassTests {
             #expect(try await b.library.pendingWritingMoveSourceIDs() == (late.keepsTheMove ? ["w"] : []))
             // Its editor has switched to the copy.
             try await pass([b, b], at: deletion + 20_000)
-            let after = try LampLibrary.deckSweepRows(at: b.library.rootURL, using: .default)
+            let after = try b.library.sweepRows()
             #expect(try store.documents(writingID: id).map(\.name) == ["later.md", "outline.md"])
             #expect(try store.documents(writingID: "w").isEmpty)
             #expect(after.awaiting.isEmpty && after.moving.isEmpty)
@@ -1281,7 +1281,7 @@ struct LampSyncDocumentSavePassTests {
             }
             try await b.library.moveRescuedWritingFiles(device: nil)
             #expect(try documents(b).documents(writingID: "dusk").map(\.data) == [edit])
-            let rows = try LampLibrary.deckSweepRows(at: b.library.rootURL, using: .default)
+            let rows = try b.library.sweepRows()
             #expect(rows.awaiting.isEmpty && Set(rows.moving) == ["w", "W"])
         }
     }
@@ -1296,7 +1296,7 @@ struct LampSyncDocumentSavePassTests {
     }
 
     private func awaiting(_ client: Client) throws -> [String] {
-        try LampLibrary.deckSweepRows(at: client.library.rootURL, using: .default).awaiting
+        try client.library.sweepRows().awaiting
     }
 
     /// The writing is here as its save is first recorded. Its module then
@@ -1506,7 +1506,7 @@ struct LampSyncDocumentSavePassTests {
                     try $0.execute(sql: "INSERT INTO writing_file_moves (old_id, new_id) VALUES ('w', 'new')")
                 }
                 try await b.library.moveRescuedWritingFiles(device: "B")
-                let rows = try LampLibrary.deckSweepRows(at: b.library.rootURL, using: .default)
+                let rows = try b.library.sweepRows()
                 #expect(rows.moving.isEmpty && rows.awaiting == ["w"])
             } else if wanted == .anOpenEditor {
                 try write(b, edit, replacing: draft, at: deletion + 5_000)
@@ -1785,7 +1785,7 @@ struct LampSyncDocumentSavePassTests {
                 try $0.execute(sql: "DROP TRIGGER absent_writing_stored; DROP TABLE absent_writings")
             }
             // Read without a library, as the Mac sweeps decks.
-            #expect(try LampLibrary.deckSweepRows(at: b.library.rootURL, using: .default).awaiting.isEmpty)
+            #expect(try b.library.sweepRows().awaiting.isEmpty)
             let library = LampLibrary(rootURL: b.library.rootURL)
             #expect(try await library.heldWriting(id: "w") != nil)
             try await delete(a, at: deletion)

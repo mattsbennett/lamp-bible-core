@@ -268,7 +268,7 @@ extension LampRescuedWorkspaceTests {
             try #require(try await links(a).map(\.complete) == [false])
             let ledgers = try await LampSyncBundleLedgers.apply(
                 LampSyncSettingsBundle.decode(#require(a.store.body(at: LampSyncSettingsStore.path))),
-                to: a.library, fileManager: .default, afterRemovingDecks: {})
+                to: a.library, afterRemovingDecks: {})
             #expect(ledgers.decksRemoved == [])
             #expect(try decks(a).map(\.writingID) == [Self.old])
             try await settle(a, b)
@@ -399,10 +399,10 @@ extension LampRescuedWorkspaceTests {
             try put("mine", at: workspace(a, first).appendingPathComponent("Table.csv"))
             try await copy(a)
             // Nothing waits for a writing that has gone.
-            #expect(try await a.library.deckSweepRows().moving.contains(Self.old) == false)
+            #expect(try a.library.sweepRows().moving.contains(Self.old) == false)
             let second = try #require(try await a.library.recoverWriting(LampDevotional(
                 id: first, moduleID: "gone", moduleName: "Gone", title: "Dawn", content: "After"), savedAt: nil)?.writing.id)
-            #expect(try await a.library.deckSweepRows().moving.contains(Self.old))
+            #expect(try a.library.sweepRows().moving.contains(Self.old))
             try await settle(a, b)
             #expect(sources(a, second) == ["Notes.txt": "Notes on dawn"])
             #expect(chat(a, second)?.messages == talk?.messages)
@@ -446,10 +446,10 @@ extension LampRescuedWorkspaceTests {
             #expect(try documents(a, Self.old) == ["later.md": "Late"] && documents(a, new).isEmpty)
             try await pass(a, open: { [Self.old] })
             #expect(try documents(a, Self.old) == ["later.md": "Late"])
-            #expect(try await a.library.deckSweepRows().awaiting == [Self.old])
+            #expect(try a.library.sweepRows().awaiting == [Self.old])
             try await pass(a)
             #expect(try documents(a, Self.old).isEmpty && documents(a, new) == ["later.md": "Late"])
-            #expect(try await a.library.deckSweepRows().awaiting.isEmpty)
+            #expect(try a.library.sweepRows().awaiting.isEmpty)
             #expect(try await a.library.pendingWritingMoveSourceIDs().isEmpty)
             try await settle(a, b)
             #expect(try documents(b, new) == ["later.md": "Late"] && documents(b, Self.old).isEmpty)
@@ -490,7 +490,7 @@ extension LampRescuedWorkspaceTests {
             }
             for id in new + [Self.old] { #expect(try documents(a, id) == (id == owner ? ["later.md": "Late"] : [:])) }
             let stays = destination == .none || destination == .anotherCaseHeld
-            #expect(try await a.library.deckSweepRows().awaiting == (stays ? [Self.old] : []))
+            #expect(try a.library.sweepRows().awaiting == (stays ? [Self.old] : []))
             #expect(try await a.library.pendingWritingMoveSourceIDs().isEmpty)
             // One that can't go anywhere isn't tried again at every pass.
             #expect(try await database(a).read(LampWorkspaceCopies.lateSaves).isEmpty)
@@ -510,7 +510,7 @@ extension LampRescuedWorkspaceTests {
             if copying { try await copy(a) } else { try await settle(a, b, rounds: 1) }
             try await a.library.mergePersonalDeletionLedger(deletion())
             if saved { #expect(try write("Late", at: Self.later + 1, a) == .awaitsItsWriting) }
-            let rows = try LampLibrary.deckSweepRows(at: a.library.rootURL, using: .default)
+            let rows = try a.library.sweepRows()
             #expect(rows.moving == (copying ? [Self.old] : []) && rows.awaiting == (saved ? [Self.old] : []))
             let removed = try LampPresentationDeckSync.removeDecksOfDeletedWritings(
                 heldWritingIDs: [], deletedWritings: deletion(), in: a.library.rootURL, afterRemovingDecks: {})

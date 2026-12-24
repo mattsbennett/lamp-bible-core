@@ -373,25 +373,6 @@ public enum LampPresentationDeckSync {
     /// nothing. The deed itself goes through `applyDeletions`, so a deck saved
     /// since its writing went is kept by the same rule that keeps one saved
     /// since it was deleted elsewhere.
-    @discardableResult
-    public static func removeDecksOfDeletedWritings(
-        heldWritingIDs: Set<String>, openWritingIDs: Set<String> = [],
-        deletedWritings: LampPersonalDeletionLedger,
-        in libraryRoot: URL,
-        fileManager: FileManager = .default,
-        now: Date = Date(),
-        afterRemovingDecks: () throws -> Void
-    ) throws -> [String] {
-        let rows = try LampLibrary.deckSweepRows(at: libraryRoot, using: fileManager)
-        let held = heldWritingIDs.union(rows.held)
-        return try removeDecksOfDeletedWritings(
-            sweep: .init(held: held, open: openWritingIDs.union(rows.awaiting), moving: rows.moving), deletedWritings: deletedWritings,
-            in: libraryRoot, fileManager: fileManager, now: now,
-            keeps: .init(held: Array(held), ledger: deletedWritings), log: { _, _, _ in },
-            afterRemovingDecks: afterRemovingDecks
-        ).removed
-    }
-
     static func removeDecksOfDeletedWritings(
         sweep: LampSyncWritingFiles.Sweep, deletedWritings: LampPersonalDeletionLedger,
         in libraryRoot: URL, fileManager: FileManager, now: Date = Date(),

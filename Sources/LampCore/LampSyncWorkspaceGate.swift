@@ -6,7 +6,7 @@ import LampModuleKit
 /// a later action because an owner can return as soon as the lock is released.
 public struct LampSyncWorkspaceGate {
     public enum Gap: Equatable, Sendable {
-        case account, lock, userDatabase, deletions, holds, openWritings, clock, records
+        case account, lock, userDatabase, deletions, holds, clock, records
         /// A first pass can publish the missing evidence. It cannot earn a day.
         case noDeletionsYet, noRecordsYet
         case workspaces, databases, archives, writings, moves, localLedger
@@ -40,8 +40,7 @@ public struct LampSyncWorkspaceGate {
 
     let source: String
     let account: String
-    let holds: Set<String>?
-    let open: Set<String>?
+    let inUse: Set<String>?
     let ledgerMerged: Bool
     let manifest: LampSyncLibraryManifest
     let records: LampSyncFileRecords?
@@ -77,11 +76,11 @@ public struct LampSyncWorkspaceGate {
     }
 
     struct Proof {
-        let merged, supplied, editors, databases, archives, archiveIDs, agreed, localCopy, clock: Bool
+        let merged, supplied, databases, archives, archiveIDs, agreed, localCopy, clock: Bool
         let unique, deleted, free, readable: Bool
 
         var complete: Bool {
-            merged && supplied && editors && databases && archives && archiveIDs && agreed && localCopy && clock
+            merged && supplied && databases && archives && archiveIDs && agreed && localCopy && clock
                 && unique && deleted && free && readable
         }
 
@@ -176,8 +175,7 @@ public struct LampSyncWorkspaceGate {
         let day = now / 86_400_000
         if now < 0 { result.gaps.append(.clock) }
         if !ledgerMerged { result.gaps.append(.deletions) }
-        if holds == nil { result.gaps.append(.holds) }
-        if open == nil { result.gaps.append(.openWritings) }
+        if inUse == nil { result.gaps.append(.holds) }
         if records == nil { result.gaps.append(.records) }
 
         let hasWaits = try queue.read { db in
@@ -261,8 +259,7 @@ public struct LampSyncWorkspaceGate {
         let waits = Dictionary(grouping: saved, by: { Self.folderKey($0.folder) })
         let targets = names.union(waits.keys)
         var owners = installs.owners
-        for id in holds ?? [] { owners.protect(id) }
-        for id in open ?? [] { owners.protect(id) }
+        for id in inUse ?? [] { owners.protect(id) }
         var rowsReadable = true
         for (sql, gap) in [
             ("SELECT id FROM personal_devotionals", Gap.writings),
@@ -344,7 +341,7 @@ public struct LampSyncWorkspaceGate {
             let readable = names.contains(name) && local != nil && unique
                 && readableFolder(folder, listed: local?.contains(name) == true)
             if local != nil && unique && !readable && names.contains(name) { result.gaps.append(.folder(folder)) }
-            let proof = Proof(merged: ledgerMerged, supplied: holds != nil, editors: open != nil,
+            let proof = Proof(merged: ledgerMerged, supplied: inUse != nil,
                               databases: installs.databases, archives: installs.archives,
                               archiveIDs: installs.archiveIDs, agreed: agreed,
                               localCopy: localCopy, clock: clock, unique: unique, deleted: entry?.deleted == true,

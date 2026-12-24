@@ -38,13 +38,13 @@ struct LampSyncWorkspaceGateTests {
     @discardableResult
     private func count(
         _ c: Client, _ t: Int64, account: String? = "user:a", source: String? = nil,
-        holds: Set<String>? = [], open: Set<String>? = [], merged: Bool = true,
+        inUse: Set<String>? = [], merged: Bool = true,
         manifest: LampSyncLibraryManifest = .init(), records: LampSyncFileRecords? = .init(),
         library: LampLibrary? = nil
     ) async throws -> Gate.Result {
         try await LampLibrary.$fixedMilliseconds.withValue(t * day) {
             try await (library ?? c.library).countWorkspaceDays(
-                source: source ?? c.source, account: account, holds: holds, open: open,
+                source: source ?? c.source, account: account, inUse: inUse,
                 ledgerMerged: merged, manifest: manifest, records: records)
         }
     }
@@ -166,7 +166,7 @@ struct LampSyncWorkspaceGateTests {
 
     @Test func missingHoldsCloseEvenOnAQuietLibrary() async throws {
         try await fixture { c in
-            let closed = try await count(c, 0, holds: nil)
+            let closed = try await count(c, 0, inUse: nil)
             #expect(closed.gaps == [.holds] && closed.days.isEmpty)
             #expect(try await count(c, 1).days[name("gone")] == 0)
         }
@@ -180,7 +180,7 @@ struct LampSyncWorkspaceGateTests {
             try await database(c).write {
                 try $0.execute(sql: "INSERT INTO writing_file_moves (old_id, new_id) VALUES ('OLD', 'NEW')")
             }
-            let result = try await count(c, 1, holds: ["BUSY", "가"], open: ["cafe\u{301}"])
+            let result = try await count(c, 1, inUse: ["BUSY", "가", "cafe\u{301}"])
             #expect(result.gaps.isEmpty && result.days.isEmpty)
             #expect(result.owned == Set([accent, jamo, "row", "busy", "old", "new"].map(name)))
         }
@@ -408,14 +408,12 @@ struct LampSyncWorkspaceGateTests {
 
     private func pass(
         _ c: Client, enabled: Bool = true, account: String? = "user:a",
-        open: (@MainActor @Sendable () -> Set<String>)? = { [] },
-        holds: (@MainActor @Sendable () -> Set<String>?)? = { [] }
+        inUse: @escaping LampSyncWritingFiles.InUse = { [] }
     ) async throws -> LampSyncLibraryPass.Result {
         try await LampSyncLibraryPass(
             library: c.library, store: c.store, source: c.source, preferenceSource: c.source,
             workspace: c.root, defaults: c.defaults, defaultsDomain: c.suiteName,
-            deviceName: "Test", syncsWorkspaceFiles: enabled, openWritings: open, workspaceAccount: account,
-            workspaceHolds: holds).run()
+            deviceName: "Test", syncsWorkspaceFiles: enabled, openWritings: inUse, workspaceAccount: account).run()
     }
 
     @Test func failedDownloadClosesUntilInstalled() async throws {
@@ -499,27 +497,18 @@ struct LampSyncWorkspaceGateTests {
     @Test func passNeedsEditorSnapshot() async throws {
         try await fixture { c in
             _ = try await c.pass()
-            let missing = try #require(try await pass(c, open: nil).workspaceGate)
-            #expect(missing.gaps == [.openWritings] && missing.days.isEmpty)
+            let missing = try #require(try await pass(c, inUse: { nil }).workspaceGate)
+            #expect(missing.gaps == [.holds] && missing.days.isEmpty)
             #expect(try await waitCount(c) == 0)
             let retry = try #require(try await pass(c).workspaceGate)
             #expect(retry.gaps.isEmpty && retry.days[name("gone")] == 0)
         }
     }
 
-    @Test func passForwardsBusy() async throws {
+    @Test func aWritingInUseHasNoDays() async throws {
         try await fixture { c in
             _ = try await c.pass()
-            let gate = try #require(try await pass(c, open: { ["other"] }, holds: { ["gone"] }).workspaceGate)
-            #expect(gate.gaps.isEmpty && gate.owned == [name("gone")] && gate.days.isEmpty)
-            #expect(try await waitCount(c) == 0)
-        }
-    }
-
-    @Test func passForwardsOpen() async throws {
-        try await fixture { c in
-            _ = try await c.pass()
-            let gate = try #require(try await pass(c, open: { ["gone"] }, holds: { ["other"] }).workspaceGate)
+            let gate = try #require(try await pass(c, inUse: { ["gone"] }).workspaceGate)
             #expect(gate.gaps.isEmpty && gate.owned == [name("gone")] && gate.days.isEmpty)
             #expect(try await waitCount(c) == 0)
         }
@@ -685,7 +674,7 @@ struct LampSyncWorkspaceGateTests {
             }) {
                 let again = try await count(c, 1)
                 #expect(again.gaps == closed.gaps && again.days == closed.days)
-                let owned = try await count(c, 1, holds: ["gone"])
+                let owned = try await count(c, 1, inUse: ["gone"])
                 #expect(owned.owned == [name("gone")] && owned.days.isEmpty)
                 #expect(try await waitCount(c) == 0)
             }
@@ -736,7 +725,7 @@ struct LampSyncWorkspaceGateTests {
             try await install(c, id: "other")
             let ledger = c.documentsRoot.appendingPathComponent(name("bad") + "/.lamp/sync-files.json")
             try Data("bad".utf8).write(to: ledger)
-            let first = try await count(c, 1, holds: ["gone"])
+            let first = try await count(c, 1, inUse: ["gone"])
             #expect(first.gaps == [.folder(name("bad"))] && first.days.isEmpty)
             try await confirmation { walked in
                 try await Gate.$afterModules.withValue({ walked() }) {
@@ -860,7 +849,7 @@ struct LampSyncWorkspaceGateTests {
             let db = try database(c)
             let before = try await db.read { try Int.fetchOne($0, sql: "PRAGMA data_version") }
             try await Gate.$openingModule.withValue({ _ in Issue.record("Repeated a completed walk") }) {
-                let due = try await count(c, 31, holds: ["gone"], library: LampLibrary(rootURL: c.library.rootURL))
+                let due = try await count(c, 31, inUse: ["gone"], library: LampLibrary(rootURL: c.library.rootURL))
                 #expect(due.alreadyChecked && due.days == [name("gone"): 31] && due.due == [name("gone")])
                 let other = try await count(c, 31, account: "user:b")
                 #expect(other.alreadyChecked && other.days == [name("gone"): 0] && other.due.isEmpty)
@@ -909,7 +898,7 @@ struct LampSyncWorkspaceGateTests {
 
     @Test func unavailableHoldsAtReadCloseThePass() async throws {
         try await fixture { c in
-            let result = try await pass(c, holds: { nil })
+            let result = try await pass(c, inUse: { nil })
             let gate = try #require(result.workspaceGate)
             #expect(gate.gaps.contains(.holds) && gate.days.isEmpty)
         }
@@ -918,11 +907,7 @@ struct LampSyncWorkspaceGateTests {
     @Test func disabledPassDoesNoWork() async throws {
         try await fixture { c in
             _ = try await c.pass(syncsWorkspaceFiles: true)
-            #expect(c.lastResult?.workspaceGate == nil)
-            let phone = try await pass(c, enabled: false, holds: {
-                Issue.record("Asked a documents-only client for holds")
-                return []
-            })
+            let phone = try await pass(c, enabled: false)
             #expect(phone.workspaceGate == nil)
             let rows = try await database(c).read {
                 try Int.fetchOne($0, sql: "SELECT (SELECT count(*) FROM workspace_waits) + (SELECT count(*) FROM workspace_gate_runs)")
@@ -930,8 +915,6 @@ struct LampSyncWorkspaceGateTests {
             #expect(rows == 0)
             let missing = try await pass(c, account: nil)
             #expect(missing.workspaceGate?.gaps == [.account])
-            let closed = try await pass(c, holds: nil)
-            #expect(closed.workspaceGate?.gaps.contains(.holds) == true)
         }
     }
 
@@ -1000,7 +983,7 @@ struct LampSyncWorkspaceGateTests {
         try await fixture { c in
             try await count(c, 0)
             try await count(c, 1)
-            try await count(c, 2, account: "user:b", holds: ["GONE"], merged: false)
+            try await count(c, 2, account: "user:b", inUse: ["GONE"], merged: false)
             #expect(try await count(c, 3).days[name("gone")] == 0)
         }
     }
@@ -1008,14 +991,13 @@ struct LampSyncWorkspaceGateTests {
     @Test func quietPassReusesRequestsAndDigests() async throws {
         try await fixture { c in
             let cache = LampSyncDigestCache()
-            let holds: @MainActor @Sendable () -> Set<String>? = { [] }
             @MainActor func gather(_ enabled: Bool) async throws -> LampSyncLibraryPass.Result {
                 c.store.forgetAsked()
                 return try await LampSyncLibraryPass(
                     library: c.library, store: c.store, source: c.source, preferenceSource: c.source,
                     workspace: c.root, defaults: c.defaults, defaultsDomain: c.suiteName,
                     deviceName: "Test", syncsWorkspaceFiles: true, openWritings: { [] }, workspaceAccount: enabled ? "user:a" : nil,
-                    workspaceHolds: enabled ? holds : nil, digests: cache).run()
+                    digests: cache).run()
             }
             _ = try await gather(false)
             _ = try await gather(false)

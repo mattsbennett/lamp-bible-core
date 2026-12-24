@@ -228,8 +228,9 @@ _Avoid_: project folder, context folder
 _In code_: agent workspace (`AgentWorkspaces/Writing/<folder>`)
 
 **In use**:
-Of a **Writing**: an editor has it open, a **Writing chat** is running in its
-**Workspace**, or an import is still placing its files.
+Of a **Writing**: an editor has it open or is still closing, a **Writing
+chat** or a Terminal is running in its **Workspace**, or a save or an import
+of its files isn't finished. Its files are left where they are meanwhile.
 _Avoid_: busy, locked
 
 **Document**:

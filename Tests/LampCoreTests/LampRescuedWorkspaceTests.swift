@@ -129,7 +129,7 @@ struct LampRescuedWorkspaceTests {
 
     @discardableResult
     func pass(
-        _ client: Client, open: (@MainActor @Sendable () -> Set<String>)? = nobody,
+        _ client: Client, open: @escaping LampSyncWritingFiles.InUse = nobody,
         sourceLocation: SourceLocation = #_sourceLocation
     ) async throws -> LampSyncBundlePass.Outcome {
         _ = try await client.pass(syncsWorkspaceFiles: true, openWritings: open)
@@ -165,7 +165,7 @@ struct LampRescuedWorkspaceTests {
     }
 
     /// Rescues the writing in a pass, and answers its new ID.
-    func rescue(_ a: Client, _ b: Client, open: (@MainActor @Sendable () -> Set<String>)? = nobody) async throws -> String {
+    func rescue(_ a: Client, _ b: Client, open: @escaping LampSyncWritingFiles.InUse = nobody) async throws -> String {
         try await save(a, "Unsent")
         try await deleteModule(b)
         try await pass(a, open: open)

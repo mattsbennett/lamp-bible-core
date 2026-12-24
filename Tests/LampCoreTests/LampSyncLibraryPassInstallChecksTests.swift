@@ -1076,7 +1076,7 @@ struct LampSyncLibraryPassInstallChecksTests {
         let result = try await LampSyncLibraryPass(
             library: client.library, store: store, source: client.source, preferenceSource: client.source,
             workspace: client.root.appendingPathComponent("Pass"), defaults: client.defaults,
-            defaultsDomain: client.suiteName, deviceName: "Test device", syncsWorkspaceFiles: false,
+            defaultsDomain: client.suiteName, deviceName: "Test device", syncsWorkspaceFiles: false, openWritings: { [] },
             setAside: [.init(source: client.source, path: path, revision: "old")]
         ).run()
         #expect(result.outcome.failures.isEmpty)
@@ -1998,7 +1998,7 @@ struct LampSyncLibraryPassInstallChecksTests {
             settings: LampSyncLibraryPass.Settings = .macDefaults,
             through link: URL? = nil, receiver: PublicationRecorder? = nil,
             secondStore: MemoryStore? = nil, setAside: Set<LampSyncLibraryPass.SetAside> = [],
-            openWritings: (@MainActor @Sendable () -> Set<String>)? = nil,
+            openWritings: @escaping LampSyncWritingFiles.InUse = { [] },
             openNotes: (@MainActor @Sendable () -> LampSyncOpenNotes)? = nil,
             whileGathering: (@MainActor @Sendable () async -> Void)? = nil
         ) async throws -> Set<String> {

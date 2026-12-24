@@ -1824,7 +1824,7 @@ extension LampSyncEditableModulePassTests {
         let client = try Client()
         defer { client.remove() }
         let library = client.library
-        let side = LampSyncLibrarySide(library: library, workspace: client.root) { _ in
+        let side = LampSyncLibrarySide(library: library, workspace: client.root, openWritings: { [] }) { _ in
             throw CocoaError(.fileReadNoSuchFile)
         }
         try await create(.devotional, in: client)
@@ -2799,7 +2799,7 @@ extension LampSyncEditableModulePassTests {
             let result = try await LampSyncLibraryPass(
                 library: a.library, store: a.store, source: a.source, preferenceSource: a.source,
                 workspace: a.root.appendingPathComponent("pass"), defaults: a.defaults,
-                defaultsDomain: a.suiteName, deviceName: "Test device", syncsWorkspaceFiles: false
+                defaultsDomain: a.suiteName, deviceName: "Test device", syncsWorkspaceFiles: false, openWritings: { [] }
             ).run()
             #expect(result.adoption.isEmpty)
             #expect(try await a.library.editableModules().isEmpty)
@@ -2926,7 +2926,9 @@ extension LampSyncEditableModulePassTests {
                 _ = try await b.pass(adoptsEditableModules: true)
                 #expect(b.lastOutcome?.failures == [])
                 #expect(try await items(kind, in: b.library) == expected)
-                #expect(try Data(contentsOf: picture(kind, in: b)) == Data([42]))
+                // The pictures of a writing that went go too.
+                let kept = picked || kind == .notes
+                #expect((try? Data(contentsOf: picture(kind, in: b))) == (kept ? Data([42]) : nil))
             }
             _ = try await a.pass()
             #expect(a.lastOutcome?.failures == [])
@@ -2973,7 +2975,7 @@ extension LampSyncEditableModulePassTests {
                 #expect(b.lastOutcome?.failures == [])
                 #expect(try await items(.devotional, in: b.library) == expected)
                 #expect(try await b.library.personalDevotionals().isEmpty)
-                #expect(try Data(contentsOf: picture(.devotional, in: b)) == Data([42]))
+                #expect((try? Data(contentsOf: picture(.devotional, in: b))) == (picked ? Data([42]) : nil))
             }
         }
     }

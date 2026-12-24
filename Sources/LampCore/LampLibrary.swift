@@ -7317,22 +7317,45 @@ public actor LampLibrary {
     /// alone or with its module, returns nil too: nothing may bring it back.
     /// Then call `copyRecoveredWorkspace(of:)`, once nothing else can open
     /// the new writing.
-    public func recoverWriting(_ draft: LampDevotional, savedAt: Date?) throws -> LampWritingRecovery? {
-        try recoverWriting(draft, savedAt: savedAt, mayFollow: { _ in true })
-    }
-
-    /// For clients with one editor per writing. Reserve the rescued ID before
-    /// switching editors. A refusal keeps the edit beside the rescued copy.
-    /// The callback runs outside the module lock. Recheck the link under it.
+    ///
+    /// Reserve the rescued ID before switching editors. A refusal keeps the
+    /// edit beside the rescued copy. The callback runs outside the module lock.
+    /// Recheck the link under it.
+    ///
+    /// The draft's documents, marks and pictures go to the new writing at once
+    /// unless `inUse` names the draft's ID, or can't say: they are then someone
+    /// else's too, and go with a later pass. Leave out the editor recovering
+    /// it. A library that moves no files asks nobody.
     public func recoverWriting(
-        _ draft: LampDevotional, savedAt: Date?, reserving reserve: @Sendable (String) async -> Bool
+        _ draft: LampDevotional, savedAt: Date?, reserving reserve: @Sendable (String) async -> Bool,
+        inUse: LampSyncWritingFiles.InUse? = nil
     ) async throws -> LampWritingRecovery? {
         var reserved: String?
         if let savedAt, let link = try await openUserDatabase().read({ try Self.rescuedWriting($0, for: draft) }),
            link.matches(savedAt), await reserve(link.id) {
             reserved = link.id
         }
-        return try recoverWriting(draft, savedAt: savedAt, mayFollow: { LampExactID.same($0, reserved) })
+        let lock = try lockModuleIDs()
+        let queue = try openUserDatabase()
+        guard let (recovery, movesFiles) = try saveRecovery(
+            draft, savedAt: savedAt, in: queue, mayFollow: { LampExactID.same($0, reserved) }
+        ) else { return nil }
+        if movesFiles, movesWritingFiles {
+            await finishRecovery(of: draft.id, queue: queue, asking: inUse, cleanup: writingCleanup(for: [draft.id]), lock: lock)
+        } else {
+            lock.unlock()
+        }
+        return recovery
+    }
+
+    // As in `finishRemovedWritings`, nothing here needs the library's actor.
+    private nonisolated func finishRecovery(
+        of id: String, queue: DatabaseQueue, asking: LampSyncWritingFiles.InUse?,
+        cleanup: WritingCleanup, lock: sending LampFileLock
+    ) async {
+        defer { lock.unlock() }
+        let inUse = await Self.writingsInUse(inLibraryAt: rootURL, sampled: [], asking: asking)
+        finishWritingMoves(queue, ids: [LampExactID(id)], inUse: inUse, cleanup: cleanup)
     }
 
     /// Gives a recovered writing its chats, versions and skill choice, from
@@ -7347,13 +7370,12 @@ public actor LampLibrary {
         } catch { Self.logWritingCleanupFailure("Could not copy a recovered writing’s workspace. Sync will retry.") }
     }
 
-    private func recoverWriting(
-        _ draft: LampDevotional, savedAt: Date?, mayFollow: (String) -> Bool
-    ) throws -> LampWritingRecovery? {
+    /// Call under the module lock. Says too whether the draft's files are the
+    /// new writing's to take: not where a row still has them.
+    private func saveRecovery(
+        _ draft: LampDevotional, savedAt: Date?, in queue: DatabaseQueue, mayFollow: (String) -> Bool
+    ) throws -> (LampWritingRecovery, movesFiles: Bool)? {
         guard Self.hasAuthoredContent(draft) else { return nil }
-        let lock = try lockModuleIDs()
-        defer { lock.unlock() }
-        let queue = try openUserDatabase()
         let key = LampBookMediaFiles.fileSystemKey(draft.id)
         let claimed = try queue.read { db in
             let ids = try String.fetchCursor(db, sql: "SELECT id FROM personal_devotionals")
@@ -7365,14 +7387,6 @@ public actor LampLibrary {
         let link = try queue.read { try Self.rescuedWriting($0, for: draft) }
         let files = LampRescueFiles(root: rootURL, staging: importStagingURL)
         defer { files.discardUncommittedCopies() }
-        func committed(_ copy: LampWritingRecovery) -> LampWritingRecovery {
-            files.commit()
-            if !claimed {
-                let cleanup = writingCleanup(for: [draft.id])
-                finishWritingMoves(queue, ids: [LampExactID(draft.id)], open: [], cleanup: cleanup)
-            }
-            return copy
-        }
         if let link, link.matches(savedAt), mayFollow(link.id) {
             var copy = try LampModuleRescue.copyWriting(draft, using: files, claimed: claimed,
                                                         rescuedID: link.id, follow: true)
@@ -7392,7 +7406,8 @@ public actor LampLibrary {
             }
             if case .written(_, let stored?) = result {
                 copy.writing = stored
-                return committed(copy)
+                files.commit()
+                return (copy, !claimed)
             }
             if case .deletedHere = result { return nil }
             files.discardUncommittedCopies()
@@ -7406,7 +7421,8 @@ public actor LampLibrary {
         }
         guard let saved else { return nil }
         copy.writing = saved
-        return committed(copy)
+        files.commit()
+        return (copy, !claimed)
     }
 
     private func myNote(_ db: Database, reference: Int) throws -> LampVerseNote? {
@@ -7452,7 +7468,7 @@ public actor LampLibrary {
     /// modules first lets existing rows be saved during the walk. The write
     /// transaction then sees those saves and keeps the rows stable to commit.
     func countWorkspaceDays(
-        source: String, account: String?, holds: Set<String>?, open: Set<String>?,
+        source: String, account: String?, inUse: Set<String>?,
         ledgerMerged: Bool, manifest: LampSyncLibraryManifest, records: LampSyncFileRecords?
     ) throws -> LampSyncWorkspaceGate.Result {
         typealias Gate = LampSyncWorkspaceGate
@@ -7465,7 +7481,7 @@ public actor LampLibrary {
         do {
             let queue = try openUserDatabase()
             Gate.beforeReading?()
-            let gate = Gate(source: source, account: account, holds: holds, open: open,
+            let gate = Gate(source: source, account: account, inUse: inUse,
                             ledgerMerged: ledgerMerged, manifest: manifest, records: records,
                             root: rootURL, files: fileManager, storageKey: storageKey(for:))
             return try gate.count(queue, now: Self.nowMilliseconds(), attempt: &workspaceAttempt)
@@ -7544,12 +7560,10 @@ public actor LampLibrary {
         try openUserDatabase().read(Self.pendingWritingMoveSourceIDs)
     }
 
-    typealias WritingSweepRows = (held: [String], moving: [String], awaiting: [String])
-
     // A recovery writes its new row and the move together. Read both in
     // one snapshot under the module lock, including moves left by a retry.
     // What a workspace's first copy still needs is as good as on its way.
-    private static func writingSweepRows(in database: DatabaseQueue) throws -> WritingSweepRows {
+    static func writingSweepRows(in database: DatabaseQueue) throws -> LampSyncWritingFiles.Rows {
         try database.read { db in
             (try String.fetchAll(db, sql: "SELECT id FROM personal_devotionals"),
              try pendingWritingMoveSourceIDs(db) + LampWorkspaceCopies.incomplete(db).map(\.old),
@@ -7558,21 +7572,68 @@ public actor LampLibrary {
         }
     }
 
-    func deckSweepRows() throws -> WritingSweepRows {
-        let lock = try lockModuleIDs()
-        defer { lock.unlock() }
-        return try Self.writingSweepRows(in: openUserDatabase())
+    /// Asks the client which writings it is using, and adds what the caller
+    /// had been told already and the imports under way. Nil once anyone
+    /// couldn't say. Ask under the module lock, and act before letting it go.
+    private nonisolated static func writingsInUse(
+        inLibraryAt root: URL, sampled: Set<String>?, asking inUse: LampSyncWritingFiles.InUse?
+    ) async -> Set<String>? {
+        guard let now = await inUse?(), let sampled else { return nil }
+        return now.union(sampled).union(LampWritingImportHolds.open(in: root))
     }
 
-    // The Mac can sweep decks outside a pass, supplying only the library root.
-    static func deckSweepRows(at root: URL, using files: FileManager) throws -> WritingSweepRows {
-        let lock = try lockModuleIDs(at: root, using: files)
+    /// The one answer to whether a writing's files may be removed or moved.
+    ///
+    /// The rows are read after the client has answered: an editor can put its
+    /// writing back and close, and is then seen as the one or the other. The
+    /// rows the caller read earlier still count, unless their files are now to
+    /// follow them: a source seen at gather may have been deleted again, and
+    /// only a current row can resume sync for it.
+    ///
+    /// `toMove` is for moving a writing's own documents, marks and pictures. A
+    /// move still to be made, and a save waiting for its writing, keep files
+    /// from a sweep so that they can go with that move.
+    private nonisolated static func writingSweep(
+        in database: DatabaseQueue, held earlier: Set<String> = [], inUse: Set<String>?, toMove: Bool = false
+    ) throws -> LampSyncWritingFiles.Sweep {
+        var rows = try writingSweepRows(in: database)
+        if toMove { (rows.moving, rows.awaiting) = ([], []) }
+        let moving = Set(rows.moving.map(LampBookMediaFiles.fileSystemKey))
+        rows.held += earlier.filter { moving.isEmpty || !moving.contains(LampBookMediaFiles.fileSystemKey($0)) }
+        return .init(rows: rows, inUse: inUse)
+    }
+
+    /// Runs `act` with what a sweep may take, which stands until it is done.
+    nonisolated func sweepingWritings<Swept>(
+        asking inUse: LampSyncWritingFiles.InUse?, fileManager: FileManager,
+        _ act: (LampSyncWritingFiles.Sweep) throws -> Swept
+    ) async throws -> Swept {
+        let database = try await openUserDatabase()
+        let lock = try Self.lockModuleIDs(at: rootURL, using: fileManager)
         defer { lock.unlock() }
-        let url = userDatabaseURL(inLibraryAt: root)
-        guard files.fileExists(atPath: url.path) else { return ([], [], []) }
-        var configuration = sharedFileConfiguration
-        configuration.readonly = true
-        return try writingSweepRows(in: DatabaseQueue(path: url.path, configuration: configuration))
+        let inUse = await Self.writingsInUse(inLibraryAt: rootURL, sampled: [], asking: inUse)
+        try Task.checkCancellation()
+        return try act(Self.writingSweep(in: database, inUse: inUse))
+    }
+
+    /// Removes the decks of writings that have been deleted, for a client that
+    /// won't wait for its next pass to do it. Gives the IDs of those that went.
+    ///
+    /// `afterRemovingDecks` runs once decks have gone, for whatever the client
+    /// keeps beside them.
+    @discardableResult
+    public nonisolated func removeDecksOfDeletedWritings(
+        inUse: @escaping LampSyncWritingFiles.InUse, fileManager: FileManager = .default,
+        afterRemovingDecks: @Sendable () throws -> Void
+    ) async throws -> [String] {
+        let ledger = try await personalDeletionLedger()
+        return try await sweepingWritings(asking: inUse, fileManager: fileManager) { sweep in
+            try LampPresentationDeckSync.removeDecksOfDeletedWritings(
+                sweep: sweep, deletedWritings: ledger, in: rootURL, fileManager: fileManager,
+                keeps: .init(held: sweep.rows.held, ledger: ledger), log: { _, _, _ in },
+                afterRemovingDecks: afterRemovingDecks
+            ).removed
+        }
     }
 
     // The move journal and picture cleanup must make the same decision.
@@ -7600,8 +7661,9 @@ public actor LampLibrary {
 
     /// A client keeping files outside the library supplies both stores and
     /// its queued paths so a retry can recognize an interrupted document move.
+    /// `inUse` is its answer as `LampSyncWritingFiles.InUse` gives it.
     public func moveRescuedWritingFiles(
-        in files: LampSyncWritingFiles? = nil, device: String?, open: Set<String> = [],
+        in files: LampSyncWritingFiles? = nil, device: String?, inUse: Set<String>?,
         queuedRemovals: Set<String>? = nil,
         queueRemovals: (@Sendable ([String: Int64]) throws -> Void)? = nil
     ) throws {
@@ -7609,7 +7671,7 @@ public actor LampLibrary {
         let lock = try lockModuleIDs()
         defer { lock.unlock() }
         let cleanup = try writingCleanup(for: pendingWritingMoveSourceIDs())
-        try moveWritingFiles(try openUserDatabase(), in: files, device: device, open: open, cleanup: cleanup,
+        try moveWritingFiles(try openUserDatabase(), in: files, device: device, inUse: inUse, cleanup: cleanup,
                              queuedRemovals: queuedRemovals, queueRemovals: queueRemovals)
     }
 
@@ -7643,28 +7705,27 @@ public actor LampLibrary {
     }
 
     func replayWritingMoves(
-        device: String?, open: inout Set<String>, openWritings: (@MainActor @Sendable () -> Set<String>)?
+        device: String?, inUse: inout Set<String>?, asking: LampSyncWritingFiles.InUse?
     ) async throws {
         guard movesWritingFiles else { return }
         let lock = try lockModuleIDs()
         let ids = try writingMovesDue()
         guard !ids.isEmpty else { return }
         try await replayWritingMoves(
-            try openUserDatabase(), device: device, open: &open, openWritings: openWritings,
+            try openUserDatabase(), device: device, inUse: &inUse, asking: asking,
             cleanup: writingCleanup(for: ids), lock: lock
         )
     }
 
     private nonisolated func replayWritingMoves(
-        _ queue: DatabaseQueue, device: String?, open: inout Set<String>,
-        openWritings: (@MainActor @Sendable () -> Set<String>)?, cleanup: WritingCleanup, lock: sending LampFileLock
+        _ queue: DatabaseQueue, device: String?, inUse: inout Set<String>?,
+        asking: LampSyncWritingFiles.InUse?, cleanup: WritingCleanup, lock: sending LampFileLock
     ) async throws {
         defer { lock.unlock() }
-        let editors = open.union(await openWritings?() ?? [])
-        try Task.checkCancellation()
         // Keep the answer even if a different move fails.
-        open = editors.union(cleanup.imports)
-        try moveWritingFiles(queue, in: nil, device: device, open: editors, cleanup: cleanup, queueRemovals: nil)
+        inUse = await Self.writingsInUse(inLibraryAt: rootURL, sampled: inUse, asking: asking)
+        try Task.checkCancellation()
+        try moveWritingFiles(queue, in: nil, device: device, inUse: inUse, cleanup: cleanup, queueRemovals: nil)
     }
 
     /// Gives each rescued writing what `LampWorkspaceCopies` hasn't copied
@@ -7683,17 +7744,17 @@ public actor LampLibrary {
     // A file failure after commit cannot undo a save. Retry at gather, when
     // the client can also tell us which other editors are still open.
     private nonisolated func finishWritingMoves(
-        _ queue: DatabaseQueue, ids: Set<LampExactID>, open: Set<String>, cleanup: WritingCleanup
+        _ queue: DatabaseQueue, ids: Set<LampExactID>, inUse: Set<String>?, cleanup: WritingCleanup
     ) {
         guard movesWritingFiles, !ids.isEmpty else { return }
         do {
-            try moveWritingFiles(queue, only: ids, in: nil, device: nil, open: open, cleanup: cleanup, queueRemovals: nil)
+            try moveWritingFiles(queue, only: ids, in: nil, device: nil, inUse: inUse, cleanup: cleanup, queueRemovals: nil)
         } catch { Self.logWritingCleanupFailure("Could not finish moving rescued writing files. Sync will retry.") }
     }
 
     private nonisolated func moveWritingFiles(
         _ queue: DatabaseQueue, only ids: Set<LampExactID>? = nil,
-        in stores: LampSyncWritingFiles?, device: String?, open: Set<String>, cleanup: WritingCleanup,
+        in stores: LampSyncWritingFiles?, device: String?, inUse: Set<String>?, cleanup: WritingCleanup,
         queuedRemovals: Set<String>? = nil,
         queueRemovals: (@Sendable ([String: Int64]) throws -> Void)?
     ) throws {
@@ -7717,7 +7778,7 @@ public actor LampLibrary {
         guard !moves.isEmpty else { return }
         // An import can still roll back. Leave its move in the journal
         // until a row owns the originals or a retry can clear them.
-        let owners = try LampSyncWritingFiles.Sweep(held: Set(Self.heldWritingIDs(in: queue)), open: open)
+        let owners = try Self.writingSweep(in: queue, inUse: inUse, toMove: true)
         let files = stores ?? LampSyncWritingFiles(libraryRoot: rootURL)
         let now = Date(timeIntervalSince1970: Double(Self.nowMilliseconds()) / 1_000)
         // Read once, and only by a move that has marks to tell apart.
@@ -7863,7 +7924,7 @@ public actor LampLibrary {
     func removeEditableModuleDeletedElsewhere(
         id: String, kind: LampModuleKind, ifUnchangedSince gathered: PersonalRevision?,
         moduleExportAgreed: Bool = false, writingsRemovedByLedger: [String] = [],
-        open: Set<String> = [], openWritings: (@MainActor @Sendable () -> Set<String>)? = nil,
+        inUse: Set<String>?, asking: LampSyncWritingFiles.InUse?,
         beforeMoving: (@Sendable (URL) -> Void)? = nil,
         onRescue: @Sendable (LampRescueNotice) -> Void = { _ in }
     ) async throws -> Bool {
@@ -7872,13 +7933,13 @@ public actor LampLibrary {
         let imports = kind == .devotional ? LampWritingImportHolds.open(in: rootURL) : []
         let result = try commitModuleRemoval(
             queue, id: id, kind: kind, gathered: gathered, moduleExportAgreed: moduleExportAgreed,
-            writingsRemovedByLedger: writingsRemovedByLedger, open: open, imports: imports, beforeMoving: beforeMoving
+            writingsRemovedByLedger: writingsRemovedByLedger, imports: imports, beforeMoving: beforeMoving
         )
         if case .absent = result { return true }
         guard case let .removed(writings, rescued, notice) = result else { return false }
         if let ids = writings {
             await finishRemovedWritings(
-                ids, rescued: rescued, queue: queue, open: open, openWritings: openWritings,
+                ids, rescued: rescued, queue: queue, inUse: inUse, asking: asking,
                 cleanup: writingCleanup(for: ids, imports: imports), lock: lock
             )
         } else {
@@ -7895,7 +7956,7 @@ public actor LampLibrary {
 
     private func commitModuleRemoval(
         _ queue: DatabaseQueue, id: String, kind: LampModuleKind, gathered: PersonalRevision?,
-        moduleExportAgreed: Bool, writingsRemovedByLedger: [String], open: Set<String>, imports: Set<String>,
+        moduleExportAgreed: Bool, writingsRemovedByLedger: [String], imports: Set<String>,
         beforeMoving: (@Sendable (URL) -> Void)?
     ) throws -> ModuleRemoval {
         let prepared = try queue.read { db -> RemovalPreparation in
@@ -7932,14 +7993,8 @@ public actor LampLibrary {
             try removeInterruptedInstall(id: id, kind: kind)
             var ids = try Self.deleteEditableRows(db, id: id, kind: kind, deletedHereAt: nil)
             let notice = try saveRescue(db, rescue)
-            // The ledger can remove the row before this module goes. A
-            // replacement row or an open editor still owns its folder.
-            if kind == .devotional {
-                let held = try String.fetchAll(db, sql: "SELECT id FROM personal_devotionals")
-                let sweep = LampSyncWritingFiles.Sweep(held: Set(held), open: open)
-                ids?.append(contentsOf: writingsRemovedByLedger)
-                ids = ids?.filter(sweep.sweeps)
-            }
+            // The ledger can remove the row before this module goes.
+            if kind == .devotional { ids?.append(contentsOf: writingsRemovedByLedger) }
             return (ids, notice)
         }
         guard let result else { return .changed }
@@ -7951,19 +8006,19 @@ public actor LampLibrary {
     // A store waiting on this lock can already occupy the library actor.
     // Finish the committed rescue and unlock without going back to it.
     private nonisolated func finishRemovedWritings(
-        _ ids: [String], rescued: Set<LampExactID>, queue: DatabaseQueue, open: Set<String>,
-        openWritings: (@MainActor @Sendable () -> Set<String>)?, cleanup: WritingCleanup, lock: sending LampFileLock
+        _ ids: [String], rescued: Set<LampExactID>, queue: DatabaseQueue, inUse: Set<String>?,
+        asking: LampSyncWritingFiles.InUse?, cleanup: WritingCleanup, lock: sending LampFileLock
     ) async {
         defer { lock.unlock() }
-        let editors = open.union(await openWritings?() ?? [])
-        finishWritingMoves(queue, ids: rescued, open: editors, cleanup: cleanup)
+        let inUse = await Self.writingsInUse(inLibraryAt: rootURL, sampled: inUse, asking: asking)
+        finishWritingMoves(queue, ids: rescued, inUse: inUse, cleanup: cleanup)
         // Unread, a document saved since the commit could go. A pass sweeps
         // what is left of a writing whose own deletion the ledger holds. One
         // that went only with a module deleted elsewhere can have none, and
         // its files stay.
-        guard let awaiting = try? await queue.read({ try LampAbsentWritings.awaiting($0) }) else { return }
-        let closed = ids.filter(LampSyncWritingFiles.Sweep(held: [], open: editors.union(awaiting)).sweeps)
-        removeDeletedWritingFiles(closed.filter { !rescued.contains(LampExactID($0)) }, in: queue, cleanup: cleanup)
+        guard let owners = try? Self.writingSweep(in: queue, inUse: inUse) else { return }
+        let closed = ids.filter { owners.sweeps($0) && !rescued.contains(LampExactID($0)) }
+        removeDeletedWritingFiles(closed, in: queue, cleanup: cleanup)
     }
 
     // A removal from another device must not date a new item deletion
@@ -8047,17 +8102,17 @@ public actor LampLibrary {
     @TaskLocal static var beforeWritingSweep: (@MainActor @Sendable () async throws -> Void)?
 
     func sweepWritingFiles(
-        _ files: LampSyncWritingFiles, deletedAt: [String: Int64], held: Set<String>, openAtMove: Set<String>,
-        openWritings: (@MainActor @Sendable () -> Set<String>)?, members: [String: Int64],
+        _ files: LampSyncWritingFiles, deletedAt: [String: Int64], held: Set<String>, inUse: Set<String>?,
+        asking: LampSyncWritingFiles.InUse?, members: [String: Int64],
         sweepPictures: Bool, recordedPictures: Set<String>, log: LampSyncLog
     ) async throws -> LampSyncWritingFiles.Sweep {
         if !deletedAt.isEmpty { try await Self.beforeWritingSweep?() }
+        let database = try openUserDatabase()
         var pictures = try sweepPictures ? writingPictures(
-            deletedAt: deletedAt, owners: .init(held: held, open: openAtMove),
+            deletedAt: deletedAt, owners: Self.writingSweep(in: database, held: held, inUse: inUse),
             members: members, recordedPictures: recordedPictures
         ) : WritingPictures()
         let work = deletedAt.isEmpty ? nil : files.workspaceSweep(deletedAt: deletedAt, members: members)
-        let database = try openUserDatabase()
         let lock = try lockModuleIDs()
         // Finish all actor-isolated reads before handing off the lock.
         if !pictures.candidates.isEmpty {
@@ -8068,7 +8123,7 @@ public actor LampLibrary {
             }
         }
         return try await sweepWritingFiles(
-            files, work: work, held: held, openAtMove: openAtMove, openWritings: openWritings,
+            files, work: work, held: held, inUse: inUse, asking: asking,
             pictures: pictures, database: database, fileManager: fileManager, lock: lock, log: log
         )
     }
@@ -8077,33 +8132,26 @@ public actor LampLibrary {
     // Neither the workspace operation nor unlock may need that actor.
     private nonisolated func sweepWritingFiles(
         _ files: LampSyncWritingFiles, work: LampSyncWritingFiles.WorkspaceSweep?,
-        held: Set<String>, openAtMove: Set<String>, openWritings: (@MainActor @Sendable () -> Set<String>)?,
+        held: Set<String>, inUse: Set<String>?, asking: LampSyncWritingFiles.InUse?,
         pictures: WritingPictures, database: DatabaseQueue, fileManager: FileManager, lock: sending LampFileLock,
         log: LampSyncLog
     ) async throws -> LampSyncWritingFiles.Sweep {
         defer { lock.unlock() }
         let writes = LampSyncWritingFiles.Writes()
         defer { writes.finish() }
-        var open = openAtMove.union(await openWritings?() ?? [])
-        open.formUnion(LampWritingImportHolds.open(in: rootURL))
+        let inUse = await Self.writingsInUse(inLibraryAt: rootURL, sampled: inUse, asking: asking)
         try Task.checkCancellation()
-        let rows = try Self.writingSweepRows(in: database)
-        open.formUnion(rows.awaiting)
+        let owners = try Self.writingSweep(in: database, held: held, inUse: inUse)
         // This pass still keeps what a wait ended here was keeping.
-        if !rows.awaiting.isEmpty { LampAbsentWritings.endWaitsForNothing(inLibraryAt: rootURL, files: files) }
-        // A source seen at gather may have been deleted again. Only a
-        // current row can resume sync for a move still waiting here.
-        let moving = Set(rows.moving.map(LampBookMediaFiles.fileSystemKey))
-        let earlier = moving.isEmpty ? held : held.filter { !moving.contains(LampBookMediaFiles.fileSystemKey($0)) }
-        let owners = earlier.union(rows.held)
+        if !owners.rows.awaiting.isEmpty { LampAbsentWritings.endWaitsForNothing(inLibraryAt: rootURL, files: files) }
         // A module rescue can leave a move without a writing deletion.
         // Its queued paths still need protection during planning.
         guard let work, !work.times.isEmpty || !pictures.candidates.isEmpty else {
-            return .init(held: owners, open: open, moving: rows.moving)
+            return owners
         }
-        let asking = try LampDocumentSaveFate.connection(inLibraryAt: rootURL)
+        let library = try LampDocumentSaveFate.connection(inLibraryAt: rootURL)
         var sweep = try await files.sweepWorkspaces(
-            work, held: owners, open: open, moving: rows.moving, writes: writes, database: asking, log: log
+            work, owners: owners, writes: writes, database: library, log: log
         )
         let gone = sweep.unheldPictureKeys(in: pictures.candidates)
         var result = LampSyncWritingFiles.Pictures()
@@ -8114,7 +8162,7 @@ public actor LampLibrary {
                 removed: &result.folders, fileManager: fileManager
             ) { folder, key, remove in
                 guard try LampAbsentWritings.removing(
-                    key, at: folder, sharingFiles: true, in: asking, remove
+                    key, at: folder, sharingFiles: true, in: library, remove
                 ) != nil else { return true }
                 kept.insert(key)
                 return false
@@ -8251,11 +8299,13 @@ public actor LampLibrary {
     ) {
         guard !ids.isEmpty else { return }
         // An old ID can be reused and deleted again before replay.
-        guard let waiting = try? queue.read(Self.pendingWritingMoveSourceIDs) else {
+        guard let rows = try? Self.writingSweepRows(in: queue) else {
             Self.logWritingCleanupFailure("Could not check pending moves before removing writing files.")
             return
         }
-        let owners = LampSyncWritingFiles.Sweep(held: [], open: [], moving: waiting)
+        // The caller answers for who is using them, or the person deleted them
+        // here. Each file asks for a row or a later save as it goes.
+        let owners = LampSyncWritingFiles.Sweep(rows: ([], rows.moving, []), inUse: [])
         let ids = ids.filter(owners.sweeps)
         guard !ids.isEmpty else { return }
         let fileManager = cleanup.fileManager

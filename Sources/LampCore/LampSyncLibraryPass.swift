@@ -199,9 +199,8 @@ public struct LampSyncLibraryPass {
     private let mirroredDecksRoot: URL?
     private let adoptsEditableModules: Bool
     private let openNotes: (@MainActor @Sendable () -> LampSyncOpenNotes)?
-    private let openWritings: (@MainActor @Sendable () -> Set<String>)?
+    private let openWritings: LampSyncWritingFiles.InUse
     private let workspaceAccount: String?
-    private let workspaceHolds: (@MainActor @Sendable () -> Set<String>?)?
     let receiver: (any LampDocumentPublicationReceiver)?
     /// Nil where the library's filesystem keeps no identity worth trusting.
     let digests: LampSyncDigestCache?
@@ -219,11 +218,12 @@ public struct LampSyncLibraryPass {
     /// among them, judges against it, even when the pass fails later.
     let observe: (Observation) -> Void
 
-    /// Each picture sweep needs its own editor snapshot. Omit a callback
-    /// when the client cannot tell which folders a pane may still save.
-    /// Pass LampSyncAccount.identity (empty for a folder) and a fresh set
-    /// of busy writing IDs to count workspace days. Missing inputs cannot
-    /// establish that a workspace is free.
+    /// `openWritings` says which writings the client is using, and gives nil
+    /// when it can't say (`LampSyncWritingFiles.InUse`). Omit `openNotes` when
+    /// the client cannot tell which notes a pane may still save: their pictures
+    /// are then not swept. Pass LampSyncAccount.identity (empty for a folder)
+    /// to count workspace days. Missing inputs cannot establish that a
+    /// workspace is free.
     public init(
         library: LampLibrary,
         store: any LampSyncRemoteStore,
@@ -242,10 +242,9 @@ public struct LampSyncLibraryPass {
         /// recorded there for `source` and touches none of the mirror's files.
         mirroredDecksRoot: URL? = nil,
         adoptsEditableModules: Bool = false,
-        openWritings: (@MainActor @Sendable () -> Set<String>)? = nil,
+        openWritings: @escaping LampSyncWritingFiles.InUse,
         openNotes: (@MainActor @Sendable () -> LampSyncOpenNotes)? = nil,
         workspaceAccount: String? = nil,
-        workspaceHolds: (@MainActor @Sendable () -> Set<String>?)? = nil,
         here: String = LampSyncLibraryPass.defaultHere,
         settings: Settings = .macDefaults,
         confirmByReading: @escaping (LampSyncFileKind) -> Bool = { _ in false },
@@ -280,7 +279,6 @@ public struct LampSyncLibraryPass {
         self.openWritings = openWritings
         self.openNotes = openNotes
         self.workspaceAccount = workspaceAccount
-        self.workspaceHolds = workspaceHolds
         self.receiver = receiver
         self.digests = digests
         self.seedHighlightModuleIDs = seedHighlightModuleIDs
@@ -682,7 +680,7 @@ public struct LampSyncLibraryPass {
                 plannedSettings = try macSettings?.receive(bundle)
                 let applied = try await LampSyncBundleLedgers.apply(
                     bundle, to: library, fileManager: self.fileManager, syncsDecks: syncsDecks,
-                    syncsPlanProgress: libraryOwnsPlans, openWritings: openWritings?() ?? [],
+                    syncsPlanProgress: libraryOwnsPlans, inUse: openWritings,
                     removals: removals, log: log, afterRemovingDecks: afterRemovingDecks
                 )
                 sweptDecks = applied.sweptDecks
@@ -839,7 +837,7 @@ public struct LampSyncLibraryPass {
         // report instead of failing.
         var inventory: LampSyncWorkspaceInventory.Report?
         if syncsWorkspaceFiles {
-            let open = Set((openWritings?() ?? []).map(LampExactID.init))
+            let open = Set((openWritings() ?? []).map(LampExactID.init))
             inventory = try? await library.workspaceInventory.report(
                 library: library, source: source, manifest: outcome.written?.bundle.manifest ?? manifest,
                 observed: workspaceObservations, records: records, unreadableLedger: unreadableLedger,
@@ -897,9 +895,9 @@ public struct LampSyncLibraryPass {
     ) async throws -> GatheredLibrary {
         // A quit can leave the old files beside a committed rescue. Give
         // them their new owner before any sweep sees a deleted writing.
-        var openAtMove = openWritings?() ?? []
+        var inUse = openWritings()
         do {
-            try await library.replayWritingMoves(device: deviceName, open: &openAtMove, openWritings: openWritings)
+            try await library.replayWritingMoves(device: deviceName, inUse: &inUse, asking: openWritings)
         } catch {
             try Task.checkCancellation()
             log(.warning, "Could not finish moving rescued writing files. Sync will retry.", String(describing: error))
@@ -1046,7 +1044,7 @@ public struct LampSyncLibraryPass {
         })
         var manifestTimes: [String: Int64] = [:]
         for member in manifest.members {
-            if openWritings != nil, !removedModules.isEmpty, member.kind == .devotionalMedia,
+            if !removedModules.isEmpty, member.kind == .devotionalMedia,
                let id = LampSyncFolderLayout.remoteModuleID(of: member.path), removedModules.contains(LampExactID(id)) {
                 result.gathered.withheld.insert(member.path)
             } else {
@@ -1059,12 +1057,12 @@ public struct LampSyncLibraryPass {
             $0.kind == .devotionalMedia || LampSyncNotePictures.verse(of: $0.path) != nil
         }.map(\.path))
         let recordedPictures = tombstones.filter { agreed.record($0, in: source) != nil }
-        if syncsWorkspaceFiles && (workspaceAccount != nil || workspaceHolds != nil) {
-            // Counting samples holds before waiting for the lock. Removal
-            // would need to check them again under the lock before acting.
-            let open = openWritings.map { openAtMove.union($0()) }
+        if syncsWorkspaceFiles {
+            // Counting asks before waiting for the lock. Removal would need
+            // to ask again under the lock before acting.
+            let now = openWritings()
             var gate = try await library.countWorkspaceDays(
-                source: source, account: workspaceAccount, holds: workspaceHolds?(), open: open,
+                source: source, account: workspaceAccount, inUse: now.flatMap { now in inUse.map(now.union) },
                 ledgerMerged: ledgerMerged, manifest: manifest, records: recordsReadable ? agreed : nil)
             // Both absence and a failed read close the proof. Only the pass
             // knows which happened, from the same reads that fed the gate.
@@ -1082,8 +1080,8 @@ public struct LampSyncLibraryPass {
         // still get its turn before the next sweep.
         // An unreadable ledger can hide a new owner of either picture folder.
         var combined = try await library.sweepWritingFiles(
-            writingFiles, deletedAt: deletedAt, held: held, openAtMove: openAtMove, openWritings: openWritings,
-            members: manifestTimes, sweepPictures: openWritings != nil && !unreadableLedger,
+            writingFiles, deletedAt: deletedAt, held: held, inUse: inUse, asking: openWritings,
+            members: manifestTimes, sweepPictures: !unreadableLedger,
             recordedPictures: recordedPictures, log: log
         )
 
@@ -1189,17 +1187,15 @@ public struct LampSyncLibraryPass {
             var seen = Set(candidates.map(\.path))
             candidates += named.filter { seen.insert($0.path).inserted }
         }
-        if openWritings != nil {
-            let claimed = Set(candidates.lazy.filter {
-                $0.kind == .devotionalMedia && mediaMembers.contains($0.path)
-            }.map { LampBookMediaFiles.fileSystemKey(LampPath.components($0.path)[2]) })
-            var unrecorded = sweep.unheldPictureKeys(in: claimed).subtracting(deletedWritingKeys)
-            if !unrecorded.isEmpty, installedByKind[.devotional] != nil {
-                unrecorded.subtract(await library.installedWritingFolders(matching: unrecorded))
-            }
-            log(.info, "Writing picture folders swept \(sweep.sweptPictureFolders), "
-                + "unrecorded but still claimed \(unrecorded.count)", nil)
+        let claimed = Set(candidates.lazy.filter {
+            $0.kind == .devotionalMedia && mediaMembers.contains($0.path)
+        }.map { LampBookMediaFiles.fileSystemKey(LampPath.components($0.path)[2]) })
+        var unrecorded = sweep.unheldPictureKeys(in: claimed).subtracting(deletedWritingKeys)
+        if !unrecorded.isEmpty, installedByKind[.devotional] != nil {
+            unrecorded.subtract(await library.installedWritingFolders(matching: unrecorded))
         }
+        log(.info, "Writing picture folders swept \(sweep.sweptPictureFolders), "
+            + "unrecorded but still claimed \(unrecorded.count)", nil)
 
         if let openNotes {
             let claimed = Set(notePictures.candidates.compactMap {

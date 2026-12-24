@@ -15,7 +15,7 @@ struct LampSyncLibraryPassSettingsTests {
         let result = try await LampSyncLibraryPass(
             library: client.library, store: client.store, source: client.source, preferenceSource: client.source,
             workspace: client.root, defaults: client.defaults, defaultsDomain: client.suiteName,
-            deviceName: "Test Mac", syncsWorkspaceFiles: false
+            deviceName: "Test Mac", syncsWorkspaceFiles: false, openWritings: { [] }
         ).run()
         let data = try #require(result.outcome.written?.bundle.macSettings)
         #expect(try LampPortableSettingsCodec.decode(data)["reader.typeface"] as? String == "Charter")
@@ -47,7 +47,7 @@ struct LampSyncLibraryPassSettingsTests {
             let result = try await LampSyncLibraryPass(
                 library: client.library, store: store, source: client.source, preferenceSource: client.source,
                 workspace: client.root, defaults: client.defaults, defaultsDomain: client.suiteName,
-                deviceName: "Test phone", syncsWorkspaceFiles: false,
+                deviceName: "Test phone", syncsWorkspaceFiles: false, openWritings: { [] },
                 confirmByReading: { $0 == .module(.notes) }, patience: .immediate
             ).run()
             #expect(store.body(at: store.path) != nil)
@@ -212,7 +212,7 @@ struct LampSyncLibraryPassSettingsTests {
         let pass = LampSyncLibraryPass(
             library: client.library, store: client.store, source: client.source, preferenceSource: client.source,
             workspace: client.root, defaults: client.defaults, defaultsDomain: client.suiteName,
-            deviceName: "Test device", syncsWorkspaceFiles: false, settings: .client(part),
+            deviceName: "Test device", syncsWorkspaceFiles: false, openWritings: { [] }, settings: .client(part),
             observe: { observations.append($0) }
         )
         await #expect(throws: CommitFailed.self) { _ = try await pass.run() }

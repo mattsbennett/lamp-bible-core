@@ -109,7 +109,7 @@ struct LampSyncErasureTests {
         let pass = LampSyncLibraryPass(
             library: a.library, store: a.store, source: a.source, preferenceSource: a.source,
             workspace: a.root, defaults: a.defaults, defaultsDomain: a.suiteName,
-            deviceName: "Test device", syncsWorkspaceFiles: false, observe: { observations.append($0) }
+            deviceName: "Test device", syncsWorkspaceFiles: false, openWritings: { [] }, observe: { observations.append($0) }
         )
         await #expect(throws: DatabaseError.self) { _ = try await pass.run() }
         #expect(try await a.library.pendingErasure().paths == [notes])

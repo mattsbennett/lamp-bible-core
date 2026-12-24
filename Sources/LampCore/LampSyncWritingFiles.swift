@@ -14,6 +14,12 @@ import LampModuleKit
 ///
 /// The two stores can live outside the library on a client with its own pass.
 public struct LampSyncWritingFiles: Sendable {
+    /// Which writings a client is using, asked at the moment it matters: an
+    /// editor open on one or on its way out, a chat or other work under way in
+    /// its folder, a document's save still to be recorded. Nil when the client
+    /// can't say, which keeps the files of every writing without a row.
+    public typealias InUse = @MainActor @Sendable () -> Set<String>?
+
     let reviews: LampWritingReviewStore
     let documents: LampWritingDocumentStore
     private let documentRoot: URL
@@ -37,13 +43,24 @@ public struct LampSyncWritingFiles: Sendable {
         var cleared: Set<String> = []
     }
 
-    /// The ledger, the module commit and the gather can each see different
-    /// rows. Ask who owns the files at the point that could remove them.
+    /// What the library knows of each writing's files, from one snapshot:
+    /// the rows, the IDs with files still to follow them to a new one, and the
+    /// IDs a document was saved beside after their row had gone.
+    typealias Rows = (held: [String], moving: [String], awaiting: [String])
+
+    /// Whether a writing's files may go, or must be left alone. They are left
+    /// while a row holds them, while someone is using them (`InUse`), and while
+    /// they have still to follow it. The ledger, the module commit and the
+    /// gather can each see different rows, so this is built at the point that
+    /// could remove them, by `LampLibrary.writingSweep` alone.
     ///
     /// Marks, pictures and decks are shared by IDs the file system reads
     /// alike. A document's folder is named from the exact ID, so only that
     /// writing's own row lets its documents sync.
     public struct Sweep: Sendable {
+        let rows: Rows
+        /// Who was using what, or nil where the client couldn't say.
+        let inUse: Set<String>?
         private let held: Set<String>
         private let heldIDs: Set<LampExactID>
         private var open: Set<String>
@@ -51,18 +68,24 @@ public struct LampSyncWritingFiles: Sendable {
         private let movingFolders: Set<String>
         private var drafts: Set<String>
         private var folders: Set<String>
+        /// The folders of the rows, where the client couldn't say. Any other
+        /// could be one it is using.
+        private let onlyFolders: Set<String>?
         fileprivate(set) var sweptPictureFolders = 0
         private(set) var clearedPictures: Set<String> = []
         public fileprivate(set) var deletions: [String: Int64] = [:]
 
-        init(held: Set<String>, open: Set<String>, moving: [String] = []) {
-            self.held = Set(held.map(LampBookMediaFiles.fileSystemKey))
-            heldIDs = Set(held.map(LampExactID.init))
+        init(rows: Rows, inUse: Set<String>?) {
+            (self.rows, self.inUse) = (rows, inUse)
+            held = Set(rows.held.map(LampBookMediaFiles.fileSystemKey))
+            heldIDs = Set(rows.held.map(LampExactID.init))
+            let open = (inUse ?? []) + rows.awaiting
             self.open = Set(open.map(LampBookMediaFiles.fileSystemKey))
-            self.moving = Set(moving.map(LampBookMediaFiles.fileSystemKey))
-            drafts = self.open.union(self.moving).subtracting(self.held)
-            movingFolders = Self.folders(of: moving, without: heldIDs)
+            moving = Set(rows.moving.map(LampBookMediaFiles.fileSystemKey))
+            drafts = self.open.union(moving).subtracting(held)
+            movingFolders = Self.folders(of: rows.moving, without: heldIDs)
             folders = movingFolders.union(Self.folders(of: open, without: heldIDs))
+            onlyFolders = inUse == nil ? Self.folders(of: rows.held, without: []) : nil
         }
 
         // SQLite can hold two canonically equivalent source IDs. Hash each
@@ -98,12 +121,12 @@ public struct LampSyncWritingFiles: Sendable {
 
         func sweeps(_ id: String) -> Bool {
             let key = LampBookMediaFiles.fileSystemKey(id)
-            return Self.swept(deleted: true, held: held.contains(key), open: open.contains(key),
+            return Self.swept(deleted: true, held: held.contains(key), open: inUse == nil || open.contains(key),
                               moving: moving.contains(key))
         }
 
         func unheldPictureKeys(in claimed: Set<String>) -> Set<String> {
-            claimed.subtracting(held).subtracting(open).subtracting(moving)
+            inUse == nil ? [] : claimed.subtracting(held).subtracting(open).subtracting(moving)
         }
 
         func isMovingPicture(_ path: String) -> Bool {
@@ -113,11 +136,16 @@ public struct LampSyncWritingFiles: Sendable {
 
         /// Every draft has a folder of its own, even one whose shared files
         /// belong to a row.
-        var hasDrafts: Bool { !folders.isEmpty }
+        var hasDrafts: Bool { inUse == nil || !folders.isEmpty }
 
         /// Asks of the shared files. A document's folder is asked by `withholds`.
         func isDraft(_ id: String) -> Bool {
-            drafts.contains(LampBookMediaFiles.fileSystemKey(id))
+            let key = LampBookMediaFiles.fileSystemKey(id)
+            return inUse == nil ? !held.contains(key) : drafts.contains(key)
+        }
+
+        private func isDraftFolder(_ folder: String) -> Bool {
+            onlyFolders.map { !$0.contains(folder) } ?? folders.contains(folder)
         }
 
         /// With a row, sync normally. Otherwise an editor or a pending move
@@ -128,7 +156,7 @@ public struct LampSyncWritingFiles: Sendable {
             case .writingReview:
                 return LampSyncFolderLayout.writingID(ofReviewPath: path).map(isDraft) == true
             case .writingDocument:
-                return LampWritingWorkspaceLayout.document(ofPath: path).map { folders.contains($0.folder) } == true
+                return LampWritingWorkspaceLayout.document(ofPath: path).map { isDraftFolder($0.folder) } == true
             case .workspaceFile:
                 guard !movingFolders.isEmpty, let file = LampWritingWorkspaceLayout.contextFile(ofPath: path),
                       movingFolders.contains(file.folder) else { return false }
@@ -139,28 +167,6 @@ public struct LampSyncWritingFiles: Sendable {
                 return false
             }
         }
-    }
-
-    /// Sweep both stores before enumerating uploads. Keep the same owners
-    /// for queued removals and for paths only the server knows about.
-    public func sweep(
-        deletedAt: [String: Int64], held: Set<String>, open: Set<String>, members: [String: Int64]
-    ) throws -> Sweep {
-        var sweep = Sweep(held: held, open: open)
-        let gone = deletedAt.filter { sweep.sweeps($0.key) }
-        guard !gone.isEmpty else { return sweep }
-        sweep.deletions = try reviews.removeFiles(of: gone, members: members)
-        let removed = try documents.removeFiles(of: gone, members: members)
-        sweep.deletions.merge(removed, uniquingKeysWith: max)
-        return sweep
-    }
-
-    @available(*, deprecated, message: "Pass each writing’s deletion time in deletedAt.")
-    public func sweep(
-        deleted: Set<String>, held: Set<String>, open: Set<String>, members: [String: Int64], now: Int64
-    ) throws -> Sweep {
-        try sweep(deletedAt: Dictionary(uniqueKeysWithValues: deleted.map { ($0, now) }),
-                  held: held, open: open, members: members)
     }
 
     // Editors can save synchronously on the main actor. They cannot take
@@ -218,13 +224,11 @@ public struct LampSyncWritingFiles: Sendable {
     /// must not look like a fresh local deletion at the next export.
     @LampWritingWorkspaceFiles
     func sweepWorkspaces(
-        _ work: WorkspaceSweep, held: Set<String>, open: Set<String>, moving: [String] = [],
-        writes: Writes? = nil, database: DatabaseQueue? = nil, log: LampSyncLog
+        _ work: WorkspaceSweep, owners: Sweep, writes: Writes? = nil, database: DatabaseQueue? = nil, log: LampSyncLog
     ) throws -> Sweep {
         let deletedAt = work.times
-        let owners = Sweep(held: held, open: open, moving: moving)
         guard !deletedAt.isEmpty else { return owners }
-        var deferred = open
+        var sweep = owners
         for id in deletedAt.keys where owners.sweeps(id) {
             let workspace = documents.folderURL(writingID: id)
             guard LampWorkspaceSources.isSafeDirectory(workspace) else { continue }
@@ -232,7 +236,7 @@ public struct LampSyncWritingFiles: Sendable {
                 // This ledger can also be the only record of an offloaded
                 // source. Moving it aside would release the server lock.
                 log(.warning, "Deferred writing cleanup because its sync record could not be read.", id)
-                deferred.insert(id)
+                sweep.keep([id])
                 continue
             }
             guard let before = ledger.synced else { continue }
@@ -241,16 +245,16 @@ public struct LampSyncWritingFiles: Sendable {
             }
             if ledger.synced != before { try ledger.save(in: workspace) }
         }
-        let candidates = Sweep(held: held, open: deferred, moving: moving)
-        let gone = deletedAt.filter { candidates.sweeps($0.key) }
-        guard !gone.isEmpty else { return candidates }
+        let gone = deletedAt.filter { sweep.sweeps($0.key) }
+        guard !gone.isEmpty else { return sweep }
+        var kept = Set<String>()
         func removing(_ url: URL, _ id: String, sharingFiles: Bool, _ remove: () throws -> Void) throws {
             if writes?.contains(url) == true {
-                deferred.insert(id)
+                kept.insert(id)
             } else if let wanted = try LampAbsentWritings.removing(
                 id, at: url, sharingFiles: sharingFiles, in: database, remove
             ) {
-                deferred.formUnion([id, wanted])
+                kept.formUnion([id, wanted])
             }
         }
         var deletions = try reviews.removeFiles(of: gone, members: work.reviews) {
@@ -260,7 +264,7 @@ public struct LampSyncWritingFiles: Sendable {
             try removing($0, $1, sharingFiles: false, $2)
         }
         deletions.merge(removed, uniquingKeysWith: max)
-        var sweep = Sweep(held: held, open: deferred, moving: moving)
+        sweep.keep(kept)
         sweep.deletions = deletions.filter { !sweep.withholds($0.key) }
         return sweep
     }

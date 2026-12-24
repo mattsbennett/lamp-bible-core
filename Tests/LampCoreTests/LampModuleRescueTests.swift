@@ -973,7 +973,7 @@ struct LampModuleRescueTests {
             try await saveWriting(a, "Unsent")
             try files.documents.write(Data([1]), writingID: "original", name: "A.md", replacing: nil)
             try #require(try await a.library.removeEditableModuleDeletedElsewhere(
-                id: "study", kind: .devotional, ifUnchangedSince: nil, open: ["original"]))
+                id: "study", kind: .devotional, ifUnchangedSince: nil, inUse: ["original"], asking: { [] }))
             let new = try #require(try await moves(a).first)
             let review = marked("original", document: "A.md")
             try files.reviews.save(review)
@@ -1379,7 +1379,7 @@ struct LampModuleRescueTests {
             try LampWritingWorkspaceLayout.contextPath(
                 folder: LampWritingWorkspaceLayout.directoryName(for: id), relativePath: "node_modules/a.js")
         }
-        var sweep = LampSyncWritingFiles.Sweep(held: ["abc"], open: ["Abc"])
+        var sweep = LampSyncWritingFiles.Sweep(rows: (["abc"], [], []), inUse: ["Abc"])
         #expect(!sweep.isDraft("abc") && !sweep.isDraft("Abc"))
         #expect(!sweep.withholds(try LampSyncFolderLayout.writingReviewPath(writingID: "abc")))
         #expect(!sweep.withholds(try document("abc")))
@@ -1392,10 +1392,10 @@ struct LampModuleRescueTests {
         #expect(sweep.withholds(try document("ABC")))
         #expect(sweep.withholds(try document("Draft")))
         #expect(!sweep.isDraft("ABC") && sweep.isDraft("Draft"))
-        let moving = LampSyncWritingFiles.Sweep(held: ["abc"], open: [], moving: ["abc", "Abc"])
+        let moving = LampSyncWritingFiles.Sweep(rows: (["abc"], ["abc", "Abc"], []), inUse: [])
         #expect(moving.withholds(try toolOutput("Abc")))
         #expect(!moving.withholds(try toolOutput("abc")))
-        #expect(!LampSyncWritingFiles.Sweep(held: ["abc"], open: ["abc"]).hasDrafts)
+        #expect(!LampSyncWritingFiles.Sweep(rows: (["abc"], [], []), inUse: ["abc"]).hasDrafts)
     }
 
     @Test func aDraftRecoveredAfterTheLedgerDeletionKeepsItsFiles() async throws {
@@ -1737,7 +1737,7 @@ struct LampModuleRescueTests {
             let pass = LampSyncLibraryPass(
                 library: a.library, store: a.store, source: a.source, preferenceSource: a.source,
                 workspace: a.root.appendingPathComponent("pass"), defaults: a.defaults, defaultsDomain: a.suiteName,
-                fileManager: RefuseDates(), deviceName: "Test device", syncsWorkspaceFiles: false
+                fileManager: RefuseDates(), deviceName: "Test device", syncsWorkspaceFiles: false, openWritings: { [] }
             )
             let result = try await pass.run()
             #expect(!FileManager.default.fileExists(atPath: other.path))

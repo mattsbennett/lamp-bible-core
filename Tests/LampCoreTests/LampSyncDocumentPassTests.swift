@@ -198,8 +198,8 @@ struct LampSyncDocumentPassTests {
             defer { LampWritingImportHolds.release(token) }
             LampWritingImportHolds.$item.withValue(token) { LampWritingImportHolds.hold("w", in: a.library.rootURL) }
             let result = try await a.library.sweepWritingFiles(
-                .init(libraryRoot: a.library.rootURL), deletedAt: ["w": deletion], held: [], openAtMove: [],
-                openWritings: {
+                .init(libraryRoot: a.library.rootURL), deletedAt: ["w": deletion], held: [], inUse: [],
+                asking: {
                     do {
                         try db.write { db in
                             try db.execute(sql: """
@@ -270,8 +270,8 @@ struct LampSyncDocumentPassTests {
                     return LampWritingWorkspaceLayout.document(ofPath: path)?.folder
                 }) {
                     let result = try await a.library.sweepWritingFiles(
-                        .init(libraryRoot: root), deletedAt: times, held: [], openAtMove: [],
-                        openWritings: { [] }, members: members, sweepPictures: true, recordedPictures: [], log: { _, _, _ in }
+                        .init(libraryRoot: root), deletedAt: times, held: [], inUse: [],
+                        asking: { [] }, members: members, sweepPictures: true, recordedPictures: [], log: { _, _, _ in }
                     )
                     #expect(result.deletions.count == (hasWork ? times.count : 0))
                     #expect(result.deletions.values.allSatisfy { $0 == deletion + 1 })
@@ -306,7 +306,7 @@ struct LampSyncDocumentPassTests {
                 #expect(result.result == .alreadyCurrent(observed: "Draft"))
                 #expect(result.publication == nil)
             }
-            let sweep = try await files.sweepWorkspaces(work, held: [], open: [], writes: writes) { _, _, _ in }
+            let sweep = try await files.sweepWorkspaces(work, owners: .init(rows: ([], [], []), inUse: []), writes: writes) { _, _, _ in }
             let kept = try save == .review ? files.reviews.url(writingID: "w") : url
             #expect(FileManager.default.fileExists(atPath: kept.path))
             #expect(sweep.deletions.isEmpty)
@@ -454,8 +454,8 @@ struct LampSyncDocumentPassTests {
             let root = a.library.rootURL
             let library = LampLibrary(rootURL: root, fileManager: CheckingRemoval(root))
             let result = try await library.sweepWritingFiles(
-                .init(libraryRoot: root), deletedAt: ["w": deletion], held: [], openAtMove: [],
-                openWritings: { [] }, members: [:], sweepPictures: true, recordedPictures: [], log: { _, _, _ in }
+                .init(libraryRoot: root), deletedAt: ["w": deletion], held: [], inUse: [],
+                asking: { [] }, members: [:], sweepPictures: true, recordedPictures: [], log: { _, _, _ in }
             )
             #expect(result.sweptPictureFolders == 1)
             #expect(try !Self.locked(root))
@@ -668,7 +668,7 @@ struct LampSyncDocumentPassTests {
             let downloads = store.downloads(of: picture)
             let expiry = deletion + LampSyncBundlePass.reapRetryWindow
             try await LampLibrary.$fixedMilliseconds.withValue(expiry - 1) {
-                _ = try await a.pass()
+                _ = try await a.pass(openWritings: { nil })
                 #expect(a.lastOutcome?.deletionsNotCarriedOut.contains(picture) == true)
                 #expect(a.record(picture) != nil)
             }
@@ -679,14 +679,14 @@ struct LampSyncDocumentPassTests {
                 #expect(!store.asked.contains(picture))
                 #expect(a.lastOutcome?.deletedLocally.isEmpty == true)
                 #expect(a.lastOutcome?.reaped.isEmpty == true)
-                _ = try await a.pass()
+                _ = try await a.pass(openWritings: { nil })
                 #expect(a.lastOutcome?.deletionsNotCarriedOut.isEmpty == true)
                 #expect(store.downloads(of: picture) == downloads)
                 #expect(try Data(contentsOf: pictureFolder(a).appendingPathComponent("sun.png")) == draft)
             }
             try await LampLibrary.$fixedMilliseconds.withValue(deletion + LampSyncLibraryManifest.tombstoneLifetime + 1) {
                 // Even after the manifest prunes the tombstone, the ledger still owns cleanup.
-                _ = try await a.pass()
+                _ = try await a.pass(openWritings: { nil })
                 #expect(a.lastOutcome?.written?.bundle.manifest.entry(at: picture) == nil)
                 _ = try await a.pass(openWritings: { [] })
                 #expect(!FileManager.default.fileExists(atPath: pictureFolder(a).path))
@@ -934,8 +934,8 @@ struct LampSyncDocumentPassTests {
                 id: "W", moduleID: LampPersonalModule.writing.id, moduleName: "Writing", title: "Dawn", content: "Text"
             ))
             let result = try await a.library.sweepWritingFiles(
-                .init(libraryRoot: a.library.rootURL), deletedAt: ["w": deletion], held: [], openAtMove: [],
-                openWritings: { [] }, members: [picture: 1], sweepPictures: true, recordedPictures: [], log: { _, _, _ in }
+                .init(libraryRoot: a.library.rootURL), deletedAt: ["w": deletion], held: [], inUse: [],
+                asking: { [] }, members: [picture: 1], sweepPictures: true, recordedPictures: [], log: { _, _, _ in }
             )
             #expect(result.deletions.isEmpty)
             #expect(FileManager.default.fileExists(atPath: sun.path))
@@ -963,15 +963,14 @@ struct LampSyncDocumentPassTests {
         }
     }
 
-    @Test func noPicturesAreSweptWithoutAnOpenSet() async throws {
+    @Test func noPicturesAreSweptWhenTheClientCannotSay() async throws {
         try await withClients { a, _, store in
             try await publishPictures(a)
             try await a.library.deletePersonalDevotional(id: "w")
-            // Omit the argument entirely to exercise the public default.
             let result = try await LampSyncLibraryPass(
                 library: a.library, store: store, source: a.source, preferenceSource: a.source,
                 workspace: a.root.appendingPathComponent("pass"), defaults: a.defaults, defaultsDomain: a.suiteName,
-                deviceName: "Test device", syncsWorkspaceFiles: false
+                deviceName: "Test device", syncsWorkspaceFiles: false, openWritings: { nil }
             ).run()
             #expect(FileManager.default.fileExists(atPath: pictureFolder(a).path))
             #expect(store.body(at: picture) == draft)
@@ -2114,7 +2113,7 @@ struct LampSyncDocumentPassTests {
             let files = LampSyncWritingFiles(libraryRoot: a.library.rootURL)
             try await confirmation { warning in
                 let sweep = try await files.sweepWorkspaces(
-                    files.workspaceSweep(deletedAt: ["w": deletion], members: [:]), held: [], open: []
+                    files.workspaceSweep(deletedAt: ["w": deletion], members: [:]), owners: .init(rows: ([], [], []), inUse: []), writes: nil
                 ) { level, _, id in
                     if level == .warning, id == "w" { warning() }
                 }

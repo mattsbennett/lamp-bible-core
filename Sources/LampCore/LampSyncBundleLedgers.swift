@@ -172,13 +172,13 @@ extension LampSyncBundleLedgers {
         fileManager: FileManager = .default,
         syncsDecks: Bool = true,
         syncsPlanProgress: Bool = true,
-        openWritings: Set<String> = [],
+        inUse: @escaping LampSyncWritingFiles.InUse,
         log: LampSyncLog = { _, _, _ in },
         afterRemovingDecks: () throws -> Void
     ) async throws -> Applied {
         try await apply(
             bundle, to: library, fileManager: fileManager, syncsDecks: syncsDecks,
-            syncsPlanProgress: syncsPlanProgress, openWritings: openWritings, removals: nil,
+            syncsPlanProgress: syncsPlanProgress, inUse: inUse, removals: nil,
             log: log, afterRemovingDecks: afterRemovingDecks
         )
     }
@@ -187,7 +187,7 @@ extension LampSyncBundleLedgers {
     /// known even if a later step fails.
     static func apply(
         _ bundle: LampSyncSettingsBundle, to library: LampLibrary, fileManager: FileManager,
-        syncsDecks: Bool, syncsPlanProgress: Bool, openWritings: Set<String>, removals: LampSyncPassRemovals?,
+        syncsDecks: Bool, syncsPlanProgress: Bool, inUse: LampSyncWritingFiles.InUse?, removals: LampSyncPassRemovals?,
         log: LampSyncLog, afterRemovingDecks: () throws -> Void
     ) async throws -> Applied {
         var applied = Applied()
@@ -215,27 +215,24 @@ extension LampSyncBundleLedgers {
 
         guard syncsDecks else { return applied }
         let ledger = try await library.personalDeletionLedger()
-        let (held, moving, awaiting) = try await library.deckSweepRows()
-        let sweep = LampSyncWritingFiles.Sweep(held: Set(held), open: openWritings.union(awaiting), moving: moving)
-        let keeps = LampSyncWritingFiles.Keeps(
-            held: held, ledger: ledger, unreadable: bundle.personalDeletions != nil && !applied.personalDeletionsApplied
-        )
-        // An earlier pass may already have joined the deletion while an
-        // editor held the draft. The local ledger still counts.
-        if bundle.deckDeletions != nil || !keeps.isEmpty {
-            applied.decksRemoved = try LampPresentationDeckSync.applyDeletions(
+        let unreadable = bundle.personalDeletions != nil && !applied.personalDeletionsApplied
+        // Asked only now that the rows have gone: an editor can have opened on
+        // one since the pass began.
+        let (removed, swept) = try await library.sweepingWritings(asking: inUse, fileManager: fileManager) { sweep in
+            let keeps = LampSyncWritingFiles.Keeps(held: sweep.rows.held, ledger: ledger, unreadable: unreadable)
+            // An earlier pass may already have joined the deletion while an
+            // editor held the draft. The local ledger still counts.
+            let removed = bundle.deckDeletions == nil && keeps.isEmpty ? [] : try LampPresentationDeckSync.applyDeletions(
                 deckDeletions(in: bundle) ?? .init(), in: library.rootURL, fileManager: fileManager,
                 keeping: sweep, keeps: keeps, manifest: bundle.manifest, log: log
             )
+            // A writing deleted on the phone leaves its decks for a Mac to sweep.
+            return (removed, try LampPresentationDeckSync.removeDecksOfDeletedWritings(
+                sweep: sweep, deletedWritings: ledger, in: library.rootURL, fileManager: fileManager,
+                keeps: keeps, manifest: bundle.manifest, log: log, afterRemovingDecks: afterRemovingDecks
+            ))
         }
-
-        // A writing deleted on the phone leaves its decks for a Mac to sweep.
-        let swept = try LampPresentationDeckSync.removeDecksOfDeletedWritings(
-            sweep: sweep, deletedWritings: ledger, in: library.rootURL, fileManager: fileManager,
-            keeps: keeps, manifest: bundle.manifest, log: log, afterRemovingDecks: afterRemovingDecks
-        )
-
-        applied.decksRemoved += swept.removed
+        applied.decksRemoved = removed + swept.removed
         applied.sweptDecks = swept.times
         return applied
     }

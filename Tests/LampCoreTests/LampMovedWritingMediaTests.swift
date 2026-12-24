@@ -136,7 +136,7 @@ extension LampRescuedWorkspaceTests {
             #expect(moved.contains("(media/\(names[0]))") && moved.contains(link("other", "walk-1.png")))
             #expect(try fm.contentsOfDirectory(atPath: (blocked == .oldFolder ? aside : old).path).count == 2)
             #expect(try await a.library.pendingWritingMoveSourceIDs() == [Self.old])
-            #expect(try await a.library.deckSweepRows().awaiting.isEmpty)
+            #expect(try a.library.sweepRows().awaiting.isEmpty)
             try await pass(b)
             #expect(try documents(b, new) == ["Plan.md": moved])
 
@@ -521,7 +521,7 @@ extension LampRescuedWorkspaceTests {
             try await a.library.deletePersonalDevotional(id: new)
             for _ in 0..<2 { try await pass(a) }
             #expect(try documents(a, kept ?? Self.old) == ["later.md": "Late"] && documents(a, new).isEmpty)
-            #expect(try await a.library.deckSweepRows().awaiting == (kept == nil ? [Self.old] : []))
+            #expect(try a.library.sweepRows().awaiting == (kept == nil ? [Self.old] : []))
             #expect(try await a.library.pendingWritingMoveSourceIDs().isEmpty)
         }
     }
@@ -561,9 +561,9 @@ extension LampRescuedWorkspaceTests {
             }
             LampAbsentWritings.endWaitsForNothing(
                 inLibraryAt: a.library.rootURL, files: LampSyncWritingFiles(libraryRoot: a.library.rootURL))
-            #expect(try await a.library.deckSweepRows().awaiting == [Self.old])
+            #expect(try a.library.sweepRows().awaiting == [Self.old])
             try await pass(a)
-            #expect(try await a.library.deckSweepRows().awaiting.isEmpty)
+            #expect(try a.library.sweepRows().awaiting.isEmpty)
             let entry = try await database(a).read { try LampPersonalLedgerStore.entry($0, .devotional, new) }
             #expect(entry?.presentSince == Self.later)
         }
