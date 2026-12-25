@@ -77,6 +77,9 @@ public struct LampSyncLibrarySide: LampSyncSourceLibrary {
         /// The deck deleted elsewhere is not the one in the file here, named
         /// by its title, or nil where the file does not say.
         case anotherDeckIsHere(String?, here: String = LampSyncLibraryPass.defaultHere)
+        /// A deck both sides changed, with every name a kept version could
+        /// take used. The first of those names.
+        case noRoomToKeepADeck(String, here: String = LampSyncLibraryPass.defaultHere)
 
         public var errorDescription: String? {
             switch self {
@@ -100,6 +103,10 @@ public struct LampSyncLibrarySide: LampSyncSourceLibrary {
             case .anotherDeckIsHere(nil, let here):
                 "a presentation was deleted on another device, and Lamp can\u{2019}t tell whether it\u{2019}s the one "
                     + "on \(here), which was left as it is."
+            case .noRoomToKeepADeck(let name, let here):
+                "it was changed on \(here) and on another device, and Lamp has kept so many versions beside it that "
+                    + "there is no room for one more. Neither was changed. Move the files whose names start with "
+                    + "\u{201C}\(name)\u{201D} to another folder."
             }
         }
     }
@@ -462,6 +469,15 @@ public struct LampSyncLibrarySide: LampSyncSourceLibrary {
 
         func note(damagedDeck keptAs: String, at path: String) {
             lock.withLock { damagedDecks.append((path, keptAs)) }
+        }
+
+        private var kept: [(path: String, keptAs: String, outcome: LampPresentationDeckConflict)] = []
+        /// The decks both sides changed, whose version lost, and the name
+        /// that one is kept under beside the deck.
+        var keptDecks: [(path: String, keptAs: String, outcome: LampPresentationDeckConflict)] { lock.withLock { kept } }
+
+        func note(keptDeck keptAs: String, as outcome: LampPresentationDeckConflict, at path: String) {
+            lock.withLock { kept.append((path, keptAs, outcome)) }
         }
 
         public init() {}
@@ -1181,11 +1197,52 @@ public struct LampSyncLibrarySide: LampSyncSourceLibrary {
         }
     }
 
+    /// How many versions of one deck are kept beside it. Lamp removes none, so
+    /// past this many a conflict waits until the person moves some.
+    static let mostKeptDecks = 1_000
+
+    /// Settles a deck both sides changed: keeps the version that loses
+    /// beside it and notes that name, before anything replaces it.
+    @discardableResult
+    func settle(
+        _ path: String, theirs: URL, savedLaterHere: Bool
+    ) throws -> (outcome: LampPresentationDeckConflict, keptAs: String?) {
+        let home = deckStore.decksDirectoryURL.appendingPathComponent(LampPath.splitLast(path).name)
+        let ours = try Data(contentsOf: home), incoming = try Data(contentsOf: theirs)
+        let outcome = LampPresentationDeckConflict(
+            sayTheSame: LampPresentationDeckStore.saysTheSame(ours, incoming), savedLaterHere: savedLaterHere
+        )
+        switch outcome {
+        case .none: return (outcome, nil)
+        case .sendsOurs: return (outcome, try keep(theirs, saying: incoming, besideDeckAt: home))
+        case .takesTheirs: return (outcome, try keep(home, saying: ours, besideDeckAt: home))
+        }
+    }
+
+    /// Puts a copy of a deck's version beside the deck, under a name no
+    /// listing takes for a deck, and answers that name. A version already
+    /// kept is not kept again.
+    private func keep(_ version: URL, saying words: Data, besideDeckAt home: URL) throws -> String {
+        let placement = LampExclusivePlacement(
+            stagingFolder: library.rootURL.appendingPathComponent(Self.stagingFolderName, isDirectory: true), moves: exclusiveMoves
+        )
+        for number in 1...Self.mostKeptDecks {
+            let kept = LampPresentationDeckStore.keptVersion(number, besideDeckAt: home)
+            if case .leftAlone = try placement.place(copyOf: version, at: kept),
+               !((try? Data(contentsOf: kept)).map { LampPresentationDeckStore.saysTheSame($0, words) } ?? false) { continue }
+            return kept.lastPathComponent
+        }
+        throw PassError.noRoomToKeepADeck(
+            LampPresentationDeckStore.keptVersion(1, besideDeckAt: home).lastPathComponent, here: here
+        )
+    }
+
     /// Puts a deck in its own file: where nothing is, over an older copy of
     /// itself, or in place of a damaged file, which is kept beside it. The
     /// name it came under says nothing about which deck it is, or which is
-    /// here.
-    private func installDeck(from url: URL, remotePath path: String) throws {
+    /// here. Where `bothChanged`, the copy it replaces holds words saved here
+    /// that the server never had, and is kept beside it.
+    private func installDeck(from url: URL, remotePath path: String, bothChanged: Bool = false) throws {
         let name = LampPath.splitLast(path).name
         let home = deckStore.decksDirectoryURL.appendingPathComponent(name)
         let arriving = LampPresentationDeckStore.stated(in: try Data(contentsOf: url))
@@ -1202,7 +1259,9 @@ public struct LampSyncLibrarySide: LampSyncSourceLibrary {
                     // Saved here since the gather, or kept at another path:
                     // the plan had nothing to weigh this copy against.
                     guard learned.gathered(home, at: path) else { throw LampSyncBundlePass.ChangedDuringPass() }
-                    try replaceDeck(at: home, with: url)
+                    let settled = bothChanged ? try settle(path, theirs: url, savedLaterHere: false) : nil
+                    try replaceDeck(at: home, with: url, remotePath: path)
+                    if let settled, let kept = settled.keptAs { learned.note(keptDeck: kept, as: settled.outcome, at: path) }
                 case .setAside:
                     damaged = try setAside(home) ?? damaged
                     continue
@@ -1255,11 +1314,12 @@ public struct LampSyncLibrarySide: LampSyncSourceLibrary {
 
     /// Replaces a deck's file in one step, so that a failure leaves the older
     /// copy and never no deck.
-    private func replaceDeck(at home: URL, with url: URL) throws {
+    private func replaceDeck(at home: URL, with url: URL, remotePath path: String) throws {
         // Hidden, and beside its place, which a rename can always reach.
         let staged = home.deletingLastPathComponent().appendingPathComponent(".installing-\(UUID().uuidString)")
         defer { try? fileManager.removeItem(at: staged) }
         try fileManager.copyItem(at: url, to: staged)
+        guard learned.gathered(home, at: path) else { throw LampSyncBundlePass.ChangedDuringPass() }
         let failure = exclusiveMoves.plainRename(staged.path, home.path)
         guard failure == 0 else { throw POSIXError(POSIXErrorCode(rawValue: failure) ?? .EIO) }
     }
@@ -1382,6 +1442,8 @@ public struct LampSyncLibrarySide: LampSyncSourceLibrary {
                 // Nothing goes back up at this path, which now holds what
                 // was downloaded.
                 try await takeInDocument(path, from: url, agreedDigest: nil)
+            } else if LampSyncFolderLayout.kind(of: path) == .deck {
+                try installDeck(from: url, remotePath: path, bothChanged: true)
             } else {
                 try await install(path, from: url)
             }

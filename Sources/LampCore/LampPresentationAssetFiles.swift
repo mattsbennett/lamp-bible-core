@@ -78,6 +78,7 @@ public enum LampPresentationAssetFiles {
 
 public extension LampPresentationDeckStore {
     /// Removes the images no stored deck names and `keeping` doesn't give.
+    /// The versions kept beside a deck count as stored.
     /// Every stored deck is decoded before any image is removed: a damaged
     /// deck is not evidence that its images are unused, so a failed read
     /// preserves them. `keeping` names images something else still needs,
@@ -105,7 +106,7 @@ public extension LampPresentationDeckStore {
         let files = try fileManager.contentsOfDirectory(
             at: decksDirectoryURL, includingPropertiesForKeys: [.isRegularFileKey, .isSymbolicLinkKey],
             options: [.skipsHiddenFiles]
-        ).filter { $0.pathExtension.lowercased() == LampPresentationDeckPortableLayout.deckExtension }
+        ).filter { $0.pathExtension.lowercased() == LampPresentationDeckPortableLayout.deckExtension || Self.isKeptVersion($0) }
         for file in files {
             let values = try file.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey])
             guard values.isRegularFile == true, values.isSymbolicLink != true else { continue }

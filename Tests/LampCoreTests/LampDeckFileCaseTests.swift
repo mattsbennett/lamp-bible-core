@@ -237,12 +237,21 @@ struct LampDeckFileCaseTests {
         )
         #expect(try LampPresentationDeckSync.importDecks(from: backup, into: mac.library.rootURL) == [])
         try #require(try names(mac) == ["talk.lampdeck"])
+        _ = try await mac.pass()
+        // The one that lost is kept, and said to be.
+        #expect(mac.lastOutcome?.failures.count == 1)
+        #expect(mac.lastOutcome?.failures.first?.hasSuffix("kept beside it, as “Talk.lampdeck.kept”.") == true)
+        let kept = store(mac).decksDirectoryURL.appendingPathComponent("Talk.lampdeck.kept")
+        #expect(LampPresentationDeckStore.stated(in: try Data(contentsOf: kept))?.title == (restored > 1_000 ? "Server" : "Restored"))
         try await settle([mac, other])
         let newest = restored > 1_000 ? "Restored" : "Server"
         #expect(try body(mac, upper) == newest)
         #expect(mac.store.body(at: lower) == nil)
         for each in [mac, other] { #expect(try store(each).decks().map(\.title) == [newest]) }
     }
+
+    private let wayOut = "Where its newest version is, export it, delete it, let Lamp sync, then import it. "
+        + "That deletes the versions on your other devices, so export any you want from those first."
 
     /// A library that already has both, as an older Lamp left it, keeps what
     /// each Mac has until the person says which is the newest.
@@ -260,7 +269,7 @@ struct LampDeckFileCaseTests {
         _ = try await mac.store.write(bundle.encoded(), to: LampSyncFolderLayout.bundlePath, condition: .unconditional)
         try store(mac).save(deck("talk", title: "Newest"))
         let reason = "the server has it in files whose names differ only in case, “Talk.lampdeck” and “talk.lampdeck”, "
-            + "so it isn’t synced. Where its newest version is, export it, delete it, let Lamp sync, then import it."
+            + "so it isn’t synced. " + wayOut
         for _ in 0..<2 {
             for (client, title) in [(mac, "Newest"), (other, "First")] {
                 _ = try await client.pass()
@@ -270,6 +279,15 @@ struct LampDeckFileCaseTests {
         }
         #expect(try body(mac, upper) == "Left behind")
         #expect(try body(mac, lower) == "First")
+
+        // One with neither takes neither, and is told the same.
+        let empty = try Client(sharing: mac.store)
+        defer { empty.remove() }
+        _ = try await empty.pass()
+        #expect(try store(empty).decks().isEmpty)
+        #expect(empty.lastOutcome?.failures == [upper, lower].map {
+            "\($0): another file in the library differs from it only in case: \(upper), \(lower). \(wayOut)"
+        })
 
         // What the message says to do.
         let exported = try #require(try store(mac).deck(id: "talk"))
@@ -298,6 +316,75 @@ struct LampDeckFileCaseTests {
                 "\(upper): another file in the library differs from it only in case: \(lower)",
             ])
         }
+    }
+
+    private final class ServerThatAnswersShort: LampSyncLibraryPassInstallChecksTests.MemoryStore, @unchecked Sendable {
+        private let lock = NSLock()
+        private var short: (path: String, times: Int)?
+        func shorten(_ path: String, times: Int) { lock.withLock { short = (path, times) } }
+
+        override func read(path: String) async throws -> LampSyncRemoteFile? {
+            guard let file = try await super.read(path: path) else { return nil }
+            let isShort = lock.withLock {
+                guard let left = short, left.path == path, left.times > 0 else { return false }
+                short = (path, left.times - 1)
+                return true
+            }
+            return isShort ? LampSyncRemoteFile(data: file.data.prefix(8), revision: file.revision) : file
+        }
+    }
+
+    /// Whose the server's copy is, asked and answered with part of it. Once
+    /// is asked again. The same answer twice is refused, and not asked for
+    /// a third time.
+    @Test(arguments: [1, 2])
+    func aShortReadOfTheOtherSpellingIsAskedForAgain(times: Int) async throws {
+        let server = ServerThatAnswersShort()
+        let mac = try Client(sharing: server)
+        defer { mac.remove() }
+        let other = try Client(sharing: server)
+        defer { other.remove() }
+        try place(deck("talk", title: "First"), named: "Talk.lampdeck", in: other, at: 1_000)
+        try await settle([other])
+        try place(deck("talk", title: "Mine"), named: "talk.lampdeck", in: mac, at: 3_000_000_000)
+        server.shorten(upper, times: times)
+        for pass in 1...times {
+            _ = try await mac.pass()
+            #expect(mac.lastOutcome?.deferred == (pass == 1 ? [upper] : []))
+            #expect(mac.lastOutcome?.failures == (pass == 1 ? [] : [
+                "\(upper): Lamp can’t tell which presentation the server’s copy holds, so it wasn’t installed.",
+            ]))
+            #expect(try store(mac).decks().map(\.title) == ["Mine"])
+            #expect(try body(mac, upper) == "First" && server.body(at: lower) == nil)
+        }
+        let reads = server.reads(of: upper)
+        _ = try await mac.pass()
+        #expect(try body(mac, upper) == (times == 1 ? "Mine" : "First"))
+        if times == 2 { #expect(server.reads(of: upper) == reads) }
+    }
+
+    /// `é` in one scalar on the server, and in two in the names Apple lists.
+    @Test func aNameWhoseAccentIsWrittenAnotherWayIsNotReadEveryPass() async throws {
+        let mac = try Client()
+        defer { mac.remove() }
+        let path = "Workspaces/Presentations/caf\u{E9}.lampdeck"
+        let theirs = try LampPresentationDeckStore.encodedUnvalidated(deck("caf\u{E9}", title: "First"))
+        let revision = try #require(try await mac.store.write(theirs, to: path, condition: .ifAbsent))
+        try await mac.store.seed(.init(manifest: LampSyncLibraryManifest().recordingWrite(
+            path, revision: revision, replacing: nil, at: 1_000_000
+        )))
+        _ = try await mac.pass()
+        #expect(try store(mac).decks().map(\.title) == ["First"])
+        let reads = mac.store.reads(of: path)
+        for _ in 0..<2 {
+            try await mac.expectQuietPass()
+            #expect(mac.store.reads(of: path) == reads)
+        }
+        // It is still synced at the server's path.
+        try store(mac).save(deck("caf\u{E9}", title: "Second"))
+        _ = try await mac.pass()
+        #expect(try body(mac, path) == "Second")
+        #expect(mac.store.paths.filter { $0.hasSuffix(".lampdeck") } == [path])
     }
 
     /// A second name for a deck's file is no more its own than a copy is.

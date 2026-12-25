@@ -541,6 +541,32 @@ struct LampSyncLibrarySideTests {
         )
     }
 
+    /// Saved again once the version it replaces is being kept, before the
+    /// server's goes in.
+    @Test func aDeckSavedWhileItsOldVersionIsKeptStays() async throws {
+        let (library, root, workspace) = try makeLibrary()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let path = "Workspaces/Presentations/sunday.lampdeck"
+        let home = LampPresentationDeckStore(rootURL: root).deckFileURL(for: "sunday")
+        let incoming = workspace.appendingPathComponent("incoming")
+        try FileManager.default.createDirectory(at: home.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try Data(#"{"id":"sunday","title":"Mine"}"#.utf8).write(to: home)
+        try Data(#"{"id":"sunday","title":"Theirs"}"#.utf8).write(to: incoming)
+        let learned = LampSyncLibrarySide.Learned()
+        learned.note(gatheredDecks: [LampExactID(path): try LampDatabaseFileRevision(url: home)])
+        let newest = Data(#"{"id":"sunday","title":"Saved now"}"#.utf8), system = LampExclusivePlacement.Moves.system
+        let side = LampSyncLibrarySide(
+            library: library, workspace: workspace, learned: learned,
+            exclusiveMoves: .init(rename: { from, to in
+                if to.hasSuffix(".kept") { try? newest.write(to: home, options: .atomic) }
+                return system.rename(from, to)
+            }, link: system.link, plainRename: system.plainRename)
+        ) { _ in Data() }
+        await #expect(throws: LampSyncBundlePass.ChangedDuringPass.self) { try await side.reconcile([path: incoming]) }
+        #expect(try Data(contentsOf: home) == newest)
+        #expect(learned.keptDecks.isEmpty)
+    }
+
     /// The older copy goes only as the newer one takes its place.
     @Test func aDeckThatCannotBeReplacedStaysAsItWas() async throws {
         let (library, root, workspace) = try makeLibrary()

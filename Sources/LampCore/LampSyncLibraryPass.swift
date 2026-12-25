@@ -881,7 +881,10 @@ public struct LampSyncLibraryPass {
         if syncsDecks {
             deckRefusals.record(&outcome, source: source)
             outcome.deferred.append(contentsOf: unansweredDecks)
+            // One whose date alone moved leaves nothing to start another pass.
+            outcome.deferred.append(contentsOf: outcome.changedDuringPass.filter { LampSyncFolderLayout.kind(of: $0) == .deck })
             reportDamagedDecks(damagedDecks, replaced: learned.replacedDecks, in: &outcome)
+            reportKeptDecks(learned.keptDecks, in: &outcome)
         }
         // Wait for imports and retries to finish. Nothing in this report
         // feeds the file plan, the removal queue or the committed manifest.
@@ -963,6 +966,21 @@ public struct LampSyncLibraryPass {
         }
     }
 
+    /// Says of each deck changed on both sides which version won, and where
+    /// the other one is.
+    private func reportKeptDecks(
+        _ kept: [(path: String, keptAs: String, outcome: LampPresentationDeckConflict)],
+        in outcome: inout LampSyncBundlePass.Outcome
+    ) {
+        for (path, keptAs, settled) in kept where settled != .none {
+            let won = settled == .sendsOurs
+                ? "The version on \(here) was saved later, so it stays. The other one was"
+                : "The other device\u{2019}s version was saved later, so Lamp brought it down. The one from \(here) was"
+            outcome.failures.append("\(path): it was changed on \(here) and on another device. \(won) kept beside it, "
+                + "as \u{201C}\(keptAs)\u{201D}.")
+        }
+    }
+
     private struct GatheredLibrary {
         var workspaceGate: LampSyncWorkspaceGate.Result?
         var workspaceObservations = LampSyncWorkspaceInventory.Observed()
@@ -1005,8 +1023,7 @@ public struct LampSyncLibraryPass {
             guard spellings.count == 1 else {
                 let names = spellings.sorted().map { "\u{201C}\(LampPath.splitLast($0).name)\u{201D}" }
                 result.gathered.refused[file.path] = "the server has it in files whose names differ only in case, "
-                    + names.joined(separator: " and ") + ", so it isn\u{2019}t synced. Where its newest version is, export it, "
-                    + "delete it, let Lamp sync, then import it."
+                    + names.joined(separator: " and ") + ", so it isn\u{2019}t synced. \(LampSyncBundlePass.twoSpellingsWayOut)"
                 continue
             }
             // Read once: the file then has the member's name, or its ID is
@@ -1014,12 +1031,19 @@ public struct LampSyncLibraryPass {
             let revision = manifest.entry(at: member)?.revision
             do {
                 let known = deckRefusals.remembered(member, at: revision, in: source)
-                if known.seen { if known.id.map({ LampExactID.same($0, id) }) != true { continue } }
+                if LampPresentationDeckStore.sameName(LampPath.splitLast(member).name, file.url.lastPathComponent) {
+                    // One name, its accents written another way.
+                } else if known.seen { if known.id.map({ LampExactID.same($0, id) }) != true { continue } }
                 else if let copy = try await store.read(path: member) {
                     let stated = LampPresentationDeckStore.stated(in: copy.data)
                     guard let stated, LampExactID.same(stated.id, id) else {
-                        if let revision = copy.revision ?? revision { result.readDecks.append((member, revision, stated)) }
-                        else { result.gathered.withheld.insert(member) }
+                        let revision = copy.revision ?? revision
+                        if let revision { result.readDecks.append((member, revision, stated)) }
+                        // It can have come short, so it is asked for again.
+                        if stated == nil, revision.map({ deckRefusals.cameUnreadable(member, at: $0, in: source) }) != true {
+                            result.unansweredDecks.append(member)
+                            result.gathered.withheld.insert(member)
+                        } else if revision == nil { result.gathered.withheld.insert(member) }
                         continue
                     }
                 }
@@ -1671,19 +1695,21 @@ public struct LampSyncLibraryPass {
                     if !deckLedger.deletes(id, modifiedAt: date) { removals[id] = nil }
                 }
                 deckDates.append((file.path, date))
-                // A deck restored or made again here has no agreement to say
-                // which copy is the newer. The later save wins.
+                // Where both copies changed, or no agreement says which did,
+                // the later save wins.
                 if let entry = manifest.entry(at: file.path), let revision = entry.revision,
-                   agreed.record(file.path, in: source)?.effectiveRevision == nil,
                    LampSyncSavedAt.prefersLocalInstall(savedAt: LampSyncSavedAt.milliseconds(date), over: entry) {
                     result.gathered.preferredOver[LampExactID(file.path)] = revision
                 }
                 gatheredDecks[LampExactID(file.path)] = try? LampDatabaseFileRevision(url: file.url)
             }
-            result.gathered.isSameItem = { [ids = decks.ids] path, fetched in
+            result.gathered.givesWay = { [ids = decks.ids] path, fetched in
                 guard LampSyncFolderLayout.kind(of: path) == .deck else { return true }
-                let stated = (try? Data(contentsOf: fetched)).flatMap(LampPresentationDeckSync.statedID)
-                return ids[path].map { LampExactID.same($0, stated) } ?? false
+                let stated = LampPresentationDeckSync.statedID(in: try Data(contentsOf: fetched))
+                guard ids[path].map({ LampExactID.same($0, stated) }) == true else { return false }
+                let settled = try passLibrary.settle(path, theirs: fetched, savedLaterHere: true)
+                if let kept = settled.keptAs { learned.note(keptDeck: kept, as: settled.outcome, at: path) }
+                return settled.outcome == .sendsOurs
             }
             for (deckID, deletedAt) in removals {
                 // Any other ID's deck was published under a name that several

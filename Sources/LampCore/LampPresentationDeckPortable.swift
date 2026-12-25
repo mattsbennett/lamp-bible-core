@@ -88,6 +88,32 @@ public extension LampPresentationDeckStore {
         try? JSONDecoder().decode(StatedDeck.self, from: data)
     }
 
+    /// The name one of a deck's kept versions has beside it. It doesn't end as
+    /// a deck's does, so no listing takes it for one, in an older Lamp either.
+    internal static func keptVersion(_ number: Int, besideDeckAt home: URL) -> URL {
+        home.appendingPathExtension(number == 1 ? "kept" : "kept-\(number)")
+    }
+
+    internal static func isKeptVersion(_ url: URL) -> Bool {
+        let ending = url.pathExtension
+        return (ending == "kept" || ending.hasPrefix("kept-"))
+            && url.deletingPathExtension().pathExtension.lowercased() == LampPresentationDeckPortableLayout.deckExtension
+    }
+
+    /// Whether two files say the same, however each is written: its fields in
+    /// another order, or spaced another way. What this version can't read
+    /// of a later one's deck counts as well.
+    internal static func saysTheSame(_ one: Data, _ other: Data) -> Bool {
+        func sorted(_ data: Data) -> Data? {
+            guard let object = try? JSONSerialization.jsonObject(with: data),
+                  JSONSerialization.isValidJSONObject(object) else { return nil }
+            return try? JSONSerialization.data(withJSONObject: object, options: [.sortedKeys])
+        }
+        if one == other { return true }
+        guard let one = sorted(one) else { return false }
+        return one == sorted(other)
+    }
+
     /// Whether the file at `url`, in the decks folder, is the own file of the
     /// deck it states: the one the store opens when asked for that ID.
     ///
@@ -113,7 +139,7 @@ public extension LampPresentationDeckStore {
 
     /// Both names go through a URL, which spells an accent one way on Apple
     /// whichever way it was written, as the names of listed files are.
-    private static func sameName(_ one: String, _ other: String) -> Bool {
+    internal static func sameName(_ one: String, _ other: String) -> Bool {
         let folder = URL(fileURLWithPath: "/")
         return LampExactID.same(
             folder.appendingPathComponent(one).lastPathComponent, folder.appendingPathComponent(other).lastPathComponent
@@ -236,6 +262,22 @@ enum LampPresentationDeckFileChange: Equatable, Sendable {
         case (.delete, .own), (.pathDeletion(ledgerNames: true), .own): .remove
         case (.pathDeletion(ledgerNames: false), .own): .refuse
         }
+    }
+}
+
+/// What becomes of a deck both this device and the server changed. The later
+/// save wins, and the version that loses is kept beside the deck.
+/// (`Verification/SyncMerge.lean`: `deckConflict`.)
+enum LampPresentationDeckConflict: String, Sendable {
+    /// Both say the same, and the server's copy is taken so nothing is sent.
+    case none
+    /// This device's version goes up, and the server's is kept.
+    case sendsOurs
+    /// The server's version comes down, and this device's is kept.
+    case takesTheirs
+
+    init(sayTheSame: Bool, savedLaterHere: Bool) {
+        self = sayTheSame ? .none : savedLaterHere ? .sendsOurs : .takesTheirs
     }
 }
 

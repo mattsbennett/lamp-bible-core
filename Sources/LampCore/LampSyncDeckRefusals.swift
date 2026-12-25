@@ -109,10 +109,12 @@ struct LampSyncDeckRefusals {
         read: [(path: String, revision: String, deck: LampPresentationDeckStore.StatedDeck?)] = [],
         into files: inout LampSyncBundlePass.Gathered
     ) {
-        previous.removeAll { entry in read.contains { entry.isAt($0.path, in: source) } }
-        previous += read.map {
-            Entry(source: source, path: $0.path, revision: $0.revision, deck: $0.deck?.id, title: $0.deck?.title)
+        let looked = read.map {
+            Entry(source: source, path: $0.path, revision: $0.revision, deck: $0.deck?.id, title: $0.deck?.title,
+                  pending: $0.deck == nil && !cameUnreadable($0.path, at: $0.revision, in: source) ? true : nil)
         }
+        previous.removeAll { entry in read.contains { entry.isAt($0.path, in: source) } }
+        previous += looked
         for entry in previous where LampExactID.same(entry.source, source) && entry.pending != true {
             do {
                 _ = try LampSyncDeckRefusal.action(
@@ -138,6 +140,14 @@ struct LampSyncDeckRefusals {
         return (entry != nil, entry?.deck)
     }
 
+    /// Whether an earlier pass was given this very revision and found no ID
+    /// in it, so that another such answer is no short read.
+    func cameUnreadable(_ path: String, at revision: String, in source: String) -> Bool {
+        previous.contains {
+            $0.isAt(path, in: source) && $0.deck == nil && LampSyncConditionalWrite.namesSameRevision($0.revision, revision)
+        }
+    }
+
     /// Adds what an earlier pass refused to this one's report, and remembers
     /// what this one refused. The bundle and records are already committed,
     /// so a cache that cannot be written leaves the pass as it is.
@@ -153,10 +163,7 @@ struct LampSyncDeckRefusals {
                 source: source, path: path, revision: revision,
                 deck: refusal.arriving?.id, title: refusal.arriving?.title
             )
-            if refusal.reason == .unreadable, !previous.contains(where: {
-                $0.isAt(path, in: source) && $0.deck == nil
-                    && LampSyncConditionalWrite.namesSameRevision($0.revision, revision)
-            }) { entry.pending = true }
+            if refusal.reason == .unreadable, !cameUnreadable(path, at: revision, in: source) { entry.pending = true }
             replaced.insert(LampExactID(path))
             added.append(entry)
         }

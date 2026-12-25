@@ -51,12 +51,17 @@ same agent would make another.
   that was saved after the deletion holds it off.
 - A deck the server has under both spellings isn't synced, and the person is
   told. Either copy can hold words the other lacks. Exporting the newest
-  version, deleting the deck, syncing and importing it again leaves one.
+  version, deleting the deck, syncing and importing it again leaves one, and
+  deletes what the other devices had.
 - A deck saved here while the server's copy comes down is kept for that pass,
-  and the next one weighs the two. Where this device has no record of agreeing
-  with the server's copy, as after a restore, the later save wins. Where it
-  has one and both copies have changed since, the server's wins, and the words
-  here are not kept.
+  and the next one weighs the two.
+- Where a deck changed here and on the server, or no record says which did, the
+  later save wins and the other version is kept beside it as
+  `<name>.lampdeck.kept`, then `.kept-2`. The server's version counts as
+  saved when it was sent, so it can win over one saved here after it.
+  Lamp never syncs, lists or removes a kept version, so each conflict adds at
+  most one, none twice, and at a thousand for one deck the next conflict waits
+  until some are moved.
 - A file renamed or copied by hand is left alone and not synced. Deleting its
   deck says which file it is in.
 - The phone's mirror of the server's decks still writes by name.

@@ -6146,6 +6146,68 @@ theorem noDeletionTakesAFileThatStatesNoID (ledgerNames : Bool) :
       ∧ deckFileAction (.pathDeletion ledgerNames) .unstated = .refuse := by
   cases ledgerNames <;> exact ⟨rfl, rfl⟩
 
+/-! ### A deck both sides changed
+
+`LampPresentationDeckConflict`: the later save wins, and the version that
+loses is kept beside the deck here. Slides can't be merged, so one of the two
+has to give way, and a clock can be wrong about which. `sayTheSame` is of what
+the files say, however each is written. -/
+
+inductive DeckConflict where
+  -- `none` takes the server's copy, which says what the one here does.
+  | none | sendsOurs | takesTheirs
+  deriving DecidableEq, Repr
+
+def deckConflict (sayTheSame savedLaterHere : Bool) : DeckConflict :=
+  if sayTheSame then .none else if savedLaterHere then .sendsOurs else .takesTheirs
+
+-- What each side holds, a version by what it says, and those kept here.
+structure DeckSides where
+  here : Nat
+  server : Nat
+  kept : List Nat
+  deriving DecidableEq, Repr
+
+def keepVersion (version : Nat) (kept : List Nat) : List Nat :=
+  if version ∈ kept then kept else version :: kept
+
+def settleDeck (s : DeckSides) (savedLaterHere : Bool) : DeckSides :=
+  match deckConflict (s.here == s.server) savedLaterHere with
+  | .none => ⟨s.server, s.server, s.kept⟩
+  | .sendsOurs => ⟨s.here, s.here, keepVersion s.server s.kept⟩
+  | .takesTheirs => ⟨s.server, s.server, keepVersion s.here s.kept⟩
+
+theorem aVersionIsKept (version : Nat) (kept : List Nat) : version ∈ keepVersion version kept := by
+  unfold keepVersion; split <;> simp_all
+
+theorem noKeptVersionGoes (v version : Nat) (kept : List Nat) (h : v ∈ kept) : v ∈ keepVersion version kept := by
+  unfold keepVersion; split <;> simp_all
+
+-- Whatever the clocks say, both versions are still here, and any kept before.
+theorem aDeckConflictDropsNoVersion (s : DeckSides) (savedLaterHere : Bool) :
+    ∀ v, v = s.here ∨ v = s.server ∨ v ∈ s.kept →
+      v = (settleDeck s savedLaterHere).here ∨ v ∈ (settleDeck s savedLaterHere).kept := by
+  intro v holds
+  by_cases same : s.here = s.server <;> cases savedLaterHere <;>
+    rcases holds with rfl | rfl | held <;>
+    simp_all [settleDeck, deckConflict, aVersionIsKept, noKeptVersionGoes]
+
+-- Both sides then hold one version, so no pass has anything to send or keep.
+theorem aSettledDeckStaysSettled (s : DeckSides) (first second : Bool) :
+    (settleDeck s first).here = (settleDeck s first).server
+      ∧ settleDeck (settleDeck s first) second = settleDeck s first := by
+  by_cases same : s.here = s.server <;> cases first <;> simp [settleDeck, deckConflict, same]
+
+-- A conflict keeps one version at most, and none twice.
+theorem aConflictKeepsOneVersionOnce (s : DeckSides) (savedLaterHere : Bool) (once : s.kept.Nodup) :
+    (settleDeck s savedLaterHere).kept.Nodup
+      ∧ (settleDeck s savedLaterHere).kept.length ≤ s.kept.length + 1 := by
+  have kept (version : Nat) :
+      (keepVersion version s.kept).Nodup ∧ (keepVersion version s.kept).length ≤ s.kept.length + 1 := by
+    unfold keepVersion; split <;> simp_all
+  by_cases same : s.here = s.server <;> cases savedLaterHere <;>
+    simp [settleDeck, deckConflict, same, once, kept]
+
 -- A copy no library deletes survives any tombstone and goes back up, which
 -- supersedes the tombstone; the plan never asks for a deletion the library
 -- refuses, which would be refused again on every pass.
@@ -8660,6 +8722,11 @@ def localDeletionName : LocalDeletion → String
         | .nothing => "nothing" | .place => "place" | .replace => "replace" | .remove => "remove" | .refuse => "refuse"
         | .setAside => "setAside"
       IO.println <| conformanceLine "deckFileAction" [name, holds, action]
+  for same in [true, false] do
+    for later in [true, false] do
+      let settled := match deckConflict same later with
+        | .none => "none" | .sendsOurs => "sendsOurs" | .takesTheirs => "takesTheirs"
+      IO.println <| conformanceLine "deckConflict" [toString same, toString later, settled]
 
 -- One copy of a review over marks 1 and 2 and a clearance 10 of mark 1, as
 -- a copy really is: a retired mark is not held, and neither is a clearance

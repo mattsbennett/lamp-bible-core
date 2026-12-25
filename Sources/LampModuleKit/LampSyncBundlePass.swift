@@ -289,9 +289,11 @@ public struct LampSyncBundlePass {
         public var moduleDigestsByPath: [LampExactID: Set<String>]?
         /// Each local pick wins only against the manifest revision it postdates.
         package var preferredOver: [LampExactID: String] = [:]
-        /// Whether a fetched copy is of the item held at this path, where the
-        /// path alone can't say. One that isn't is never written over.
-        package var isSameItem: ((_ path: String, _ fetched: URL) -> Bool)?
+        /// Asked before a fetched copy gives way to the later one held here.
+        /// False where it may not, as of another item than the path's here:
+        /// it is then taken in as any other. A client that keeps what loses
+        /// does it now, and a throw leaves both copies where they are.
+        package var givesWay: ((_ path: String, _ fetched: URL) throws -> Bool)?
         /// A module can need an attachment to re-export before its planned
         /// download. Accept the same response once the library has placed it.
         package var fetchedMedia: ((String) -> (url: URL, revision: String?, digest: String)?)?
@@ -689,6 +691,7 @@ public struct LampSyncBundlePass {
             let named = spellings.sorted().joined(separator: ", ")
             for path in spellings {
                 collisions[path] = "another file in the library differs from it only in case: \(named)"
+                    + (LampSyncFolderLayout.kind(of: path) == .deck ? ". \(Self.twoSpellingsWayOut)" : "")
             }
         }
         // Nor is a deck taken where this device holds one under the other
@@ -1451,6 +1454,10 @@ public struct LampSyncBundlePass {
         return !others.contains { $0 != path && folded($0) == spelling }
     }
 
+    /// What the person can do about a deck the server has under two spellings.
+    package static let twoSpellingsWayOut = "Where its newest version is, export it, delete it, let Lamp sync, then "
+        + "import it. That deletes the versions on your other devices, so export any you want from those first."
+
     /// A path as the pass compares spellings: composed, and lowercased, as a
     /// case- and normalization-insensitive server or volume sees it.
     package static func folded(_ path: String) -> String { path.precomposedStringWithCanonicalMapping.lowercased() }
@@ -1533,7 +1540,7 @@ public struct LampSyncBundlePass {
                 // manifest's date to replace a different revision.
                 if let expected = gathered.preferredOver[LampExactID(path)],
                    LampSyncConditionalWrite.namesSameRevision(file.revision, expected),
-                   gathered.isSameItem?(path, file.url) ?? true, let held = local[path] {
+                   let held = local[path], try gathered.givesWay?(path, file.url) ?? true {
                     ahead[path] = held.url
                     outcome.keptLocal.append(path)
                     outcome.reconciled.append(path)
@@ -1552,6 +1559,9 @@ public struct LampSyncBundlePass {
         let republish: [String: URL]
         do {
             republish = try await library.reconcile(downloaded)
+        } catch is ChangedDuringPass where downloaded.keys.allSatisfy({ LampSyncFolderLayout.kind(of: $0) == .deck }) {
+            outcome.changedDuringPass.append(contentsOf: downloaded.keys)
+            return (ahead, fetchedRevisions)
         } catch {
             for path in downloaded.keys where LampSyncFolderLayout.kind(of: path) == .deck {
                 guard let incoming = fetchedRevisions[path] ?? listing[path] else { continue }

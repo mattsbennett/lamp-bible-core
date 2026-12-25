@@ -482,4 +482,5 @@ server's row for it is repeated, and when the words will go out as written.
 0211 (a deck is refused rather than renamed when its file is taken) covers
 why two decks can be given one filename, why neither is moved, and which
 files a save, a sync, a restore and a deletion leave alone. It also covers
-what becomes of a damaged deck file.
+what becomes of a damaged deck file, and of the version that loses when two
+devices changed one deck.

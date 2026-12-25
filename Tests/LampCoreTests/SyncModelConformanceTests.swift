@@ -108,7 +108,7 @@ struct SyncModelConformanceTests {
         "selectedCandidateIndex", "moduleFolderListing", "initialSync",
         "mediaBatchComplete", "referencedMediaPhaseComplete", "macHighlightAllowsPublish", "archiveCaptureChoice",
         "sameColumn", "manifestMerge", "recordWrite", "adoptFile", "pruneTombstone",
-        "filePlanAction", "fetchModulePicture", "installedModuleSavedAt", "prefersLocalInstall", "deleteTarget", "deckFileAction", "listedRevision", "fetchedAgain", "recordsAdeletion",
+        "filePlanAction", "fetchModulePicture", "installedModuleSavedAt", "prefersLocalInstall", "deleteTarget", "deckFileAction", "deckConflict", "listedRevision", "fetchedAgain", "recordsAdeletion",
         "reviewWording", "reviewRouting", "reviewFate",
         "deletionNotCarriedOut", "settingsUpdate", "bundlePathHolds", "directoryWrite",
         "directoryDelete", "emptyBundlePath", "versionMerges", "settingsWrite", "versionMerge",
@@ -1492,6 +1492,9 @@ struct SyncModelConformanceTests {
         ]
         try conform("deckFileAction") { f in
             try #require(changes[f[0]]).action(over: #require(held[f[1]])).rawValue == f[2]
+        }
+        try conform("deckConflict") { f in
+            LampPresentationDeckConflict(sayTheSame: f[0] == "true", savedLaterHere: f[1] == "true").rawValue == f[2]
         }
     }
 

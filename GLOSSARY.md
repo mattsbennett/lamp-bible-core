@@ -347,6 +347,11 @@ A slide presentation made in Lamp, kept in the reader's **Library**.
 _Avoid_: presentation (for the file), slideshow
 _In code_: presentation (`LampPresentationDeck`)
 
+**Kept version**:
+What a **Deck** said on the side that lost, when this device and another both
+changed it. It stays in a file beside the deck, on one device, and never syncs.
+_Avoid_: backup, conflicted copy
+
 **Studio**:
 The editor where a **Deck**'s slides are made and changed.
 _Avoid_: designer, editor (alone)
