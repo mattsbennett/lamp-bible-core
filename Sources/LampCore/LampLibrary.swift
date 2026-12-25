@@ -4328,9 +4328,11 @@ public actor LampLibrary {
 
     private func mergeImportedWritings(
         _ devotionals: [LampDevotional], destination: String, forSync: Bool, firstConversion: Bool,
-        presentAt: Int64? = nil, refusedIDs: Set<LampExactID> = [], in db: Database
+        presentAt: Int64? = nil, refusedIDs: Set<LampExactID> = [], adopting: Bool = false, in db: Database
     ) throws -> (result: WritingImportResult, offers: [String: String]) {
         if forSync { try turnLedger(db) }
+        // An installed copy being converted can have come from anywhere.
+        let unmet = try forSync && !adopting ? LampSyncUnmetCollections(db, at: Self.syncingAt) : nil
         var answered = refusedIDs
         var heldItems: [HeldItem] = []
         let imported: [LampDevotional] = try devotionals.compactMap { devotional in
@@ -4400,6 +4402,9 @@ public actor LampLibrary {
                     throw LampLibraryError.importConflict("Your writing “\(local.title)”")
                 case .setAside, .keepLocal:
                     if outcome == .setAside { try Self.stashConflict(db, devotional: devotional) }
+                    if outcome == .keepLocal, sameContent {
+                        try unmet?.takeIn(db, .devotional, local.id, writingModule: destination)
+                    }
                     // Removing a repeat when equal writings meet is no edit.
                     // Keep the local second just as for a missing picture list.
                     if enrich || (outcome == .keepLocal && comparison.sameCore
@@ -4417,7 +4422,9 @@ public actor LampLibrary {
                     }
                 }
             }
-            return try saveImported(devotional)
+            let saved = try saveImported(devotional)
+            if let saved { try unmet?.takeIn(db, .devotional, saved.id, writingModule: destination) }
+            return saved
         }
         var beyond = RowOffers()
         if forSync {
@@ -7003,7 +7010,8 @@ public actor LampLibrary {
         case .notes(let notes, let media):
             let result = try mergeImportedNotes(
                 notes, destination: id, forSync: forSync, firstConversion: keepDeleted,
-                presentAt: adoption.presentAt, carriesMedia: media, refusedVerses: archive.refusedVerses, in: db
+                presentAt: adoption.presentAt, carriesMedia: media, refusedVerses: archive.refusedVerses,
+                adopting: adopting, in: db
             )
             imported = EditableModuleImportResult(
                 module: module, heldRecord: held, arrivedRecord: record,
@@ -7014,7 +7022,7 @@ public actor LampLibrary {
         case .writings(let writings):
             let (result, beyond) = try mergeImportedWritings(
                 writings, destination: id, forSync: forSync, firstConversion: keepDeleted,
-                presentAt: adoption.presentAt, refusedIDs: archive.refusedWritingIDs, in: db
+                presentAt: adoption.presentAt, refusedIDs: archive.refusedWritingIDs, adopting: adopting, in: db
             )
             imported = EditableModuleImportResult(
                 module: module, heldRecord: held, arrivedRecord: record,
@@ -8839,8 +8847,7 @@ public actor LampLibrary {
             try db.execute(sql: "DELETE FROM sync_conflicts WHERE kind = ?", arguments: [conflict.rawValue])
             change.counts.conflicts = db.changesCount
         }
-        // What comes after the erase isn't what was here before it.
-        for item in ledgerKinds { try LampSyncFirstContacts.erase(db, item) }
+        for item in ledgerKinds { try LampSyncTakenIn.erase(db, item) }
         if includingLedger {
             for item in ledgerKinds {
                 try db.execute(sql: "DELETE FROM personal_sync_ledger WHERE kind = ?", arguments: [item.rawValue])
@@ -10148,6 +10155,8 @@ public actor LampLibrary {
                     named["name"] as String, description, source["last_modified"] as Int,
                     source["created"] as Int, inherited, into
                 ])
+            let held = try Row.fetchAll(db, sql: "SELECT color, style FROM highlight_themes WHERE set_id = ?", arguments: [into])
+                .map { LampExactID(Self.highlightThemeKey(setID: into, color: $0["color"], style: $0["style"])) }
             // A theme has no edit second of its own. Use the parents' seconds.
             try db.execute(sql: """
                 INSERT INTO highlight_themes (set_id, color, style, name, description)
@@ -10160,7 +10169,7 @@ public actor LampLibrary {
             let renamed = [LampExactID(from): into]
             try Self.moveRenamedSetKeys(db, by: renamed, folding: from)
             try LampSyncDeletionMarks.moveAside(db, folding: from) { Self.renamingSet(in: $1, kind: $0, by: renamed) }
-            try LampSyncFirstContacts.rename(db) { Self.renamingSet(in: $1, kind: $0, by: renamed) }
+            try LampSyncTakenIn.rename(db, held: Set(held)) { Self.renamingSet(in: $1, kind: $0, by: renamed) }
             // Check the joined deletion so a refold makes the same decision.
             // Dating presence past the set deletion keeps even a slow clock's
             // next removal beyond the reach of this rule.
@@ -10188,7 +10197,7 @@ public actor LampLibrary {
     }
 
     /// A deletion in either set can now reach a mark or theme in the other,
-    /// but not one held here before its server was met.
+    /// but not one of this device's own at a server that never had it.
     ///
     /// One the server made that takes a mark this way stays the server's.
     /// Nobody deleted this device's mark, and no other server is told so.
@@ -11477,9 +11486,12 @@ public actor LampLibrary {
 
     private func mergeImportedNotes(
         _ notes: [LampVerseNote], destination: String, forSync: Bool, firstConversion: Bool,
-        presentAt: Int64? = nil, carriesMedia: Bool, refusedVerses: Set<Int> = [], in db: Database
+        presentAt: Int64? = nil, carriesMedia: Bool, refusedVerses: Set<Int> = [], adopting: Bool = false,
+        in db: Database
     ) throws -> (importedCount: Int, skippedCount: Int, heldItems: [HeldItem], offers: [String: String]) {
         if forSync { try turnLedger(db) }
+        // An installed copy being converted can have come from anywhere.
+        let unmet = try forSync && !adopting ? LampSyncUnmetCollections(db, at: Self.syncingAt) : nil
         var answered = refusedVerses
         var heldItems: [HeldItem] = []
         let importTimestamp = Int(Date().timeIntervalSince1970)
@@ -11532,6 +11544,7 @@ public actor LampLibrary {
                         sameContent: pair.sameContent
                     ) { answered.remove(note.reference) }
                     if outcome == .setAside { try Self.stashConflict(db, note: incoming) }
+                    if outcome == .keepLocal, pair.sameContent { try unmet?.takeIn(db, .note, id) }
                     if deleted { try Self.recordPresence(db, .note, id) }
                     skippedCount += 1
                     continue
@@ -11565,6 +11578,7 @@ public actor LampLibrary {
                     incoming.mediaJSON,
                     storedSecond,
                 ])
+            try unmet?.takeIn(db, .note, id)
             // At its own time, where that is ahead of the clock: a presence
             // behind the second it is stored as isn't read as its record.
             if !forSync || deleted || presentAt != nil {
@@ -11628,6 +11642,7 @@ public actor LampLibrary {
         var beyond: [LampExactID: [String: String]] = [:]
         try queue.write { db in
             if forSync { try turnLedger(db) }
+            let unmet = try forSync ? LampSyncUnmetCollections(db, at: Self.syncingAt) : nil
             for (setID, metadata) in sets {
                 var answeredMarks = Set<String>()
                 var answeredThemes = Set<String>()
@@ -11639,6 +11654,9 @@ public actor LampLibrary {
                     skippedCount += setHighlights.count
                     continue
                 }
+                let wasHeld = try Bool.fetchOne(
+                    db, sql: "SELECT EXISTS(SELECT 1 FROM highlight_sets WHERE id = ?)", arguments: [setID]
+                ) == true
                 // An undated empty set gets a time once. Seeing the same
                 // file again must not turn the import time into a rename.
                 var modified = metadata.lastModified
@@ -11683,6 +11701,8 @@ public actor LampLibrary {
                         forSync ? publishedModuleID : nil,
                     ])
                 if !forSync || setDeleted { try Self.recordPresence(db, .highlightSet, setID) }
+                // One here already stays this device's, whatever joins it.
+                if !wasHeld { try unmet?.takeIn(db, .highlightSet, setID) }
                 for highlight in setHighlights {
                     let color = normalizedHighlightColor(highlight.color)
                     let mark = LampVerseHighlightKey(
@@ -11705,6 +11725,7 @@ public actor LampLibrary {
                         skippedCount += 1
                         continue
                     }
+                    try unmet?.takeIn(db, .highlight, key)
                     if try mark.exists(in: db) {
                         if deleted { try Self.recordPresence(db, .highlight, key) }
                         skippedCount += 1
@@ -11732,6 +11753,7 @@ public actor LampLibrary {
                     let deleted = try forSync && Self.isDeleted(db, .highlightTheme, themeKey, itemModified: nil)
                     if deleted && !firstConversion { continue }
                     if !forSync || deleted { try Self.recordPresence(db, .highlightTheme, themeKey) }
+                    try unmet?.takeIn(db, .highlightTheme, themeKey)
                     try db.execute(sql: """
                         INSERT INTO highlight_themes (set_id, color, style, name, description)
                         VALUES (?, ?, ?, ?, ?)
@@ -12283,29 +12305,18 @@ public actor LampLibrary {
             db, to: place, now: Self.nowMilliseconds(),
             renaming: { Self.renamingSet(in: $1, kind: $0, by: renamed) }
         ) { kind in
-            var held: [LampExactID: LampSyncLedgerTurn.Held] = [:]
-            switch kind {
-            case .note, .devotional, .highlightSet:
-                let saved = switch kind {
-                case .note: "SELECT id, last_modified FROM personal_notes"
-                case .devotional: "SELECT id, last_modified FROM personal_devotionals"
-                default: "SELECT id, last_modified FROM highlight_sets"
-                }
-                for row in try Row.fetchAll(db, sql: saved) {
-                    held[LampExactID(row["id"])] = .init(second: row["last_modified"])
-                }
+            let keys: [String] = switch kind {
+            case .note: try String.fetchAll(db, sql: "SELECT id FROM personal_notes")
+            case .devotional: try String.fetchAll(db, sql: "SELECT id FROM personal_devotionals")
+            case .highlightSet: try String.fetchAll(db, sql: "SELECT id FROM highlight_sets")
             case .highlight:
-                for row in try Row.fetchAll(db, sql: "SELECT set_id, ref, sc, ec, style, color FROM highlights") {
-                    held[LampExactID(Self.highlightKey(row))] = .init()
-                }
+                try Row.fetchAll(db, sql: "SELECT set_id, ref, sc, ec, style, color FROM highlights").map(Self.highlightKey)
             case .highlightTheme:
-                for row in try Row.fetchAll(db, sql: "SELECT set_id, color, style FROM highlight_themes") {
-                    held[LampExactID(Self.highlightThemeKey(
-                        setID: row["set_id"], color: row["color"], style: row["style"]
-                    ))] = .init()
+                try Row.fetchAll(db, sql: "SELECT set_id, color, style FROM highlight_themes").map {
+                    Self.highlightThemeKey(setID: $0["set_id"], color: $0["color"], style: $0["style"])
                 }
             }
-            return held
+            return Set(keys.map { LampExactID($0) })
         }
     }
 
@@ -13038,7 +13049,7 @@ public actor LampLibrary {
         try db.execute(sql: LampSyncServersMet.schema)
         try db.execute(sql: LampSyncDeletionMarks.schema)
         try db.execute(sql: LampSyncLedgerTurn.schema)
-        try db.execute(sql: LampSyncFirstContacts.schema)
+        try db.execute(sql: LampSyncTakenIn.schema)
         try db.execute(sql: Self.personalRevisionsSchema)
         let personalNoteColumns = try Row.fetchAll(db, sql: "PRAGMA table_info(personal_notes)")
             .compactMap { $0["name"] as String? }

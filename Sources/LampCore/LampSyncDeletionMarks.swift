@@ -71,17 +71,24 @@ enum LampSyncDeletionMarks {
     /// number gets the highest given so far, so the new one can't own it.
     ///
     /// Not where the list starts: the servers an earlier library synced with
-    /// are taken to have had every deletion it made.
+    /// are taken to have had every deletion it made. Nor for a deletion in the
+    /// ledger of an item that came from the server at `place`, which is the one
+    /// about to be given a number: it can come as the pass that meets it ends.
+    /// One set aside was of something else, whatever has come from there since.
     /// (`Verification/SyncMerge.lean`: `markWhenNumbered`.)
-    static func markBeforeANumber(_ db: Database) throws {
+    static func markBeforeANumber(_ db: Database, at place: LampSyncServersMet.Place? = nil) throws {
         let highest = try highestNumber(db)
+        let contact = try place.flatMap { try LampSyncTakenIn.open(db, at: $0) }
         try db.execute(sql: """
             INSERT INTO sync_deletion_marks (kind, item_key, deleted_at, last_met)
-            SELECT kind, item_key, deleted_at, ? FROM personal_sync_ledger WHERE deleted_at IS NOT NULL
+            SELECT l.kind, l.item_key, l.deleted_at, ? FROM personal_sync_ledger l
+                WHERE l.deleted_at IS NOT NULL AND NOT EXISTS (
+                    SELECT 1 FROM sync_taken_in t WHERE t.contact = ? AND t.kind = l.kind AND t.item_key = l.item_key
+                )
             ON CONFLICT(kind, item_key) DO UPDATE SET
                 deleted_at = excluded.deleted_at, last_met = excluded.last_met
                 WHERE sync_deletion_marks.deleted_at <> excluded.deleted_at
-            """, arguments: [highest])
+            """, arguments: [highest, contact])
         try db.execute(sql: "UPDATE sync_deletions_set_aside SET last_met = ? WHERE last_met IS NULL AND server = 0",
                        arguments: [highest])
     }

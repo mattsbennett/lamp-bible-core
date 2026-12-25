@@ -330,11 +330,12 @@ extension LampSyncServersMet {
         _ db: Database, source: String, account: String?, agreed: Set<String>, apart: Set<String>
     ) throws {
         try markStarted(db)
+        let place = Place(source: source, account: account)
         guard let server = try Self(db).server(source: source, account: account) else {
-            try LampSyncDeletionMarks.markBeforeANumber(db)
+            try LampSyncDeletionMarks.markBeforeANumber(db, at: place)
             let number = try add(db, source: source, account: account)
             for path in apart.sorted() { try add(db, collection: path, at: number, settled: false) }
-            if apart.isEmpty { try LampSyncFirstContacts.end(db, at: .init(source: source, account: account)) }
+            if apart.isEmpty { try LampSyncTakenIn.end(db, at: place) }
             return
         }
         try db.execute(sql: """
@@ -343,14 +344,14 @@ extension LampSyncServersMet {
         // Whoever that was, the next stranger isn't.
         try db.execute(sql: "DELETE FROM sync_servers_met WHERE server IS NULL AND source IS NULL")
         let joining = server.collections.filter { $0.number == nil && agreed.contains($0.path) }
-        if !joining.isEmpty { try LampSyncDeletionMarks.markBeforeANumber(db) }
+        if !joining.isEmpty { try LampSyncDeletionMarks.markBeforeANumber(db, at: place) }
         for late in joining {
             try db.execute(sql: "DELETE FROM sync_servers_met WHERE server = ? AND collection = ?",
                            arguments: [server.number, late.path])
             try add(db, collection: late.path, at: server.number, settled: true)
         }
         if server.collections.allSatisfy({ $0.number != nil || agreed.contains($0.path) }) {
-            try LampSyncFirstContacts.end(db, at: .init(source: source, account: account))
+            try LampSyncTakenIn.end(db, at: place)
         }
     }
 
@@ -359,7 +360,7 @@ extension LampSyncServersMet {
     static func forget(_ db: Database) throws {
         try db.execute(sql: "DELETE FROM sync_servers_met")
         try LampSyncLedgerTurn.forget(db)
-        try LampSyncFirstContacts.forget(db)
+        try LampSyncTakenIn.forget(db)
         try markStarted(db)
     }
 }

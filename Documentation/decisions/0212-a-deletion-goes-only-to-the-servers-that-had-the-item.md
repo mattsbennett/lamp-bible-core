@@ -6,17 +6,20 @@ every server it visited deleted the other library's notes with its own. So the
 library lists the servers it has met, in order, and keeps beside a deletion
 which of them had this device's copy. A pass turns its ledger to its server
 before anything reads it: this device's own deletions that aren't that server's
-are set aside, and come back where they belong. A deletion heard from a server
-that never had this device's copy leaves alone an item that was here before the
-device reached that server. So the first turn to a server writes down what is
-held, before anything of the server's can be, and coming back from another
-server with this one still not met adds to it. All of this is one device's own and never syncs. The ledger's format and what a device with
-one server sends are unchanged, so older builds need no change.
+are set aside, and come back where they belong. All of this is one device's own
+and never syncs. The ledger's format and what a device with one server sends
+are unchanged, so older builds need no change.
+
+A first pass that is cut off leaves a server's items here before it is met. So
+until then the device writes down which items it took in from there, as each is
+stored. A deletion heard there takes only those, and one made here is sent there
+only of those.
 
 Where the record can't say, an item comes back once rather than a deletion
 going where it doesn't belong: a note deleted before the first pass at a server
-returns from it, and can be deleted again. In the same way an item held before a
-server was met is kept from that server's deletion once.
+returns from it, and can be deleted again. The same happens to something of this
+device's own that reached a server in a pass that was cut off and is deleted
+before that server is met.
 
 ## Considered options
 
@@ -30,6 +33,10 @@ server was met is kept from that server's deletion once.
 - **Keep everything a server deletes until it is met.** A new device whose first
   pass was cut off then brought back what the others deleted meanwhile, on all
   of them, and at every pass while a file of its own stayed refused.
+- **Write down what was here before a server was reached.** That says what its
+  deletions may take, but not which made here it is owed: a note tried out on a
+  new phone and deleted would take the Mac's note on the verse. What was brought
+  from another server since has to be added, and the server's own items with it.
 - **Write down which files, not items, came from a server.** From the first file
   taken in, a deletion there of the server's own note on a verse would take this
   device's different note on it.

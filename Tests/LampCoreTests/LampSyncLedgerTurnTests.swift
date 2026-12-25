@@ -350,6 +350,50 @@ struct LampSyncLedgerTurnTests {
         #expect(try await words(devices.traveller, 1_001_001) == "Words")
     }
 
+    /// A deletion of this device's own comes back at the first server, and one
+    /// it heard at the second. Each finds a note saved since, whose save says
+    /// so already.
+    @Test func aNoteSavedSinceIsNotDatedAgainAsADeletionComesBack() async throws {
+        let devices = try Devices()
+        defer { devices.remove() }
+        let (traveller, native) = (devices.traveller, devices.native), own = 1_001_001, heard = 1_001_002
+        func saved(_ verse: Int) async throws -> Int64? {
+            let entry = try await database(traveller).read { try LampPersonalLedgerStore.entry($0, .note, Self.key(verse)) }
+            try #require(entry?.deletedAt != nil)
+            return entry?.presentSince
+        }
+        try await devices.note(traveller, own, "Mine")
+        try await devices.atFirst()
+        try await devices.delete(traveller, own)
+        try await devices.atFirst()
+        try await devices.note(native, heard, "Theirs")
+        try await devices.atFirst(native)
+        try await devices.delete(native, heard)
+        try await devices.note(native, own, "Theirs")
+        let ownSaved = devices.now
+        try await devices.atFirst(native)
+        try await devices.atSecond()
+        try #require(try await words(traveller, own) == "Theirs")
+        try #require(try await origin(traveller, .note, Self.key(heard)) == .heard)
+
+        try await devices.atFirst()
+        #expect(try await saved(own) == ownSaved)
+        try await devices.note(traveller, heard, "Mine")
+        let heardSaved = devices.now
+        try await devices.atFirst()
+        try await devices.atSecond()
+        #expect(try await saved(heard) == heardSaved)
+        // With nothing new, neither server is written to again.
+        try await devices.settle()
+        func sent() -> [Data?] { [devices.first, devices.second].map { $0.body(at: LampSyncFolderLayout.bundlePath) } }
+        let before = sent()
+        for _ in 1...2 {
+            try await devices.atFirst()
+            try await devices.atSecond()
+        }
+        #expect(sent() == before)
+    }
+
     // MARK: - Beside the turn
 
     /// The set this device's deletion was of took another name while the
@@ -396,7 +440,7 @@ struct LampSyncLedgerTurnTests {
             ))
             try LampSyncLedgerTurn.turn(
                 db, to: place, now: deletion + 5, renaming: { $1 == "before" ? "now" : $1 },
-                holdings: { _ in [LampExactID("now"): .init()] }
+                holdings: { _ in [LampExactID("now")] }
             )
             return try Row.fetchAll(db, sql: """
                 SELECT item_key, present_since > deleted_at AS kept FROM personal_sync_ledger WHERE deleted_at IS NOT NULL

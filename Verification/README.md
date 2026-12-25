@@ -31,7 +31,7 @@ the code it describes:
   any error or warning.
 - **The model and Swift answer alike.** The model's last section prints a table
   for each decision that has a Swift counterpart: its inputs and the model's
-  answer, 32,706 cases across 132 decisions. `SyncModelConformanceTests` asks the
+  answer, 32,718 cases across 133 decisions. `SyncModelConformanceTests` asks the
   shipped Swift decision every one of those questions. A decision changed on one
   side and not the other fails the suite and names the case that differs. So
   does a table with no Swift check, or a check with no table.
@@ -739,23 +739,31 @@ own deletions that aren't the server's go aside, and none is ever forgotten
 (`noDeletionOfThisDevicesOwnIsEverForgotten`), so all it is sent is its own
 (`whatIsSentToAServerIsItsOwn`). What was only heard from the server left goes
 aside as that server's. At the one server a device always uses, nothing moves
-(`turningToTheOnlyServerMovesNothing`). A deletion heard from a server that
-never had this device's copy of the collection doesn't take an item that was
-here before the server was reached (`arrivedDeletionKeeps`), which
-`LampSyncFirstContacts` writes down then, and again on coming back from another
-server. A copy that came from the server goes by its deletions
-(`aServerMayDeleteWhatCameFromIt`), and so does everything once the server has
-this device's (`aServerThatHasTheCopyMayDeleteIt`).
+(`turningToTheOnlyServerMovesNothing`).
+
+Until a server has a number for a collection, `LampSyncTakenIn` writes down
+which of its items came from there, and that decides both ways. A deletion
+heard from the server doesn't take an item that didn't come from it
+(`arrivedDeletionKeeps`, `aServerMayDeleteWhatCameFromIt`), and one made here is
+sent to it only of an item that did (`ownDeletionBelongs`). The second is asked
+only of a deletion with no mark (`aMarkedDeletionIsJudgedByNumbersAlone`) that
+is still in the ledger. One set aside waits for the server to be met, and is
+marked then whatever has come from there since. Once the server has a number,
+only numbers are asked (`aServerWithANumberIsJudgedByItAlone`,
+`aServerThatHasTheCopyMayDeleteIt`).
 
 A second system model, `Servers`, has two servers that hold different items
 under one ID, a device at each, and one that travels between them. Every run up
 to its bound is checked, with passes among them that stop before the files are
 exchanged or are cut off right after. Whatever either library held when the two
 first met is held by everyone in the end (`firstMeetingLosesNothing`). A
-deletion made once both servers are met and hold the item reaches everyone
-(`aDeletionGoesEverywhere`). With neither met, the item can come back once and
-no more (`aDeletionIsUndoneOnceAtMost`), and at a new device's only server it
-doesn't (`whatCameFromAServerGoesWithIt`). A device that visits one server
+deletion reaches everyone where each server is met and holds the item, or the
+traveller took it in from there (`aDeletionGoesEverywhere`), as a new device
+does at its only server (`whatCameFromAServerGoesWithIt`). An item the
+traveller made and deleted itself takes nothing of a server's
+(`whatNeverCameFromAServerLeavesItsItem`). With neither server met, one of the
+traveller's own can come back once and no more
+(`aDeletionIsUndoneOnceAtMost`). A device that visits one server
 publishes what it did before there was a turn (`oneServerIsAsItWas`).
 
 ### Shared preferences
@@ -1120,7 +1128,7 @@ and writes a literal leading U+FEFF behind one so it survives reopening.
 | Writing content and media | `LampPortableDevotionalContent`, `LampDevotionalMediaReference`, `LampPortableDevotionalMedia`, `LampSyncReferencedMedia`, `LampSyncDevotionalMedia`, `LampSyncPersonalExport` | `richDevotionalBlocksKeepTheirContent`, `unchangedRichDevotionalBlockIsExact`, `movedRichSectionKeepsIdentity`, `iosRichEditStoresRevisedBlocks`, `bracketedMarkdownWithoutBlockSchemaKeepsMarkdown`, `existingMediaMetadataIsPreserved`, `mediaBatchComplete` and `referencedMediaPhaseComplete` (conformance), `failedMediaTransferBlocksCompletion`, `publishedWritingRow`, `repeatsServerRows`, `macHighlightAllowsPublish` (conformance), `emptyMacHighlightSetMayBeSkipped` | Media has no merge base; local media files and SQLite rows are separate writes |
 | Phone provider switching | `LampSyncBackendTransition`, `LampSyncEngine`, local recovery record | `deferredBackendWipe`, `backendActivationOccurs`, `backendTransition` and `cancellableRunTrace` (conformance), `pendingBackendMarker`, `newBackendAt` | The switch spans user.db, the old module store and the library, with no transaction across them; sync is suspended until a failed rollback can be recovered |
 | Personal deletions (notes, writing, highlights, themes, sets) | `LampPersonalDeletionLedger`, `LampLibrary` ledger merge and apply, `LampSyncBundleLedgers` | `tombstoneDeletes` and `mergeTombstone` (conformance: `tombstone`, `tombstoneMerge`), `mergeTombstone_comm`, `mergeTombstone_assoc`, `mergeTombstone_idem`, `exchangedLedgersAgree`, `editAfterDeletionSurvives`, `equalTimeFavoursDeletion` | Device clocks are assumed comparable; the SQL upsert is the Swift `merged(with:)` rule |
-| Deletions by server (system model, checked to a bound) | `LampSyncServersMet`, `LampSyncDeletionMarks`, `LampSyncFirstContacts`, `LampSyncLedgerTurn`, `LampLibrary` ledger merge and apply | `belongsToServer`, `collectionNumber`, `unknownCollectionNumber`, `markWhenNumbered`, `turnedDeletion` and `arrivedDeletionKeeps` (conformance), `firstMeetingLosesNothing`, `aDeletionGoesEverywhere`, `aDeletionIsUndoneOnceAtMost`, `whatCameFromAServerGoesWithIt`, `oneServerIsAsItWas` | One item, two servers and three devices; up to five or six steps. A stopped pass ends before the exchange or right after it. Collections apart, set names, clocks that disagree and an older build are held by Swift tests |
+| Deletions by server (system model, checked to a bound) | `LampSyncServersMet`, `LampSyncDeletionMarks`, `LampSyncTakenIn`, `LampSyncLedgerTurn`, `LampLibrary` ledger merge and apply | `belongsToServer`, `collectionNumber`, `unknownCollectionNumber`, `markWhenNumbered`, `turnedDeletion`, `ownDeletionBelongs` and `arrivedDeletionKeeps` (conformance), `firstMeetingLosesNothing`, `aDeletionGoesEverywhere`, `aDeletionIsUndoneOnceAtMost`, `whatCameFromAServerGoesWithIt`, `whatNeverCameFromAServerLeavesItsItem`, `oneServerIsAsItWas` | One item, two servers and three devices; up to five or six steps. A stopped pass ends before the exchange or right after it. Collections apart, set names, clocks that disagree and an older build are held by Swift tests |
 | Slide decks | `LampPresentationDeckDeletionLedger`, `LampPresentationDeckPortablePull`, macOS `LampPresentationDeckSync` | `tombstoneDeletes` (conformance: `tombstone`), `deckPull`, `deckPullNeverKeepsADeletedDeck`, `deckPullIgnoresArrivalOrder` | Assets have no ledger and are kept while any deck names them |
 | Workspace files | Core’s `LampWorkspaceFileLedger`, `LampWorkspaceSources` and `LampWorkspaceSync` | `tombstoneDeletes`, `workspaceDeletionTime`, `documentDeletionSparesALaterEdit`, `sourceAttachment`, `sourceDeletionTime`, `sourceRemoval`, `mergeFile` | Swift tests check that the inventory confirms a supported document’s absence before inferring deletion. Sources require explicit removal. |
 | Opened documents | `LampWorkspaceTextFileStore` and `LampWritingDocumentStore` | `openedDocumentSave` (conformance), `onlyForceBypassesExpectation`, `identicalTextNeverRewrites`, `unreadableNeverSaves` | Bodies represent decoded editor text. Swift tests check path safety, exact no-op spelling, exclusive recreation, locked publication generations, review preimages and ledger dates. Mac companion saves supply text or absence expectations. Swift tests cover refusal, conflict answers and review carry. |

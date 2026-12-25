@@ -20,6 +20,7 @@ struct LampSyncServersMetTests {
         private var kinds: Set<LampSyncFileKind> = []
         private var refusesReads = true
         private var isStopping = false
+        private var beforeBundle: (@Sendable () async throws -> Void)?
         struct Refused: Error {}
 
         func refuse(_ kinds: Set<LampSyncFileKind>, readsToo: Bool = true) {
@@ -27,9 +28,17 @@ struct LampSyncServersMetTests {
         }
         func stopPasses(_ stop: Bool) { refusals.withLock { isStopping = stop } }
 
+        /// Runs once, as a pass is about to name what it sent.
+        func beforeTheBundleGoes(_ hook: @escaping @Sendable () async throws -> Void) { refusals.withLock { beforeBundle = hook } }
+        var isBeforeTheBundleGoes: Bool { refusals.withLock { beforeBundle != nil } }
+
         override func write(_ data: Data, to path: String, condition: LampSyncWriteCondition) async throws -> String? {
             if path == LampSyncFolderLayout.bundlePath, case .ifRevision = condition, refusals.withLock({ isStopping }) {
                 throw Refused()
+            }
+            if path == LampSyncFolderLayout.bundlePath {
+                let hook = refusals.withLock { defer { beforeBundle = nil }; return beforeBundle }
+                try await hook?()
             }
             return try await super.write(data, to: path, condition: condition)
         }

@@ -54,13 +54,8 @@ enum LampSyncLedgerTurn {
 
     typealias Place = LampSyncServersMet.Place
 
-    /// What is held here of one kind, by ledger key.
-    typealias Holdings = (LampPersonalItemKind) throws -> [LampExactID: Held]
-
-    struct Held {
-        /// When it was saved, where the item says.
-        var second: Int?
-    }
+    /// The ledger keys of what is held here of one kind.
+    typealias Holdings = (LampPersonalItemKind) throws -> Set<LampExactID>
 
     /// Has the next pass judge every deletion again.
     static func forget(_ db: Database) throws {
@@ -90,19 +85,16 @@ enum LampSyncLedgerTurn {
         _ db: Database, to place: Place, now: Int64,
         renaming: (LampPersonalItemKind, String) -> String, holdings: Holdings
     ) throws {
-        var known: [LampPersonalItemKind: [LampExactID: Held]] = [:]
-        func allHeld(_ kind: LampPersonalItemKind) throws -> [LampExactID: Held] {
-            if let there = known[kind] { return there }
-            let there = try holdings(kind)
-            known[kind] = there
-            return there
+        var known: [LampPersonalItemKind: Set<LampExactID>] = [:]
+        func isHeld(_ item: Item) throws -> Bool {
+            if known[item.kind] == nil { known[item.kind] = try holdings(item.kind) }
+            return known[item.kind]?.contains(LampExactID(item.key)) == true
         }
-        func held(_ item: Item) throws -> Held? { try allHeld(item.kind)[LampExactID(item.key)] }
         // The copy's own save outlives a deletion taken from its row. With no
         // copy here the time is of no use to another server.
         func takeOut(_ item: Item) throws {
             let (kind, key) = (item.kind, item.key)
-            if item.presentSince != nil, try held(item) != nil {
+            if item.presentSince != nil, try isHeld(item) {
                 try db.execute(sql: "UPDATE personal_sync_ledger SET deleted_at = NULL WHERE kind = ? AND item_key = ?",
                                arguments: [kind.rawValue, key])
             } else {
@@ -128,7 +120,7 @@ enum LampSyncLedgerTurn {
             for heard in try rows("m.kind IS NOT NULL AND m.last_met IS NULL") {
                 // One whose item is still held was never carried out. It is
                 // heard again there, and must find the item as it left it.
-                if let left, heard.isStanding, try held(heard) == nil {
+                if let left, heard.isStanding, try !isHeld(heard) {
                     try LampSyncDeletionMarks.setAside(db, heard.from(left.number))
                 }
                 try takeOut(heard)
@@ -137,9 +129,6 @@ enum LampSyncLedgerTurn {
         }
 
         let server = met.server(source: place.source, account: place.account)
-        try LampSyncFirstContacts.note(
-            db, at: place, isMet: server != nil, arriving: last != nil && !isStillAt(place, last), holdings: allHeld
-        )
         let modules = try LampAbsentWritings.modules(db)
         func belongs(_ item: Item) -> Bool {
             guard item.server == 0 else { return item.server == server?.number }
@@ -150,7 +139,9 @@ enum LampSyncLedgerTurn {
                 lastMet: item.lastMet, to: server?.number(ofDeletion: item.kind, inCollection: path)
             )
         }
+        // One with no mark is also the server's if the item came from there.
         for own in try rows("(m.kind IS NULL OR m.last_met IS NOT NULL)") where own.isStanding && !belongs(own) {
+            if own.lastMet == nil, try LampSyncTakenIn.has(db, at: place, own.kind, own.key) { continue }
             try LampSyncDeletionMarks.setAside(db, own)
             try takeOut(own)
         }
@@ -174,8 +165,10 @@ enum LampSyncLedgerTurn {
                 try hear(db, item.kind, item.key, item.entry, over: there, others: true)
             }
             try LampSyncDeletionMarks.dropAside(db, kept)
-            if let held = try held(item),
-               try LampPersonalLedgerStore.entry(db, item.kind, item.key)?.isDeleted(itemModified: held.second) == true {
+            // Not by the item's own second. A set's file goes by its recorded
+            // save, and an earlier one would have it removed.
+            if try isHeld(item), let entry = try LampPersonalLedgerStore.entry(db, item.kind, item.key),
+               let deletedAt = entry.deletedAt, (entry.presentSince ?? .min) <= deletedAt {
                 try LampPersonalLedgerStore.recordSave(db, item.kind, item.key, at: now)
             }
         }
@@ -283,36 +276,32 @@ enum LampSyncLedgerTurn {
 
 /// Judges what the ledger would remove here.
 struct LampSyncArrivedDeletions {
-    private let place: LampSyncServersMet.Place?
-    private let server: LampSyncServersMet.Server?
+    private let unmet: LampSyncUnmetCollections?
 
     /// `place` is nil where no pass is running.
     init(_ db: Database, at place: LampSyncServersMet.Place?) throws {
-        self.place = place
-        server = try place.flatMap { try LampSyncServersMet(db).server(source: $0.source, account: $0.account) }
+        unmet = try LampSyncUnmetCollections(db, at: place)
     }
 
     /// Whether the item held here stays: the deletion is the server's own,
     /// the server has never had this device's copy of its collection, and the
-    /// item was here before this device met it. The deletion was made of
-    /// something else under the same ID. A copy taken from the server since
-    /// goes as it does anywhere (`LampSyncFirstContacts`).
+    /// item didn't come from there. The deletion was made of something else
+    /// under the same ID. A copy taken in from the server goes as it does
+    /// anywhere (`LampSyncTakenIn`).
     ///
     /// The item is recorded present past it, or the next device at that
-    /// server would be told to remove it. It is kept once: a deletion made
-    /// after that is of this copy.
+    /// server would be told to remove it. It is kept once: the server is told
+    /// of this copy, and a deletion made after that is of it.
     ///
     /// With no pass running, everything only heard is left for the next one,
     /// which knows whose it is.
     func keeps(_ db: Database, _ kind: LampPersonalItemKind, _ key: String, writingModule: String? = nil) throws -> Bool {
-        guard let place else { return try LampSyncDeletionMarks.origin(db, kind, key) == .heard }
-        let path = LampSyncDeletionMarks.collection(
-            of: kind, key, writingModule: writingModule, setPaths: place.setPaths
-        )
-        guard server?.number(ofDeletion: kind, inCollection: path) == nil,
+        guard let unmet else { return try LampSyncDeletionMarks.origin(db, kind, key) == .heard }
+        guard unmet.include(kind, key, writingModule: writingModule),
               try LampSyncDeletionMarks.origin(db, kind, key) == .heard,
-              try LampSyncFirstContacts.take(db, at: place, kind, key) else { return false }
+              try !LampSyncTakenIn.has(db, at: unmet.place, kind, key) else { return false }
         try LampPersonalLedgerStore.recordSave(db, kind, key, at: LampLibrary.nowMilliseconds())
+        try LampSyncTakenIn.add(db, at: unmet.place, kind, key)
         return true
     }
 }

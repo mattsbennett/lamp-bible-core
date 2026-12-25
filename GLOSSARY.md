@@ -285,9 +285,10 @@ Of a deletion: kept on the device while it syncs with a **Server** the deletion
 says nothing about, and put back for one it does.
 _Avoid_: pending, queued
 
-**Held before**:
-Of an item: already on the device when it first reached a **Server**, or
-brought from another since, and so not that **Server**'s to delete.
+**Taken in**:
+Of an item: stored on the device from a **Server** it hasn't **Met** yet. A
+deletion of it goes between the two, as it would once they have met.
+_Avoid_: imported, downloaded
 
 **Fold**:
 To bring two **Highlight sets** for the same **Translation** together as

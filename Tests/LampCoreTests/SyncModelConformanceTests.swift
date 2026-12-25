@@ -124,7 +124,7 @@ struct SyncModelConformanceTests {
         "workspaceStatus", "workspaceDue", "workspaceStep",
         "writingFilesSwept", "documentSaveFate", "joinDocumentSave", "documentDeletionStamp", "queuedDeletionStamp", "defersDeletion",
         "belongsToServer", "collectionNumber", "unknownCollectionNumber", "markWhenNumbered",
-        "turnedDeletion", "arrivedDeletionKeeps",
+        "turnedDeletion", "ownDeletionBelongs", "arrivedDeletionKeeps",
         "setForModule", "foldSurvivor", "foldsIntoDefault", "pathDeletion",
     ]
 
@@ -152,7 +152,7 @@ struct SyncModelConformanceTests {
             "aNamedDeletionSticks", "aLaterPickIsKept", "settles", "quietMeansTheSame", "eraseNeverEmptiesTheServer",
             "noUnsyncedRowIsLost", "SetFold", "DefaultFold",
             "firstMeetingLosesNothing", "aDeletionGoesEverywhere", "aDeletionIsUndoneOnceAtMost",
-            "whatCameFromAServerGoesWithIt", "oneServerIsAsItWas",
+            "whatCameFromAServerGoesWithIt", "whatNeverCameFromAServerLeavesItsItem", "oneServerIsAsItWas",
         ])
         for check in checks {
             #expect(check.count == 4 && (Int(check[2]) ?? 0) > 0 && check[3] == "0", "\(check.joined(separator: " "))")
@@ -517,7 +517,7 @@ struct SyncModelConformanceTests {
     @Test func markWhenNumbered() throws {
         try conform("markWhenNumbered") { f in
             try DatabaseQueue().write { db in
-                try db.execute(sql: LampSyncServersMet.schema + LampSyncDeletionMarks.schema + """
+                try db.execute(sql: LampSyncServersMet.schema + LampSyncDeletionMarks.schema + LampSyncTakenIn.schema + """
                     CREATE TABLE personal_sync_ledger (
                         kind TEXT, item_key TEXT, present_since INTEGER, deleted_at INTEGER, PRIMARY KEY (kind, item_key)
                     );
@@ -546,7 +546,7 @@ struct SyncModelConformanceTests {
     ) throws {
         try db.execute(sql: "CREATE TABLE personal_devotionals (id TEXT, module_id TEXT);" + LampAbsentWritings.schema
             + LampSyncServersMet.schema + LampSyncDeletionMarks.schema + LampSyncLedgerTurn.schema
-            + LampSyncFirstContacts.schema + """
+            + LampSyncTakenIn.schema + """
                 CREATE TABLE personal_sync_ledger (
                     kind TEXT, item_key TEXT, present_since INTEGER, deleted_at INTEGER, PRIMARY KEY (kind, item_key)
                 );
@@ -567,7 +567,7 @@ struct SyncModelConformanceTests {
                 try ledger(db, last: f[1] == "true" ? "a" : "b", heard: f[0] == "true",
                            belongs: f[4] == "true", standing: f[2] == "true")
                 try LampSyncLedgerTurn.turn(db, to: place, now: 9, renaming: { $1 }, holdings: { _ in
-                    f[3] == "true" ? [LampExactID("a:1"): .init()] : [:]
+                    f[3] == "true" ? [LampExactID("a:1")] : []
                 })
                 let inForce = try Int.fetchOne(
                     db, sql: "SELECT COUNT(*) FROM personal_sync_ledger WHERE deleted_at IS NOT NULL") == 1
@@ -581,13 +581,27 @@ struct SyncModelConformanceTests {
         }
     }
 
+    @Test func ownDeletionBelongs() throws {
+        try conform("ownDeletionBelongs") { f in
+            try DatabaseQueue().write { db in
+                try ledger(db, last: "a", heard: false, meetsA: f[0] != "-")
+                if let lastMet = Int64(f[1]) {
+                    try LampSyncDeletionMarks.mark(db, .note, "a:1", deletedAt: 5, lastMet: lastMet)
+                }
+                if f[2] == "true" { try LampSyncTakenIn.add(db, at: .init(source: "a"), .note, "a:1") }
+                try LampSyncLedgerTurn.turn(
+                    db, to: .init(source: "a"), now: 9, renaming: { $1 }, holdings: { _ in [] }
+                )
+                return try "\(Int.fetchOne(db, sql: "SELECT COUNT(*) FROM sync_deletions_set_aside") == 0)" == f[3]
+            }
+        }
+    }
+
     @Test func arrivedDeletionKeeps() throws {
         try conform("arrivedDeletionKeeps") { f in
             try DatabaseQueue().write { db in
                 try ledger(db, last: "a", heard: f[0] == "true", meetsA: f[1] != "-")
-                try LampSyncFirstContacts.note(db, at: .init(source: "a"), isMet: false, arriving: false) { kind in
-                    kind == .note && f[2] == "true" ? [LampExactID("a:1"): .init()] : [:]
-                }
+                if f[2] == "true" { try LampSyncTakenIn.add(db, at: .init(source: "a"), .note, "a:1") }
                 let keeps = try LampSyncArrivedDeletions(db, at: .init(source: "a")).keeps(db, .note, "a:1")
                 let entry = try LampPersonalLedgerStore.entry(db, .note, "a:1")
                 // What stays is recorded past the deletion.
