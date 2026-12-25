@@ -392,6 +392,14 @@ back (`aRefusedTombstoneHidesNothing`), changes go up or are merged as their
 revisions say, and the next write supersedes the tombstone
 (`aRefusedDeletionGoesBackUp`).
 
+A chat, a saved version, the choice of skills and the list of removed sources
+are deleted from the server alone (`aWorkspaceRecordIsDeletedFromTheServerAlone`).
+A device that holds one keeps it whatever a tombstone says
+(`aServerOnlyDeletionTakesNothingHere`). Where the writing is held or in use
+there, the caller dates the copy past the tombstone and it goes up again
+(`aWorkspaceRecordSentAgainSupersedesItsTombstone`). A copy still on the server
+that the device never had is merged or fetched first.
+
 **A tombstone from a fast clock.** A tombstone carries its deleting device's
 time. A write that survives one — saved after it, or on a path no library
 deletes — is recorded after it, whatever this device's clock says, so it
@@ -1159,7 +1167,7 @@ and writes a literal leading U+FEFF behind one so it survives reopening.
 | --- | --- | --- | --- |
 | Per-file library and settings bundle | `LampSyncFolderLayout`, `LampSyncLibraryManifest`, `LampSyncFilePlan`, `LampSyncSettingsBundle`, `LampSyncSettingsStore`, conditional `delete(path:condition:)` | `mergeManifestEntry`, `recordWrite`, `adoptFile`, `pruneTombstone`, `filePlanAction`, `listedRevision`, `settingsUpdate` and `bundlePathHolds` (conformance), `bundleRead`, `mayClaim` and `settingsWrite` (conformance), `deletingNeedsATombstone`, `anUnknownFileIsAdopted`, `noRecordNeverOverwrites`, `aRecordedMemberIsNeverRead`, `tombstoneLifetimeCost` | Revisions are compared within one provider; a value-equal import must not mark content changed, which each app's importer keeps |
 | Pass engine | `LampSyncBundlePass`, `LampSyncFileRecords`, `LampSyncLocalFile`, `LampSyncLibraryLayout`, `LampSyncBundleLedgers` | `passTrace` (conformance), `aPassKeepsTheOrder`, `aPassStartsByClaimingTheBundle`, `aPublishPassesTheGate`, `oneBundleWriteAtMost`, `aReapComesWithItsBundleWrite` | The settings a client supplies, and what it shows of the result, are the client's |
-| Deleting a copy here | `LampSyncLocalDeletion`, the plan's `deletable` | `deleteTarget` (conformance), `mayRecordRemoval`, `everyRecordedRemovalIsCarriedOut`, `aCollectionIsNeverDeletedWhole`, `aModuleRemovalNamesItsPathsID`, `thePlanNeverAsksForARefusedDeletion`, `aRefusedDeletionGoesBackUp`, `aRefusedTombstoneHidesNothing`, `aWriteSupersedesATombstoneFromAFastClock` | Each app must call it on both sides; its library carries the deletion out |
+| Deleting a copy here | `LampSyncLocalDeletion`, the plan's `deletable` | `deleteTarget` (conformance), `mayRecordRemoval`, `everyRecordedRemovalIsCarriedOut`, `aCollectionIsNeverDeletedWhole`, `aModuleRemovalNamesItsPathsID`, `aWorkspaceRecordIsDeletedFromTheServerAlone`, `aServerOnlyDeletionTakesNothingHere`, `thePlanNeverAsksForARefusedDeletion`, `aRefusedDeletionGoesBackUp`, `aRefusedTombstoneHidesNothing`, `aWriteSupersedesATombstoneFromAFastClock` | Each app must call it on both sides; its library carries the deletion out |
 | A deck saved over another version | `LampPresentationDeckStore.save(_:madeFrom:)` | `deckSave` (conformance), `aSaveDropsNoVersionItsWriterHadNotSeen`, `aVersionWithNoRoomIsNotSavedOver`, `anUndisturbedSaveKeepsNothing` | The writer must name what its deck was made from. Slide Studio does, its drafts too |
 | A deck both sides changed | `LampPresentationDeckConflict`, `LampSyncLibrarySide.settle` | `deckConflict` (conformance), `aDeckConflictDropsNoVersion`, `aSettledDeckStaysSettled`, `aConflictKeepsOneVersionOnce` | The save times are the gather's: `prefersLocalInstall`. The version is kept before the upload or the replacement, held by Swift tests |
 | Whose file a deck's name is | `LampPresentationDeckFileChange`, `LampPresentationDeckStore.held(for:)`, `LampSyncDeckRefusals` | `deckFileAction` (conformance), `anotherDecksFileIsNeverTouched`, `aPathsDeletionNeverTakesADeckTheLedgerLacks`, `onlyASaveReplacesAFileThatStatesNoID`, `aDownloadKeepsAFileThatStatesNoID`, `noDeletionTakesAFileThatStatesNoID` | What a file states is read in Swift. Another process can still write between the read and a replacement. The phone's mirror doesn't ask |

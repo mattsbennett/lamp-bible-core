@@ -152,7 +152,7 @@ public enum LampWorkspaceSync {
                 if isPlainFile(selection) {
                     try copyPreservingModificationDate(
                         from: selection,
-                        to: portableWorkspace.appendingPathComponent("EnabledSkills.json"),
+                        to: portableWorkspace.appendingPathComponent(LampWritingWorkspaceLayout.enabledSkillsFilename),
                         recordingUnder: backupRoot,
                         into: record,
                         staging: true,
@@ -164,7 +164,7 @@ public enum LampWorkspaceSync {
                     from: workspace
                         .appendingPathComponent(".lamp", isDirectory: true)
                         .appendingPathComponent("revisions", isDirectory: true),
-                    to: portableWorkspace.appendingPathComponent("Revisions", isDirectory: true),
+                    to: portableWorkspace.appendingPathComponent(LampWritingWorkspaceLayout.revisionsFolder, isDirectory: true),
                     allowedExtensions: ["json"],
                     recordingUnder: backupRoot,
                     into: record,
@@ -366,7 +366,7 @@ public enum LampWorkspaceSync {
                 if readableLedger != nil { try fileLedger.save(in: workspace) }
             }
 
-            let portableSelection = portableWorkspace.appendingPathComponent("EnabledSkills.json")
+            let portableSelection = portableWorkspace.appendingPathComponent(LampWritingWorkspaceLayout.enabledSkillsFilename)
             let hasPortableSelection = fileManager.fileExists(atPath: portableSelection.path)
             if hasPortableSelection {
                 try mergeFile(
@@ -414,7 +414,7 @@ public enum LampWorkspaceSync {
             )
 
             try mergeTree(
-                from: portableWorkspace.appendingPathComponent("Revisions", isDirectory: true),
+                from: portableWorkspace.appendingPathComponent(LampWritingWorkspaceLayout.revisionsFolder, isDirectory: true),
                 to: workspace
                     .appendingPathComponent(".lamp", isDirectory: true)
                     .appendingPathComponent("revisions", isDirectory: true),
@@ -449,7 +449,7 @@ public enum LampWorkspaceSync {
     /// transcript is enough to read a conversation on another Mac and to carry it
     /// on from a recap, at a few kilobytes rather than the providers' private,
     /// version-specific files.
-    private static let conversationsDirectoryName = "Conversations"
+    private static let conversationsDirectoryName = LampWritingWorkspaceLayout.conversationsFolder
 
     @LampWritingWorkspaceFiles
     private static func exportConversations(

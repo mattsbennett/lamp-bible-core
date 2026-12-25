@@ -16,7 +16,7 @@ import Glibc
 /// Keys are Swift strings. Canonically equivalent names share a key even
 /// on filesystems that can store both spellings.
 public struct LampWorkspaceFileLedger: Codable, Equatable {
-    public static let portableFilename = "DeletedFiles.json"
+    public static let portableFilename = LampWritingWorkspaceLayout.removedFilesFilename
     private static let localFilename = "sync-files.json"
 
     // Synchronous module cleanup can unlink untracked documents. Exclude

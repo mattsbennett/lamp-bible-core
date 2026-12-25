@@ -12,7 +12,7 @@ public enum LampWorkspaceSources {
 
     /// The folder a workspace's revision history is published under, beside
     /// the workspace's documents.
-    static let revisionsDirectoryName = "Revisions"
+    static let revisionsDirectoryName = LampWritingWorkspaceLayout.revisionsFolder
 
     /// Returns candidate revision paths for which this device has no file.
     /// Never claim a member from this result alone. A restored workspace can

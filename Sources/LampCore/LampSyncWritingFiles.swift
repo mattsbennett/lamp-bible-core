@@ -195,6 +195,7 @@ public struct LampSyncWritingFiles: Sendable {
         /// person sync with any other server.
         var askedBack: Set<String> = []
         private let held: Set<String>
+        private let used: Set<String>
         private let manifest: LampSyncLibraryManifest
         private let here: Set<String>
 
@@ -202,6 +203,8 @@ public struct LampSyncWritingFiles: Sendable {
         init(deleted: some Sequence<String>, sweep: Sweep, manifest: LampSyncLibraryManifest, here: Set<String>) {
             held = Set(sweep.rows.held.map(LampWritingWorkspaceLayout.directoryName))
             frozen = Set(deleted.filter(sweep.sweeps).map(LampWritingWorkspaceLayout.directoryName)).subtracting(held)
+            used = Set(((sweep.inUse ?? []).union(sweep.keptIDs) + sweep.rows.awaiting + sweep.rows.moving)
+                .map(LampWritingWorkspaceLayout.directoryName))
             (self.manifest, self.here) = (manifest, here)
         }
 
@@ -223,6 +226,21 @@ public struct LampSyncWritingFiles: Sendable {
                       !held.contains(folder) else { return false }
                 return leaves(path, frozen: false, savedSince: savedAt[path].map { $0 > deletedAt } == true)
             }
+        }
+
+        /// When to date the chats, versions, skill choices and lists here that
+        /// go to the server again: those under a tombstone whose writing is
+        /// held here or in use. The deletion was of the server's copies, and
+        /// never says that this device's should go.
+        func recordsSentAgain() -> [String: Int64] {
+            var dates: [String: Int64] = [:]
+            for entry in manifest.tombstones where here.contains(entry.path) {
+                guard let deletedAt = entry.deletedAt, deletedAt < .max,
+                      case .workspaceRecord(let folder) = LampSyncLocalDeletion.target(of: entry.path),
+                      held.contains(folder) || used.contains(folder) else { continue }
+                dates[entry.path] = deletedAt + 1
+            }
+            return dates
         }
 
         private func isInAFrozenFolder(_ path: String) -> Bool {

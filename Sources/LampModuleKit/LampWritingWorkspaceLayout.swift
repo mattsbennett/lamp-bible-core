@@ -281,6 +281,28 @@ public enum LampWritingWorkspaceLayout {
         return components[writing.count]
     }
 
+    /// The folders of a published workspace that hold its chats and versions.
+    public static let conversationsFolder = "Conversations"
+    public static let revisionsFolder = "Revisions"
+    /// A published workspace's choice of skills and its list of removed sources.
+    public static let enabledSkillsFilename = "EnabledSkills.json"
+    public static let removedFilesFilename = "DeletedFiles.json"
+
+    /// The workspace folder of a chat, a saved version, a choice of skills or
+    /// a list of removed sources, or nil for a path that is none of them.
+    static func recordFolder(ofPath path: String) -> String? {
+        guard let folder = workspaceFolder(ofPath: path) else { return nil }
+        let rest = LampPath.components(path).dropFirst(
+            LampPath.components(LampSyncFolderLayout.writingWorkspacesDirectory).count + 1
+        )
+        switch (rest.count, rest.first) {
+        case (1, enabledSkillsFilename), (1, removedFilesFilename), (2, conversationsFolder), (2, revisionsFolder):
+            return folder
+        default:
+            return nil
+        }
+    }
+
     /// One of a writing's **sources**, by its workspace folder and its
     /// relative path inside `Context/`.
     ///

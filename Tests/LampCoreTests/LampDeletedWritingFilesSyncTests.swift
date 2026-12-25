@@ -642,4 +642,165 @@ struct LampDeletedWritingFilesSyncTests {
             }
         }
     }
+
+    // MARK: - Lamp's own files beside a writing
+
+    static let chat = "Conversations/native-chat-claude.json", list = "DeletedFiles.json", skills = "EnabledSkills.json"
+
+    func chatWords(_ client: Client, _ id: String = "w") -> [String] {
+        LampAgentChatTranscriptStore.load(providerID: "claude", in: workspace(client, id)).messages.map(\.text)
+    }
+
+    /// Both Macs hold a chat, a version and the rest in a folder that nothing
+    /// has a row or a deletion for, and the first clears up. Its deletions
+    /// take the server's copies and never the other Mac's.
+    @Test func aDeletedChatGoesFromTheServerAlone() async throws {
+        try await twoMacs { first, other in
+            try await at(20) {
+                try await attach("Early.txt", to: "n", on: first)
+                try talk("What is dawn?", on: first, id: "n")
+                let place = workspace(first, "n")
+                try await Task { @LampWritingWorkspaceFiles in
+                    try LampDevotionalAgentRevisionStore.record(
+                        kind: .agentEdit, turnID: UUID(), before: "One", after: "Two", in: place,
+                        createdAt: Date(timeIntervalSince1970: 2_000))
+                }.value
+                for client in [first, other, first, other] { try await pass(client) }
+            }
+            let records = try members(first.store, of: "n").filter { !$0.hasPrefix("Context/") }
+            #expect(records.contains(Self.chat) && records.contains { $0.hasPrefix("Revisions/") })
+            try await at(day) {
+                let before = contents(other, "n")
+                try FileManager.default.removeItem(at: workspace(first, "n"))
+                try LampSyncRemovedModules.update(inLibraryAt: first.library.rootURL) { queue in
+                    for name in records { queue.record(member(name, of: "n"), at: Int64(Self.start + day) * 1_000) }
+                }
+                try await pass(first)
+                #expect(try members(first.store, of: "n") == ["Context/Early.txt"])
+                for name in records { #expect(first.store.body(at: member(name, of: "n")) == nil) }
+                for _ in 1...2 {
+                    try await pass(other)
+                    #expect(contents(other, "n") == before)
+                    #expect(other.lastOutcome?.deletedLocally == [])
+                    #expect(other.lastOutcome?.deletionsNotCarriedOut == [])
+                    #expect(try members(first.store, of: "n") == ["Context/Early.txt"])
+                }
+                try await idle(other)
+            }
+        }
+    }
+
+    /// With the writing here, or someone using it, they go to the server
+    /// again, whoever deleted the server's.
+    @Test(arguments: [true, false]) func aHeldWritingsChatGoesOutAgain(_ onceDeleted: Bool) async throws {
+        try await twoMacs { first, other in
+            try await at(20) {
+                try talk("What is dawn?", on: first)
+                for client in [first, other, first] { try await pass(client) }
+            }
+            if onceDeleted {
+                try await at(30) {
+                    try await first.library.deletePersonalDevotional(id: "w")
+                    try await pass(first)
+                    try await save("Back", at: 40, on: first)
+                    for client in [first, other, first, other] { try await pass(client) }
+                }
+            }
+            try await at(day) {
+                // Past this Mac's clock, as a faster one would date it.
+                try await tombstone([Self.chat, Self.skills], at: day * 2, in: first.store)
+                try await pass(other)
+                #expect(try members(first.store).isSuperset(of: [Self.chat, Self.skills]))
+                for client in [first, other] { try await pass(client) }
+                for client in [first, other] { #expect(chatWords(client) == ["What is dawn?"]) }
+                try await idle(first, other)
+            }
+        }
+    }
+
+    @Test func anOpenWritingsChatGoesOutAgain() async throws {
+        try await deletedWriting { _, other in
+            try await at(day + 10) {
+                try await tombstone([Self.chat], at: day + 10, in: other.store)
+                for open in [[], nil] as [Set<String>?] {
+                    try await pass(other, open: open)
+                    #expect(try !members(other.store).contains(Self.chat))
+                }
+                try await pass(other, open: ["w"])
+                #expect(try members(other.store).contains(Self.chat))
+            }
+        }
+    }
+
+    /// The server's copy can outlast its deletion, with words in it that this
+    /// Mac never had. They are taken in before its own go out.
+    @Test func aChatSentAgainKeepsWhatTheServerHad() async throws {
+        try await twoMacs { first, other in
+            @MainActor func say(_ text: String, at second: TimeInterval) throws {
+                var chat = LampAgentChatTranscriptStore.load(providerID: "claude", in: workspace(first))
+                chat.messages.append(.init(role: .user, text: text, date: Date(timeIntervalSince1970: second)))
+                try LampAgentChatTranscriptStore.save(chat, providerID: "claude", in: workspace(first))
+            }
+            try await at(20) {
+                try say("One", at: 1_001)
+                for client in [first, other, first] { try await pass(client) }
+                try say("Two", at: 1_002)
+                try await pass(first)
+                try await tombstone([Self.chat], at: 21, in: first.store, reaps: false)
+            }
+            try await at(30) {
+                for _ in 1...3 { try await pass(other) }
+                #expect(chatWords(other) == ["One", "Two"])
+                #expect(try members(first.store).contains(Self.chat))
+                for client in [first, other] { try await pass(client) }
+                for client in [first, other] { #expect(chatWords(client) == ["One", "Two"]) }
+                try await idle(first, other)
+            }
+        }
+    }
+
+    /// One made again before its removal went out is the new one.
+    @Test func aChatMadeAgainIsNotRemoved() async throws {
+        try await twoMacs { first, _ in
+            try await at(20) {
+                try talk("What is dawn?", on: first)
+                try await pass(first)
+                try LampSyncRemovedModules.update(inLibraryAt: first.library.rootURL) {
+                    $0.record(member(Self.chat), at: Int64(Self.start + 21) * 1_000)
+                }
+                for _ in 1...2 {
+                    try await pass(first)
+                    #expect(try members(first.store).contains(Self.chat))
+                }
+                try await idle(first)
+            }
+        }
+    }
+
+    /// A build that never deletes a chat sends its own again. A Mac where the
+    /// writing's folder is frozen takes no notice.
+    @Test func aChatAnOlderBuildSendsAgainIsNotFetched() async throws {
+        try await deletedWriting { deleter, _ in
+            try await at(day + 10) {
+                let names = try members(deleter.store).filter { !$0.hasPrefix("Context/") }
+                #expect(names.contains(Self.chat))
+                let bodies = names.map { ($0, deleter.store.body(at: member($0))) }
+                try await clearUp(Array(names), at: day + 10, on: deleter)
+                try await pass(deleter)
+                #expect(try members(deleter.store).isDisjoint(with: names))
+                for (name, body) in bodies {
+                    let path = member(name)
+                    let revision = try await deleter.store.write(#require(body), to: path, condition: .ifAbsent)
+                    _ = try await LampSyncSettingsStore.update(in: deleter.store) {
+                        $0.manifest = try $0.manifest.recordingWrite(
+                            path, revision: revision, replacing: nil, at: Int64(Self.start + day + 11) * 1_000)
+                    }
+                }
+                for _ in 1...2 { try await pass(deleter) }
+                #expect(!FileManager.default.fileExists(atPath: workspace(deleter).path))
+                #expect(try members(deleter.store).isSuperset(of: names))
+                try await idle(deleter)
+            }
+        }
+    }
 }

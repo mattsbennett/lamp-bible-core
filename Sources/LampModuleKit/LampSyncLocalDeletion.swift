@@ -4,7 +4,8 @@ import Foundation
 /// way on every client, on both sides: whether a removal here may be recorded
 /// as a deletion, and whether one recorded elsewhere is carried out. A removal
 /// recorded only where every client carries it out is what stops a tombstone
-/// one client obeys and another refuses on every pass.
+/// one client obeys and another refuses on every pass. One kind is deleted
+/// from the server alone, which every client does alike too.
 ///
 /// `Notes/notes.lamp` and `Writing/writing.lamp` are collections: one
 /// file holds every note, or every writing, so deleting it would delete them
@@ -60,12 +61,16 @@ public enum LampSyncLocalDeletion: Equatable, Sendable {
     /// skill that is merely missing is not a deletion: only the removal
     /// records one.
     case skillFile(name: String, relativePath: String)
+    /// What Lamp keeps of its own beside a writing, by its workspace folder: a
+    /// chat, a saved version, the choice of skills or the list of removed
+    /// sources. Its deletion takes the server's copy and never one here
+    /// (`isCarriedOutHere`): each device clears its own folder.
+    case workspaceRecord(folder: String)
     /// The notes or writing collection, refused.
     case collection
     /// Nothing a pass deletes locally: other media goes with the module that shows
-    /// it, any *other* workspace file's removal travels inside its tree — a
-    /// conversation, the ledger itself — and a path outside the layout is
-    /// never acted on.
+    /// it, any *other* workspace file's removal travels inside its tree, and a
+    /// path outside the layout is never acted on.
     case unsupported
 
     /// The module ID of the collection every note is published in.
@@ -97,6 +102,9 @@ public enum LampSyncLocalDeletion: Equatable, Sendable {
             if let source = LampWritingWorkspaceLayout.contextFile(ofPath: path) {
                 return .contextFile(folder: source.folder, relativePath: source.relativePath)
             }
+            if let folder = LampWritingWorkspaceLayout.recordFolder(ofPath: path) {
+                return .workspaceRecord(folder: folder)
+            }
             return LampWritingWorkspaceLayout.skillFile(ofPath: path)
                 .map(Self.skillFile) ?? .unsupported
         case .devotionalMedia:
@@ -111,15 +119,23 @@ public enum LampSyncLocalDeletion: Equatable, Sendable {
         }
     }
 
-    /// Whether a library carries this deletion out, and so whether a removal
+    /// Whether a deletion takes the server's copy, and so whether a removal
     /// here may be recorded as one. The plan never asks for one it refuses: a
     /// tombstone an older client recorded on such a path is superseded by the
     /// copy going back up (`thePlanNeverAsksForARefusedDeletion`).
     public var isAllowed: Bool {
         switch self {
-        case .module, .deck, .deckAsset, .writingMedia, .noteMedia, .writingReview, .writingDocument, .contextFile, .skillFile: true
+        case .module, .deck, .deckAsset, .writingMedia, .noteMedia, .writingReview, .writingDocument, .contextFile, .skillFile,
+             .workspaceRecord: true
         case .collection, .unsupported: false
         }
+    }
+
+    /// Whether a deletion made elsewhere takes the copy here too.
+    /// (`deletionCarriedOutHere`.)
+    public var isCarriedOutHere: Bool {
+        if case .workspaceRecord = self { return false }
+        return isAllowed
     }
 
     private static func filename(of path: String) -> String? {

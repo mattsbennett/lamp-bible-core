@@ -100,13 +100,15 @@ public enum LampSyncFilePlan {
         let paths = manifest.paths.union(held.keys).union(deletedLocally.keys).union(listing.keys)
         for path in paths.sorted() {
             guard let kind = LampSyncFolderLayout.kind(of: path) else { continue }
+            let target = LampSyncLocalDeletion.target(of: path)
             let action = action(
                 kind: kind,
                 entry: manifest.entry(at: path),
                 local: held[path],
                 deletedHere: deletedLocally[path],
                 listed: listing[path],
-                deletable: LampSyncLocalDeletion.target(of: path).isAllowed,
+                deletable: target.isAllowed,
+                carriedOutHere: target.isCarriedOutHere,
                 deletedRecord: deletedRecords[path]
             )
             plan.apply(action, at: path)
@@ -131,12 +133,16 @@ public enum LampSyncFilePlan {
         static func upload(_ condition: LampSyncWriteCondition) -> Action { Action(upload: condition) }
     }
 
-    /// `deletable` is whether a library carries out a deletion of this path
-    /// (`LampSyncLocalDeletion`). One it never does is never tombstoned,
+    /// `deletable` is whether this path is ever deleted as a file
+    /// (`LampSyncLocalDeletion`). One that isn't is never tombstoned,
     /// asked to be deleted here, or reaped: under a tombstone some older
     /// client recorded it is planned as a member, and its next write
     /// supersedes the tombstone, rather than the deletion being asked for on
     /// every pass and refused.
+    ///
+    /// `carriedOutHere` is whether a deletion made elsewhere takes the copy
+    /// here. Where it doesn't, the copy stays: unsaid to the server, or sent
+    /// again if the caller dates it past the deletion.
     static func action(
         kind: LampSyncFileKind,
         entry: LampSyncLibraryManifest.Entry?,
@@ -144,6 +150,7 @@ public enum LampSyncFilePlan {
         deletedHere: Int64?,
         listed: String?,
         deletable: Bool = true,
+        carriedOutHere: Bool = true,
         deletedRecord: String? = nil
     ) -> Action {
         if deletable, let deletedHere {
@@ -238,12 +245,19 @@ public enum LampSyncFilePlan {
         }
         if let local, let deletedAt = entry.deletedAt, (local.savedAt ?? .min) > deletedAt {
             // Saved here after the deletion: it survives, and goes back up,
-            // recorded after the deletion.
-            var action = Action.upload(kind.isMedia ? .ifAbsent : listed.map { .ifRevision($0) } ?? .ifAbsent)
-            action.supersede = deletedAt
+            // recorded after the deletion. A chat, say, is dated by its
+            // writing and not by its own words, so where the server still has
+            // a copy of it this client never did, the two are compared first.
+            let isUnseen = !carriedOutHere && listed.map {
+                !LampSyncConditionalWrite.namesSameRevision($0, local.lastRevision)
+            } == true
+            var action = isUnseen
+                ? change(kind: kind, local: local, listed: listed)
+                : .upload(kind.isMedia ? .ifAbsent : listed.map { .ifRevision($0) } ?? .ifAbsent)
+            if action.upload != nil || action.merge != nil { action.supersede = deletedAt }
             return action
         }
-        return Action(deleteLocally: local != nil, reap: listed)
+        return Action(deleteLocally: carriedOutHere && local != nil, reap: listed)
     }
 
     /// Whether a pass leaves a file of a writing's workspace, other than a

@@ -4344,12 +4344,13 @@ def savedAfter (h : HeldFile) (d : Nat) : Bool :=
   | some s => Decidable.decide (d < s)
   | none => false
 
--- `deletable` is whether a library carries out a deletion of the path
--- (`deleteTarget`). One it never does is never tombstoned, asked to be deleted
--- here, or reaped: a held copy survives a tombstone and goes back up.
+-- `deletable` is whether the path is ever deleted as a file (`deleteTarget`).
+-- One that isn't is never tombstoned, asked to be deleted here, or reaped: a
+-- held copy survives a tombstone and goes back up. `carriedOutHere` is whether
+-- a deletion made elsewhere takes the held copy (`deletionCarriedOutHere`).
 def filePlanAction (cls : FileClass) (entry : Option ManifestEntry) (held : Option HeldFile)
     (deletedHere listed : Option Nat) (deletable : Bool := true)
-    (deletedRecord : Option Nat := none) : PlanAction :=
+    (deletedRecord : Option Nat := none) (carriedOutHere : Bool := true) : PlanAction :=
   match if deletable then deletedHere else none with
   | some d =>
     let after := removeFile (entry.getD emptyEntry) d listed
@@ -4402,13 +4403,18 @@ def filePlanAction (cls : FileClass) (entry : Option ManifestEntry) (held : Opti
             if !deletesRevision e r then { changeAction cls held listed with adopt := some r }
             else match held with
               | some h => if savedAfter h d then
-                  { uploadAction (if cls == .media then .ifAbsent else .ifRevision r) with supersede := some d }
-                else { deleteLocally := true, reap := some r }
+                  -- Dated by its writing and not by its own words: a server
+                  -- copy this client never had is compared first.
+                  if !carriedOutHere && h.lastRevision != some r then
+                    let a := changeAction cls held listed
+                    if a.upload.isSome || a.merge.isSome then { a with supersede := some d } else a
+                  else { uploadAction (if cls == .media then .ifAbsent else .ifRevision r) with supersede := some d }
+                else { deleteLocally := carriedOutHere, reap := some r }
               | none => { reap := some r }
           | none =>
             match held with
             | some h => if savedAfter h d then { uploadAction .ifAbsent with supersede := some d }
-                else { deleteLocally := true }
+                else { deleteLocally := carriedOutHere }
             | none => {}
 
 theorem changeActionNeverReaps (cls : FileClass) (held : Option HeldFile) (listed : Option Nat) :
@@ -4592,8 +4598,9 @@ the server for the plan to fetch or to reap.
 
 Two exclusions, both ordinary business. A deletion made *here* is why the
 tombstone exists, so claiming nothing at that path is right and the record
-goes when the file is reaped. And a path no library deletes is never carried
-out anywhere by design (`refusedTombstoneAction`).
+goes when the file is reaped. And a deletion no library carries out has failed
+nowhere: its path is never deleted (`refusedTombstoneAction`), or only ever
+from the server (`deletionCarriedOutHere`).
 
 The report can repeat while a reap can still need the record. Once the
 pass forgets it, the report stops (`aforgottenRecordIsNotReportedAgain`). -/
@@ -6168,12 +6175,12 @@ highlight set: one file per set, so deleting a set deletes it everywhere. -/
 
 inductive LocalKind where
   | module | collection | deck | deckAsset | writingMedia | noteMedia | media | workspaceFile | writingReview | writingDocument
-  | contextFile | skillFile | outside
+  | contextFile | skillFile | workspaceRecord | outside
   deriving DecidableEq, Repr
 
 inductive LocalDeletion where
   | module (id : Nat) | deck | deckAsset | writingMedia | noteMedia | writingReview | writingDocument | contextFile
-  | skillFile | collection | unsupported
+  | skillFile | workspaceRecord | collection | unsupported
   deriving DecidableEq, Repr
 
 def deleteTarget : LocalKind → Option Nat → LocalDeletion
@@ -6188,12 +6195,18 @@ def deleteTarget : LocalKind → Option Nat → LocalDeletion
   | .writingDocument, _ => .writingDocument
   | .contextFile, _ => .contextFile
   | .skillFile, _ => .skillFile
+  | .workspaceRecord, _ => .workspaceRecord
   | .media, _ | .workspaceFile, _ | .outside, _ => .unsupported
 
 def deleteAllowed : LocalDeletion → Bool
   | .module _ | .deck | .deckAsset | .writingMedia | .noteMedia | .writingReview | .writingDocument
-  | .contextFile | .skillFile => true
+  | .contextFile | .skillFile | .workspaceRecord => true
   | .collection | .unsupported => false
+
+-- What Lamp keeps of its own beside a writing goes from the server alone.
+def deletionCarriedOutHere : LocalDeletion → Bool
+  | .workspaceRecord => false
+  | target => deleteAllowed target
 
 -- An unlisted member supplies the revision to reap even on a device
 -- that has no local copy or file record.
@@ -6258,8 +6271,7 @@ theorem aWritingsReviewIsDeletedEverywhere (id : Option Nat) :
 
 -- So does one of a writing's documents, its outline or notes: either app
 -- may delete one, and a removal not recorded would come back from the
--- other device's copy. Every other file in a Mac workspace still travels
--- with its tree and is never deleted as a file.
+-- other device's copy.
 theorem aWritingsDocumentIsDeletedEverywhere (id : Option Nat) :
     deleteAllowed (deleteTarget .writingDocument id) = true := rfl
 
@@ -6288,8 +6300,35 @@ the Finder, say — is not a deletion (`decisions/0049`). -/
 theorem areadersSkillIsDeletedEverywhere (id : Option Nat) :
     deleteAllowed (deleteTarget .skillFile id) = true := rfl
 
+/-- A chat, a saved version, the choice of skills and the list of removed
+sources are taken off the server by a deletion and never off a device that
+holds one. Each device clears its own folder. -/
+theorem aWorkspaceRecordIsDeletedFromTheServerAlone (id : Option Nat) :
+    deleteAllowed (deleteTarget .workspaceRecord id) = true ∧
+      deletionCarriedOutHere (deleteTarget .workspaceRecord id) = false := ⟨rfl, rfl⟩
+
+theorem aServerOnlyDeletionTakesNothingHere (cls : FileClass) (entry : Option ManifestEntry)
+    (held : Option HeldFile) (deletedHere listed deletedRecord : Option Nat) (deletable : Bool) :
+    (filePlanAction cls entry held deletedHere listed deletable deletedRecord false).deleteLocally = false := by
+  have keeps := (changeActionNeverDeletes cls held listed).1
+  have kept : ∀ d, (refusedTombstoneAction cls held listed d).deleteLocally = false := by
+    intro d
+    unfold refusedTombstoneAction
+    cases held <;> cases listed <;> simp only [] <;> split <;> simp_all [uploadAction]
+  unfold filePlanAction
+  repeat' split
+  all_goals try simp_all [uploadAction]
+  all_goals repeat' split
+  all_goals first | rfl | exact keeps
+
+theorem aWorkspaceRecordSentAgainSupersedesItsTombstone (h : HeldFile) (written r : Option Nat)
+    (d : Nat) (tombstone : entryIsMember ⟨written, r, some d, r⟩ = false) (dated : h.savedAt = some (d + 1)) :
+    filePlanAction .unlisted (some ⟨written, r, some d, r⟩) (some h) none none true none false =
+      { uploadAction .ifAbsent with supersede := some d } := by
+  simp [filePlanAction, tombstone, savedAfter, dated]
+
 /-- Every *other* file in a Mac workspace still travels with its tree and is
-never deleted as a file: a conversation, the ledger itself. -/
+never deleted as a file. -/
 theorem anyOtherWorkspaceFileIsNotDeletedAsAFile (id : Option Nat) :
     deleteAllowed (deleteTarget .workspaceFile id) = false := rfl
 
@@ -6959,14 +6998,16 @@ theorem expectingAbsenceProtectsExistingText (b s : Nat) (different : b ≠ s) :
   simp [openedDocumentSave, different]
 
 -- A removal here is recorded as a deletion only where the library would carry
--- one out: the same rule on both sides, so no client records a tombstone
--- another refuses.
+-- one out, or where the deletion is only ever of the server's copy: the same
+-- rule on both sides, so no client records a tombstone another refuses.
 def mayRecordRemoval (kind : LocalKind) (id : Option Nat) : Bool :=
   deleteAllowed (deleteTarget kind id)
 
 theorem everyRecordedRemovalIsCarriedOut (kind : LocalKind) (id : Option Nat)
     (recorded : mayRecordRemoval kind id = true) :
-    deleteAllowed (deleteTarget kind id) = true := recorded
+    deletionCarriedOutHere (deleteTarget kind id) = true ∨ kind = .workspaceRecord := by
+  cases kind <;> cases id <;>
+    simp_all [mayRecordRemoval, deleteTarget, deleteAllowed, deletionCarriedOutHere]
 
 theorem aCollectionIsNeverDeletedWhole (id : Option Nat) :
     deleteAllowed (deleteTarget .collection id) = false := rfl
@@ -9705,9 +9746,11 @@ def manifestEntries : List ManifestEntry :=
   let helds : List (Option HeldFile) :=
     [none, some ⟨false, some 1, some 6⟩, some ⟨true, some 1, some 8⟩, some ⟨false, some 2, some 6⟩,
      some ⟨true, none, some 8⟩, some ⟨false, none, none⟩]
-  -- Unlisted paths are workspace files, which no library deletes.
-  for (cls, deletable) in [(FileClass.media, true), (.media, false), (.listed, true), (.listed, false),
-                           (.unlisted, false)] do
+  -- Unlisted paths are workspace files. No library deletes some of them, and
+  -- others go from the server alone.
+  for (cls, deletable, here) in [(FileClass.media, true, true), (.media, false, false), (.listed, true, true),
+                           (.listed, false, false), (.unlisted, false, false), (.unlisted, true, true),
+                           (.unlisted, true, false)] do
     for entry in entries do
       for held in helds do
         for deletedHere in [none, some 6, some 10] do
@@ -9715,16 +9758,17 @@ def manifestEntries : List ManifestEntry :=
             -- The copy this client last had of a path it deleted.
             for deletedRecord in (if deletedHere.isSome then [none, some 1, some 3] else [none]) do
               IO.println <| conformanceLine "filePlanAction"
-                [fileClassName cls, toString deletable, optEntryCode entry, heldCode held,
+                [fileClassName cls, toString deletable, toString here, optEntryCode entry, heldCode held,
                  optNat deletedHere, optNat listed, optNat deletedRecord,
-                 actionCode (filePlanAction cls entry held deletedHere listed deletable deletedRecord)]
+                 actionCode (filePlanAction cls entry held deletedHere listed deletable deletedRecord here)]
 
 def localKindName : LocalKind → String
   | .module => "module" | .collection => "collection" | .deck => "deck"
   | .writingMedia => "writingMedia" | .noteMedia => "noteMedia"
   | .deckAsset => "deckAsset" | .media => "media" | .workspaceFile => "workspaceFile"
   | .writingReview => "writingReview" | .writingDocument => "writingDocument"
-  | .contextFile => "contextFile" | .skillFile => "skillFile" | .outside => "outside"
+  | .contextFile => "contextFile" | .skillFile => "skillFile"
+  | .workspaceRecord => "workspaceRecord" | .outside => "outside"
 
 -- A module removal is checked to name the path's own ID, 7 here.
 def localDeletionName : LocalDeletion → String
@@ -9732,14 +9776,16 @@ def localDeletionName : LocalDeletion → String
   | .writingMedia => "writingMedia" | .noteMedia => "noteMedia"
   | .deck => "deck" | .deckAsset => "deckAsset" | .writingReview => "writingReview"
   | .writingDocument => "writingDocument" | .contextFile => "contextFile" | .skillFile => "skillFile"
+  | .workspaceRecord => "workspaceRecord"
   | .collection => "collection" | .unsupported => "unsupported"
 
 #eval show IO Unit from do
   for kind in [LocalKind.module, .collection, .deck, .deckAsset, .writingMedia, .noteMedia, .media, .workspaceFile,
-               .writingReview, .writingDocument, .contextFile, .skillFile, .outside] do
+               .writingReview, .writingDocument, .contextFile, .skillFile, .workspaceRecord, .outside] do
     IO.println <| conformanceLine "deleteTarget"
       [localKindName kind, localDeletionName (deleteTarget kind (some 7)),
-       toString (mayRecordRemoval kind (some 7))]
+       toString (mayRecordRemoval kind (some 7)),
+       toString (deletionCarriedOutHere (deleteTarget kind (some 7)))]
 
 #eval show IO Unit from do
   for (change, name) in [(DeckFileChange.save, "save"), (.install true, "install:own"), (.install false, "install:other"),

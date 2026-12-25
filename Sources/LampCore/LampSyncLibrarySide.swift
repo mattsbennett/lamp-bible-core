@@ -2175,7 +2175,7 @@ public struct LampSyncLibrarySide: LampSyncSourceLibrary {
         switch LampSyncLocalDeletion.target(of: path) {
         case .collection:
             throw PassError.refusedToDeleteACollection(path)
-        case .unsupported:
+        case .unsupported, .workspaceRecord:
             throw PassError.unsupported(path)
         case .deck(let filename):
             try removeDeck(named: filename)

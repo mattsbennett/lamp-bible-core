@@ -91,10 +91,9 @@ public enum LampSyncUnclaimedInstalls {
     /// Two exclusions, both of them ordinary business rather than a fault.
     /// A deletion made *here* is why the tombstone exists, so this client is
     /// right not to claim the path and its record goes when the file is
-    /// reaped. And a path no library deletes (`LampSyncLocalDeletion`) is
-    /// never carried out anywhere: under a tombstone some older client
-    /// recorded it is planned as a member and its next write supersedes the
-    /// tombstone.
+    /// reaped. And one no library carries out (`LampSyncLocalDeletion`) has
+    /// failed nowhere, whether its path is never deleted or is only ever
+    /// deleted from the server.
     public static func deletionsNotCarriedOut(
         manifest: LampSyncLibraryManifest,
         claimed: Set<String>,
@@ -111,7 +110,7 @@ public enum LampSyncUnclaimedInstalls {
         manifest.tombstones.compactMap { entry in
             guard let kind = entry.kind, planned(kind), !notSynced.contains(entry.path),
                   !claimed.contains(entry.path), !deletedHere.contains(entry.path),
-                  LampSyncLocalDeletion.target(of: entry.path).isAllowed,
+                  LampSyncLocalDeletion.target(of: entry.path).isCarriedOutHere,
                   records.record(entry.path, in: source) != nil
             else { return nil }
             return entry.path

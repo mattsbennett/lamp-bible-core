@@ -1535,34 +1535,48 @@ struct SyncModelConformanceTests {
         }
     }
 
+    /// What Lamp keeps of its own in a writing's published workspace.
+    private static let workspaceRecords = [
+        "Workspaces/Writing/w-1/DeletedFiles.json",
+        "Workspaces/Writing/w-1/EnabledSkills.json",
+        "Workspaces/Writing/w-1/Conversations/native-chat-claude.json",
+        "Workspaces/Writing/\u{102B}w/Revisions/1-\u{301}a.json",
+    ]
+
     @Test func filePlanAction() throws {
         // Real paths of each class, deletable by a library or not: every
         // kind a class stands for, so a kind added to one is held to the
         // class's rules by its own path, not only by an older kind's.
         let paths: [String: [String]] = [
-            "media:true": [
+            "media:true:true": [
                 try LampSyncFolderLayout.deckAssetPath(filename: "a.png"),
                 "WritingMedia/m/w/a.png",
                 "NoteMedia/notes/1001001/a.png",
             ],
-            "media:false": [
+            "media:false:false": [
                 "NoteMedia/1001001/a.png",
                 "NoteMedia/study/1001001/a.png",
                 "BookMedia/b/plates/a.png",
                 try LampSyncFolderLayout.commentaryMediaPath(moduleID: "c", filename: "a.png"),
                 "DictionaryMedia/d/a.png",
             ],
-            "listed:true": [
+            "listed:true:true": [
                 try LampSyncFolderLayout.modulePath(kind: .translations, moduleID: "kjv"),
                 try LampSyncFolderLayout.deckPath(deckID: "easter"),
                 try LampSyncFolderLayout.writingReviewPath(writingID: "w-1"),
             ],
-            "listed:false": ["Notes/notes.lamp"],
-            "unlisted:false": ["Workspaces/a.md"],
+            "listed:false:false": ["Notes/notes.lamp"],
+            "unlisted:false:false": ["Workspaces/a.md", "Workspaces/Writing/w-1/other.json"],
+            "unlisted:true:true": [
+                "Workspaces/Writing/w-1/Context/a.md", "Workspaces/Writing/w-1/Documents/outline.md",
+                "Workspaces/Skills/my-skill/SKILL.md",
+            ],
+            "unlisted:true:false": Self.workspaceRecords,
         ]
         for (key, examples) in paths {
             for path in examples {
-                #expect(LampSyncLocalDeletion.target(of: path).isAllowed == key.hasSuffix(":true"), "\(path)")
+                let target = LampSyncLocalDeletion.target(of: path)
+                #expect(key.hasSuffix(":\(target.isAllowed):\(target.isCarriedOutHere)"), "\(path)")
                 #expect(LampSyncFolderLayout.kind(of: path)?.isListed == key.hasPrefix("listed"), "\(path)")
             }
         }
@@ -1594,15 +1608,15 @@ struct SyncModelConformanceTests {
             return tokens.isEmpty ? "-" : tokens.joined(separator: ",")
         }
         try conform("filePlanAction") { f in
-            try #require(paths["\(f[0]):\(f[1])"]).allSatisfy { path in
+            try #require(paths["\(f[0]):\(f[1]):\(f[2])"]).allSatisfy { path in
                 let plan = LampSyncFilePlan.plan(
-                    manifest: manifest(holding: f[2], at: path),
-                    local: held(f[3], at: path),
-                    deletedLocally: f[4] == "-" ? [:] : [path: Int64(f[4])!],
-                    listing: f[5] == "-" ? [:] : [path: quoted(f[5])],
-                    deletedRecords: f[6] == "-" ? [:] : [path: quoted(f[6])]
+                    manifest: manifest(holding: f[3], at: path),
+                    local: held(f[4], at: path),
+                    deletedLocally: f[5] == "-" ? [:] : [path: Int64(f[5])!],
+                    listing: f[6] == "-" ? [:] : [path: quoted(f[6])],
+                    deletedRecords: f[7] == "-" ? [:] : [path: quoted(f[7])]
                 )
-                return code(plan, at: path) == f[7]
+                return code(plan, at: path) == f[8]
             }
         }
     }
@@ -1643,8 +1657,9 @@ struct SyncModelConformanceTests {
             "workspaceFile": [
                 "Workspaces/a.md",
                 "Workspaces/Writing/w-1/Documents/draft.md",
-                "Workspaces/Writing/w-1/DeletedFiles.json",
-                "Workspaces/Writing/w-1/Conversations/claude.json",
+                "Workspaces/Writing/w-1/other.json",
+                "Workspaces/Writing/w-1/Conversations/old/claude.json",
+                "Workspaces/Writing/w-1/Conversations",
                 // Not a skill's name: a skill folder is the Mac's lowercase
                 // name, and anything else under Skills travels with its tree.
                 "Workspaces/Skills/My Skill/SKILL.md",
@@ -1666,6 +1681,7 @@ struct SyncModelConformanceTests {
                 "Workspaces/Writing/\u{FF9E}w/Context/\u{1F3FB}maps/\u{FF9E}book.pdf",
                 "Workspaces/Writing/w-1/Context/Ro\u{0308}mer.pdf",
             ],
+            "workspaceRecord": Self.workspaceRecords,
             "writingReview": [try LampSyncFolderLayout.writingReviewPath(writingID: "w-1")],
             "writingDocument": [
                 try LampWritingWorkspaceLayout.documentPath(writingID: "w-1", name: "outline.md"),
@@ -1698,6 +1714,8 @@ struct SyncModelConformanceTests {
             case .skillFile(let name, let relativePath):
                 let file = LampWritingWorkspaceLayout.skillFile(ofPath: path)
                 return file?.name == name && file?.relativePath == relativePath ? "skillFile" : "skillFile:other"
+            case .workspaceRecord(let folder):
+                return folder == LampWritingWorkspaceLayout.workspaceFolder(ofPath: path) ? "workspaceRecord" : "workspaceRecord:other"
             case .collection: return "collection"
             case .unsupported: return "unsupported"
             }
@@ -1707,6 +1725,7 @@ struct SyncModelConformanceTests {
             return examples.allSatisfy { path in
                 let target = LampSyncLocalDeletion.target(of: path)
                 return name(target, at: path) == f[1] && String(target.isAllowed) == f[2]
+                    && String(target.isCarriedOutHere) == f[3]
             }
         }
     }

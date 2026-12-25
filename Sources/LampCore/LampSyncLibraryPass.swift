@@ -2124,13 +2124,18 @@ public struct LampSyncLibraryPass {
         let heldSkillFiles = Set(described.files.lazy.map(\.path).filter {
             LampWritingWorkspaceLayout.skillFile(ofPath: $0) != nil
         })
+        // And a chat or a version made since in a folder that was cleared.
+        let heldRecords = Set(described.files.lazy.map(\.path).filter {
+            if case .workspaceRecord = LampSyncLocalDeletion.target(of: $0) { return true }
+            return false
+        })
         // A quit can leave a removal queued before a move that a new
         // holder cancels. Prose marks have no document to cancel it below.
         let restored = removals.keys.filter { path in
             if let review = LampSyncFolderLayout.reviewTarget(ofPath: path), review.documentKey == nil {
                 return fileManager.fileExists(atPath: library.rootURL.appendingPathComponent(path).path)
             }
-            return heldSources.contains(path) || heldSkillFiles.contains(path)
+            return heldSources.contains(path) || heldSkillFiles.contains(path) || heldRecords.contains(path)
         }
         if !restored.isEmpty {
             try LampSyncRemovedModules.forget(
@@ -2354,8 +2359,8 @@ public struct LampSyncLibraryPass {
         )
         result.gathered.savedAt.merge(dates, uniquingKeysWith: max)
         keeps.raise(in: &result.gathered, manifest: manifest)
-
         if syncsWorkspaceFiles {
+            result.gathered.savedAt.merge(workspaces.recordsSentAgain(), uniquingKeysWith: max)
             let left = frozen.left.union(workspaces.sourcesWithoutARow(savedAt: result.gathered.savedAt))
             if !left.isEmpty {
                 result.gathered.withheld.formUnion(left)
