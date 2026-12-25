@@ -109,5 +109,7 @@ writing module. Without one core treats the removal as local to this
 device. Only a matching revision can date that removal past a write of
 the same copy.
 
-Once handed over, a removal has no source label. Switching providers
-before core settles it can take it to the wrong server.
+The phone hands a removal over without a server's name. Core names every
+server whose file records hold the path (0212), and the move leaves the
+active source a record of each. So a removal waits through a change of
+provider for the servers that had the file, and goes to no other.
