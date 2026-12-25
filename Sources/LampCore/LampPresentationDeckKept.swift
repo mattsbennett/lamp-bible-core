@@ -116,8 +116,12 @@ public extension LampPresentationDeckStore {
     /// whether it did. Another version saved there since stays, for the
     /// deletion to be weighed against that one. One that can't go back to its
     /// place is kept beside the deck saved there meanwhile.
+    ///
+    /// `found` is nil where the same words saved again are to go too: a
+    /// person deletes what a deck says, but a server's deletion is weighed
+    /// by when it was saved.
     internal func remove(
-        _ found: LampFileIdentity, saying words: Data, at home: URL,
+        _ found: LampFileIdentity?, saying words: Data, at home: URL,
         moves: LampExclusivePlacement.Moves = .system, fileManager: FileManager = .default
     ) throws -> Bool {
         let name = Self.stated(in: words)?.name ?? home.lastPathComponent

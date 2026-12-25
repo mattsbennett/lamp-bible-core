@@ -8,7 +8,9 @@ import Foundation
 /// Every read made to write the record back goes through `update`, or
 /// through `withLock` round both. A deletion holds the lock until the deck
 /// has gone or its record is put back, so what reads the record to pass it on
-/// reads it under the lock too. The app's MCP server never writes it.
+/// reads it under the lock too, as `LampPresentationDeckSync` does. Nobody
+/// holds it over a wait for anything else. The app's MCP server never writes
+/// the record.
 public enum LampPresentationDeckDeletionRecord {
     /// Recursive, so what holds it can call something that takes it.
     private static let lock = NSRecursiveLock()
@@ -16,7 +18,11 @@ public enum LampPresentationDeckDeletionRecord {
     /// Whether the caller is inside `withLock`, for a test to ask.
     @TaskLocal internal static var isHeldHere = false
 
+    /// Runs just before the caller waits for the lock, for a test to act there.
+    @TaskLocal internal static var beforeLocking: (@Sendable () -> Void)?
+
     public static func withLock<T>(_ body: () throws -> T) rethrows -> T {
+        beforeLocking?()
         lock.lock()
         defer { lock.unlock() }
         return try $isHeldHere.withValue(true, operation: body)

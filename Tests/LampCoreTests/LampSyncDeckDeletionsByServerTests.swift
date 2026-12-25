@@ -35,8 +35,8 @@ struct LampSyncDeckDeletionsByServerTests {
 
     private func delete(in client: Client, _ devices: Devices) async throws {
         try await devices.later {
-            try Sync.recordDeletion(of: "talk", in: client.library.rootURL, at: date(devices))
-            try store(client).delete(id: "talk")
+            let isGone = try store(client).deleteEverywhere(id: "talk", at: date(devices))
+            #expect(isGone)
         }
     }
 
@@ -144,6 +144,66 @@ struct LampSyncDeckDeletionsByServerTests {
 
     /// With the records gone nothing says the server had it, so it comes back,
     /// and goes the next time.
+    /// Deletes the deck on a thread of its own each time a pass comes to the
+    /// record, and lets the pass go on once the deletion is written down.
+    private final class Deleting: @unchecked Sendable {
+        private let lock = NSLock(), store: LampPresentationDeckStore, now: Date, moves: LampExclusivePlacement.Moves
+        private var ends: [(ended: DispatchSemaphore, isGone: () -> Bool?)] = []
+
+        init(_ store: LampPresentationDeckStore, at now: Date, moves: LampExclusivePlacement.Moves) {
+            (self.store, self.now, self.moves) = (store, now, moves)
+        }
+
+        private final class Outcome: @unchecked Sendable { var isGone: Bool? }
+
+        func begin() {
+            guard !LampPresentationDeckDeletionRecord.isHeldHere else { return }
+            let written = DispatchSemaphore(value: 0), ended = DispatchSemaphore(value: 0), outcome = Outcome()
+            Thread.detachNewThread { [store, now, moves] in
+                outcome.isGone = try? store.deleteEverywhere(id: "talk", expecting: nil, at: now, moves: moves) { written.signal() }
+                written.signal()
+                ended.signal()
+            }
+            written.wait()
+            lock.withLock { ends.append((ended, { outcome.isGone })) }
+        }
+
+        /// What each deletion answered, nil where it threw.
+        func outcomes() -> [Bool?] {
+            lock.withLock { ends }.map { ended, isGone in
+                ended.wait()
+                return isGone()
+            }
+        }
+    }
+
+    /// The deletion is written down before the file goes, and taken back where
+    /// the file can't. A pass that comes to the record in between waits.
+    @Test(arguments: [false, true]) func aPassNeverSendsADeletionThatIsThenTakenBack(canGo: Bool) async throws {
+        let devices = try Devices()
+        defer { devices.remove() }
+        let mac = devices.traveller
+        try await save("Talk", in: mac, devices)
+        try await visit(devices, "user:x")
+        try #require(title(devices.first) == "Talk")
+        let deleting = try await devices.later {
+            Deleting(store(mac), at: date(devices), moves: canGo ? .system : .init(
+                rename: { _, _ in EACCES }, link: { _, _ in EACCES }, plainRename: { _, _ in EACCES }
+            ))
+        }
+        try await LampPresentationDeckDeletionRecord.$beforeLocking.withValue({ deleting.begin() }) {
+            try await visit(devices, "user:x")
+        }
+        let outcomes = deleting.outcomes()
+        #expect(!outcomes.isEmpty && outcomes.allSatisfy { $0 == (canGo ? true : nil) })
+        for _ in 1...2 {
+            #expect(title(devices.first) == (canGo ? nil : "Talk") && title(mac) == (canGo ? nil : "Talk"))
+            #expect(try await isNamed(at: devices.first) == canGo)
+            try await visit(devices, "user:x")
+            #expect(mac.lastOutcome?.failures == [])
+        }
+    }
+
     @Test(arguments: [false, true]) func withoutRecordsADeckComesBackOnce(deletedHere: Bool) async throws {
         let devices = try Devices()
         defer { devices.remove() }

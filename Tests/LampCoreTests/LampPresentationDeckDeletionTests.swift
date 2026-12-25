@@ -142,18 +142,21 @@ struct LampPresentationDeckDeletionTests {
             #expect(try fixture.store.deck(id: "sunday") == newer)
             #expect(try fixture.files() == ["sunday.lampdeck"])
         }
-        // And another yet, put in the place before that one is back.
-        let newest = try fixture.store.encoded(deck("sunday", title: "Newest"))
+        // Saved between the last look and the move, and another yet put in
+        // the place before that one is back.
+        let newest = try fixture.store.encoded(deck("sunday", title: "Newest")), theirs = try fixture.store.encoded(newer)
         var moves = LampExclusivePlacement.Moves.system
-        let rename = moves.rename
+        let (rename, plainRename) = (moves.rename, moves.plainRename)
+        moves.plainRename = { from, to in
+            if from.hasSuffix("/sunday.lampdeck") { try? theirs.write(to: URL(fileURLWithPath: from), options: .atomic) }
+            return plainRename(from, to)
+        }
         moves.rename = { from, to in
             if to.hasSuffix("/sunday.lampdeck") { try? newest.write(to: URL(fileURLWithPath: to)) }
             return rename(from, to)
         }
         try fixture.store.save(sunday)
-        #expect(try !fixture.store.deleteEverywhere(id: "sunday", expecting: nil, at: now, moves: moves) {
-            try fixture.store.save(newer)
-        })
+        #expect(try !fixture.store.deleteEverywhere(id: "sunday", expecting: nil, at: now, moves: moves))
         #expect(try fixture.recorded() == [:])
         #expect(try fixture.files() == ["sunday.lampdeck", "sunday.lampdeck.kept"])
         #expect(try fixture.store.deck(id: "sunday")?.title == "Newest")
@@ -167,13 +170,28 @@ struct LampPresentationDeckDeletionTests {
         defer { fixture.remove() }
         let newer = deck("sunday", title: "Newer")
         try fixture.store.save(deck("sunday", title: "Sunday"))
-        let moves = LampExclusivePlacement.Moves(rename: { _, _ in ENOTSUP }, link: { _, _ in ENOTSUP })
-        #expect(try !fixture.store.deleteEverywhere(id: "sunday", expecting: nil, at: now, moves: moves) {
-            try fixture.store.save(newer)
+        let theirs = try fixture.store.encoded(newer), system = LampExclusivePlacement.Moves.system
+        let moves = LampExclusivePlacement.Moves(rename: { _, _ in ENOTSUP }, link: { _, _ in ENOTSUP }, plainRename: { from, to in
+            if from.hasSuffix("/sunday.lampdeck") { try? theirs.write(to: URL(fileURLWithPath: from), options: .atomic) }
+            return system.plainRename(from, to)
         })
+        #expect(try !fixture.store.deleteEverywhere(id: "sunday", expecting: nil, at: now, moves: moves))
         #expect(try fixture.recorded() == [:])
         #expect(try fixture.files() == ["sunday.lampdeck"])
         #expect(try fixture.store.deck(id: "sunday") == newer)
+    }
+
+    /// The person deletes what it says, which is no other version.
+    @Test func aDeckSavedAgainAlikeStillGoes() throws {
+        let fixture = try Fixture()
+        defer { fixture.remove() }
+        let sunday = deck("sunday", title: "Sunday")
+        try fixture.store.save(sunday)
+        #expect(try fixture.store.deleteEverywhere(id: "sunday", expecting: sunday, at: now, moves: .system) {
+            let url = try fixture.store.save(sunday)
+            try FileManager.default.setAttributes([.modificationDate: later], ofItemAtPath: url.path)
+        })
+        #expect(try fixture.recorded() == ["sunday": now] && fixture.files() == [])
     }
 
     /// The link goes, and the file it leads to is somebody's own.
@@ -204,6 +222,49 @@ struct LampPresentationDeckDeletionTests {
         }
         #expect(isHeld == true && !LampPresentationDeckDeletionRecord.isHeldHere)
         #expect(try fixture.recorded() == [:])
+    }
+
+    /// What sync and a backup do with the record of deleted decks.
+    enum Use: CaseIterable { case reads, records, joins, restores, backsUp }
+
+    /// Or one could read a deletion that is then taken back, or write over
+    /// one made since it read the record.
+    @Test(arguments: Use.allCases) func whateverUsesTheRecordHoldsItsLock(use: Use) throws {
+        final class Watching: FileManager {
+            var folder = "", isHeld: [Bool] = []
+            private func note(_ path: String) {
+                if path == folder || path == folder + "/" + LampPresentationDeckSync.deletionsFilename {
+                    isHeld.append(LampPresentationDeckDeletionRecord.isHeldHere)
+                }
+            }
+            override func fileExists(atPath path: String) -> Bool {
+                if path != folder { note(path) }
+                return super.fileExists(atPath: path)
+            }
+            override func createDirectory(
+                at url: URL, withIntermediateDirectories: Bool, attributes: [FileAttributeKey: Any]? = nil
+            ) throws {
+                note(url.path)
+                try super.createDirectory(at: url, withIntermediateDirectories: withIntermediateDirectories, attributes: attributes)
+            }
+        }
+        let fixture = try Fixture(), other = try Fixture()
+        defer { fixture.remove(); other.remove() }
+        let files = Watching(), backup = fixture.root.appendingPathComponent("backup")
+        try LampPresentationDeckSync.recordDeletion(of: "sunday", in: fixture.root, at: now)
+        try LampPresentationDeckSync.recordDeletion(of: "monday", in: other.root, at: now)
+        try LampPresentationDeckSync.exportDecks(from: other.root, to: backup)
+        files.folder = fixture.store.decksDirectoryURL.path
+        switch use {
+        case .reads: _ = try LampPresentationDeckSync.deletions(in: fixture.root, fileManager: files)
+        case .records: try LampPresentationDeckSync.recordDeletion(of: "monday", in: fixture.root, at: now, fileManager: files)
+        case .joins:
+            try LampPresentationDeckSync.applyDeletions(.init(deletedAt: ["monday": now]), in: fixture.root, fileManager: files)
+        case .restores: _ = try LampPresentationDeckSync.importDecks(from: backup, into: fixture.root, fileManager: files)
+        case .backsUp: try LampPresentationDeckSync.exportDecks(from: fixture.root, to: backup, fileManager: files)
+        }
+        #expect(!files.isHeld.isEmpty && !files.isHeld.contains(false))
+        #expect(try fixture.recorded().count == (use == .reads || use == .backsUp ? 1 : 2))
     }
 
     /// Each reads the whole record and writes it back.

@@ -539,11 +539,15 @@ public enum LampPresentationDeckSync {
         in directory: URL, named name: String, fileManager: FileManager
     ) throws -> LampPresentationDeckDeletionLedger {
         let url = directory.appendingPathComponent(name)
-        guard fileManager.fileExists(atPath: url.path),
-              (try? url.resourceValues(forKeys: [.isSymbolicLinkKey]))?.isSymbolicLink != true,
-              let data = try? Data(contentsOf: url)
-        else { return LampPresentationDeckDeletionLedger() }
-        return LampPresentationDeckDeletionLedger.decoded(from: data)
+        // A deletion that fails takes its record back, and holds the lock
+        // until it has. Read before that, it could reach a server.
+        return LampPresentationDeckDeletionRecord.withLock {
+            guard fileManager.fileExists(atPath: url.path),
+                  (try? url.resourceValues(forKeys: [.isSymbolicLinkKey]))?.isSymbolicLink != true,
+                  let data = try? Data(contentsOf: url)
+            else { return LampPresentationDeckDeletionLedger() }
+            return LampPresentationDeckDeletionLedger.decoded(from: data)
+        }
     }
 
     /// Every change to a record: read, changed and written together, never
@@ -559,11 +563,13 @@ public enum LampPresentationDeckSync {
         reading read: (() throws -> LampPresentationDeckDeletionLedger)? = nil,
         _ change: (inout LampPresentationDeckDeletionLedger) -> Void
     ) throws {
-        let before = try read?() ?? loadDeletions(in: directory, named: name, fileManager: fileManager)
-        var deletions = before
-        change(&deletions)
-        guard deletions != before else { return }
-        try saveDeletions(deletions, in: directory, named: name, fileManager: fileManager)
+        try LampPresentationDeckDeletionRecord.withLock {
+            let before = try read?() ?? loadDeletions(in: directory, named: name, fileManager: fileManager)
+            var deletions = before
+            change(&deletions)
+            guard deletions != before else { return }
+            try saveDeletions(deletions, in: directory, named: name, fileManager: fileManager)
+        }
     }
 
     public static func saveDeletions(

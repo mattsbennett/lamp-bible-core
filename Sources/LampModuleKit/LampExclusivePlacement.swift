@@ -134,17 +134,20 @@ public struct LampExclusivePlacement: Sendable {
         /// Removes the file `expected` describes, which held `words`, and no
         /// other. It is moved aside and looked at there, where nobody else
         /// writes, so one put in its place since the last look is found and
-        /// goes back. One already gone counts as removed.
+        /// goes back. One already gone counts as removed. Without `expected`
+        /// a file is known by its words alone, whenever they were saved, and
+        /// a link by those of the file it leads to.
         ///
         /// A file that can't go back is handed to `displaced`. Where that
         /// throws, `LeftHidden` says where the file is.
         package func remove(
-            _ expected: LampFileIdentity, saying words: Data, at place: URL,
+            _ expected: LampFileIdentity?, saying words: Data, at place: URL,
             removing: (URL) throws -> Void, displaced: (URL) throws -> Void
         ) throws -> Removal {
             // A volume can number a file anew when it is renamed, as exFAT
             // does, so the same words of the same date are the file too.
             func isExpected(_ url: URL) -> Bool {
+                guard let expected else { return (try? Data(contentsOf: url)) == words }
                 guard let found = try? LampFileIdentity(regularFileAt: url) else { return false }
                 return found.isTheSameFile(as: expected)
                     || (found.isDated(as: expected) && (try? Data(contentsOf: url)) == words)

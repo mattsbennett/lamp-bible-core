@@ -70,59 +70,18 @@ public extension LampPresentationDeckStore {
                 )
             }
         }
-        let outcome: Removal
+        let isGone: Bool
         do {
             try beforeMoving()
-            outcome = try remove(home, found: found, saying: words, moves: moves)
+            // One that can't be read is known by its file.
+            isGone = try remove(words == nil ? found : nil, saying: words ?? Data(), at: home, moves: moves)
         } catch {
             try putBack(because: error.localizedDescription)
             throw error
         }
         LampPresentationDeckCache.shared.forget(at: home)
-        guard outcome == .anotherVersion else { return true }
+        guard !isGone else { return true }
         try putBack(because: "Another version of it was saved as it was being deleted.")
         return false
-    }
-
-    private enum Removal { case removed, anotherVersion }
-
-    /// Removes the deck's file if it is still the one looked at. It is moved
-    /// out of its place first and looked at there, where nobody writes, so
-    /// a version put there since the look is found and goes back.
-    private func remove(
-        _ home: URL, found: LampFileIdentity?, saying words: Data?, moves: LampExclusivePlacement.Moves
-    ) throws -> Removal {
-        // Hidden, and not named as a deck. Nothing else has the name, so a
-        // plain rename replaces nothing on a volume without the other.
-        let aside = decksDirectoryURL.appendingPathComponent(".deleting-\(UUID().uuidString)")
-        var failure = moves.rename(home.path, aside.path)
-        if failure != 0, failure != ENOENT { failure = moves.plainRename(home.path, aside.path) }
-        if failure == ENOENT { return .removed }
-        guard failure == 0 else { throw POSIXError(POSIXErrorCode(rawValue: failure) ?? .EIO) }
-        let said = try? Data(contentsOf: aside)
-        let isTheOneLookedAt = found.map { (try? LampFileIdentity(regularFileAt: aside))?.isTheSameFile(as: $0) == true } ?? false
-        if isTheOneLookedAt || (words != nil && said == words) {
-            try? FileManager.default.removeItem(at: aside)
-            return .removed
-        }
-        // A volume can have neither way of moving a file only to where
-        // nothing is. The place is looked at instead.
-        var back = moves.moveExclusively(aside, to: home)
-        if back != 0, LampExclusivePlacement.FileIdentity(of: home) == nil { back = moves.plainRename(aside.path, home.path) }
-        // A link leaves both names, so the hidden one still goes.
-        if back == 0 {
-            try? FileManager.default.removeItem(at: aside)
-            return .anotherVersion
-        }
-        // Yet another is in the place by now.
-        let kept = said.flatMap { said in (try? keep(aside, saying: said, besideDeckAt: home, moves: moves)) ?? nil }
-        guard kept != nil else {
-            throw LampPresentationDeckStoreError.otherVersionHidden(
-                (said.flatMap(Self.stated(in:)) ?? StatedDeck(id: home.lastPathComponent, title: nil)).name,
-                filename: aside.lastPathComponent, folder: decksDirectoryURL.path
-            )
-        }
-        try? FileManager.default.removeItem(at: aside)
-        return .anotherVersion
     }
 }
