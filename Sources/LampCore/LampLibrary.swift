@@ -1389,6 +1389,18 @@ public actor LampLibrary {
         }
     }
 
+    /// The removals the server at `source` is still to hear of, as `account`
+    /// there, and when each was made. One that no pass has asked the file
+    /// records about yet may be for any server, so it is among them, and so is
+    /// any for that address where the caller has no account to give. Those
+    /// that can only act at another server, or at none, aren't.
+    public func removalsWaiting(
+        at source: String, account: String? = nil, fileManager: FileManager = .default
+    ) throws -> [String: Int64] {
+        let queue = try LampSyncRemovedModules.read(fromLibraryAt: rootURL, fileManager: fileManager)
+        return queue.waiting(at: .init(source, account: account, accounts: try syncServersMet().accounts(at: source)))
+    }
+
     @TaskLocal static var whileRemovalIsQueued: (@Sendable () -> Void)?
     @TaskLocal static var beforeSettledRemovals: (@Sendable () -> Void)?
 

@@ -826,6 +826,74 @@ struct LampSyncRemovalServersTests {
         #expect(try queue(client).removedAt.isEmpty)
     }
 
+    // MARK: - A server named by a client
+
+    /// The phone hands over what its old store still had to tell the second
+    /// server, while a removal of the same file waits for the first.
+    @Test(arguments: [false, true]) func aHandedOverRemovalJoinsTheOneWaiting(isLater: Bool) async throws {
+        let devices = try Devices()
+        defer { devices.remove() }
+        let (phone, home, native) = (devices.traveller, devices.home, devices.native)
+        for client in [phone, native] {
+            try await installBook(client)
+            try await devices.atFirst(client)
+        }
+        try await devices.atFirst(home)
+        try #require(bookIsOn(devices.first) && bookIsOn(devices.second))
+        try await removeBook(devices, phone)
+        let removed = try #require(try queue(phone).removedAt[book]), handed = removed + (isLater ? 1_000 : -1_000)
+        try Queue.update(inLibraryAt: phone.library.rootURL) { $0.record(book, at: handed, for: secondSource) }
+        #expect(try queue(phone).removedAt == [book: max(removed, handed)])
+        #expect(try named(book, phone) == [true, true])
+        for _ in 1...2 {
+            try await devices.atSecond()
+            #expect(!bookIsOn(devices.second))
+            try await devices.atFirst()
+            #expect(!bookIsOn(devices.first))
+            #expect(try await installed(phone).isEmpty)
+        }
+        #expect(try queue(phone).removedAt.isEmpty)
+        for client in [home, native] {
+            try await devices.atFirst(client)
+            #expect(try await installed(client).isEmpty)
+        }
+    }
+
+    /// What a client is told a server is still to hear of. Where that can't
+    /// be known, the removal is among it.
+    @Test func aRemovalWaitsAtTheServersItNames() async throws {
+        let root = try library(records: [(book, "a")])
+        defer { try? FileManager.default.removeItem(at: root) }
+        let library = LampLibrary(rootURL: root), records = LampSyncFileRecords.load(fromLibraryAt: root)
+        func waiting(_ source: String, _ account: String? = nil) async throws -> [String: Int64] {
+            try await library.removalsWaiting(at: source, account: account)
+        }
+        func change(_ change: (inout Queue) -> Void) throws { try Queue.updateNamingNone(inLibraryAt: root, change) }
+        try change {
+            $0.record(book, at: 5, for: "a", account: "x")
+            $0.record(module, at: 6, for: "b")
+        }
+        #expect(try await waiting("a", "x") == [book: 5])
+        #expect(try await waiting("a") == [book: 5])
+        #expect(try await waiting("a", "y").isEmpty)
+        #expect(try await waiting("b", "y") == [module: 6])
+        #expect(try await waiting("c").isEmpty)
+        // Not asked of the records yet.
+        try change { $0.record(module, at: 7) }
+        #expect(try await waiting("c") == [module: 7])
+        try change { _ = $0.judge(by: records, at: .init("c")) }
+        #expect(try await waiting("c").isEmpty)
+        #expect(try await waiting("b") == [module: 7])
+        // Once there have been two accounts, one without can act for neither.
+        for account in ["x", "y"] {
+            for source in ["a", "b"] { try await library.meetServer(source: source, account: account) }
+        }
+        for account in [nil, "x", "y"] { #expect(try await waiting("b", account).isEmpty) }
+        #expect(try await waiting("a") == [book: 5])
+        try change { $0.settle([book], carried: [book: 5], at: .init("a", account: "x")) }
+        #expect(try await waiting("a").isEmpty)
+    }
+
     // MARK: - A server never visited again
 
     /// The removal waits for ever, and asks nothing of anything made since.

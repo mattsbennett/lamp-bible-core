@@ -57,11 +57,10 @@ device's own that reached a server in a pass that was cut off and is deleted
 before that server is met, and to the items of an installed module that is made
 editable after first passes that were cut off, since an installed copy can have
 come from anywhere. It happens to a presentation whose file records are gone or
-are nobody's, or that was last synced under another address of the same server,
-and to a module deleted again while an older deletion of it, for another
-server, comes in from the phone's old store. With several servers listed it happens as well to a mark or
-theme deleted from one highlight set as another joins it, unless the ledger says
-both held the same save.
+are nobody's, or that was last synced under another address of the same server.
+With several servers listed it happens as well to a mark or theme deleted from
+one highlight set as another joins it, unless the ledger says both held the same
+save.
 
 ## Considered options
 

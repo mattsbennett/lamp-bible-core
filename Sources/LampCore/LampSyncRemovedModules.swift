@@ -385,9 +385,15 @@ public struct LampSyncRemovedModules: Codable, Equatable, Sendable {
         setServers(known.map { .init(removedAt: time, names: $0.names, judged: false) }, of: path)
     }
 
-    /// A removal the pass at `source` found for itself, of a file that server
-    /// has. The records are not asked: they may never have had it.
-    mutating func record(_ path: String, at time: Int64, for source: String, account: String? = nil) {
+    /// A removal for the server at `source`, as `account` there. Name one
+    /// only where the file is known to have passed between it and this
+    /// device: named wrongly, another library's file goes. The pass does so
+    /// for what it finds there, and a client for what an older store of its
+    /// own had agreed with that server.
+    ///
+    /// One already waiting for another server then waits for both, at the
+    /// later of the two times.
+    public mutating func record(_ path: String, at time: Int64, for source: String, account: String? = nil) {
         let known = servers(of: path)
         let isNew = removedAt[path] == nil
         let latest = max(removedAt[path] ?? .min, time)
@@ -396,6 +402,17 @@ public struct LampSyncRemovedModules: Codable, Equatable, Sendable {
             removedAt: latest, names: (known?.names ?? []) + [Server(source: source, account: account)],
             judged: known?.judged ?? isNew
         ), of: path)
+    }
+
+    /// The removals `here` may still hear of (`LampLibrary.removalsWaiting`).
+    func waiting(at here: Here) -> [String: Int64] {
+        removedAt.filter { path, _ in
+            guard let known = servers(of: path), known.judged else { return true }
+            return known.names.contains { name in
+                here.isNamed(by: name) || here.server.account == nil && name.account != nil
+                    && LampExactID.same(name.source, here.server.source)
+            }
+        }
     }
 
     /// Whether it is written down as just this server's.
