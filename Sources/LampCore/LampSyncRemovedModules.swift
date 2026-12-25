@@ -25,16 +25,74 @@ import LampModuleKit
 /// it alone. One that reads but isn't a queue would stop sync and every
 /// deletion for good, so it is set aside under another name and the queue
 /// starts empty: what it held may come back once, and nothing is deleted.
+///
+/// A removal is for the servers that had the file from this device, or gave
+/// it: those the file records name (`LampSyncFileRecords`). Another server's
+/// file at that path is another file, and stays. The records forget a removed
+/// file as the first server hears of it, so the names are written here.
 public struct LampSyncRemovedModules: Codable, Equatable, Sendable {
     public static let filename = ".lamp-sync-removed-modules.json"
 
     /// Remote path to when it was removed here, in milliseconds since 1970.
+    /// Every one still waiting, for whichever server.
     public private(set) var removedAt: [String: Int64] = [:]
+
+    /// Beside `removedAt`, which older builds read and write alone. One of
+    /// theirs drops these, and the next pass asks the records again.
+    private var servers: [String: Servers] = [:]
+
+    private struct Servers: Codable, Equatable, Sendable {
+        /// The removal these are for. For one of any other time they are void.
+        var removedAt: Int64
+        /// As the file records name them, in order.
+        var sources: [String]
+        /// Whether a pass has asked its records. Nothing is added after that:
+        /// a file the next server sends to the same path is no reason to
+        /// remove it there.
+        var judged: Bool
+
+        init(removedAt: Int64, sources: [String], judged: Bool) {
+            self.removedAt = removedAt
+            self.sources = Set(sources.map(LampExactID.init)).sorted().map(\.string)
+            self.judged = judged
+        }
+
+        func names(_ source: String) -> Bool { sources.contains { LampExactID.same($0, source) } }
+    }
 
     public init() {}
 
     init(removedAt: [String: Int64]) {
         self.removedAt = removedAt
+    }
+
+    private enum CodingKeys: String, CodingKey { case removedAt, servers }
+
+    public init(from decoder: Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        removedAt = try values.decode([String: Int64].self, forKey: .removedAt)
+        // Without them the removals are asked about again, not lost.
+        servers = (try? values.decodeIfPresent([String: Servers].self, forKey: .servers)) ?? [:]
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var values = encoder.container(keyedBy: CodingKeys.self)
+        try values.encode(removedAt, forKey: .removedAt)
+        if !servers.isEmpty { try values.encode(servers, forKey: .servers) }
+    }
+
+    /// Nil where none are written down for the removal as it stands.
+    private func servers(of path: String) -> Servers? {
+        guard let removal = removedAt.index(forKey: path), let index = servers.index(forKey: path) else { return nil }
+        let (key, found) = servers[index]
+        return found.removedAt == removedAt[removal].value && LampExactID.same(key, removedAt[removal].key) ? found : nil
+    }
+
+    private mutating func setServers(_ found: Servers?, of path: String) {
+        // Taken out first, or an equivalent spelling would keep its key.
+        servers[path] = nil
+        guard let found, let removal = removedAt.index(forKey: path) else { return }
+        servers[removedAt[removal].key] = found
     }
 
     public static func url(inLibraryAt libraryRoot: URL) -> URL {
@@ -156,7 +214,17 @@ public struct LampSyncRemovedModules: Codable, Equatable, Sendable {
         var moved = Self()
         for (path, time) in removedAt {
             let renamed = LampSyncFolderLayout.formatFourPath(ofFormatThree: path)
-            moved.record(renamed.flatMap { $0 == path ? nil : $0 } ?? path, at: time)
+            let target = renamed.flatMap { $0 == path ? nil : $0 } ?? path
+            // Removed at both paths: for the servers of either, and asked
+            // about again unless both have been.
+            let other = moved.removedAt[target].map { _ in moved.servers(of: target) }
+            let mine = servers(of: path)
+            moved.removedAt[target] = max(moved.removedAt[target] ?? .min, time)
+            guard let latest = moved.removedAt[target], mine != nil || other != nil else { continue }
+            moved.setServers(.init(
+                removedAt: latest, sources: (mine?.sources ?? []) + (other??.sources ?? []),
+                judged: mine?.judged == true && (other.map { $0?.judged == true } ?? true)
+            ), of: target)
         }
         return moved
     }
@@ -174,8 +242,48 @@ public struct LampSyncRemovedModules: Codable, Equatable, Sendable {
     ///
     /// Throws, changing nothing, where the queue is there and can't be read,
     /// and sets a damaged one aside (`read`).
+    ///
+    /// Each removal added, or made again later, is written down with the
+    /// servers the saved file records name for it. The next pass adds any it
+    /// knows of besides (`judge`): these can't be read, or the pass that will
+    /// save one is still running.
     @discardableResult
     public static func update<Result>(
+        inLibraryAt libraryRoot: URL,
+        fileManager: FileManager = .default,
+        _ change: (inout LampSyncRemovedModules) throws -> Result
+    ) throws -> Result {
+        // Before the queue's lock, never under it: the library reads the
+        // queue inside its own transactions.
+        let erased = LampLibrary.PendingErasure.read(fromLibraryAt: libraryRoot)
+        return try updateNamingNone(inLibraryAt: libraryRoot, fileManager: fileManager) { records in
+            let before = records
+            let result = try change(&records)
+            records.nameServers(since: before) {
+                // Read under the lock, and only for a new removal. The file
+                // has no lock of its own: a pass replaces it whole.
+                guard let erased, var files = LampSyncFileRecords.readIfAvailable(
+                    fromLibraryAt: libraryRoot, fileManager: fileManager
+                ) else { return nil }
+                erased.apply(to: &files)
+                return files
+            }
+            return result
+        }
+    }
+
+    private mutating func nameServers(since before: Self, files: () -> LampSyncFileRecords?) {
+        let made = removedAt.filter { path, time in before.removedAt[path].map { time > $0 } ?? true }
+        guard !made.isEmpty, let files = files() else { return }
+        for (path, time) in made {
+            let sources = (servers(of: path)?.sources ?? []) + files.sources(holding: path)
+            if !sources.isEmpty { setServers(.init(removedAt: time, sources: sources, judged: false), of: path) }
+        }
+    }
+
+    /// For a change that adds no removal, or says itself which server one is for.
+    @discardableResult
+    static func updateNamingNone<Result>(
         inLibraryAt libraryRoot: URL,
         fileManager: FileManager = .default,
         _ change: (inout LampSyncRemovedModules) throws -> Result
@@ -201,12 +309,93 @@ public struct LampSyncRemovedModules: Codable, Equatable, Sendable {
         try encoder.encode(self).write(to: Self.url(inLibraryAt: libraryRoot), options: .atomic)
     }
 
+    /// Made again later, it is for the same servers and any the records name now.
     public mutating func record(_ path: String, at time: Int64) {
-        removedAt[path] = max(removedAt[path] ?? .min, time)
+        guard let earlier = removedAt[path] else {
+            removedAt[path] = time
+            return
+        }
+        guard time > earlier else { return }
+        let known = servers(of: path)
+        removedAt[path] = time
+        setServers(known.map { .init(removedAt: time, sources: $0.sources, judged: false) }, of: path)
     }
 
-    /// Forgotten once the manifest carries the deletion, since from then on
-    /// the tombstone is what every device reads.
+    /// A removal the pass at `source` found for itself, of a file that server
+    /// has. The records are not asked: they may never have had it.
+    mutating func record(_ path: String, at time: Int64, for source: String) {
+        let known = servers(of: path)
+        let isNew = removedAt[path] == nil
+        let latest = max(removedAt[path] ?? .min, time)
+        removedAt[path] = latest
+        setServers(.init(
+            removedAt: latest, sources: (known?.sources ?? []) + [source], judged: known?.judged ?? isNew
+        ), of: path)
+    }
+
+    func isNamed(_ path: String, for source: String) -> Bool { servers(of: path)?.names(source) == true }
+
+    /// What a pass does with a removal (`Verification/SyncMerge.lean`:
+    /// `queuedRemoval`).
+    enum Fate: String { case acts, waits, dropped }
+
+    /// `otherAccount` where the server at this address has only been met as
+    /// somebody else: the records go by address alone, and can't tell.
+    static func fate(namedHere: Bool, namedElsewhere: Bool, judged: Bool, otherAccount: Bool) -> Fate {
+        if namedHere { return otherAccount ? .waits : .acts }
+        return namedElsewhere || !judged ? .waits : .dropped
+    }
+
+    private func fate(of path: String, at source: String, otherAccount: Bool) -> Fate {
+        let known = servers(of: path)
+        let isHere = known?.names(source) == true
+        return Self.fate(
+            namedHere: isHere, namedElsewhere: known.map { $0.sources.count > (isHere ? 1 : 0) } ?? false,
+            judged: known?.judged == true, otherAccount: otherAccount
+        )
+    }
+
+    /// Call at the first pass to see a removal, before it sends or fetches
+    /// anything: adds the servers the pass's records name, once, and drops
+    /// what is for none. An upload under way when the file was removed is
+    /// recorded only as its pass ends, too late for `update`.
+    ///
+    /// Answers with the removals the server at `source` is to hear of. Those
+    /// a writing's unfinished move still needs are `kept` for a later pass:
+    /// dropped, the move would queue them again at every try.
+    mutating func judge(
+        by files: LampSyncFileRecords, at source: String, otherAccount: Bool, kept: (String) -> Bool = { _ in false }
+    ) -> [String: Int64] {
+        for (path, time) in removedAt where !kept(path) {
+            let known = servers(of: path)
+            if known?.judged != true {
+                setServers(.init(
+                    removedAt: time, sources: (known?.sources ?? []) + files.sources(holding: path), judged: true
+                ), of: path)
+            }
+            if fate(of: path, at: source, otherAccount: otherAccount) == .dropped { forget([path]) }
+        }
+        return removedAt.filter { fate(of: $0.key, at: source, otherAccount: otherAccount) == .acts }
+    }
+
+    /// The server at `source` has heard of these, so they no longer wait for
+    /// it: from then on its tombstone is what every device there reads. They
+    /// wait for any others named. `carried` as for `forget`.
+    mutating func settle(_ paths: some Sequence<String>, carried: [String: Int64], at source: String) {
+        for path in paths {
+            guard let at = carried[path], let removed = removedAt[path], removed <= at,
+                  let known = servers(of: path), known.names(source) else { continue }
+            let left = known.sources.filter { !LampExactID.same($0, source) }
+            if left.isEmpty {
+                forget([path])
+            } else {
+                setServers(.init(removedAt: removed, sources: left, judged: known.judged), of: path)
+            }
+        }
+    }
+
+    /// Forgotten for every server, because the file is here again: made,
+    /// picked or fetched since. A server that has heard is `settle`'s.
     ///
     /// `carried`, where given, is when each deletion the pass carried was
     /// made: a path is forgotten only if it was removed then or before, and
@@ -219,6 +408,7 @@ public struct LampSyncRemovedModules: Codable, Equatable, Sendable {
                 guard let at = carried[path], let removed = removedAt[path], removed <= at else { continue }
             }
             removedAt[path] = nil
+            servers[path] = nil
         }
     }
 
@@ -250,10 +440,23 @@ public struct LampSyncRemovedModules: Codable, Equatable, Sendable {
     ) throws -> Bool {
         let paths = paths.filter { carried == nil || carried?[$0] != nil }
         guard !paths.isEmpty else { return false }
-        return try update(inLibraryAt: libraryRoot, fileManager: fileManager) { records in
+        return try updateNamingNone(inLibraryAt: libraryRoot, fileManager: fileManager) { records in
             let before = records
             records.forget(paths, carried: carried)
             return records != before
+        }
+    }
+
+    /// As `forget` does, opens the queue only for a path it could settle and
+    /// writes only if something moved.
+    static func settle(
+        _ paths: some Sequence<String>, carried: [String: Int64], at source: String,
+        inLibraryAt libraryRoot: URL, fileManager: FileManager = .default
+    ) throws {
+        let paths = paths.filter { carried[$0] != nil }
+        guard !paths.isEmpty else { return }
+        try updateNamingNone(inLibraryAt: libraryRoot, fileManager: fileManager) {
+            $0.settle(paths, carried: carried, at: source)
         }
     }
 
@@ -290,15 +493,17 @@ public struct LampSyncRemovedModules: Codable, Equatable, Sendable {
         of module: LampInstalledModule, inLibraryAt libraryRoot: URL, at date: Date, fileManager: FileManager
     ) throws -> () throws -> Void {
         guard let path = queuedPath(id: module.id, kind: module.kind) else { return {} }
-        let (earlier, recorded) = try update(inLibraryAt: libraryRoot, fileManager: fileManager) { records in
-            let earlier = records.removedAt[path]
+        let (earlier, servers, recorded) = try update(inLibraryAt: libraryRoot, fileManager: fileManager) { records in
+            let earlier = records.removedAt[path], servers = records.servers(of: path)
             records.record(path, at: LampSyncSavedAt.milliseconds(date))
-            return (earlier, records.removedAt[path])
+            return (earlier, servers, records.removedAt[path])
         }
         return {
-            try update(inLibraryAt: libraryRoot, fileManager: fileManager) { records in
+            try updateNamingNone(inLibraryAt: libraryRoot, fileManager: fileManager) { records in
                 // Another removal recorded since stays.
-                if records.removedAt[path] == recorded { records.removedAt[path] = earlier }
+                guard records.removedAt[path] == recorded else { return }
+                records.removedAt[path] = earlier
+                records.setServers(servers, of: path)
             }
         }
     }
@@ -329,7 +534,8 @@ public struct LampSyncRemovedModules: Codable, Equatable, Sendable {
 public extension LampSyncRemovedModules {
     /// Queues for removal every member that is a tool's output under a
     /// writing's sources (`LampWritingWorkspaceLayout.isToolOutput`) and is
-    /// not queued yet, as a reader's removal of it would be. Such files are
+    /// not queued for the server at `source` yet, as a reader's removal of it
+    /// would be. Such files are
     /// no longer gathered (`decisions/0023`), and a member left on the server
     /// with nothing here would be planned as a download on every pass.
     ///
@@ -347,6 +553,7 @@ public extension LampSyncRemovedModules {
     @LampWritingWorkspaceFiles
     static func queueToolOutput(
         amongMembers members: [(path: String, presentSince: Int64?)],
+        from source: String,
         inLibraryAt libraryRoot: URL,
         at date: Date = Date(),
         fileManager: FileManager = .default
@@ -362,10 +569,10 @@ public extension LampSyncRemovedModules {
         }
         guard !toolOutput.isEmpty else { return [] }
         let now = Int64(date.timeIntervalSince1970 * 1_000)
-        return try update(inLibraryAt: libraryRoot, fileManager: fileManager) { records in
-            let fresh = toolOutput.filter { records.removedAt[$0.path] == nil }.sorted { $0.path < $1.path }
+        return try updateNamingNone(inLibraryAt: libraryRoot, fileManager: fileManager) { records in
+            let fresh = toolOutput.filter { !records.isNamed($0.path, for: source) }.sorted { $0.path < $1.path }
             for member in fresh {
-                records.record(member.path, at: max(now, (member.presentSince ?? .min) &+ 1))
+                records.record(member.path, at: max(now, (member.presentSince ?? .min) &+ 1), for: source)
             }
             return fresh.map(\.path)
         }

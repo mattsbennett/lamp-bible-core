@@ -204,7 +204,7 @@ struct LampSyncLibraryPassSettingsTests {
         _ = try await client.store.write(fileAt: file, to: path, condition: .ifAbsent)
         let removed = try LampWritingWorkspaceLayout.documentPath(writingID: "w", name: "outline.md")
         try LampSyncRemovedModules.update(inLibraryAt: client.library.rootURL) {
-            $0.record(removed, at: 4_000_000_000_000)
+            $0.record(removed, at: 4_000_000_000_000, for: client.source)
         }
         let part = Part()
         part.failCommit = true

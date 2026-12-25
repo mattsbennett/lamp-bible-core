@@ -198,6 +198,13 @@ extension LampSyncServersMet {
     }
 }
 
+extension LampSyncServersMet {
+    /// Whether someone else is all this device has been at that address.
+    func isMetOnlyAsAnother(than account: String?, at source: String) -> Bool {
+        servers.contains { LampExactID.same($0.source, source) } && server(source: source, account: account) == nil
+    }
+}
+
 // MARK: - The table
 
 /// Every function runs in the caller's transaction, which claims the file

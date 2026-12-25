@@ -2103,7 +2103,8 @@ extension LampSyncEditableModulePassTests {
             #expect(a.lastOutcome?.installed.contains(path) == true)
             #expect(try await a.library.editableModule(id: mine.id) == nil)
             #expect(try await a.library.installedModules().map(\.id) == [theirs.id])
-            #expect(LampSyncRemovedModules.load(fromLibraryAt: a.library.rootURL).removedAt[path] == nil)
+            // It goes from the server it was sent to, if there is one.
+            #expect((LampSyncRemovedModules.load(fromLibraryAt: a.library.rootURL).removedAt[path] != nil) == otherSource)
             try await a.expectQuietPass()
             _ = try await b.pass()
             #expect(b.lastResult?.manifest.entry(at: path)?.isMember == true)
@@ -3373,10 +3374,10 @@ extension LampSyncEditableModulePassTests {
             try await create(.notes, in: a)
             try await add("a", kind: .notes, in: a)
             _ = try await a.pass()
+            try Data("broken".utf8).write(to: LampSyncFileRecords.url(inLibraryAt: a.library.rootURL))
             try await LampLibrary.$fixedMilliseconds.withValue(deletion) {
                 try await a.library.deleteEditableModule(id: "study")
             }
-            try Data("broken".utf8).write(to: LampSyncFileRecords.url(inLibraryAt: a.library.rootURL))
             _ = try await a.pass(adoptsEditableModules: true)
             #expect(a.lastOutcome?.installed.contains(notes) == true)
             #expect(a.lastOutcome?.tombstoned == [])
@@ -3399,7 +3400,8 @@ extension LampSyncEditableModulePassTests {
             let bytes = try olderFile(flag: 0.databaseValue)
             try await install(bytes, in: a)
             try await repick(bytes, in: a)
-            let library = a.library
+            let library = a.library, source = a.source
+            try LampSyncRemovedModules.update(inLibraryAt: library.rootURL) { $0.record(notes, at: deletion, for: source) }
             a.store.beforeDownload(notes) {
                 if changed { try await library.remove(moduleID: "study") }
                 else { throw Interrupted() }

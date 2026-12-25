@@ -158,13 +158,19 @@ struct LampSyncLibraryPassInstalledModuleTests {
         }
         let removed = try #require(client.lastOutcome)
         try #require(removed.failures.isEmpty)
-        try #require(removed.written?.bundle.manifest.entry(at: path)?.deletedAt == deletion)
+        // A server that never had it is told nothing, and the first is still to be.
+        let isTold = removal == .elsewhere || removal == .here
+        try #require(removed.written?.bundle.manifest.entry(at: path)?.deletedAt
+            == (removal == .hereWithoutServerCopy ? nil : deletion))
         try #require(try await client.library.installedModuleFiles().isEmpty)
         if removal == .elsewhere { #expect(removed.deletedLocally == [path]) }
         if removal == .here { #expect(removed.reaped == [path]) }
         let records = LampSyncFileRecords.load(fromLibraryAt: client.library.rootURL)
-        #expect(records.sources.values.allSatisfy { $0.files[path] == nil })
+        #expect(records.sources.values.allSatisfy { $0.files[path] == nil } == isTold)
         #expect(client.store.body(at: path) == bytes)
+        let isWaiting = try LampSyncRemovedModules.read(fromLibraryAt: client.library.rootURL)
+            .isNamed(path, for: client.source)
+        #expect(isWaiting == (removal != .elsewhere))
 
         try await LampLibrary.$fixedMilliseconds.withValue(deletion + 1_000) {
             _ = try await client.library.install(from: file)
@@ -179,6 +185,7 @@ struct LampSyncLibraryPassInstalledModuleTests {
         #expect(repicked.deletedLocally.isEmpty)
         #expect(repicked.written?.bundle.manifest.entry(at: path)?.isMember == true)
         #expect(second.body(at: path) == bytes)
+        #expect(LampSyncRemovedModules.load(fromLibraryAt: client.library.rootURL).removedAt.isEmpty)
     }
 
     @Test func migrationClearsOnlyAgreedArrivalDatesOnce() async throws {

@@ -192,11 +192,11 @@ struct LampSyncModuleLifeScenarioTests {
     @Test func lostRecordsBringBackOnlyTheEmptyModuleForBothLibraries() async throws {
         try await withLibraries { a, b in
             _ = try await a.holding(.notesModule)
+            try Data("broken".utf8).write(to: LampSyncFileRecords.url(inLibraryAt: a.library.rootURL))
             try await LampLibrary.$fixedMilliseconds.withValue(deletion) {
                 try await a.library.deleteEditableModule(id: "study", recordingRemoval: true)
             }
             try #require(LampSyncRemovedModules.load(fromLibraryAt: a.library.rootURL).removedAt[path] == deletion)
-            try Data("broken".utf8).write(to: LampSyncFileRecords.url(inLibraryAt: a.library.rootURL))
             _ = try await a.pass(adoptsEditableModules: true)
             try #require(a.lastOutcome?.installed.contains(path) == true)
             #expect(a.lastOutcome?.tombstoned.isEmpty == true)

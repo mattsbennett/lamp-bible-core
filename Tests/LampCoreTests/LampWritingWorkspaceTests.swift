@@ -214,12 +214,12 @@ struct LampToolOutputQueueTests {
         let own = try LampWritingWorkspaceLayout.contextPath(folder: "w", relativePath: "deck-build/build.js")
         let members: [(path: String, presentSince: Int64?)] = [(lib, 1), (own, 1)]
 
-        #expect(try await LampSyncRemovedModules.queueToolOutput(amongMembers: members, inLibraryAt: root) == [lib])
+        #expect(try await LampSyncRemovedModules.queueToolOutput(amongMembers: members, from: "a", inLibraryAt: root) == [lib])
         let queue = LampSyncRemovedModules.url(inLibraryAt: root)
         let dated = Date(timeIntervalSince1970: 1_600_000_000)
         try FileManager.default.setAttributes([.modificationDate: dated], ofItemAtPath: queue.path)
 
-        #expect(try await LampSyncRemovedModules.queueToolOutput(amongMembers: members, inLibraryAt: root).isEmpty)
+        #expect(try await LampSyncRemovedModules.queueToolOutput(amongMembers: members, from: "a", inLibraryAt: root).isEmpty)
         #expect(LampFileModification.date(of: queue) == dated, "written again with nothing added")
         #expect(LampSyncRemovedModules.load(fromLibraryAt: root).removedAt.keys.sorted() == [lib])
     }
@@ -234,7 +234,7 @@ struct LampToolOutputQueueTests {
 
         // This device's clock behind the member's write, by a date of its own.
         _ = try await LampSyncRemovedModules.queueToolOutput(
-            amongMembers: [(here, future)], inLibraryAt: root, at: Date(timeIntervalSince1970: 1_600_000_000)
+            amongMembers: [(here, future)], from: "a", inLibraryAt: root, at: Date(timeIntervalSince1970: 1_600_000_000)
         )
 
         #expect(LampSyncRemovedModules.load(fromLibraryAt: root).removedAt[here] == future + 1)

@@ -343,13 +343,13 @@ struct LampWorkspaceFileDeletionSyncTests {
         let own = try LampWritingWorkspaceLayout.contextPath(folder: folder, relativePath: "deck-build/build.js")
 
         let members: [(path: String, presentSince: Int64?)] = [(lib, 1), (own, 1)]
-        let added = try await LampSyncRemovedModules.queueToolOutput(amongMembers: members, inLibraryAt: macs.a)
+        let added = try await LampSyncRemovedModules.queueToolOutput(amongMembers: members, from: "a", inLibraryAt: macs.a)
         #expect(added == [lib])
         let queue = LampSyncRemovedModules.url(inLibraryAt: macs.a)
         let written = base
         try FileManager.default.setAttributes([.modificationDate: written], ofItemAtPath: queue.path)
 
-        #expect(try await LampSyncRemovedModules.queueToolOutput(amongMembers: members, inLibraryAt: macs.a).isEmpty)
+        #expect(try await LampSyncRemovedModules.queueToolOutput(amongMembers: members, from: "a", inLibraryAt: macs.a).isEmpty)
         #expect(try FileManager.default.attributesOfItem(atPath: queue.path)[.modificationDate] as? Date == written,
                 "not written again")
         #expect(LampSyncRemovedModules.load(fromLibraryAt: macs.a).removedAt.keys.sorted() == [lib])

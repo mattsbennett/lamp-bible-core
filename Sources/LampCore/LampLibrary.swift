@@ -1369,12 +1369,20 @@ public actor LampLibrary {
     }
 
     /// The removals waiting to sync, none of them for a module whose removal
-    /// is still under way and may yet be taken back.
-    func settledRemovals(fileManager: FileManager) throws -> LampSyncRemovedModules {
+    /// is still under way and may yet be taken back: `all` of them, and those
+    /// the server at `source` is to hear of (`LampSyncRemovedModules.judge`).
+    /// `files` are the pass's records from before it sent or fetched anything.
+    func settledRemovals(
+        by files: LampSyncFileRecords, at source: String, account: String?,
+        kept: (String) -> Bool, fileManager: FileManager
+    ) throws -> (all: [String: Int64], here: [String: Int64]) {
         Self.beforeSettledRemovals?()
         let lock = try lockModuleIDs()
         defer { lock.unlock() }
-        return try LampSyncRemovedModules.read(fromLibraryAt: rootURL, fileManager: fileManager)
+        let otherAccount = try syncServersMet().isMetOnlyAsAnother(than: account, at: source)
+        return try LampSyncRemovedModules.updateNamingNone(inLibraryAt: rootURL, fileManager: fileManager) { queue in
+            (queue.removedAt, queue.judge(by: files, at: source, otherAccount: otherAccount, kept: kept))
+        }
     }
 
     @TaskLocal static var whileRemovalIsQueued: (@Sendable () -> Void)?
@@ -8495,6 +8503,20 @@ public actor LampLibrary {
         public let paths: [String]
         fileprivate let through: Int64
 
+        fileprivate static func read(_ db: Database) throws -> Self {
+            let rows = try Row.fetchAll(db, sql: "SELECT id, path FROM pending_erasure ORDER BY id")
+            return Self(paths: rows.map { $0["path"] }, through: rows.last?["id"] ?? 0)
+        }
+
+        /// Without opening a library, or making one. Nil where it can't be asked.
+        static func read(fromLibraryAt root: URL) -> Self? {
+            do {
+                return try LampDocumentSaveFate.connection(inLibraryAt: root, waitingUpTo: 1)?.read { db in
+                    try db.tableExists("pending_erasure") ? read(db) : nil
+                } ?? Self(paths: [], through: 0)
+            } catch { return nil }
+        }
+
         func apply(to records: inout LampSyncFileRecords) {
             guard !paths.isEmpty else { return }
             let highlights = LampSyncContentKind.highlights.folder + "/"
@@ -8514,9 +8536,7 @@ public actor LampLibrary {
     /// Read before using any source's agreements, including for adoption.
     public func pendingErasure() throws -> PendingErasure {
         let (pending, cleared) = try openUserDatabase().read { db in
-            let rows = try Row.fetchAll(db, sql: "SELECT id, path FROM pending_erasure ORDER BY id")
-            return (PendingErasure(paths: rows.map { $0["path"] }, through: rows.last?["id"] ?? 0),
-                    try Self.uncleared(db).isEmpty)
+            (try PendingErasure.read(db), try Self.uncleared(db).isEmpty)
         }
         // Every pass starts here.
         if !cleared { clearErasedText(waiting: false) }

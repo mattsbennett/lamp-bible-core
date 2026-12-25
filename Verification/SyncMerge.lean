@@ -3967,6 +3967,35 @@ theorem anEmptyWritingHasNothingToRescue (pending exportAgreed : Bool)
     removalFate pending exportAgreed listed second false = .goesWithModule := by
   simp [removalFate]
 
+-- A file removed here waits in a queue, with the servers it is for: those the
+-- file records named (`LampSyncRemovedModules`). `judged` says a pass has asked
+-- its records too, before sending or fetching anything. `otherAccount` says the
+-- server at this address has only been met as somebody else.
+inductive QueuedRemoval where
+  | acts | waits | dropped
+  deriving DecidableEq, Repr
+
+def queuedRemoval (namedHere namedElsewhere judged otherAccount : Bool) : QueuedRemoval :=
+  if namedHere then (if otherAccount then .waits else .acts)
+  else if namedElsewhere || !judged then .waits
+  else .dropped
+
+theorem aRemovalNamedElsewhereAsksNothingHere (namedElsewhere judged otherAccount : Bool) :
+    queuedRemoval false namedElsewhere judged otherAccount ≠ .acts := by
+  cases namedElsewhere <;> cases judged <;> simp [queuedRemoval]
+
+theorem aNamedRemovalIsNeverDropped (namedHere namedElsewhere judged otherAccount : Bool)
+    (named : (namedHere || namedElsewhere) = true) :
+    queuedRemoval namedHere namedElsewhere judged otherAccount ≠ .dropped := by
+  cases namedHere <;> cases namedElsewhere <;> cases otherAccount <;> simp_all [queuedRemoval]
+
+theorem anUnjudgedRemovalIsNeverDropped (namedHere namedElsewhere otherAccount : Bool) :
+    queuedRemoval namedHere namedElsewhere false otherAccount ≠ .dropped := by
+  cases namedHere <;> cases otherAccount <;> simp [queuedRemoval]
+
+theorem aRemovalForNoServerIsDropped (otherAccount : Bool) :
+    queuedRemoval false false true otherAccount = .dropped := rfl
+
 inductive Holding where
   | absent | installed | editable
   deriving DecidableEq, Repr
@@ -8218,6 +8247,8 @@ structure Device where
   agreed : Option Items := none
   rescued : List (Nat × Nat) := []
   removal : Option Nat := none
+  -- Whether the removal was written down as this server's.
+  named : Bool := false
   deriving DecidableEq, Repr
 
 structure Server where
@@ -8285,7 +8316,7 @@ def prepare (d : Device) (s : Server) (h : History) : Device × History :=
           picked := max h.picked p }
     let agreed := if arrivalAgreed d.removal.isSome d.readable (digest rows)
         (d.record.map fun r => some r.2) then some items else d.agreed
-    ({ d with editable := some items, installed := none, ledger, removal := none, agreed }, h)
+    ({ d with editable := some items, installed := none, ledger, removal := none, named := false, agreed }, h)
 
 theorem aRefusedKeyIsSkippedOnConversion (d : Device) (s : Server) (h : History)
     (rows : Items) (m : Nat) (hi : d.installed = some (rows, m)) (hr : d.refuses.2 = true) :
@@ -8303,9 +8334,10 @@ def plan (d : Device) (s : Server) : PlanAction :=
   let held := d.editable.map fun rows =>
     HeldFile.mk (d.record.map Prod.snd != some (digest rows)) last (savedAt rows d.ledger)
   let member := if entryIsMember m then Prod.mk <$> m.presentSince <*> m.revision else none
-  -- A queued removal without a record at this source is dropped.
-  let queued := if last.isNone then none else d.removal.map fun t =>
-    queuedDeletionStamp .notes held.isSome t member last listed
+  -- Named as it was made, or by the record this pass has. The world has one
+  -- server, so one named by neither is dropped.
+  let queued := if queuedRemoval (d.named || last.isSome) false true false != .acts then none
+    else d.removal.map fun t => queuedDeletionStamp .notes held.isSome t member last listed
   filePlanAction .listed (some m) held queued listed true last
 
 def mergeRows (localRows incoming : Items) (l : Ledger) (refuses : Bool × Bool) : Items :=
@@ -8339,7 +8371,7 @@ def publish (heldBack : Bool) (d : Device) (s : Server) (rows : Items) (now : Na
 def act (d : Device) (s : Server) (now : Nat) (heldBack := false) :
     Device × Server × List (Nat × Nat) :=
   let action := plan d s
-  let d := { d with readable := true, removal := none }
+  let d := { d with readable := true, removal := none, named := false }
   let m := match action.tombstone with
     | none => s.manifest
     | some t => removeFile s.manifest t (s.file.bind fun _ => s.manifest.revision)
@@ -8418,7 +8450,8 @@ def step (w : World) (onB : Bool) (op : Step) : World :=
   | .deleteNamed | .deletePath =>
     let named := if op == .deleteNamed then rows else empty
     let deleted := (nameDeletion named.1 l.1 t, nameDeletion named.2 l.2 t)
-    put { d with editable := none, installed := none, agreed := none, ledger := deleted, removal := some t }
+    put { d with editable := none, installed := none, agreed := none, ledger := deleted, removal := some t,
+                 named := d.named || d.record.isSome }
       { h with removed := t, named := (h.named.1 || named.1.isSome, h.named.2 || named.2.isSome) } w.server
   | .pick => put { d with installed := some (original, t) } h w.server
   | .pass | .eraseKeepingInPass =>
@@ -8544,10 +8577,10 @@ theorem aRefusedRowIsOfferedOnce :
       second.server.manifest.revision = some 7000 ∧ settles second = true := by
   decide +kernel
 
--- A names both deletions, loses the record and publishes the empty
+-- A loses the record, names both deletions and publishes the empty
 -- module. B re-picks the same bytes before its removal goes out.
 def revive (w : World) : World :=
-  let removed := step (step w false .deleteNamed) false .loseRecords
+  let removed := step (step w false .loseRecords) false .deleteNamed
   let emptied := step (step removed false .pass) false .pass
   let picked := step (step emptied true .deletePath) true .pick
   step picked true .pass
@@ -8571,11 +8604,20 @@ theorem anErasedModuleIsMergedBack :
       both.server.file = some original ∧ settles both = true := by
   decide +kernel
 
--- Lost records can undo a removal made here. They never cause one, and
+-- A removal written down as the server's goes there without the records.
+theorem aNamedRemovalOutlivesTheRecords :
+    [Step.deletePath, .deleteNamed].all (fun op =>
+      let w := step (step (step held false op) false .loseRecords) false .pass
+      let final := settle w
+      w.server.file.isNone && !entryIsMember w.server.manifest && w.a.removal.isNone &&
+        final.a.editable.isNone && final.b.editable.isNone && final.server.file.isNone) = true := by
+  decide +kernel
+
+-- Records lost before the removal can undo it. They never cause one, and
 -- the copy that returns is undated, so named items stay gone.
 theorem lostRecordsUndoARemoval :
     let lost := fun (op : Step) =>
-      step (step (step (step held false op) false .loseRecords) false .pass) false .pass
+      step (step (step (step held false .loseRecords) false op) false .pass) false .pass
     (lost .deletePath).a.editable = some original ∧ (lost .deletePath).server.file = some original ∧
       (lost .deletePath).server.manifest.revision = some 3000 ∧
       (lost .deleteNamed).a.editable = some empty ∧ (lost .deleteNamed).server.file = some empty ∧
@@ -8658,7 +8700,7 @@ theorem anEditBeforeTheMoveRescuesEveryRow :
 def starts : List (String × World) :=
   [("agreed", held), ("crossed", crossed),
    ("tombstone", round (step held false .deletePath)),
-   ("returned", step (step (step held false .deleteNamed) false .loseRecords) false .pass),
+   ("returned", step (step (step held false .loseRecords) false .deleteNamed) false .pass),
    ("offline", offline)]
 
 def steps : List Step :=
@@ -8767,6 +8809,16 @@ def fieldName (fresh : Nat) : Option PrefField → String
               | .rescued => "rescued"
             IO.println <| conformanceLine "removalFate"
               [toString pending, toString exportAgreed, optNat listed, toString second, toString authored, fate]
+  for here in [true, false] do
+    for elsewhere in [true, false] do
+      for judged in [true, false] do
+        for otherAccount in [true, false] do
+          let fate := match queuedRemoval here elsewhere judged otherAccount with
+            | .acts => "acts"
+            | .waits => "waits"
+            | .dropped => "dropped"
+          IO.println <| conformanceLine "queuedRemoval"
+            [toString here, toString elsewhere, toString judged, toString otherAccount, fate]
   for flag in [none, some 0, some 1, some 2] do
     IO.println <| conformanceLine "moduleFileReadOnly" [optNat flag, toString (moduleFileReadOnly flag)]
   for adopts in [true, false] do

@@ -922,15 +922,15 @@ public struct LampSyncLibraryPass {
         // the ask, and writing regardless, this dated a file
         // `LampSyncLocalWork` reads — so the Mac saw work to publish every
         // time it published, and synced every six seconds for as long as it
-        // was open. `forget` writes only where the record moved as well.
+        // was open. `settle` writes only where the record moved as well.
         // `settled` too: deletions the manifest already carried, from a pass
         // that stopped before forgetting them, with a copy written since put
         // back. Kept, each would plan its path as deleted here for good.
         // A queue that can't be read fails the pass, but only once what this
         // committed pass owes besides is done.
         let forgotten = Swift.Result {
-            try LampSyncRemovedModules.forget(
-                outcome.tombstoned + outcome.settled, carried: carriedDeletions,
+            try LampSyncRemovedModules.settle(
+                outcome.tombstoned + outcome.settled, carried: carriedDeletions, at: source,
                 inLibraryAt: library.rootURL, fileManager: fileManager
             )
         }
@@ -1695,7 +1695,9 @@ public struct LampSyncLibraryPass {
         let syncsWorkspaceFiles = self.syncsWorkspaceFiles
         // A removal queued during the workspace export may postdate
         // the copy it returns. Only the earlier queue can be cancelled.
-        let inspected = try await library.settledRemovals(fileManager: fileManager).removedAt
+        let inspected = try await library.settledRemovals(
+            by: agreed, at: source, account: workspaceAccount, kept: sweep.withholds, fileManager: fileManager
+        ).all
         await Self.beforeWorkspaceGather?()
         let (described, installedTimes, migrated, workspaceSizes) = try await Task.detached {
             let workspaces = try await LampSyncLocalFiles.workspaceFiles(
@@ -1934,27 +1936,34 @@ public struct LampSyncLibraryPass {
                 amongMembers: manifest.members.compactMap {
                     sweep.withholds($0.path) ? nil : (path: $0.path, presentSince: $0.presentSince)
                 },
-                inLibraryAt: library.rootURL, fileManager: fileManager
+                from: source, inLibraryAt: library.rootURL, fileManager: fileManager
             )
             : []
         if !toolOutput.isEmpty {
             log(.info, "Queued \(toolOutput.count) tool-output file(s) for removal from the server", nil)
         }
         // Removed modules and individual documents share a queue because
-        // neither deletion leaves a trace in the personal ledger.
-        var removals = try await library.settledRemovals(fileManager: fileManager).removedAt
+        // neither deletion leaves a trace in the personal ledger. Only those
+        // this server is to hear of are its business.
+        var (waiting, removals) = try await library.settledRemovals(
+            by: agreed, at: source, account: workspaceAccount, kept: sweep.withholds, fileManager: fileManager
+        )
         // A move queues its sources before copying. Until it finishes, keep
         // that evidence on disk and never count the original as made again.
         if sweep.hasDrafts {
+            waiting = waiting.filter { !sweep.withholds($0.key) }
             removals = removals.filter { !sweep.withholds($0.key) }
         }
         // A queued removal distinguishes a new document or a fresh pick
         // from the agreed copy even with identical bytes. Keep that evidence
         // on disk until the pass succeeds. An archive restored at the epoch
-        // has no date, and a later removal still has to go out.
+        // has no date, and a later removal still has to go out. A fresh pick
+        // has a date wherever it is found, so it cancels for every server. A
+        // document held here could be this server's own.
         for (path, time) in inspected {
-            guard let removed = removals[path], removed <= time else { continue }
+            guard let removed = waiting[path], removed <= time else { continue }
             if heldDocuments[path] != nil {
+                guard removals[path] != nil else { continue }
                 result.gathered.madeAgain.insert(path)
             } else if installedTimes[path] == nil {
                 continue
@@ -1962,35 +1971,37 @@ public struct LampSyncLibraryPass {
             removals[path] = nil
             result.repicked[path] = time
         }
-        // IDs are minted against this library alone. A module at that path
-        // on a source we never synced it with can belong to someone else.
-        // Check here, since an upload in progress when the module was
-        // deleted can still leave a record before this pass starts.
-        let unrecordedModules = Set(removals.keys.filter { path in
+        // A module removed during the gather can leave its export behind, and
+        // published now it would come back. Where this server hears of the
+        // removal, the plan sees to it. Elsewhere it is dropped here, unless
+        // a module holds the path again: fetched from this server, say.
+        let unheard = Set(inspected.keys).union(waiting.keys).filter { path in
             let kind = LampSyncFolderLayout.kind(of: path)
             return (kind == .module(.notes) || kind == .module(.devotionals))
-                && agreed.record(path, in: source) == nil
-        })
-        if !unrecordedModules.isEmpty {
-            try LampSyncRemovedModules.forget(
-                unrecordedModules, carried: removals, inLibraryAt: library.rootURL, fileManager: fileManager
-            )
-            result.gathered.localOnlyModuleRemovals = unrecordedModules
-            for path in unrecordedModules { removals[path] = nil }
-            // A deletion during the first gather can leave an export
-            // behind. Publishing it now would bring it back next pass.
-            result.gathered.local.removeAll { file in
-                if unrecordedModules.contains(file.path) { return true }
+                && removals[path] == nil && result.repicked[path] == nil
+        }
+        if !unheard.isEmpty {
+            func module(of file: LampSyncLocalFile) -> String? {
                 let kind: LampSyncContentKind
                 switch LampSyncFolderLayout.kind(of: file.path) {
+                case .module(.notes), .module(.devotionals): return file.path
                 case .noteMedia: kind = .notes
                 case .devotionalMedia: kind = .devotionals
-                default: return false
+                default: return nil
                 }
-                guard let id = LampSyncFolderLayout.remoteModuleID(of: file.path),
-                      let path = try? LampSyncFolderLayout.modulePath(kind: kind, moduleID: id)
-                else { return false }
-                return unrecordedModules.contains(path)
+                return LampSyncFolderLayout.remoteModuleID(of: file.path).flatMap {
+                    try? LampSyncFolderLayout.modulePath(kind: kind, moduleID: $0)
+                }
+            }
+            if result.gathered.local.contains(where: { module(of: $0).map(unheard.contains) == true }) {
+                let held = try await library.editableModules().map { ($0.kind, $0.id) }
+                    + library.installedModules().map { ($0.kind, $0.id) }
+                let paths = Set(held.compactMap { kind, id in
+                    try? LampSyncFolderLayout.modulePath(kind: LampSyncContentKind(kind), moduleID: id)
+                })
+                result.gathered.local.removeAll {
+                    module(of: $0).map { unheard.contains($0) && !paths.contains($0) } == true
+                }
             }
         }
         result.gathered.withheld.formUnion(try passLibrary.withheldPictures(
@@ -2137,10 +2148,10 @@ public struct LampSyncLibraryPass {
             }
         }
         if !reviewRemovals.isEmpty {
-            try? LampSyncRemovedModules.update(inLibraryAt: library.rootURL, fileManager: fileManager) { records in
+            try? LampSyncRemovedModules.updateNamingNone(inLibraryAt: library.rootURL, fileManager: fileManager) { records in
                 for (path, removedAt) in reviewRemovals {
                     guard let removedAt else { continue }
-                    records.record(path, at: removedAt)
+                    records.record(path, at: removedAt, for: source)
                 }
             }
             let cancelled = reviewRemovals.filter { $0.value == nil }.map(\.key)

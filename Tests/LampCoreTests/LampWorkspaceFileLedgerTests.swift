@@ -662,7 +662,7 @@ struct LampWorkspaceFileLedgerTests {
         let future: Int64 = 4_102_444_800_000  // 2100, ahead of any clock here
 
         let added = try await LampSyncRemovedModules.queueToolOutput(
-            amongMembers: [(away, 1), (here, future)], inLibraryAt: fixture.library
+            amongMembers: [(away, 1), (here, future)], from: "a", inLibraryAt: fixture.library
         )
         #expect(added == [away, here])
         #expect(LampSyncRemovedModules.load(fromLibraryAt: fixture.library).removedAt[here] == future + 1)

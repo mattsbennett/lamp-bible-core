@@ -319,9 +319,6 @@ public struct LampSyncBundlePass {
         /// A library sweeping by owner confirms which folders are gone.
         /// Clients deleting individual files leave this nil.
         package var sweptPictures: (() throws -> Set<String>)?
-        /// Modules removed here whose IDs were never agreed with this source.
-        /// Forget the old copy without asking this source to delete anything.
-        package var localOnlyModuleRemovals: Set<String> = []
         /// A new presence can cancel a module removal or writing sweep before publication.
         /// A throw stops the bundle update: which deletions stand is not known.
         package var cancelledRemovals: (() throws -> Set<String>)?
@@ -518,8 +515,6 @@ public struct LampSyncBundlePass {
         // to it, so this is what it actually holds.
         var gathered = try await gathering()
         gathered.clearDocumentAgreements(in: &records, source: source)
-        // A download in this pass can establish a new agreement at the same path.
-        for path in gathered.localOnlyModuleRemovals { records.forgetRemovedModule(path) }
         let manifest = opened.bundle.manifest
 
         func folded(_ path: String) -> String { Self.folded(path) }

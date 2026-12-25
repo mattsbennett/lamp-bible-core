@@ -97,7 +97,9 @@ struct LampSyncErasureTests {
         try await a.library.erasePersonalData(kinds: [.notes])
         let root = a.library.rootURL
         let removed = try LampWritingWorkspaceLayout.documentPath(writingID: "w", name: "outline.md")
-        try LampSyncRemovedModules.update(inLibraryAt: root) { $0.record(removed, at: 4_000_000_000_000) }
+        try LampSyncRemovedModules.update(inLibraryAt: root) {
+            $0.record(removed, at: 4_000_000_000_000, for: a.source)
+        }
         let db = try DatabaseQueue(path: root.appendingPathComponent("UserData.sqlite").path)
         try await db.write { db in
             try db.execute(sql: """

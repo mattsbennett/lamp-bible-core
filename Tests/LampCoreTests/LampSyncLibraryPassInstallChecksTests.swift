@@ -595,7 +595,9 @@ struct LampSyncLibraryPassInstallChecksTests {
         }
         // Keep the tombstone inside the retention window without reading the clock.
         let deletion: Int64 = 4_000_000_000_000
-        try LampSyncRemovedModules.update(inLibraryAt: client.library.rootURL) { $0.record(replaced, at: deletion) }
+        try LampSyncRemovedModules.update(inLibraryAt: client.library.rootURL) {
+            $0.record(replaced, at: deletion, for: client.source)
+        }
         _ = try await client.pass(syncsWorkspaceFiles: true)
         let manifest = try #require(client.lastOutcome?.written?.bundle.manifest)
         try #require(manifest.entry(at: away)?.isMember == true)
@@ -640,7 +642,7 @@ struct LampSyncLibraryPassInstallChecksTests {
         let paths = ["map.pdf", "other.pdf"].map { "Workspaces/Writing/W1/Context/" + $0 }
         let library = client.library.rootURL
         try LampSyncRemovedModules.update(inLibraryAt: library) { queue in
-            for path in paths { queue.record(path, at: 100) }
+            for path in paths { queue.record(path, at: 100, for: client.source) }
         }
         _ = try await client.pass(syncsWorkspaceFiles: true, whileGathering: {
             do {
@@ -657,7 +659,9 @@ struct LampSyncLibraryPassInstallChecksTests {
         let root = client.documentsRoot
         let path = "Workspaces/Writing/W1/Context/map.pdf"
         let deletion: Int64 = 4_000_000_000_000
-        try LampSyncRemovedModules.update(inLibraryAt: client.library.rootURL) { $0.record(path, at: deletion) }
+        try LampSyncRemovedModules.update(inLibraryAt: client.library.rootURL) {
+            $0.record(path, at: deletion, for: client.source)
+        }
         _ = try await client.pass(syncsWorkspaceFiles: true)
         try #require(client.lastOutcome?.written?.bundle.manifest.entry(at: path)?.deletedAt == deletion)
 
@@ -767,7 +771,9 @@ struct LampSyncLibraryPassInstallChecksTests {
         let record = try LampSyncFolderLayout.writingReviewPath(writingID: "w", documentKey: key)
         _ = try await client.pass()
         try #require(client.store.body(at: record) != nil)
-        try LampSyncRemovedModules.update(inLibraryAt: client.library.rootURL) { $0.record(document, at: 4_000_000_000_000) }
+        try LampSyncRemovedModules.update(inLibraryAt: client.library.rootURL) {
+            $0.record(document, at: 4_000_000_000_000, for: client.source)
+        }
 
         _ = try await client.pass()
 
@@ -2006,7 +2012,8 @@ struct LampSyncLibraryPassInstallChecksTests {
 
         var documentsRoot: URL { LampWritingWorkspace.root(libraryRootURL: library.rootURL) }
 
-        /// One whole pass, answering the paths it took in.
+        /// One whole pass, answering the paths it took in. `itsStore` is what
+        /// the server at the client's own address holds for `account`.
         func pass(
             syncsWorkspaceFiles: Bool = false, defaultsDomain: String?? = .none,
             syncsDecks: Bool = true, mirroredDecksRoot: URL? = nil, adoptsEditableModules: Bool = false,
@@ -2014,7 +2021,8 @@ struct LampSyncLibraryPassInstallChecksTests {
             here: String = LampSyncLibraryPass.defaultHere,
             settings: LampSyncLibraryPass.Settings = .macDefaults,
             through link: URL? = nil, receiver: PublicationRecorder? = nil,
-            secondStore: MemoryStore? = nil, setAside: Set<LampSyncLibraryPass.SetAside> = [],
+            secondStore: MemoryStore? = nil, account: String? = nil, itsStore: MemoryStore? = nil,
+            setAside: Set<LampSyncLibraryPass.SetAside> = [],
             openWritings: @escaping LampSyncWritingFiles.InUse = { [] },
             openNotes: (@MainActor @Sendable () -> LampSyncOpenNotes)? = nil,
             fileManager: FileManager = .default, patience: LampSyncConditionalWrite.Patience = .standard,
@@ -2024,7 +2032,7 @@ struct LampSyncLibraryPassInstallChecksTests {
             defer { try? FileManager.default.removeItem(at: workspace) }
             let source = secondStore == nil ? self.source
                 : LampSyncFileRecords.webDAVSource(URL(string: "https://second.example.com/sync/")!)
-            let store = secondStore ?? self.store
+            let store = secondStore ?? itsStore ?? self.store
             let result = try await LampSyncLibraryPass.$beforeWorkspaceGather.withValue(whileGathering) {
                 try await LampSyncLibraryPass(
                     library: link.map { LampLibrary(rootURL: $0) } ?? library, store: store, source: source, preferenceSource: source,
@@ -2032,8 +2040,9 @@ struct LampSyncLibraryPassInstallChecksTests {
                     fileManager: fileManager, deviceName: "Test device", syncsWorkspaceFiles: syncsWorkspaceFiles,
                     syncsDecks: syncsDecks, mirroredDecksRoot: mirroredDecksRoot,
                     adoptsEditableModules: adoptsEditableModules,
-                    openWritings: openWritings, openNotes: openNotes, here: here, settings: settings, patience: patience,
-                    receiver: receiver, seedHighlightModuleIDs: seedHighlightModuleIDs, setAside: setAside, log: log
+                    openWritings: openWritings, openNotes: openNotes, workspaceAccount: account,
+                    here: here, settings: settings, patience: patience, receiver: receiver,
+                    seedHighlightModuleIDs: seedHighlightModuleIDs, setAside: setAside, log: log
                 ).run()
             }
             lastResult = result

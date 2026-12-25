@@ -99,6 +99,14 @@ public struct LampSyncFileRecords: Codable, Equatable, Sendable {
         }
     }
 
+    /// Every source with a record of the file at `path`: the server there took
+    /// this device's copy, or this device took the server's.
+    package func sources(holding path: String) -> [String] {
+        sources.filter { _, source in
+            source.files.index(forKey: path).map { LampExactID.same(source.files[$0].key, path) } == true
+        }.map(\.key)
+    }
+
     /// Only the bytes can be recognised across sources. Never plan against
     /// a revision from a different provider.
     /// Outside a pass there is no active source. A record without a

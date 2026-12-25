@@ -98,7 +98,7 @@ struct SyncModelConformanceTests {
     static let checkedRules: Set<String> = [
         "installedChoice", "arrivalAgreed", "adoptedItem",
         "documentSavedAt", "documentAgreement", "documentMarksSavedAt", "keptSavedAt",
-        "moduleRecord", "moduleRecordStamp", "moduleFileReadOnly", "adoptsInstalled", "arrivalRoute", "moduleExportAgreed", "moduleRemoval", "removalFate",
+        "moduleRecord", "moduleRecordStamp", "moduleFileReadOnly", "adoptsInstalled", "arrivalRoute", "moduleExportAgreed", "moduleRemoval", "removalFate", "queuedRemoval",
         "fileAnswers", "exportAnswersTheFile", "offersSomethingNew", "decide", "importOutcome", "staleSetAside",
         "landing", "tombstone", "tombstoneSecondsCopy", "tombstoneMerge", "baselessReading",
         "namesSameRevision", "needsImport", "preferenceMerge", "replaceFile", "deckPull",
@@ -158,9 +158,9 @@ struct SyncModelConformanceTests {
             #expect(check.count == 4 && (Int(check[2]) ?? 0) > 0 && check[3] == "0", "\(check.joined(separator: " "))")
         }
         // Dropping the in-pass erase from the enumeration still leaves
-        // every property green, but exercises only 96,610 runs.
+        // every property green, but exercises far fewer runs.
         let erasures = try #require(checks.first { $0[1] == "eraseNeverEmptiesTheServer" })
-        #expect(Int(erasures[2]) == 152_792)
+        #expect(Int(erasures[2]) == 152_781)
     }
 
     /// A table nobody checks is a model nobody holds to the code, and a
@@ -271,6 +271,15 @@ struct SyncModelConformanceTests {
                 held: f[0] == "true", gathered: Int64(f[1]), current: Int64(f[2])
             )
             return "\(decision)" == f[3]
+        }
+    }
+
+    @Test func queuedRemoval() throws {
+        try conform("queuedRemoval") { f in
+            LampSyncRemovedModules.fate(
+                namedHere: f[0] == "true", namedElsewhere: f[1] == "true",
+                judged: f[2] == "true", otherAccount: f[3] == "true"
+            ).rawValue == f[4]
         }
     }
 

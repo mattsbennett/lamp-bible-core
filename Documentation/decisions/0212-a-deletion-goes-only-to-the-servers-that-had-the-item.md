@@ -16,6 +16,13 @@ stored. A deletion heard there takes only those, and one made here is sent there
 only of those. An item kept from a deletion there is written down apart: it is
 kept once, and still didn't come from there.
 
+A whole file removed here, such as a book, a module or a source, isn't in that
+ledger. It goes to the servers the file records name for its path, those that
+took this device's copy or gave it one. The names are written down with the
+removal, and once more at the next pass, before it fetches anything. Whether the
+server has been met isn't asked, because a record is made as each file goes and
+not at the end of a pass.
+
 A deleted writing's folder on this device is the same one for every server, but
 its 30 days are counted for each. That they are over at one says nothing of
 another, where the writing may still be. So the folder may go only once every
@@ -33,6 +40,9 @@ both held the same save.
 
 ## Considered options
 
+- **Ask the list of servers met about removed files too.** A book deleted after
+  a first pass that was cut off, or a module deleted while it was apart, then
+  came back from the server that gave it.
 - **Filter the ledger wherever it is used.** About ten places read it, and one
   forgotten sends a deletion to the wrong library.
 - **Keep a time per server for each deletion.** Clocks differ between devices,
