@@ -358,7 +358,9 @@ An editor holds a deck open while a sync puts another version in its file. So a
 save says which version the deck was made from, and one the editor never read is
 kept beside it first (`deckSave`,
 `aSaveDropsNoVersionItsWriterHadNotSeen`), or the save changes nothing
-(`aVersionWithNoRoomIsNotSavedOver`).
+(`aVersionWithNoRoomIsNotSavedOver`). What Lamp works out by itself, a deck's
+notes from its writing, gives way instead: it is saved only while the file
+still says what was read, which is Swift's.
 
 A server can take a deck and the answer be lost. What was sent is recorded before
 it goes, so that copy is never taken for another device's

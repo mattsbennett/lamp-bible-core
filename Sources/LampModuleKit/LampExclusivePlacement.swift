@@ -91,8 +91,9 @@ public struct LampExclusivePlacement: Sendable {
         /// the place is looked at just before the rename, and a file put
         /// there in that instant is lost.
         ///
-        /// Another file yet, put there before the first went back, is handed
-        /// to `displaced`: its place is the first one's again.
+        /// One that can't go back is handed to `displaced`, and so is another
+        /// file yet, put there before the first went back. Where `displaced`
+        /// throws, `LeftHidden` says where the file is.
         package func replace(
             _ expected: LampFileIdentity, at place: URL, with staged: URL, displaced: (URL) throws -> Void
         ) throws -> Replacement {
@@ -116,10 +117,23 @@ public struct LampExclusivePlacement: Sendable {
             if same(staged, as: expected) { return .replaced }
             // From here what is staged is the other writer's.
             spare = false
-            try check(swap(staged.path, place.path))
-            if !same(staged, as: incoming) { try displaced(staged) }
+            if swap(staged.path, place.path) != 0 || !same(staged, as: incoming) {
+                do { try displaced(staged) } catch { throw LeftHidden(file: staged, underlying: error) }
+            }
             spare = true
-            return .foundAnother
+            return same(place, as: incoming) ? .replaced : .foundAnother
+        }
+
+        /// Another writer's file is under the name one was staged by, since it
+        /// could be neither put back nor handed over.
+        package struct LeftHidden: LocalizedError {
+            package let file: URL
+            package let underlying: any Error
+
+            package var errorDescription: String? {
+                "It is in the hidden file \u{201C}\(file.lastPathComponent)\u{201D} in "
+                    + "\u{201C}\(file.deletingLastPathComponent().path)\u{201D}. \(underlying.localizedDescription)"
+            }
         }
     }
 

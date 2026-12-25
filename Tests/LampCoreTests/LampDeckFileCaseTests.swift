@@ -239,8 +239,8 @@ struct LampDeckFileCaseTests {
         try #require(try names(mac) == ["talk.lampdeck"])
         _ = try await mac.pass()
         // The one that lost is kept, and said to be.
-        #expect(mac.lastOutcome?.failures.count == 1)
-        #expect(mac.lastOutcome?.failures.first?.hasSuffix("kept beside it, as “Talk.lampdeck.kept”.") == true)
+        #expect(mac.lastResult?.keptDecks.map(\.keptAs) == ["Talk.lampdeck.kept"])
+        #expect(mac.lastOutcome?.failures == [])
         let kept = store(mac).decksDirectoryURL.appendingPathComponent("Talk.lampdeck.kept")
         #expect(LampPresentationDeckStore.stated(in: try Data(contentsOf: kept))?.title == (restored > 1_000 ? "Server" : "Restored"))
         try await settle([mac, other])

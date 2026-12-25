@@ -157,7 +157,7 @@ struct LampSyncDeckRaceTests {
         _ = try await mac.pass()
         #expect(onDisk(mac) == "Mine 2" && onServer(store) == "Mine 2")
         #expect(kept(mac) == (weighed ? [".kept": "Agreed"] : [:]))
-        #expect(mac.lastOutcome?.failures == [])
+        #expect(mac.lastOutcome?.failures == [] && mac.keptDecks == [])
         #expect(mac.record(sunday)?.unanswered == nil)
         _ = try await macs[1].pass()
         #expect(onDisk(macs[1]) == "Mine 2")
@@ -257,10 +257,27 @@ struct LampSyncDeckRaceTests {
         _ = try await mac.pass()
         #expect(onDisk(mac) == "Theirs")
         #expect(kept(mac) == [".kept": "Mine"])
-        #expect(mac.lastOutcome?.failures == [
-            "\(sunday): the server has another version than this Mac, and Lamp can’t tell which was saved last, so it "
-                + "brought down the server’s. The one from this Mac was kept beside it, as “sunday.lampdeck.kept”.",
-        ])
+        #expect(mac.keptDecks == ["Theirs, \(sunday), undated, sunday.lampdeck.kept"])
+        #expect(mac.lastOutcome?.failures == [])
+    }
+
+    /// The manifest names the very version that came down, and an older
+    /// Lamp put no date on it.
+    @Test func aVersionAnOlderLampLeftUndatedIsNotCalledLater() async throws {
+        let store = HookedStore()
+        let macs = try await clients(2, of: store)
+        defer { macs.forEach { $0.remove() } }
+        try save("Theirs", in: macs[1], at: earlier)
+        _ = try await macs[1].pass()
+        var bundle = try LampSyncSettingsBundle.decode(#require(store.body(at: LampSyncFolderLayout.bundlePath)))
+        let revision = try await store.revision(path: sunday)
+        try #require(bundle.manifest.entry(at: sunday)?.revision == revision)
+        bundle.manifest.entries[sunday]?.presentSince = nil
+        _ = try await store.write(bundle.encoded(), to: LampSyncFolderLayout.bundlePath, condition: .unconditional)
+        try save("Mine", in: macs[0], at: later)
+        _ = try await macs[0].pass()
+        #expect(onDisk(macs[0]) == "Theirs")
+        #expect(macs[0].keptDecks == ["Theirs, \(sunday), undated, sunday.lampdeck.kept"])
     }
 
     // MARK: - A pass that stops
@@ -284,18 +301,15 @@ struct LampSyncDeckRaceTests {
             store.hook = nil
             #expect(kept(mac) == [".kept": savedLaterHere ? "Theirs" : "Mine"])
         }
-        let said = "\(sunday): it was changed on this Mac and on another device. "
-            + (savedLaterHere ? "The version on this Mac was saved later, so it stays. The other one was"
-                : "The other device’s version was sent after the one here was saved, so Lamp brought it down. "
-                    + "The one from this Mac was")
-            + " kept beside it, as “sunday.lampdeck.kept”."
+        let said = (savedLaterHere ? "Mine, \(sunday), savedLaterHere" : "Theirs, \(sunday), sentLaterThere")
+            + ", sunday.lampdeck.kept"
         // Said of its own library alone.
         _ = try await other.pass()
-        #expect(other.lastOutcome?.failures == [])
+        #expect(other.keptDecks == [])
         _ = try await mac.pass()
-        #expect(mac.lastOutcome?.failures == [said])
+        #expect(mac.keptDecks == [said])
         _ = try await mac.pass()
-        #expect(mac.lastOutcome?.failures == [])
+        #expect(mac.keptDecks == [])
     }
 
     @Test func aDamagedDeckAStoppedPassReplacedIsSaidByTheNext() async throws {
@@ -309,12 +323,9 @@ struct LampSyncDeckRaceTests {
         store.hook = nil
         #expect(onDisk(mac) == "Agreed")
         _ = try await mac.pass()
-        #expect(mac.lastOutcome?.failures == [
-            "\(sunday): its file on this Mac was damaged, so Lamp brought back the server’s copy. "
-                + "The damaged file was kept beside it, as “sunday.lampdeck.damaged”.",
-        ])
+        #expect(mac.keptDecks == ["Agreed, \(sunday), damaged, sunday.lampdeck.damaged"])
         _ = try await mac.pass()
-        #expect(mac.lastOutcome?.failures == [])
+        #expect(mac.keptDecks == [])
     }
 
     // MARK: - Two Macs at once

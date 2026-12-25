@@ -991,6 +991,9 @@ public enum LampPresentationDeckStoreError: LocalizedError, Equatable {
     /// The file holds a version its writer had not seen, which could not be
     /// kept beside it, so nothing was saved over it.
     case otherVersionNotKept(String, reason: String)
+    /// A version saved as this one was could be neither put back nor kept,
+    /// and is in a hidden file in the decks folder.
+    case otherVersionHidden(String, filename: String, folder: String)
 
     public var errorDescription: String? {
         switch self {
@@ -1010,6 +1013,9 @@ public enum LampPresentationDeckStoreError: LocalizedError, Equatable {
         case .otherVersionNotKept(let deck, let reason):
             return "\u{201C}\(deck)\u{201D} wasn\u{2019}t saved. Your library has another version of it, which Lamp "
                 + "couldn\u{2019}t keep beside it and so left as it was. \(reason)"
+        case .otherVersionHidden(let deck, let filename, let folder):
+            return "Another version of \u{201C}\(deck)\u{201D} was saved at the same moment, and Lamp couldn\u{2019}t keep it "
+                + "beside the deck. It\u{2019}s in the hidden file \u{201C}\(filename)\u{201D} in \u{201C}\(folder)\u{201D}."
         }
     }
 }

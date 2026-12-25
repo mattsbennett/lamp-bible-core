@@ -124,6 +124,19 @@ struct LampSyncLocalWorkTests {
         #expect(marks["Modules/mcheyne.lamp"] == nil)
     }
 
+    /// A pass that keeps a version beside a deck leaves nothing to send.
+    @Test func aKeptVersionOfADeckIsNoWorkToPublish() throws {
+        let library = try makeLibrary()
+        defer { try? fileManager.removeItem(at: library) }
+        let deck = LampPresentationDeckStore(rootURL: library).deckFileURL(for: "sunday")
+        try write("{}", to: deck)
+        let before = marks(library)
+        for number in 1...2 { try write("{}", to: LampPresentationDeckStore.keptVersion(number, besideDeckAt: deck)) }
+        #expect(marks(library) == before)
+        try fileManager.removeItem(at: deck)
+        #expect(marks(library) != before)
+    }
+
     // MARK: - Media added by hand
 
     /// A picture put in a module's folder by hand is recorded nowhere

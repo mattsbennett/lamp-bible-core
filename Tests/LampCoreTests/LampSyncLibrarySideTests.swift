@@ -612,6 +612,36 @@ struct LampSyncLibrarySideTests {
         #expect(try Data(contentsOf: home.appendingPathExtension("kept")) == last)
     }
 
+    /// The one saved in that instant can't be put back: it's kept, and the
+    /// pass says so.
+    @Test func aDeckSavedAsItIsReplacedIsKeptWhereItCannotGoBack() async throws {
+        let (library, root, workspace) = try makeLibrary()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let path = "Workspaces/Presentations/sunday.lampdeck"
+        let home = LampPresentationDeckStore(rootURL: root).deckFileURL(for: "sunday")
+        let incoming = workspace.appendingPathComponent("incoming"), theirs = Data(#"{"id":"sunday","title":"Theirs"}"#.utf8)
+        try FileManager.default.createDirectory(at: home.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try Data(#"{"id":"sunday","title":"Agreed"}"#.utf8).write(to: home)
+        try theirs.write(to: incoming)
+        let learned = LampSyncLibrarySide.Learned()
+        let newest = Data(#"{"id":"sunday","title":"Saved now"}"#.utf8)
+        let system = LampExclusivePlacement.Moves.system, saves = Counter()
+        var moves = system
+        moves.swap = { one, other in
+            guard saves.next() == 0 else { return EIO }
+            try? newest.write(to: home, options: .atomic)
+            return system.swap(one, other)
+        }
+        let side = LampSyncLibrarySide(
+            library: library, workspace: workspace, learned: learned, exclusiveMoves: moves
+        ) { _ in Data() }
+        try await side.install(path, from: incoming)
+        #expect(try Data(contentsOf: home) == theirs)
+        #expect(try Data(contentsOf: home.appendingPathExtension("kept")) == newest)
+        #expect(learned.keptDecks.map(\.keptAs) == ["sunday.lampdeck.kept"])
+        #expect(learned.keptDecks.map(\.outcome) == [.takesTheirs])
+    }
+
     /// A volume that can't swap two files still takes the server's copy.
     @Test func aDeckIsReplacedWhereFilesCannotBeSwapped() async throws {
         let (library, root, workspace) = try makeLibrary()

@@ -27,39 +27,13 @@ public extension LampPresentationDeckStore {
         defer { LampPresentationDeckCache.shared.forget(at: home) }
         var kept: [String] = []
         func keepOther(_ version: URL, _ words: Data) throws {
-            let name: String?
-            do {
-                name = try keep(version, saying: words, besideDeckAt: home, moves: moves)
-            } catch {
-                throw LampPresentationDeckStoreError.otherVersionNotKept(
-                    Self.name(ofDeck: deck.id, titled: deck.title), reason: error.localizedDescription
-                )
-            }
-            guard let name else {
-                throw LampPresentationDeckStoreError.otherVersionNotKept(
-                    Self.name(ofDeck: deck.id, titled: deck.title), reason: "Lamp has kept so many versions beside it that "
-                        + "there is no room for one more. Move the files whose names start with "
-                        + "\u{201C}\(Self.keptVersion(1, besideDeckAt: home).lastPathComponent)\u{201D} to another folder."
-                )
-            }
+            let name = try self.keepOther(version, saying: words, of: deck, moves: moves)
             if !kept.contains(name) { kept.append(name) }
-        }
-        // Hidden, and not named as a deck, as an ordinary save's is. What
-        // puts it in place takes it away again.
-        func stage() throws -> URL {
-            let staged = decksDirectoryURL.appendingPathComponent(".saving-\(UUID().uuidString)")
-            do {
-                try data.write(to: staged)
-            } catch {
-                try? FileManager.default.removeItem(at: staged)
-                throw error
-            }
-            return staged
         }
         // Again where the file moved between being read and replaced.
         for _ in 0..<5 {
             guard let found = try? LampFileIdentity(regularFileAt: home) else {
-                switch try LampExclusivePlacement(stagingFolder: decksDirectoryURL, moves: moves).place(staged: stage(), at: home) {
+                switch try LampExclusivePlacement(stagingFolder: decksDirectoryURL, moves: moves).place(staged: stage(data), at: home) {
                 case .placed, .alreadyHere: return kept
                 case .leftAlone(.otherBytes): continue
                 case .leftAlone(.notAFile): break
@@ -74,17 +48,85 @@ public extension LampPresentationDeckStore {
                 return kept
             }
             if Self.holdsAnotherVersion(held, than: [base, deck]) { try keepOther(home, held) }
-            let outcome = try moves.replace(found, at: home, with: stage()) {
-                try keepOther($0, Data(contentsOf: $0))
+            do {
+                let outcome = try moves.replace(found, at: home, with: stage(data)) {
+                    try keepOther($0, Data(contentsOf: $0))
+                }
+                if outcome == .replaced { return kept }
+            } catch let left as LampExclusivePlacement.Moves.LeftHidden {
+                throw LampPresentationDeckStoreError.otherVersionHidden(
+                    Self.name(ofDeck: deck.id, titled: deck.title), filename: left.file.lastPathComponent,
+                    folder: decksDirectoryURL.path
+                )
             }
-            if outcome == .replaced { return kept }
         }
         throw CocoaError(.fileWriteFileExists, userInfo: [NSFilePathErrorKey: home.path])
     }
 
+    /// Saves a deck worked out from `read`, the version its writer read from
+    /// the file, or nil where there was none, only while the file is still
+    /// that one. Says whether it saved. Anything saved there since stays, so
+    /// nothing is kept beside the deck and there is nothing to tell anyone.
+    func save(_ deck: LampPresentationDeck, onlyOver read: LampPresentationDeck?) throws -> Bool {
+        try save(deck, onlyOver: read, moves: .system)
+    }
+
+    internal func save(
+        _ deck: LampPresentationDeck, onlyOver read: LampPresentationDeck?, moves: LampExclusivePlacement.Moves
+    ) throws -> Bool {
+        let data = try encoded(deck)
+        let home = deckFileURL(for: deck.id)
+        defer { LampPresentationDeckCache.shared.forget(at: home) }
+        guard let read else {
+            try FileManager.default.createDirectory(at: decksDirectoryURL, withIntermediateDirectories: true)
+            if case .leftAlone = try LampExclusivePlacement(stagingFolder: decksDirectoryURL, moves: moves)
+                .place(staged: stage(data), at: home) { return false }
+            return true
+        }
+        guard let found = try? LampFileIdentity(regularFileAt: home), let held = try? Data(contentsOf: home),
+              (try? Self.decodeUnvalidated(held)) == read else { return false }
+        return try moves.replace(found, at: home, with: stage(data)) {
+            _ = try keepOther($0, saying: Data(contentsOf: $0), of: deck, moves: moves)
+        } == .replaced
+    }
+
+    /// A deck's bytes under a hidden name, and not a deck's, as an ordinary
+    /// save's are. What puts it in place takes it away again.
+    private func stage(_ data: Data) throws -> URL {
+        let staged = decksDirectoryURL.appendingPathComponent(".saving-\(UUID().uuidString)")
+        do {
+            try data.write(to: staged)
+        } catch {
+            try? FileManager.default.removeItem(at: staged)
+            throw error
+        }
+        return staged
+    }
+
+    private func keepOther(
+        _ version: URL, saying words: Data, of deck: LampPresentationDeck, moves: LampExclusivePlacement.Moves
+    ) throws -> String {
+        let home = deckFileURL(for: deck.id), name: String?
+        do {
+            name = try keep(version, saying: words, besideDeckAt: home, moves: moves)
+        } catch {
+            throw LampPresentationDeckStoreError.otherVersionNotKept(
+                Self.name(ofDeck: deck.id, titled: deck.title), reason: error.localizedDescription
+            )
+        }
+        if let name { return name }
+        throw LampPresentationDeckStoreError.otherVersionNotKept(
+            Self.name(ofDeck: deck.id, titled: deck.title), reason: "Lamp has kept so many versions beside it that "
+                + "there is no room for one more. Move the files whose names start with "
+                + "\u{201C}\(Self.keptVersion(1, besideDeckAt: home).lastPathComponent)\u{201D} to another folder."
+        )
+    }
+
     /// Whether these bytes hold a version of the deck that is none of those
     /// given. Notes that follow the writing are left out: Lamp works them out
-    /// again from it, and saves the deck each time the writing changes.
+    /// again from it, and saves the deck each time the writing changes. A
+    /// deck given is also known by what its file says: a value this Lamp
+    /// can't read is remembered on the deck as such, and isn't written.
     /// (`Verification/SyncMerge.lean`: `deckSave`.)
     internal static func holdsAnotherVersion(_ held: Data, than known: [LampPresentationDeck?]) -> Bool {
         guard let deck = try? decodeUnvalidated(held) else { return true }
@@ -95,7 +137,11 @@ public extension LampPresentationDeckStore {
             return deck
         }
         let version = authored(deck)
-        return !known.contains { $0.map(authored) == version }
+        return !known.contains { known in
+            guard let known else { return false }
+            return authored(known) == version
+                || (try? decodeUnvalidated(encodedUnvalidated(known))).map(authored) == version
+        }
     }
 
     /// How many versions of one deck are kept beside it. Lamp removes none,

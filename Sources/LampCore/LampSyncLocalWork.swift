@@ -94,9 +94,12 @@ public enum LampSyncLocalWork {
         // and this one needed only one deck deleted anywhere to spring. There
         // is nothing to lose by leaving it out: deleting a deck removes the
         // deck's own file, which is read.
+        //
+        // Nor a version kept beside a deck, which a pass writes and none sends.
         let decks = LampPresentationDeckStore(rootURL: root).decksDirectoryURL
         for (path, time) in list(decks, from: root, fileManager: fileManager)
-        where !LampPath.hasSuffix(LampPresentationDeckSync.deletionsFilename, in: path) {
+        where !LampPath.hasSuffix(LampPresentationDeckSync.deletionsFilename, in: path)
+            && !LampPresentationDeckStore.isKeptVersion(decks.appendingPathComponent(LampPath.splitLast(path).name)) {
             marks[path] = time
         }
         if let mirroredDecks, let time = mark(

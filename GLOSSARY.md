@@ -350,8 +350,8 @@ _In code_: presentation (`LampPresentationDeck`)
 **Kept version**:
 What a **Deck** said before another version took its place: on the side that
 lost, when two devices changed it, or in the library, when it was changed there
-while open in Slide Studio. It stays in a file beside the deck, on one device,
-and never syncs.
+while open in Slide Studio, or when a deck file holding another version of it
+was opened. It stays in a file beside the deck, on one device, and never syncs.
 _Avoid_: backup, conflicted copy
 
 **Studio**:

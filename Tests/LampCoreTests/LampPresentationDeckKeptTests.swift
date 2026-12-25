@@ -143,6 +143,88 @@ struct LampPresentationDeckKeptTests {
         #expect(try fixture.titles() == ["sunday.lampdeck": "Mine", "sunday.lampdeck.kept": "Theirs"])
     }
 
+    /// Worked out from a version that is no longer there, or that goes as
+    /// this one is put in its place.
+    @Test(arguments: [true, false])
+    func aDeckWorkedOutFromAnOlderVersionGivesWay(changedEarlier: Bool) throws {
+        let fixture = Fixture()
+        defer { fixture.remove() }
+        let read = deck("Agreed", notes: "Before", follows: true), home = fixture.home
+        var made = read
+        made.slides[0].speakerNotes = "Worked out again"
+        #expect(try fixture.store.save(made, onlyOver: read) == false)
+        #expect(!FileManager.default.fileExists(atPath: home.path))
+        #expect(try fixture.store.save(read, onlyOver: nil))
+        #expect(try fixture.store.save(made, onlyOver: read))
+        #expect(try fixture.store.deck(id: "sunday") == made)
+        #expect(try fixture.store.save(deck("New"), onlyOver: nil) == false)
+
+        // By its notes alone, too: the file isn't what was read.
+        let theirs = try fixture.store.encoded(deck("Agreed", notes: "Newer", follows: true))
+        let system = LampExclusivePlacement.Moves.system, first = Once()
+        var moves = system
+        moves.swap = { one, other in
+            if !changedEarlier, first.take() { try? theirs.write(to: home, options: .atomic) }
+            return system.swap(one, other)
+        }
+        if changedEarlier { try theirs.write(to: home) }
+        #expect(try fixture.store.save(read, onlyOver: made, moves: moves) == false)
+        #expect(try Data(contentsOf: home) == theirs)
+        #expect(try FileManager.default.contentsOfDirectory(atPath: fixture.store.decksDirectoryURL.path) == ["sunday.lampdeck"])
+    }
+
+    /// A value this Lamp can't read is noted on the deck it opens and isn't
+    /// written, so the file never says it again.
+    @Test func aDeckIsKnownByWhatItsFileSays() throws {
+        let fixture = Fixture()
+        defer { fixture.remove() }
+        var object = try #require(try JSONSerialization.jsonObject(with: fixture.store.encoded(deck("Agreed"))) as? [String: Any])
+        var slides = try #require(object["slides"] as? [[String: Any]])
+        slides[0]["theme"] = ["typeface": 5]
+        object["slides"] = slides
+        var opened = try LampPresentationDeckStore.decode(JSONSerialization.data(withJSONObject: object))
+        #expect(try fixture.store.save(opened, madeFrom: nil) == [])
+        try #require(try fixture.store.deck(id: "sunday") != opened)
+        let base = opened
+        opened.title = "Mine"
+        #expect(try fixture.store.save(opened, madeFrom: base) == [])
+        #expect(try fixture.titles() == ["sunday.lampdeck": "Mine"])
+    }
+
+    /// The volume swaps once, taking a version saved in that instant out, and
+    /// won't put it back.
+    @Test(arguments: [true, false])
+    func aVersionThatCannotGoBackIsKeptOrNamed(hasRoom: Bool) throws {
+        let fixture = Fixture()
+        defer { fixture.remove() }
+        try fixture.store.save(deck("Agreed"))
+        let theirs = try fixture.store.encoded(deck("Theirs")), home = fixture.home
+        let system = LampExclusivePlacement.Moves.system, first = Once()
+        var moves = system
+        moves.swap = { one, other in
+            guard first.take() else { return EIO }
+            try? theirs.write(to: home, options: .atomic)
+            return system.swap(one, other)
+        }
+        if hasRoom {
+            #expect(try fixture.store.save(deck("Mine"), madeFrom: deck("Agreed"), moves: moves) == ["sunday.lampdeck.kept"])
+            #expect(try fixture.titles() == ["sunday.lampdeck": "Mine", "sunday.lampdeck.kept": "Theirs"])
+            return
+        }
+        moves.rename = { _, _ in EACCES }
+        let error = #expect(throws: LampPresentationDeckStoreError.self) {
+            try fixture.store.save(deck("Mine"), madeFrom: deck("Agreed"), moves: moves)
+        }
+        let folder = fixture.store.decksDirectoryURL
+        let hidden = try FileManager.default.contentsOfDirectory(atPath: folder.path).filter { $0.hasPrefix(".") }
+        #expect(hidden.count == 1)
+        let name = try #require(hidden.first)
+        #expect(try Data(contentsOf: folder.appendingPathComponent(name)) == theirs)
+        #expect(error == .otherVersionHidden("Mine", filename: name, folder: folder.path))
+        #expect(error?.localizedDescription == "Another version of “Mine” was saved at the same moment, and Lamp couldn’t "
+            + "keep it beside the deck. It’s in the hidden file “\(name)” in “\(folder.path)”.")
+    }
+
     /// As on a server's volume, where the look is all there is.
     @Test func aVolumeThatCannotSwapKeepsAVersionItSees() throws {
         let fixture = Fixture()

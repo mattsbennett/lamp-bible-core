@@ -956,6 +956,30 @@ struct LampWritingImportTests {
         #expect(!third.items[1].importsByDefault)
     }
 
+    /// Slide Studio saves the deck between the import's last look and its
+    /// write.
+    @Test func aDeckSavedAsAnImportWritesItStays() async throws {
+        let root = try scratch()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let library = LampLibrary(rootURL: root)
+        let store = LampPresentationDeckStore(rootURL: root)
+        let current = try LampPresentationDeckStore.decode(Data(try deckJSON(id: "watch", title: "Watch").utf8))
+        var incoming = current, saved = current
+        (incoming.title, saved.title) = ("From a file", "Saved now")
+        try store.save(current)
+        let home = store.deckFileURL(for: "watch"), old = try store.encoded(current), newest = try store.encoded(saved)
+        let system = LampExclusivePlacement.Moves.system
+        var moves = system
+        moves.swap = { one, other in
+            if (try? Data(contentsOf: home)) == old { try? newest.write(to: home, options: .atomic) }
+            return system.swap(one, other)
+        }
+        #expect(try await library.saveImportedDeck(incoming, assets: [:], expecting: current, moves: moves) == false)
+        #expect(try Data(contentsOf: home) == newest)
+        #expect(try await library.saveImportedDeck(incoming, assets: [:], expecting: saved))
+        #expect(try store.deck(id: "watch") == incoming)
+    }
+
     /// A deck that did not come in beside its writing, which did, comes in
     /// on its own when the folder is imported again: the writing is
     /// unchanged and left as it is, and the deck goes in beside it.

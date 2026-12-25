@@ -49,14 +49,10 @@ struct LampSyncDeckMergeTests {
         try FileManager.default.removeItem(at: client.library.rootURL.appendingPathComponent(LampSyncFileRecords.filename))
     }
 
-    private func savedHere(_ name: String) -> String {
-        "\(sunday): it was changed on this Mac and on another device. The version on this Mac was saved later, "
-            + "so it stays. The other one was kept beside it, as “\(name)”."
-    }
-
-    private func savedThere(_ name: String) -> String {
-        "\(sunday): it was changed on this Mac and on another device. The other device’s version was sent after "
-            + "the one here was saved, so Lamp brought it down. The one from this Mac was kept beside it, as “\(name)”."
+    /// A kept version is said on its own, and is no failure.
+    private func said(_ client: Client, _ lines: [String]) {
+        #expect(client.keptDecks == lines)
+        #expect(client.lastOutcome?.failures == [])
     }
 
     /// Two Macs that agreed on one deck, whose other Mac has since changed it.
@@ -84,7 +80,8 @@ struct LampSyncDeckMergeTests {
         #expect(try Data(contentsOf: file(mac)) == mine)
         #expect(mac.store.body(at: sunday) == mine)
         #expect(try kept(mac) == [".kept": theirs])
-        #expect(mac.lastOutcome?.failures == [savedHere("sunday.lampdeck.kept")])
+        said(mac, ["Mine, \(sunday), savedLaterHere, sunday.lampdeck.kept"])
+        #expect(mac.lastResult?.keptDecks.first?.digest == LampSyncContentRevision.digest(for: theirs))
 
         // The other Mac takes it and sends nothing back.
         _ = try await other.pass()
@@ -107,7 +104,7 @@ struct LampSyncDeckMergeTests {
         #expect(try Data(contentsOf: file(mac)) == theirs)
         #expect(mac.store.body(at: sunday) == theirs)
         #expect(try kept(mac) == [".kept": mine])
-        #expect(mac.lastOutcome?.failures == [savedThere("sunday.lampdeck.kept")])
+        said(mac, ["Theirs, \(sunday), sentLaterThere, sunday.lampdeck.kept"])
         // It says when those words were saved.
         #expect(LampFileModification.date(of: file(mac).appendingPathExtension("kept")) == Date(timeIntervalSince1970: earlier))
         for client in [mac, other, mac] {
@@ -191,7 +188,7 @@ struct LampSyncDeckMergeTests {
             _ = try await mac.pass()
         }
         #expect(try kept(mac) == [".kept": lost[0], ".kept-2": lost[1]])
-        #expect(mac.lastOutcome?.failures == [savedThere("sunday.lampdeck.kept")])
+        said(mac, ["There 3, \(sunday), sentLaterThere, sunday.lampdeck.kept"])
         #expect(try store(mac).decks().map(\.title) == ["There 3"])
     }
 
@@ -206,7 +203,7 @@ struct LampSyncDeckMergeTests {
         try respelled.write(to: file(mac))
         try date(file(mac), at: savedLaterHere ? later : earlier)
         _ = try await mac.pass()
-        #expect(mac.lastOutcome?.failures == [])
+        said(mac, [])
         #expect(try kept(mac).isEmpty)
         #expect(mac.store.body(at: sunday) == theirs)
         for client in [other, mac] {

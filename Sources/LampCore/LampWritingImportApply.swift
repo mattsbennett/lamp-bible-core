@@ -1707,15 +1707,22 @@ extension LampLibrary: LampWritingImportStore {
 
     /// Checked and saved within one call on the library's actor; decks are
     /// files, which only the app's own windows write besides. The pictures
-    /// go in first, so the check sits just before the write: a picture
-    /// copied for a deck then refused shows in no deck, and pruning takes it.
+    /// go in first: a picture copied for a deck then refused shows in no
+    /// deck, and pruning takes it.
     ///
-    /// Limits: deck files have no lock between writers, so a Slide Studio
-    /// autosave of this deck between the check and the write is overwritten;
-    /// and a prune on the Mac that reads the decks between a picture's copy
+    /// A deck saved since `current` was read stays, and this one is refused.
+    ///
+    /// Limit: a prune on the Mac that reads the decks between a picture's copy
     /// and the deck's write can take that picture, which nothing holds.
     public func saveImportedDeck(
         _ deck: LampPresentationDeck, assets: [String: URL], expecting current: LampPresentationDeck?
+    ) throws -> Bool {
+        try saveImportedDeck(deck, assets: assets, expecting: current, moves: .system)
+    }
+
+    func saveImportedDeck(
+        _ deck: LampPresentationDeck, assets: [String: URL], expecting current: LampPresentationDeck?,
+        moves: LampExclusivePlacement.Moves
     ) throws -> Bool {
         let store = LampPresentationDeckStore(rootURL: rootURL)
         // Before its pictures go in, since the save would refuse it after.
@@ -1732,8 +1739,7 @@ extension LampLibrary: LampWritingImportStore {
             try FileManager.default.copyItem(at: source, to: destination)
         }
         guard try store.deck(id: deck.id) == current else { return false }
-        try store.save(deck)
-        return true
+        return try store.save(deck, onlyOver: current, moves: moves)
     }
 
     /// Removes the deck's file only. A deletion other Macs must hear of is

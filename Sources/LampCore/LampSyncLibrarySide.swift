@@ -1320,10 +1320,16 @@ public struct LampSyncLibrarySide: LampSyncSourceLibrary {
             try? fileManager.removeItem(at: staged)
             throw error
         }
+        var kept: String?
         let outcome = try exclusiveMoves.replace(held, at: home, with: staged) {
-            _ = try keep($0, saying: Data(contentsOf: $0), besideDeckAt: home)
+            kept = try keep($0, saying: Data(contentsOf: $0), besideDeckAt: home)
         }
-        guard outcome == .replaced else { throw LampSyncBundlePass.ChangedDuringPass() }
+        guard outcome == .replaced else {
+            if let kept { log(.warning, "Kept a deck saved twice while it was synced as \(kept)", nil) }
+            throw LampSyncBundlePass.ChangedDuringPass()
+        }
+        // Saved here in that instant, and it could not go back.
+        if let kept { learned.note(keptDeck: kept, as: .takesTheirs, at: path) }
     }
 
     private func installFile(from url: URL, to directory: URL, named path: String) throws {

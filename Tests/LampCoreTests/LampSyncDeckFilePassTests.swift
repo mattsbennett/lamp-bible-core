@@ -215,10 +215,8 @@ struct LampSyncDeckFilePassTests {
             #expect(try Data(contentsOf: file) == good)
             #expect(try Data(contentsOf: file.deletingLastPathComponent().appendingPathComponent(kept)) == torn)
             #expect(mac.store.body(at: sunday) == good)
-            #expect(mac.lastOutcome?.failures == [
-                "\(sunday): its file on this Mac was damaged, so Lamp brought back the server’s copy. "
-                    + "The damaged file was kept beside it, as “\(kept)”.",
-            ])
+            #expect(mac.keptDecks == ["Sunday, \(sunday), damaged, \(kept)"])
+            #expect(mac.lastOutcome?.failures == [])
             #expect(mac.lastOutcome?.fetchedAgain == [])
             try await mac.expectQuietPass()
         }

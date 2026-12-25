@@ -1973,6 +1973,10 @@ struct LampSyncLibraryPassInstallChecksTests {
         /// What the last pass did.
         private(set) var lastResult: LampSyncLibraryPass.Result?
         var lastOutcome: LampSyncBundlePass.Outcome? { lastResult?.outcome }
+        /// What the last pass says of the decks it kept a file beside.
+        var keptDecks: [String] {
+            (lastResult?.keptDecks ?? []).map { "\($0.name), \($0.path), \($0.reason.rawValue), \($0.keptAs)" }
+        }
         let source = LampSyncFileRecords.webDAVSource(URL(string: "https://dav.example.com/sync/")!)
 
         /// `savesSettings` is for a test of the settings a pass saves: too
@@ -2039,6 +2043,7 @@ struct LampSyncLibraryPassInstallChecksTests {
             #expect(lastOutcome?.uploaded.isEmpty == true)
             #expect(lastOutcome?.deletedLocally.isEmpty == true)
             #expect(lastOutcome?.failures == [])
+            #expect(keptDecks == [])
         }
 
         /// The client holding one collection of `collection`'s kind,
