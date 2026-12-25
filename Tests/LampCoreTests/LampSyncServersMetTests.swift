@@ -313,8 +313,21 @@ struct LampSyncServersMetTests {
         #expect(try #require(try await client.library.syncServersMet().servers.last).number > number)
     }
 
-    /// No file could be made of it, so there is nothing to offer or to fail.
+    /// It is named among the failures, and nothing of it goes.
     @Test func aCollectionThatCannotBeExportedIsApart() async throws {
+        let client = try Client()
+        defer { client.remove() }
+        try await client.library.createEditableModule(kind: .notes, name: "Study", id: "study", renamedAt: 1)
+        _ = try await client.library.setPersonalVerseNote(reference: 1_001_001, moduleID: "study", content: "Mine")
+        try await database(client).write { try $0.execute(sql: "UPDATE personal_notes SET media_json = 'damaged'") }
+        _ = try await client.pass()
+        try #require(client.lastOutcome?.failures.count == 1)
+        #expect(client.store.body(at: "Notes/study.lamp") == nil)
+        #expect(try await apart(client) == ["Notes/study.lamp": nil])
+    }
+
+    /// The rest of My Writing goes, so the server has met it.
+    @Test func aWritingThatWaitsForItsPictureLeavesNothingApart() async throws {
         let client = try Client()
         defer { client.remove() }
         let date = Date(timeIntervalSince1970: 1_700_000_000)
@@ -323,8 +336,8 @@ struct LampSyncServersMetTests {
             mediaJSON: #"[{"id":"x","type":"image","filename":"x.png"}]"#, created: date, lastModified: date
         ), preserveLastModified: true)
         _ = try await client.pass()
-        try #require(client.lastOutcome?.failures.count == 1)
-        #expect(try await apart(client) == ["Writing/writing.lamp": nil])
+        try #require(client.lastResult?.heldWritings.map(\.title) == ["a"])
+        #expect(try await apart(client).isEmpty)
     }
 
     /// The first pass over a library writes records of a server it never

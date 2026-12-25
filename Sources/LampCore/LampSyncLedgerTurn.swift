@@ -90,6 +90,9 @@ enum LampSyncLedgerTurn {
             if known[item.kind] == nil { known[item.kind] = try holdings(item.kind) }
             return known[item.kind]?.contains(LampExactID(item.key)) == true
         }
+        func isWaiting(_ item: Item) throws -> Bool {
+            try item.kind == .devotional && LampWaitingWritings.holds(db, item.key)
+        }
         // The copy's own save outlives a deletion taken from its row. With no
         // copy here the time is of no use to another server.
         func takeOut(_ item: Item) throws {
@@ -120,7 +123,9 @@ enum LampSyncLedgerTurn {
             for heard in try rows("m.kind IS NOT NULL AND m.last_met IS NULL") {
                 // One whose item is still held was never carried out. It is
                 // heard again there, and must find the item as it left it.
-                if let left, heard.isStanding, try !isHeld(heard) {
+                // Words that wait here outlive it, though another server may
+                // have them by then, so it is kept to be known again.
+                if let left, heard.isStanding, try !isHeld(heard) || isWaiting(heard) {
                     try LampSyncDeletionMarks.setAside(db, heard.from(left.number))
                 }
                 try takeOut(heard)
@@ -166,8 +171,9 @@ enum LampSyncLedgerTurn {
             }
             try LampSyncDeletionMarks.dropAside(db, kept)
             // Not by the item's own second. A set's file goes by its recorded
-            // save, and an earlier one would have it removed.
-            if try isHeld(item), let entry = try LampPersonalLedgerStore.entry(db, item.kind, item.key),
+            // save, and an earlier one would have it removed. Words that still
+            // wait can't go there, and are present once they can.
+            if try isHeld(item), try !isWaiting(item), let entry = try LampPersonalLedgerStore.entry(db, item.kind, item.key),
                let deletedAt = entry.deletedAt, (entry.presentSince ?? .min) <= deletedAt {
                 try LampPersonalLedgerStore.recordSave(db, item.kind, item.key, at: now)
             }

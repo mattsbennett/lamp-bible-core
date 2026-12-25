@@ -868,4 +868,63 @@ struct LampSyncLedgerTurnTests {
             #expect(try await words(devices.home, verse) == nil)
         }
     }
+
+    // MARK: - Words that can't go out
+
+    /// A writing whose picture link leads nowhere waits here, and the second
+    /// server deletes one of its ID. Not yet met, it deleted something else,
+    /// so the writing is present there again. Met, it deleted the earlier
+    /// words it had: these stay here and wait for their picture. Either way
+    /// the first server hears nothing of it, and both have them once mended.
+    @Test(arguments: [false, true])
+    func wordsWaitingOverABadLinkOutliveAnotherServersDeletion(isMet: Bool) async throws {
+        let devices = try LampSyncTwoServers()
+        defer { devices.remove() }
+        let (traveller, home, native) = (devices.traveller, devices.home, devices.native)
+        func save(_ client: LampSyncTwoServers.Client, _ text: String) async throws {
+            try await devices.later {
+                _ = try await client.library.savePersonalDevotional(LampDevotional(
+                    id: "w", moduleID: LampPersonalModule.writing.id, moduleName: "My Writing", title: "w", content: text,
+                    isEditable: true
+                ))
+            }
+        }
+        func words(_ client: LampSyncTwoServers.Client) async throws -> String? {
+            try await client.library.storedWritings(moduleID: LampPersonalModule.writing.id).first { $0.id == "w" }?.content
+        }
+        let bad = "Words ![Sun](lamp-media://w/sun.png) after"
+        try await save(isMet ? traveller : native, "First")
+        if isMet { try await devices.settle() } else {
+            try await devices.atFirst()
+            try await devices.atFirst(native)
+        }
+        try #require(try await words(native) == "First")
+        // No pass has yet found that these can't go out.
+        try await save(traveller, bad)
+        try await devices.later { _ = try await native.library.deletePersonalDevotional(id: "w") }
+        try await devices.atFirst(native)
+
+        try await devices.atSecond()
+        #expect(try await words(traveller) == bad)
+        #expect(traveller.lastResult?.heldWritings.map(\.title) == ["w"])
+        // The server isn't told that the writing is there until it can be.
+        func isDeletedThere() async throws -> Bool {
+            try await traveller.library.personalDeletionLedger().isDeleted(.devotional, "w", itemModified: nil)
+        }
+        #expect(try await isDeletedThere() == isMet)
+        for _ in 1...2 {
+            try await devices.atFirst()
+            try await devices.atFirst(home)
+            #expect(try await words(home) == (isMet ? "First" : nil))
+            try await devices.atSecond()
+            #expect(try await words(traveller) == bad)
+            #expect(try await isDeletedThere() == isMet)
+        }
+
+        let picture = traveller.library.rootURL.appendingPathComponent("Media/Devotionals/w/sun.png")
+        try FileManager.default.createDirectory(at: picture.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try Data("sun".utf8).write(to: picture)
+        try await devices.settle()
+        for client in [traveller, home, native] { #expect(try await words(client) == bad) }
+    }
 }

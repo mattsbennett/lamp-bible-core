@@ -32,6 +32,9 @@ on and the words go out as they are.
   writing stays on this device alone until it is mended or saved again. Its
   pictures, documents, marks and presentations stay out of sync with it, but
   its sources and chats still sync. A deletion made here is final.
+- Which words wait is one record for every server, and it ends when any of them
+  has the words. So a deletion they outlived is remembered as its server's, and
+  the writing goes back there too.
 - Only words that can't go out are treated so, even if no pass has met them
   yet. An edit that simply hasn't been sent gives way to a later save or
   deletion, as over any writing. Words here can't have been seen elsewhere
