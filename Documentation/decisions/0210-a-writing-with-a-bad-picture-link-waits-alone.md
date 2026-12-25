@@ -34,9 +34,10 @@ on and the words go out as they are.
   its sources and chats still sync. A deletion made here is final.
 - Only words that can't go out are treated so, even if no pass has met them
   yet. An edit that simply hasn't been sent gives way to a later save or
-  deletion, as over any writing. A deletion that arrives before the first
-  pass is known not to have seen the words where the two deletion ledgers
-  name different last saves of the writing.
+  deletion, as over any writing. Words here can't have been seen elsewhere
+  where the two deletion ledgers name different last saves of the writing.
+  That is recorded before the ledgers are joined, since a pass that stops
+  after joining them leaves nothing to tell it by.
 - The file sent can be the server's to the byte because it repeats a row
   another device has just saved. That alone is no agreement: the server's
   copy is merged first, so the other device's version is set aside and not

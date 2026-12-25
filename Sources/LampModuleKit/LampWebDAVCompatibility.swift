@@ -338,6 +338,9 @@ public enum LampWebDAVPersonalArchiveAdapter {
             } else {
                 let existingIDs = Set(existing.compactMap { $0["id"] as? String })
                 let combined = existing + generated.filter { !existingIDs.contains($0["id"] as? String ?? "") }
+                guard JSONSerialization.isValidJSONObject(combined) else {
+                    throw LampWebDAVCompatibilityError.archiveConversionFailed
+                }
                 let data = try JSONSerialization.data(withJSONObject: combined, options: [.sortedKeys])
                 mediaJSON = String(decoding: data, as: UTF8.self)
             }

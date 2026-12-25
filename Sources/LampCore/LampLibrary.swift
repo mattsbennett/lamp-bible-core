@@ -4207,6 +4207,11 @@ public actor LampLibrary {
         }
         if let summary = devotional.summary { root["summary"] = summary }
         if let footnotes = devotional.footnotes { root["footnotes"] = [footnotes] }
+        // A number out of range reads as an infinity, and writing one back
+        // stops the app.
+        guard JSONSerialization.isValidJSONObject(root) else {
+            throw LampLibraryError.invalidPersonalContent("A number in this writing is out of range.")
+        }
         let data = try JSONSerialization.data(withJSONObject: root, options: [.prettyPrinted, .sortedKeys])
         return LampPortableStudyDocument(
             moduleID: devotional.id,
@@ -12261,22 +12266,20 @@ public actor LampLibrary {
         }
     }
 
-    /// Records as waiting the words `incoming` would delete that can't go out
-    /// and that no pass has met yet, since only a pass's export records them.
-    /// Whoever deleted the writing could have seen them only if the record
-    /// here, before the two are joined, names the save theirs does.
+    /// Records as waiting the words here that can't go out, where the save the
+    /// ledger names isn't the one `incoming` does. Whoever saved or deleted the
+    /// writing there hadn't seen them. Once the two are joined that can't be
+    /// told, and a pass that then stops never makes the export that records
+    /// them.
     private func noteWordsNeverSent(_ db: Database, before incoming: LampPersonalDeletionLedger) throws {
-        let deleted = incoming.entries(of: .devotional).filter { $0.value.deletedAt != nil }
-        guard !deleted.isEmpty else { return }
+        let theirs = incoming.entries(of: .devotional)
         for row in try Row.fetchAll(db, sql: """
-            SELECT id, module_id, last_modified FROM personal_devotionals
-            WHERE id NOT IN (SELECT id FROM waiting_writings)
-            """) {
+            SELECT d.id, d.module_id, l.present_since FROM personal_devotionals d
+            LEFT JOIN personal_sync_ledger l ON l.kind = ? AND l.item_key = d.id
+            WHERE d.id NOT IN (SELECT id FROM waiting_writings)
+            """, arguments: [LampPersonalItemKind.devotional.rawValue]) {
             let id: String = row["id"]
-            guard let theirs = deleted[id] else { continue }
-            let ours = try LampPersonalLedgerStore.entry(db, .devotional, id) ?? .init()
-            guard ours.presentSince != theirs.presentSince,
-                  ours.merged(with: theirs).isDeleted(itemModified: row["last_modified"]),
+            guard (row["present_since"] as Int64?) != theirs[id]?.presentSince,
                   let writing = try storedWriting(db, moduleID: row["module_id"], id: id),
                   !goesOut(writing) else { continue }
             try LampWaitingWritings.add(db, [LampExactID(id)])
@@ -13937,9 +13940,12 @@ public actor LampLibrary {
             }
             return (bytes, LampSyncContentRevision.digest(for: bytes))
         }.value
-        if generation == personalArchiveGeneration {
-            let new = waits.subtracting(waited.ids), over = sentBefore.intersection(waited.ids)
-            try noteWaitingWritings(new, noLonger: over)
+        // Whatever else changed meanwhile, the caller hears that these wait.
+        let isCurrent = generation == personalArchiveGeneration
+        try noteWaitingWritings(
+            waits.subtracting(waited.ids), noLonger: isCurrent ? sentBefore.intersection(waited.ids) : []
+        )
+        if isCurrent {
             personalArchives[key] = PersonalArchive(
                 stamp: stamp, media: media, bytes: bytes, moduleRowID: rowID,
                 editable: editableID == nil ? nil : EditableExport(digest: digest, versions: sent, pending: waiting),

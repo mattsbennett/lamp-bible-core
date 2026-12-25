@@ -1508,7 +1508,7 @@ struct LampEditableModuleTests {
             "insert or ignore into waiting_writings (id) select id from personal_devotionals where id = ?",
             "select id, last_modified from personal_devotionals where module_id = ? and id in (select id from waiting_writings)",
             "select id, last_modified from personal_devotionals where id in (select id from waiting_writings)",
-            "select id, module_id, last_modified from personal_devotionals where id not in (select id from waiting_writings)",
+            "select d.id, d.module_id, l.present_since from personal_devotionals d left join personal_sync_ledger l on l.kind = ? and l.item_key = d.id where d.id not in (select id from waiting_writings)",
             // Ownership, revision and retained fields are checked by the global writing ID.
             // Conditional writes read the same key back. Ledger deletions span modules.
             "select module_id from personal_devotionals where id = ?",

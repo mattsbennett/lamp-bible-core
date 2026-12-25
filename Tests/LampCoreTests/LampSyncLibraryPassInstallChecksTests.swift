@@ -2119,6 +2119,7 @@ struct LampSyncLibraryPassInstallChecksTests {
         private var revisions: [String: String] = [:]
         private var counter = 0
         private var hooks: [String: @Sendable () async throws -> Void] = [:]
+        private var readHooks: [String: @Sendable () async throws -> Void] = [:]
         private var downloadCounts: [String: Int] = [:]
         private var bodyReads: [String: Int] = [:]
         func reads(of path: String) -> Int { lock.withLock { bodyReads[path, default: 0] } }
@@ -2138,6 +2139,11 @@ struct LampSyncLibraryPassInstallChecksTests {
         /// a pass's own download makes.
         func beforeDownload(_ path: String, _ hook: @escaping @Sendable () async throws -> Void) {
             lock.withLock { hooks[path] = hook }
+        }
+
+        /// Runs `hook` once, before the next read of `path`, a download's too.
+        func beforeRead(_ path: String, _ hook: @escaping @Sendable () async throws -> Void) {
+            lock.withLock { readHooks[path] = hook }
         }
 
         func isArmed(_ path: String) -> Bool { lock.withLock { hooks[path] != nil } }
@@ -2170,7 +2176,8 @@ struct LampSyncLibraryPassInstallChecksTests {
         }
 
         func read(path: String) async throws -> LampSyncRemoteFile? {
-            lock.withLock {
+            if let hook = lock.withLock({ readHooks.removeValue(forKey: path) }) { try await hook() }
+            return lock.withLock {
                 _asked.append(path)
                 bodyReads[path, default: 0] += 1
                 return bodies[path].map { LampSyncRemoteFile(data: $0, revision: revisions[path]) }

@@ -55,6 +55,9 @@ public enum LampSyncJSONComparison {
         }
         if let array = parsed as? [Any], array.isEmpty { return .nothing }
         if let object = parsed as? [String: Any], object.isEmpty { return .nothing }
+        // Foundation reads a number out of range as an infinity, and stops the
+        // app if asked to write it.
+        guard JSONSerialization.isValidJSONObject([parsed]) else { return .text(stored) }
         guard let data = try? JSONSerialization.data(
             withJSONObject: parsed, options: [.sortedKeys, .fragmentsAllowed]
         ) else {

@@ -1523,7 +1523,8 @@ theorem aDeletionTakesWordsTheServerHas : ledgerTakesWriting true false = true :
 
 -- Words that can't go out are told so by a pass's export (`recorded`), and a
 -- deletion can arrive before any export has met them. Each side's ledger
--- names the writing's last save there, read before the two are joined.
+-- names the writing's last save there, read before the two are joined. The
+-- answer is recorded at every join, whether or not a deletion came with it.
 def wordsNeverSent (recorded goesOut : Bool) (savedHere savedThere : Option Nat) : Bool :=
   recorded || (!goesOut && savedHere != savedThere)
 

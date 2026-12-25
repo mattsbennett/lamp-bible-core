@@ -574,6 +574,38 @@ struct OneBadPictureLinkTests {
         }
     }
 
+    /// A pass that stops after joining the ledgers makes no export to record
+    /// the words, and a deletion made since names the same last save.
+    @Test(arguments: Place.allCases)
+    func aDeletionAfterAPassThatStoppedLeavesTheWords(in place: Place) async throws {
+        try await pair(place) { a, b in
+            func save(_ text: String, at second: Int) async throws {
+                try await a.library.savePersonalDevotional(writing("w", text, in: place, at: start + second))
+            }
+            try await at(10) {
+                try await save("First", at: 10)
+                for client in [a, b, a] { try await pass(client) }
+            }
+            try await at(11) {
+                try await save(Fault.missingLinked.text, at: 11)
+                a.store.beforeRead(place.path) { throw URLError(.networkConnectionLost) }
+                _ = try? await a.pass()
+                // Without the failure this would be the test above.
+                #expect(a.lastResult?.heldWritings.isEmpty != false)
+            }
+            try await at(100_000) {
+                try await pass(b)
+                try await delete("w", place, on: b)
+                try await pass(b)
+                try await pass(a, held: ["w"])
+                #expect(try await words(a, place) == ["w": Fault.missingLinked.text])
+                try await pass(b)
+                #expect(try await words(b, place) == [:])
+                try await quiet(a, b)
+            }
+        }
+    }
+
     /// The same where the whole module was deleted. The words are rescued.
     @Test func aModuleDeletedBeforeTheFirstPassLeavesTheWords() async throws {
         try await pair(.module) { a, b in
@@ -686,6 +718,8 @@ struct OneBadPictureLinkTests {
         let list = #"[{"id":"pic","type":"image","filename":"sun.png","mimeType":"image/png","size":-1e999}]"#
         let own = writing("w", Fault.missingLinked.text, media: list, at: start)
         #expect(LampMediaReference.list(fromJSON: list).isEmpty)
+        #expect(LampSyncJSONComparison.sameValue(list, list))
+        #expect(!LampSyncJSONComparison.sameValue(list, "[-1e999]"))
         #expect(throws: LampWebDAVCompatibilityError.self) { try LampPersonalWritingFile.rowAsWritten(for: own) }
         #expect(throws: LampPortableDevotionalMedia.MetadataError.self) {
             try LampPortableDevotionalMedia.appending(
