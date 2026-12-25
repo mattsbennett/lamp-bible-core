@@ -69,6 +69,7 @@ another simulator's included ("Critical process Lamp Bible crashed in
 (null)"). So nobody runs a mutant that crashes the app beside it, and such a
 failure is checked against the simulator's own log before it is believed.
 
-It runs once a night on main, and before any install on a device or any
-release. Each night's result has a named session to read it in the morning,
-which sends a failure to the session whose change it is.
+All of it runs before every push that touches the phone, as part of the
+phone's `Scripts/phonesuite`, and before any install on a device or any
+release. There is no nightly run. Whoever started a run reads its result, and
+sends a failure that isn't theirs to the session whose change it is.
