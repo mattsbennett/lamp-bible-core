@@ -28,7 +28,11 @@ address and an account, and the records keep, in the same file, whose they are:
 the account whose pass last finished there. From the start of a pass for another
 account until one finishes, they are nobody's, unless it stopped with nothing
 sent or fetched, as it does with no network. A file removed then comes back
-once, rather than going from a library that never had it from here.
+once, rather than going from a library that never had it from here. Records an
+older build left don't say. They are taken for the account that syncs next, from
+the first file it exchanges, whether or not its pass finishes. A removal named
+from them before that has no account, and acts only while this device knows of
+no second one at the address.
 
 A presentation is a file and its deletion is in a record that syncs, so it goes
 by the file records both ways. A server's deletion takes the deck here only

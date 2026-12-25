@@ -66,8 +66,9 @@ struct LampSyncDeckDeletionsByServerTests {
         /// The server never named a revision of it.
         case withNoRevision
         case withNoDigest
-        /// An older build's, and the first pass of this one had no network.
-        case metNoNetworkFirst
+        /// An older build's, and the first pass of this one had no network,
+        /// or stopped once something had been sent.
+        case metNoNetworkFirst, cutOffFirst, killedFirst
     }
 
     /// Leaves the traveller's records of the first server like that.
@@ -81,6 +82,14 @@ struct LampSyncDeckDeletionsByServerTests {
         records.sources[mac.source]?.files[talk] = record
         records.sources[mac.source]?.account = nil
         try records.save(toLibraryAt: root)
+        if held == .cutOffFirst || held == .killedFirst {
+            try await devices.updateTheTraveller()
+            for verse in [1_001_001, 1_001_002] {
+                try await devices.pass(ending: held == .cutOffFirst ? .cutOff : .killed, note: verse) {
+                    try await visit(devices, "user:x")
+                }
+            }
+        }
         guard held == .metNoNetworkFirst else { return }
         devices.first.goOffline(true)
         for _ in 1...2 {
@@ -89,9 +98,10 @@ struct LampSyncDeckDeletionsByServerTests {
         devices.first.goOffline(false)
     }
 
-    /// `synced` is a pass that finished between the two.
-    @Test(arguments: Held.allCases, [false, true])
-    func aDeckOfOneServerGoesFromTheOtherMac(held: Held, synced: Bool) async throws {
+    enum Order: CaseIterable, Sendable { case recordsFirst, passBetween, deletionFirst }
+
+    @Test(arguments: Held.allCases, Order.allCases)
+    func aDeckOfOneServerGoesFromTheOtherMac(held: Held, order: Order) async throws {
         let devices = try Devices()
         defer { devices.remove() }
         let (mac, home) = (devices.traveller, devices.home)
@@ -99,11 +109,12 @@ struct LampSyncDeckDeletionsByServerTests {
         try await devices.atFirst(home)
         try await visit(devices, "user:x")
         try #require(title(mac) == "Talk")
-        try await leave(devices, held)
-        if synced { try await visit(devices, "user:x") }
+        if order != .deletionFirst { try await leave(devices, held) }
+        if order == .passBetween { try await visit(devices, "user:x") }
         try await delete(in: home, devices)
         try await devices.atFirst(home)
         #expect(title(devices.first) == nil)
+        if order == .deletionFirst { try await leave(devices, held) }
         for _ in 1...2 {
             try await visit(devices, "user:x")
             #expect(title(mac) == nil)
@@ -114,16 +125,17 @@ struct LampSyncDeckDeletionsByServerTests {
     }
 
     /// The other way: this Mac's own deletion, by the same records.
-    @Test(arguments: Held.allCases)
-    func aDeckDeletedHereGoesFromItsServer(held: Held) async throws {
+    @Test(arguments: Held.allCases, [false, true])
+    func aDeckDeletedHereGoesFromItsServer(held: Held, deletedFirst: Bool) async throws {
         let devices = try Devices()
         defer { devices.remove() }
         let (mac, home) = (devices.traveller, devices.home)
         try await save("Talk", in: home, devices)
         try await devices.atFirst(home)
         try await visit(devices, "user:x")
-        try await leave(devices, held)
+        if !deletedFirst { try await leave(devices, held) }
         try await delete(in: mac, devices)
+        if deletedFirst { try await leave(devices, held) }
         try await visit(devices, "user:x")
         #expect(title(devices.first) == nil && title(mac) == nil)
         try await devices.atFirst(home)

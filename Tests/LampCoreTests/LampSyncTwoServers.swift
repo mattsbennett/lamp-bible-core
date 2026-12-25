@@ -1,4 +1,5 @@
 import Foundation
+import GRDB
 @testable import LampCore
 @testable import LampModuleKit
 import Testing
@@ -70,5 +71,55 @@ import Testing
             }
         }
         store.stopPasses(false)
+    }
+
+    // MARK: - The first passes after an update
+
+    /// The traveller as the update finds it: nothing says whose its file
+    /// records are, or which servers it has met.
+    func updateTheTraveller() async throws {
+        let root = traveller.library.rootURL
+        var records = LampSyncFileRecords.load(fromLibraryAt: root)
+        for source in records.sources.keys {
+            records.sources[source]?.account = nil
+            records.sources[source]?.isBegun = nil
+        }
+        try records.save(toLibraryAt: root)
+        try await DatabaseQueue(path: LampLibrary.userDatabaseURL(inLibraryAt: root).path).write {
+            try $0.execute(sql: "DELETE FROM sync_servers_met; DELETE FROM sync_ledger_turned;")
+        }
+    }
+
+    enum Ending: CaseIterable, Sendable {
+        case finished
+        /// Stopped once a file had gone up, and what it learnt was saved.
+        case cutOff
+        /// The same, and the app was gone before it could save anything.
+        case killed
+    }
+
+    /// A pass of the traveller's with a note to send, by `visit`.
+    func pass(ending: Ending, note verse: Int, _ visit: () async throws -> Void) async throws {
+        try await note(traveller, verse)
+        guard ending != .finished else { return try await visit() }
+        let file = LampSyncFileRecords.url(inLibraryAt: traveller.library.rootURL), onDisk = Kept()
+        first.beforeTheBundleGoes {
+            onDisk.records = try Data(contentsOf: file)
+            throw Refusing.Refused()
+        }
+        let writes = first.paths.compactMap { first.body(at: $0) }
+        await #expect(throws: Refusing.Refused.self) { try await visit() }
+        try #require(!first.isBeforeTheBundleGoes)
+        #expect(first.paths.compactMap { first.body(at: $0) } != writes, "it sent the note")
+        if ending == .killed { try #require(onDisk.records).write(to: file) }
+    }
+
+    private final class Kept: @unchecked Sendable {
+        private let lock = NSLock()
+        private var data: Data?
+        var records: Data? {
+            get { lock.withLock { data } }
+            set { lock.withLock { data = newValue } }
+        }
     }
 }

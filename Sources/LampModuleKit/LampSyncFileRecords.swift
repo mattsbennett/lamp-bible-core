@@ -77,6 +77,9 @@ public struct LampSyncFileRecords: Codable, Equatable, Sendable {
         /// used, since two can share an address. Nil where nobody has said,
         /// as in records from before this was kept.
         package var account: String?
+        /// Nobody had said whose they were when `account` began a pass here,
+        /// and none of its passes has finished yet.
+        package var isBegun: Bool?
         /// A pass for another account has begun and none has finished since,
         /// so the records can be a mixture and speak for nobody.
         package var isBetweenAccounts: Bool?
@@ -144,18 +147,22 @@ public struct LampSyncFileRecords: Codable, Equatable, Sendable {
     /// saved before it touches anything, because they were another account's:
     /// from then on they are nobody's until a pass finishes (`endPass`). Saved
     /// in one file with the records themselves, neither can be lost alone.
+    ///
+    /// Where nobody has said whose they are, as after an update, this one is
+    /// the only account known, and speaks for them from its first exchange.
     package mutating func beginPass(in source: String, as account: String?) -> Bool {
         guard let account else { return false }
         var kept = sources[source] ?? Source()
         guard !kept.files.isEmpty else {
-            (kept.account, kept.isBetweenAccounts, kept.filesOfAnother) = (account, nil, nil)
+            (kept.account, kept.isBegun, kept.isBetweenAccounts, kept.filesOfAnother) = (account, nil, nil, nil)
             sources[source] = kept
             return false
         }
         guard kept.isBetweenAccounts != true, !LampExactID.same(kept.account, account) else { return false }
-        (kept.account, kept.isBetweenAccounts) = (nil, true)
+        let isKnown = kept.account != nil
+        (kept.account, kept.isBegun, kept.isBetweenAccounts) = isKnown ? (nil, nil, true) : (account, true, nil)
         sources[source] = kept
-        return true
+        return isKnown
     }
 
     /// A pass for `account` has finished, from the records as they were at its
@@ -174,14 +181,14 @@ public struct LampSyncFileRecords: Codable, Equatable, Sendable {
                 || listing[path].map { LampSyncConditionalWrite.namesSameRevision(record?.effectiveRevision, $0) } == true
         }
         guard var kept = sources[source] else { return }
-        let isBetween = kept.isBetweenAccounts == true
-        if !isBetween, account == nil || LampExactID.same(kept.account, account) {
+        let areItsOwn = kept.isBegun != true && LampExactID.same(kept.account, account)
+        if kept.isBetweenAccounts != true, account == nil || areItsOwn {
             kept.filesOfAnother?.removeAll { path in isThere(kept.files[path], at: path) }
         } else {
             kept.filesOfAnother = kept.files.filter { !isThere($0.value, at: $0.key) }.map(\.key).sorted {
                 LampExactID($0) < LampExactID($1)
             }
-            (kept.account, kept.isBetweenAccounts) = (account, nil)
+            (kept.account, kept.isBegun, kept.isBetweenAccounts) = (account, nil, nil)
         }
         kept.keepUntouched(since: start.sources[source])
         sources[source] = kept
@@ -193,9 +200,9 @@ public struct LampSyncFileRecords: Codable, Equatable, Sendable {
     /// (`Verification/SyncMerge.lean`: `recordsAtStop`.)
     package mutating func stopPass(in source: String, since start: Self) {
         guard var kept = sources[source] else { return }
-        if kept.isBetweenAccounts == true, let before = start.sources[source], kept.files == before.files {
-            (kept.account, kept.isBetweenAccounts, kept.filesOfAnother)
-                = (before.account, before.isBetweenAccounts, before.filesOfAnother)
+        if let before = start.sources[source], !before.files.isEmpty, kept.files == before.files {
+            (kept.account, kept.isBegun, kept.isBetweenAccounts, kept.filesOfAnother)
+                = (before.account, before.isBegun, before.isBetweenAccounts, before.filesOfAnother)
         }
         kept.keepUntouched(since: start.sources[source])
         sources[source] = kept

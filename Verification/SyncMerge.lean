@@ -4013,32 +4013,39 @@ theorem whereThereWereSeveralOnlyAnAccountTells (name here : Option Nat)
 -- Whose the file records of one address are (`LampSyncFileRecords`): the
 -- account of the last pass to finish there. From the start of one for another
 -- account until any finishes they are nobody's, and name nothing, unless it
--- stopped with nothing exchanged (`recordsAtStop`).
+-- stopped with nothing exchanged (`recordsAtStop`). Where nobody had said, as
+-- after an update, the first account to begin speaks for them (`begun`), and
+-- a pass that finishes still asks which files are its own.
 inductive RecordsOf where
-  | nobodySaid | between | account (n : Nat)
+  | nobodySaid | between | begun (n : Nat) | account (n : Nat)
   deriving DecidableEq, Repr
 
 def recordsAtStart (before : RecordsOf) (empty : Bool) : Option Nat → RecordsOf
   | none => before
-  | some here => if empty || before == .account here then .account here else .between
+  | some here =>
+    if empty then .account here
+    else match before with
+      | .nobodySaid => .begun here
+      | .between => .between
+      | .begun n => if n == here then .begun here else .between
+      | .account n => if n == here then .account here else .between
 
 def recordsAtEnd (before : RecordsOf) : Option Nat → RecordsOf
   | none => if before == .between then .nobodySaid else before
   | some here => .account here
 
 theorem noPassRunsOnAnothersRecords (before : RecordsOf) (here other : Nat) (differs : other ≠ here) :
-    recordsAtStart before false (some here) ≠ .account other := by
-  simp only [recordsAtStart, Bool.false_or]
-  split
-  · exact fun same => differs (RecordsOf.account.inj same).symm
-  · exact fun same => RecordsOf.noConfusion same
+    recordsAtStart before false (some here) ≠ .account other
+      ∧ recordsAtStart before false (some here) ≠ .begun other := by
+  cases before with
+  | nobodySaid => simpa [recordsAtStart] using Ne.symm differs
+  | between => simp [recordsAtStart]
+  | begun n => by_cases same : n = here <;> simp_all [recordsAtStart, Ne.symm differs]
+  | account n => by_cases same : n = here <;> simp_all [recordsAtStart, Ne.symm differs]
 
 theorem aStoppedPassLeavesThemNobodys (here next : Nat) (differs : next ≠ here) :
     recordsAtStart (recordsAtStart (.account here) false (some next)) false (some here) = .between := by
-  have other : (RecordsOf.account here == .account next) = false :=
-    beq_false_of_ne fun same => differs (RecordsOf.account.inj same).symm
-  rw [recordsAtStart, recordsAtStart, other]
-  rfl
+  simp [recordsAtStart, Ne.symm differs]
 
 -- A pass that stopped. Where it exchanged nothing, as with no network, they
 -- are whose they were before it began.
@@ -4047,6 +4054,18 @@ def recordsAtStop (before : RecordsOf) (exchanged : Bool) (began : RecordsOf) : 
 
 theorem aPassThatMetNobodyChangesNothing (before : RecordsOf) (empty : Bool) (here : Option Nat) :
     recordsAtStop before false (recordsAtStart before empty here) = before := rfl
+
+-- However many passes are killed or cut off, an update costs one account
+-- nothing. Only another that has been there takes the records from it.
+theorem unfinishedPassesKeepTheirAccountsRecords (here : Nat) (exchanged : Bool) :
+    recordsAtStart .nobodySaid false (some here) = .begun here
+      ∧ recordsAtStart (.begun here) false (some here) = .begun here
+      ∧ recordsAtStop (.begun here) exchanged (recordsAtStart (.begun here) false (some here)) = .begun here := by
+  cases exchanged <;> simp [recordsAtStart, recordsAtStop]
+
+theorem anotherAccountAfterAnUnfinishedPassMakesThemNobodys (here other : Nat) (differs : other ≠ here) :
+    recordsAtStart (.begun other) false (some here) = .between := by
+  simp [recordsAtStart, differs]
 
 theorem aFinishedPassMakesThemItsOwn (before : RecordsOf) (here : Nat) :
     recordsAtEnd before (some here) = .account here := rfl
@@ -8927,13 +8946,14 @@ def fieldName (fresh : Nat) : Option PrefField → String
   let whose : RecordsOf → String
     | .nobodySaid => "nobodySaid"
     | .between => "between"
+    | .begun n => "begun" ++ toString n
     | .account n => toString n
   for here in [none, some 1, some 2] do
     for name in [none, some 1, some 2] do
       for several in [true, false] do
         IO.println <| conformanceLine "removalNamesServer"
           [optNat name, optNat here, toString several, toString (removalNamesServer name here several)]
-    for before in [RecordsOf.nobodySaid, .between, .account 1, .account 2] do
+    for before in [RecordsOf.nobodySaid, .between, .begun 1, .begun 2, .account 1, .account 2] do
       for empty in [true, false] do
         IO.println <| conformanceLine "recordsAtStart"
           [whose before, toString empty, optNat here, whose (recordsAtStart before empty here)]

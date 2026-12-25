@@ -421,6 +421,26 @@ struct LampSyncRemovalServersTests {
         #expect(pass(as: "user:y") { $0.recordUpload(deck, in: firstSource, digest: "c", revision: "2") } == ["user:y"])
     }
 
+    /// Records nobody spoke for can be another account's than the first to
+    /// finish, whether or not one of its passes stopped before.
+    @Test(arguments: [false, true]) func recordsNobodySpokeForAreAskedAbout(stoppedFirst: Bool) {
+        var records = LampSyncFileRecords()
+        records.recordUpload(book, in: firstSource, digest: "a", revision: "1")
+        if stoppedFirst {
+            let start = records
+            let mustBeSaved = records.beginPass(in: firstSource, as: "user:y")
+            #expect(!mustBeSaved)
+            records.recordUpload(module, in: firstSource, digest: "b", revision: "2")
+            records.stopPass(in: firstSource, since: start)
+            #expect(records.servers(holding: module).map(\.account) == ["user:y"])
+        }
+        let start = records
+        _ = records.beginPass(in: firstSource, as: "user:y")
+        records.endPass(in: firstSource, as: "user:y", since: start, manifest: .init(), listing: [module: "2"])
+        #expect(records.servers(holding: book).isEmpty)
+        #expect(records.servers(holding: module).map(\.account) == (stoppedFirst ? ["user:y"] : []))
+    }
+
     /// A pass that can't say who it is takes the address for one account's,
     /// unless there have been two.
     @Test(arguments: [false, true]) func aPassWithNoAccount(others: Bool) async throws {
@@ -458,6 +478,134 @@ struct LampSyncRemovalServersTests {
         try #require(try isNamed(mac, as: "user:x"))
         try await visit(devices, "user:x")
         #expect(!bookIsOn(devices.first) && bookIsOn(devices.second))
+    }
+
+    // MARK: - The first passes after an update
+
+    private typealias Skills = LampWorkspaceSkillStore
+
+    /// One of every kind of file a removal is queued for, made on `client`.
+    private func makeOneOfEach(_ client: Client) async throws {
+        try await installBook(client)
+        for (kind, id) in [(LampModuleKind.notes, "sermons"), (.devotional, "essays")] {
+            try await client.library.createEditableModule(kind: kind, name: id, id: id, renamedAt: 1)
+        }
+        _ = try await client.library.setPersonalVerseNote(reference: 1_001_009, moduleID: "sermons", content: "Words")
+        for (id, module) in [("w", LampPersonalModule.writing.id), ("essay", "essays")] {
+            _ = try await client.library.savePersonalDevotional(LampDevotional(
+                id: id, moduleID: module, moduleName: module, title: id, content: "Words", isEditable: true
+            ))
+        }
+        for file in files(client) {
+            try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try Data("---\nname: word-study\ndescription: Words\n---\nWords".utf8).write(to: file)
+        }
+    }
+
+    /// A source, a document and a skill.
+    private func files(_ client: Client) -> [URL] {
+        let folder = client.documentsRoot.appendingPathComponent(LampWritingWorkspaceLayout.directoryName(for: "w"))
+        return [
+            folder.appendingPathComponent("context/map.txt"), folder.appendingPathComponent("outline.md"),
+            Skills.catalogDirectory(in: client.library.rootURL).appendingPathComponent("word-study/SKILL.md"),
+        ]
+    }
+
+    private var paths: [String] {
+        get throws {
+            let folder = LampWritingWorkspaceLayout.directoryName(for: "w")
+            return try [
+                book, "Notes/sermons.lamp", "Writing/essays.lamp",
+                LampWritingWorkspaceLayout.contextPath(folder: folder, relativePath: "map.txt"),
+                LampWritingWorkspaceLayout.documentPath(writingID: "w", name: "outline.md"),
+                LampWritingWorkspaceLayout.skillPath(name: "word-study", relativePath: "SKILL.md"),
+            ]
+        }
+    }
+
+    private func holdings(_ client: Client) async throws -> [String] {
+        try await (installed(client) + modules(client).filter { ["sermons", "essays"].contains($0) }
+            + files(client).filter { FileManager.default.fileExists(atPath: $0.path) }.map(\.lastPathComponent)).sorted()
+    }
+
+    private func removeOneOfEach(_ devices: Devices, _ client: Client) async throws {
+        let root = client.library.rootURL
+        try await removeBook(devices, client)
+        for id in ["sermons", "essays"] {
+            // As it came, or edited here.
+            let found = try await client.library.installedModules().first { $0.id == id }
+            try await devices.later {
+                guard let found else { return _ = try await client.library.deleteEditableModule(id: id) }
+                try await client.library.removeQueuingForSync(
+                    found, at: Date(timeIntervalSince1970: Double(devices.now) / 1_000)
+                )
+            }
+        }
+        let made = files(client), queued = try paths
+        try await devices.later {
+            let now = devices.now
+            try await Skills.deleteSkill(named: "word-study", in: root, now: Date(timeIntervalSince1970: Double(now) / 1_000))
+            for file in made.prefix(2) { try FileManager.default.removeItem(at: file) }
+            try Queue.update(inLibraryAt: root) { queue in for path in queued[3...4] { queue.record(path, at: now) } }
+        }
+        try #require(try await holdings(client).isEmpty)
+        try #require(try Set(queue(client).removedAt.keys) == Set(queued))
+    }
+
+    /// One Mac, one server and one account. What was removed goes, whatever
+    /// became of the passes before it, and whether an older build queued it.
+    @Test(arguments: Devices.Ending.allCases, [false, true])
+    func whatIsRemovedAfterAnUpdateGoes(ending: LampSyncTwoServers.Ending, removedBefore: Bool) async throws {
+        let devices = try Devices()
+        defer { devices.remove() }
+        let (mac, home) = (devices.traveller, devices.home), paths = try paths
+        func pass(_ client: Client) async throws {
+            try await devices.later {
+                _ = try await client.pass(syncsWorkspaceFiles: true, account: client === mac ? "user:x" : nil)
+            }
+        }
+        try await devices.later { try await makeOneOfEach(home) }
+        for client in [home, mac] { try await pass(client) }
+        try #require(Set(paths).isSubset(of: devices.first.paths))
+        let held = try await holdings(mac)
+        try #require(held == ["SKILL.md", "essays", "map.txt", "outline.md", "sermons", "study"])
+        if removedBefore {
+            try await removeOneOfEach(devices, mac)
+            try rewriteAsAnOlderBuild(mac)
+        }
+        try await devices.updateTheTraveller()
+        for verse in [1_001_001, 1_001_002] {
+            try await devices.pass(ending: ending, note: verse) { try await pass(mac) }
+        }
+        if !removedBefore { try await removeOneOfEach(devices, mac) }
+        for _ in 1...2 {
+            for client in [mac, home] {
+                try await pass(client)
+                #expect(try await holdings(client) == [])
+            }
+            #expect(paths.filter(devices.first.paths.contains) == [])
+        }
+        #expect(try queue(mac).removedAt.isEmpty)
+    }
+
+    /// The pass that stopped was one account's, and the next is another's,
+    /// whose book is another book.
+    @Test(arguments: [Devices.Ending.cutOff, .killed])
+    func afterAnUpdateAnotherAccountIsStillAnother(ending: LampSyncTwoServers.Ending) async throws {
+        let devices = try await atTwoAccounts()
+        defer { devices.remove() }
+        let mac = devices.traveller
+        try await devices.updateTheTraveller()
+        try await devices.pass(ending: ending, note: 1_001_002) { try await visit(devices, "user:x") }
+        // With nothing saved, nothing says there was an account.
+        if ending == .killed { try await visit(devices, "user:x") }
+        try await removeBook(devices, mac)
+        #expect(try isNamed(mac, as: "user:x"))
+        for account in ["user:y", "user:y", "user:x"] {
+            try await visit(devices, account)
+            #expect(bookIsOn(devices.second))
+        }
+        #expect(!bookIsOn(devices.first))
     }
 
     /// Named by the first pass to see it, which is another account's: from the

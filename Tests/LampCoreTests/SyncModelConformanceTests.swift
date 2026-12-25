@@ -298,14 +298,17 @@ struct SyncModelConformanceTests {
     private func records(_ whose: String, empty: Bool = false) -> LampSyncFileRecords {
         var records = LampSyncFileRecords()
         if empty { records.sources["a"] = .init() } else { records.recordInstall("Books/a.lamp", in: "a", revision: "1") }
-        records.sources["a"]?.account = Int(whose).map(String.init)
+        let begun = whose.hasPrefix("begun")
+        records.sources["a"]?.account = Int(begun ? String(whose.dropFirst(5)) : whose).map(String.init)
+        records.sources["a"]?.isBegun = begun ? true : nil
         records.sources["a"]?.isBetweenAccounts = whose == "between" ? true : nil
         return records
     }
 
     private func whose(_ records: LampSyncFileRecords) -> String? {
         guard let source = records.sources["a"] else { return nil }
-        if source.isBetweenAccounts == true { return source.account == nil ? "between" : nil }
+        if source.isBetweenAccounts == true { return source.account == nil && source.isBegun == nil ? "between" : nil }
+        if source.isBegun == true { return source.account.map { "begun\($0)" } }
         return source.account ?? "nobodySaid"
     }
 

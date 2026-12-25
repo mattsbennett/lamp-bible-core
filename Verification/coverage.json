@@ -1060,7 +1060,9 @@
         "recordsAtStop",
         "noPassRunsOnAnothersRecords",
         "aPassThatMetNobodyChangesNothing",
-        "aStoppedPassLeavesThemNobodys"
+        "aStoppedPassLeavesThemNobodys",
+        "unfinishedPassesKeepTheirAccountsRecords",
+        "anotherAccountAfterAnUnfinishedPassMakesThemNobodys"
       ],
       "conformance": [
         "changedSinceUpload",
@@ -1068,7 +1070,7 @@
         "recordsAtEnd",
         "recordsAtStop"
       ],
-      "boundary": "Per-source records behind `LampSyncFilePlan.Local`. Lean decides whose the records of one address are, from the account each pass gives. Swift keeps it in the records' own file, so that the two are written together, and saves it before a pass for another account touches anything, and again with each deck about to be sent. A pass that stopped with no file's record changed puts back whose they were. It also lists the files that account's passes neither exchanged nor found on its server as the records have them, by the manifest or the listing, whose records are still another's. The last fifty unanswered uploads of a deck are kept until an upload is confirmed or a copy is installed. An older Lamp drops them, and then takes a copy it sent for another device's. For recovery, readIfPresent distinguishes absence from a readable empty history and throws for unreadable or newer records and links. The pass still treats these failures as unavailable history. Swift checks agreed installed bytes across sources and forgets a removed module's path at every source when the local copy goes. Revisions are compared only within a source. No record reads as changed, which the plan turns into a download or merge, never an upload over the server's copy. An install records this client's own digest of what it holds, so two clients that encode the same content differently do not trade it for ever. Change is judged by a digest of the bytes every pass, never by size or date. Swift keeps the last offered mark per key across uploads and installs at this source. Forgetting the record clears those marks."
+      "boundary": "Per-source records behind `LampSyncFilePlan.Local`. Lean decides whose the records of one address are, from the account each pass gives. Swift keeps it in the records' own file, so that the two are written together, and saves it before a pass for another account touches anything, and again with each deck about to be sent. A pass that stopped with no file's record changed puts back whose they were. Where nobody had said, as in an older build's records, the first account to begin is written down with what its pass exchanged, before any finishes. It also lists the files that account's passes neither exchanged nor found on its server as the records have them, by the manifest or the listing, whose records are still another's. The last fifty unanswered uploads of a deck are kept until an upload is confirmed or a copy is installed. An older Lamp drops them, and then takes a copy it sent for another device's. For recovery, readIfPresent distinguishes absence from a readable empty history and throws for unreadable or newer records and links. The pass still treats these failures as unavailable history. Swift checks agreed installed bytes across sources and forgets a removed module's path at every source when the local copy goes. Revisions are compared only within a source. No record reads as changed, which the plan turns into a download or merge, never an upload over the server's copy. An install records this client's own digest of what it holds, so two clients that encode the same content differently do not trade it for ever. Change is judged by a digest of the bytes every pass, never by size or date. Swift keeps the last offered mark per key across uploads and installs at this source. Forgetting the record clears those marks."
     },
     "Sources/LampModuleKit/LampSyncFolderLayout.swift": {
       "rules": [

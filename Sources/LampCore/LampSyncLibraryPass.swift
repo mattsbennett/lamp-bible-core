@@ -486,8 +486,9 @@ public struct LampSyncLibraryPass {
             records: loaded, recordsAbsent: recordsAbsent,
             settled: Set((macSettings?.agreedSources ?? []).map { $0 == preferenceSource ? source : $0 })
         )
-        // Whose the records are, too. As they were, they still say who had
-        // what was removed before now (`agreedAtStart`).
+        // Whose the records are, too, where another account was said. As they
+        // were, they still say who had what was removed before now
+        // (`agreedAtStart`).
         var begun = loaded
         if begun?.beginPass(in: source, as: workspaceAccount) == true, let begun {
             try await Self.saveRecords(begun, inLibraryAt: recordsRoot, fileManager: recordsFiles, holding: holdWhileSavingRecords)
