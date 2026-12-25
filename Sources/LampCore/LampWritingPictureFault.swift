@@ -122,10 +122,11 @@ public struct LampWritingPictureFault: Codable, Equatable, Sendable {
     /// What a backup or an export the person asked for is missing.
     public var leftOut: String { "“\(name)” was included, but \(problem)." }
 
-    /// One line for several writings, naming the first two.
-    public static func line(_ sentences: [String]) -> String? {
-        guard !sentences.isEmpty else { return nil }
-        let more = sentences.count - 2
-        return sentences.prefix(2).joined(separator: " ") + (more > 0 ? " And \(more) more." : "")
+    /// What to say of the writings that wait, a line for each of the first
+    /// three.
+    public static func waitingLines(_ waiting: [LampWritingPictureFault]) -> [String] {
+        let more = waiting.count - 3
+        return waiting.prefix(3).map(\.waitingToSync)
+            + (more > 0 ? [more == 1 ? "1 more writing is waiting." : "\(more) more writings are waiting."] : [])
     }
 }

@@ -921,6 +921,10 @@ struct OneBadPictureLinkTests {
                 var fault = LampWritingPictureFault(own, error: error, mediaRootURL: client.library.rootURL)
                 let left = fault.leftOut
                 fault.onServer = onServer
+                let four = LampWritingPictureFault.waitingLines(Array(repeating: fault, count: 4))
+                #expect(four == Array(repeating: fault.waitingToSync, count: 3) + ["1 more writing is waiting."])
+                #expect(LampWritingPictureFault.waitingLines(Array(repeating: fault, count: 5)).last == "2 more writings are waiting.")
+                #expect(LampWritingPictureFault.waitingLines(Array(repeating: fault, count: 3)).count == 3)
                 return (fault.waitingToSync, left)
             }
         }
