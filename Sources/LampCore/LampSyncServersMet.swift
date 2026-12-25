@@ -14,8 +14,8 @@ import LampModuleKit
 ///
 /// A server is met by the first pass to finish there. A collection that pass
 /// couldn't agree on is listed as apart at that server, and none of its
-/// deletions are the server's until it agrees, however long that takes. It
-/// holds up nothing but itself: a file the server never takes, or one its
+/// deletions are the server's until it agrees, or until neither has the
+/// collection any more, however long that takes. It holds up nothing but itself: a file the server never takes, or one its
 /// manifest names and it has lost, must not keep back the deletions of
 /// everything else.
 ///
@@ -67,8 +67,8 @@ public struct LampSyncServersMet: Equatable, Sendable {
     /// A collection that wasn't agreed on when its server was met.
     public struct Collection: Equatable, Sendable {
         public let path: String
-        /// Given when it was, from the same count as the servers' numbers.
-        /// Nil until then.
+        /// Given once it was, or once neither had it any more, from the same
+        /// count as the servers' numbers. Nil until then.
         public let number: Int64?
 
         public init(path: String, number: Int64? = nil) {
@@ -211,8 +211,8 @@ extension LampSyncServersMet {
 extension LampSyncServersMet {
     // Row 0 is nobody. It is there once the list has been started, so that
     // "met nobody" can be told from "never asked". A row with a server is a
-    // collection apart there, and takes a new number when it agrees. Settled
-    // says a pass has agreed on it, or the records say one did.
+    // collection apart there, and takes a new number when it no longer is.
+    // Settled says a pass has finished with it, or the records say one did.
     static let schema = """
         CREATE TABLE IF NOT EXISTS sync_servers_met (
             number INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -317,18 +317,21 @@ extension LampSyncServersMet {
     }
 
     /// Whether `meet` has anything to write.
-    func needsMeeting(source: String, account: String?, agreed: Set<String>) -> Bool {
+    func needsMeeting(source: String, account: String?, apart: Set<String>) -> Bool {
         guard let server = server(source: source, account: account), server.source != nil else { return true }
         return server.isNamedOnly || (server.account == nil && account != nil) || servers.contains { $0.source == nil }
-            || server.collections.contains { $0.number == nil && agreed.contains($0.path) }
+            || server.collections.contains { $0.number == nil && !apart.contains($0.path) }
     }
 
     /// Lists a server a pass has finished with, and what the two didn't agree
     /// on. One already listed keeps its number, and gains no collection that
     /// is apart: a failure there now says nothing of the copies it had before.
-    static func meet(
-        _ db: Database, source: String, account: String?, agreed: Set<String>, apart: Set<String>
-    ) throws {
+    ///
+    /// One that was apart and no longer is takes its number, whether the two
+    /// agreed on it or it is gone from both, deleted there say. Left without
+    /// one, it would be apart for good. Its row stays, because without it the
+    /// server's own number would claim what was deleted from it while apart.
+    static func meet(_ db: Database, source: String, account: String?, apart: Set<String>) throws {
         try markStarted(db)
         let place = Place(source: source, account: account)
         guard let server = try Self(db).server(source: source, account: account) else {
@@ -343,14 +346,14 @@ extension LampSyncServersMet {
             """, arguments: [source, account, server.number])
         // Whoever that was, the next stranger isn't.
         try db.execute(sql: "DELETE FROM sync_servers_met WHERE server IS NULL AND source IS NULL")
-        let joining = server.collections.filter { $0.number == nil && agreed.contains($0.path) }
+        let joining = server.collections.filter { $0.number == nil && !apart.contains($0.path) }
         if !joining.isEmpty { try LampSyncDeletionMarks.markBeforeANumber(db, at: place) }
         for late in joining {
             try db.execute(sql: "DELETE FROM sync_servers_met WHERE server = ? AND collection = ?",
                            arguments: [server.number, late.path])
             try add(db, collection: late.path, at: server.number, settled: true)
         }
-        if server.collections.allSatisfy({ $0.number != nil || agreed.contains($0.path) }) {
+        if server.collections.allSatisfy({ $0.number != nil || !apart.contains($0.path) }) {
             try LampSyncTakenIn.end(db, at: place)
         }
     }

@@ -229,7 +229,7 @@ struct LampSyncDeletionMarksTests {
         try await deleteWriting(client, "early", in: "study")
         try await deleteWriting(client, "mine")
         #expect(try await !belongs(client, .devotional, "early", at: "a"))
-        try await client.library.meetServer(source: "a", account: nil, agreed: [study])
+        try await client.library.meetServer(source: "a", account: nil)
         try await deleteWriting(client, "late", in: "study")
         #expect(try await !belongs(client, .devotional, "early", at: "a"))
         #expect(try await belongs(client, .devotional, "mine", at: "a"))
@@ -252,7 +252,7 @@ struct LampSyncDeletionMarksTests {
         #expect(try await !belongs(client, .devotional, "early", at: "a"))
         // The notes apart at this one have nothing to do with it.
         #expect(try await belongs(client, .devotional, "early", at: "whole"))
-        try await client.library.meetServer(source: "a", account: nil, agreed: [study])
+        try await client.library.meetServer(source: "a", account: nil)
         try await deleteWriting(client, "late")
         try await forgetModules()
         #expect(try await !belongs(client, .devotional, "early", at: "a"))

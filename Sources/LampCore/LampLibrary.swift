@@ -12556,12 +12556,12 @@ public actor LampLibrary {
     /// After a pass has finished with its server, with the personal
     /// collections it left agreed there and those it didn't. Writes nothing
     /// for a server already met, unless a collection apart there has agreed.
-    func meetServer(source: String, account: String?, agreed: Set<String> = [], apart: Set<String> = []) throws {
+    func meetServer(source: String, account: String?, apart: Set<String> = []) throws {
         let queue = try openUserDatabase()
-        guard try queue.read(LampSyncServersMet.init).needsMeeting(source: source, account: account, agreed: agreed)
+        guard try queue.read(LampSyncServersMet.init).needsMeeting(source: source, account: account, apart: apart)
         else { return }
         try queue.write {
-            try LampSyncServersMet.meet($0, source: source, account: account, agreed: agreed, apart: apart)
+            try LampSyncServersMet.meet($0, source: source, account: account, apart: apart)
         }
     }
 

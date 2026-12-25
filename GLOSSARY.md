@@ -277,7 +277,7 @@ _Avoid_: sync (for one run), cycle
 **Meet**:
 What a device does with a **Server** in its first **Pass** to finish there.
 From then on a deletion made on that device is the **Server**'s to hear of too.
-A file the two couldn't agree on stays apart until they do.
+A file the two couldn't agree on stays apart until they do, or neither has it.
 _Avoid_: connect, register
 
 **Set aside**:

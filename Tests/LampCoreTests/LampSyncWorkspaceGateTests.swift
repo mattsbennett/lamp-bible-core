@@ -1020,7 +1020,7 @@ struct LampSyncWorkspaceGateTests {
     @Test func anotherServersWaitGoesByTheWritingsCollection() async throws {
         try await fixture([]) { c in
             let study = try LampSyncFolderLayout.modulePath(kind: .devotionals, moduleID: "study")
-            try await c.library.meetServer(source: "second", account: "user:a", agreed: [], apart: [study])
+            try await c.library.meetServer(source: "second", account: "user:a", apart: [study])
             try await c.library.createEditableModule(kind: .devotional, name: "Study", id: "study", renamedAt: 1)
             for (id, module) in [("mine", LampPersonalModule.writing.id), ("lesson", "study")] {
                 try await c.library.savePersonalDevotional(writing(id, module: module))

@@ -31,8 +31,12 @@ struct LampSyncTakenInTests {
 
     /// Whether the server's own record has the note as deleted.
     private func deleted(_ verse: Int, at store: Devices.Refusing) throws -> Bool {
+        try deleted(Devices.key(verse), at: store)
+    }
+
+    private func deleted(_ note: String, at store: Devices.Refusing) throws -> Bool {
         let bundle = try LampSyncSettingsBundle.decode(#require(store.body(at: LampSyncFolderLayout.bundlePath)))
-        return LampSyncBundleLedgers.personalDeletions(in: bundle)?.isDeleted(.note, Devices.key(verse), itemModified: nil) == true
+        return LampSyncBundleLedgers.personalDeletions(in: bundle)?.isDeleted(.note, note, itemModified: nil) == true
     }
 
     // MARK: - A new device at the only server
@@ -543,6 +547,60 @@ struct LampSyncTakenInTests {
     }
 
     private enum LeftAlone: CaseIterable { case twoFiles, deletedThereToo, unnamed }
+
+    /// Both libraries have a module "study", and the second server won't take
+    /// this device's. Then its own device deletes the module. With nothing
+    /// left on either side to agree on, it isn't apart any more, or every pass
+    /// would judge the whole ledger again. What was deleted here while it was
+    /// apart is still not that server's, whatever takes the name there next.
+    @Test func aCollectionGoneFromBothSidesIsNoLongerApart() async throws {
+        let devices = try Devices()
+        defer { devices.remove() }
+        let (traveller, native) = (devices.traveller, devices.native)
+        let study = "Notes/study.lamp", gone = LampLibrary.noteID(moduleID: "study", reference: verse)
+        func create(_ client: Client, _ verses: Int...) async throws {
+            try await devices.later {
+                try await client.library.createEditableModule(
+                    kind: .notes, name: "Study", id: "study", renamedAt: devices.now
+                )
+                for verse in verses {
+                    _ = try await client.library.setPersonalVerseNote(reference: verse, moduleID: "study", content: "Words")
+                }
+            }
+        }
+        func met() async throws -> LampSyncServersMet.Server {
+            try #require(try await traveller.library.syncServersMet().server(source: secondSource, account: nil))
+        }
+        func isTurnNeeded() async throws -> Bool {
+            try await database(traveller).read { try LampSyncLedgerTurn.isNeeded($0, at: .init(source: secondSource)) }
+        }
+        try await create(native, verse + 1)
+        try await devices.atFirst(native)
+        try await create(traveller, verse, verse + 2)
+        try await devices.atFirst()
+        devices.second.refuse([.module(.notes)], readsToo: false)
+        try await devices.atSecond()
+        try #require(try await met().number(ofCollection: study) == nil)
+        try #require(try await isTurnNeeded())
+        try await devices.later { try await traveller.library.deleteVerseNote(id: gone) }
+        try await devices.later { _ = try await native.library.deleteEditableModule(id: "study") }
+        try await devices.atFirst(native)
+        devices.second.refuse([])
+
+        try await devices.atSecond()
+        try #require(try await traveller.library.editableModules().isEmpty)
+        #expect(try await met().collections.allSatisfy { $0.number != nil })
+        #expect(try await written(traveller) == [0, 0])
+        // The new number is one more thing to turn for, once.
+        try await devices.atSecond()
+        #expect(try await !isTurnNeeded())
+        #expect(try !deleted(gone, at: devices.second))
+
+        try await create(native, verse)
+        try await devices.atFirst(native)
+        try await devices.settle()
+        #expect(try await native.library.verseNotes(reference: verse, moduleID: "study").map(\.id) == [gone])
+    }
 
     /// A set deleted here is no reason to fetch, visit after visit, a file
     /// that brings nothing. It is of another set, that has two files there; or

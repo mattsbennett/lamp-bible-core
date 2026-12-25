@@ -2459,7 +2459,8 @@ A deletion says something about a server's item only if that server had this
 device's copy: only if it was met before the copy went
 (`LampSyncServersMet`). Servers are numbered from one in the order they are
 met. A collection the first pass there couldn't agree on is apart: it has no
-number at that server until it agrees, then a later one of its own.
+number at that server until the two agree on it or neither has it any more,
+then a later one of its own.
 `collectionNumber` is given the server's number, none where it hasn't been
 met, and for a collection that was apart, its own number or none. `server` in
 `belongsToServer` is the answer. `lastMet` is the highest number given when the copy went: zero from
@@ -2490,8 +2491,8 @@ theorem aCollectionApartOwesTheServerNothing (server lastMet : Option Nat) :
 theorem aCollectionApartHoldsUpNoOther (n : Nat) (lastMet : Option Nat) :
     belongsToServer (collectionNumber (some n) none) lastMet = belongsToServer (some n) lastMet := rfl
 
--- Its number is given when it agrees, after the last one written on a
--- deletion made while it was apart.
+-- Its number is given when it is no longer apart, after the last one written
+-- on a deletion made while it was.
 theorem agreeingLaterClaimsNoEarlierDeletion (n own last : Nat) (h : last < own) :
     belongsToServer (collectionNumber (some n) (some (some own))) (some last) = false := by
   simp [collectionNumber, belongsToServer]; omega

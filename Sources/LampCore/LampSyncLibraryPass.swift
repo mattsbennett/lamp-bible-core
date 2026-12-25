@@ -1057,9 +1057,7 @@ public struct LampSyncLibraryPass {
             personal, outcome: outcome, manifest: manifest, records: records, source: source
         )
         do {
-            try await library.meetServer(
-                source: source, account: workspaceAccount, agreed: collections.agreed, apart: collections.apart
-            )
+            try await library.meetServer(source: source, account: workspaceAccount, apart: collections.apart)
             let exchanged = Set(outcome.uploaded + outcome.installed + outcome.reconciled)
             let met = try await library.syncServersMet().server(source: source, account: workspaceAccount)
             let apart = (met?.collections ?? []).filter { $0.number == nil && exchanged.contains($0.path) }

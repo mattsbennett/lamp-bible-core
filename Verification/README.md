@@ -726,7 +726,7 @@ went (`belongsToServer`): to none that was never met
 (`aServerMetLaterOwnsNoEarlierDeletion`), and meeting another takes none from
 those met already (`meetingAnotherTakesNoDeletionAway`). A collection the first
 pass at a server couldn't agree on is apart there (`collectionNumber`): none of
-its deletions are the server's until it agrees
+its deletions are the server's until the two agree, or neither has it any more
 (`aCollectionApartOwesTheServerNothing`), and it holds up no other
 (`aCollectionApartHoldsUpNoOther`). Where nothing says which collection an item
 was in, its deletion waits for every one of its kind that is apart, and then
