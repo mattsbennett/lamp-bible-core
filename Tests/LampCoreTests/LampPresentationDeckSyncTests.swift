@@ -227,6 +227,53 @@ struct LampPresentationDeckSyncTests {
         #expect(try LampPresentationDeckSync.deletions(in: library).deletedAt.keys.sorted() == ["christmas"])
     }
 
+    /// Runs `during` once, as the first deck goes or, for a backup, as the
+    /// first deck comes in.
+    private final class Meanwhile: FileManager {
+        var during: (() throws -> Void)?
+        private func run() throws {
+            guard let during else { return }
+            self.during = nil
+            try during()
+        }
+        override func removeItem(at url: URL) throws {
+            try run()
+            try super.removeItem(at: url)
+        }
+        override func setAttributes(_ attributes: [FileAttributeKey: Any], ofItemAtPath path: String) throws {
+            try run()
+            try super.setAttributes(attributes, ofItemAtPath: path)
+        }
+    }
+
+    /// While another device's deletion is carried out, or a backup taken in.
+    @Test(arguments: [false, true]) func aDeckDeletedMeanwhileStaysDeleted(byABackup: Bool) throws {
+        let root = try makeRoot()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let library = try library("mac", in: root)
+        for id in ["christmas", "easter"] { _ = try save(starter(id: id), in: library, at: 0) }
+        let files = Meanwhile(), mine = base.addingTimeInterval(20)
+        files.during = {
+            try LampPresentationDeckSync.recordDeletion(of: "easter", in: library, at: mine)
+            try LampPresentationDeckStore(rootURL: library).delete(id: "easter")
+        }
+        let theirs = base.addingTimeInterval(10)
+        if byABackup {
+            let other = try self.library("other", in: root), backup = root.appendingPathComponent("backup")
+            _ = try save(starter(id: "advent"), in: other, at: 0)
+            try LampPresentationDeckSync.recordDeletion(of: "christmas", in: other, at: theirs)
+            try LampPresentationDeckSync.exportDecks(from: other, to: backup)
+            _ = try LampPresentationDeckSync.importDecks(from: backup, into: library, fileManager: files)
+        } else {
+            _ = try LampPresentationDeckSync.applyDeletions(
+                .init(deletedAt: ["christmas": theirs]), in: library, fileManager: files
+            )
+        }
+        #expect(files.during == nil)
+        #expect(try LampPresentationDeckSync.deletions(in: library).deletedAt == ["christmas": theirs, "easter": mine])
+        #expect(try LampPresentationDeckStore(rootURL: library).decks().map(\.id) == (byABackup ? ["advent"] : []))
+    }
+
     // MARK: - Deleting a deck from a mirror
 
     private final class Refusing: FileManager {

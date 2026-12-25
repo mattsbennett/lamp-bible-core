@@ -31,10 +31,7 @@ public enum LampPresentationDeckSync {
         at date: Date = Date(),
         fileManager: FileManager = .default
     ) throws {
-        let directory = decksDirectory(in: libraryRoot)
-        var deletions = try loadDeletions(in: directory, fileManager: fileManager)
-        deletions.record(deckID, at: date)
-        try saveDeletions(deletions, in: directory, fileManager: fileManager)
+        try updateDeletions(in: decksDirectory(in: libraryRoot), fileManager: fileManager) { $0.record(deckID, at: date) }
     }
 
     /// This library's record of the decks it has deleted.
@@ -150,16 +147,14 @@ public enum LampPresentationDeckSync {
         guard file.modified <= now else { throw MirrorDeletionRefusal.datedAhead }
 
         let directory = decksDirectory(in: root), name = deletionsFilename(mirroring: source)
-        let record = directory.appendingPathComponent(name)
-        var deletions = LampPresentationDeckDeletionLedger()
-        if let attributes = try attributes(of: record, fileManager: fileManager) {
+        try updateDeletions(in: directory, named: name, fileManager: fileManager, reading: {
+            let record = directory.appendingPathComponent(name)
+            guard let attributes = try attributes(of: record, fileManager: fileManager) else { return .init() }
             guard attributes[.type] as? FileAttributeType == .typeRegular, let data = try? Data(contentsOf: record),
                   let saved = LampPresentationDeckDeletionLedger.readable(data)
             else { throw MirrorDeletionRefusal.unreadableRecord }
-            deletions = saved
-        }
-        deletions.record(deckID, at: now)
-        try saveDeletions(deletions, in: directory, named: name, fileManager: fileManager)
+            return saved
+        }) { $0.record(deckID, at: now) }
         try fileManager.removeItem(at: file.url)
         return true
     }
@@ -264,9 +259,9 @@ public enum LampPresentationDeckSync {
         fromSweep: Bool = false, log: LampSyncLog = { _, _, _ in }
     ) throws -> [String] {
         let directory = decksDirectory(in: libraryRoot)
-        let before = try loadDeletions(in: directory, fileManager: fileManager)
-        var deletions = before
+        var deletions = try loadDeletions(in: directory, fileManager: fileManager)
         deletions.merge(incoming)
+        var heard = incoming
 
         let store = LampPresentationDeckStore(rootURL: libraryRoot)
         var localFiles: [String: URL] = [:]
@@ -309,7 +304,7 @@ public enum LampPresentationDeckSync {
                     // it would be published and take the deck from every other
                     // device. One another device published stands: the deck is
                     // kept here, and dated past it once its writing is back.
-                    if fromSweep { deletions.deletedAt[id] = before.deletedAt[id] }
+                    if fromSweep { heard.deletedAt[id] = nil }
                     continue
                 }
             } else {
@@ -317,13 +312,9 @@ public enum LampPresentationDeckSync {
             }
             removed.append(id)
         }
-        // Only when the join moved it. Rewriting an unchanged ledger on
-        // every pass is a write for nothing, and it dates a file that other
-        // things read: it is how this library came to look as though it had
-        // work to publish each time it published (`LampSyncLocalWork`).
-        if deletions != before {
-            try saveDeletions(deletions, in: directory, fileManager: fileManager)
-        }
+        // Into the record as it is now, since a deck can have been deleted
+        // here while the others were read.
+        try updateDeletions(in: directory, fileManager: fileManager) { $0.merge(heard) }
         return removed.sorted()
     }
 
@@ -519,6 +510,26 @@ public enum LampPresentationDeckSync {
         return LampPresentationDeckDeletionLedger.decoded(from: data)
     }
 
+    /// Every change to a record: read, changed and written together, never
+    /// from a copy read earlier. Another deletion recorded in between would
+    /// be lost, and its deck come back.
+    ///
+    /// Written only if the change moved it. Rewriting an unchanged ledger on
+    /// every pass is a write for nothing, and it dates a file that other
+    /// things read: it is how this library came to look as though it had
+    /// work to publish each time it published (`LampSyncLocalWork`).
+    private static func updateDeletions(
+        in directory: URL, named name: String = deletionsFilename, fileManager: FileManager,
+        reading read: (() throws -> LampPresentationDeckDeletionLedger)? = nil,
+        _ change: (inout LampPresentationDeckDeletionLedger) -> Void
+    ) throws {
+        let before = try read?() ?? loadDeletions(in: directory, named: name, fileManager: fileManager)
+        var deletions = before
+        change(&deletions)
+        guard deletions != before else { return }
+        try saveDeletions(deletions, in: directory, named: name, fileManager: fileManager)
+    }
+
     public static func saveDeletions(
         _ deletions: LampPresentationDeckDeletionLedger,
         in directory: URL,
@@ -581,8 +592,9 @@ public extension LampPresentationDeckSync {
         }
         let store = LampPresentationDeckStore(rootURL: libraryRoot)
 
+        let theirs = try loadDeletions(in: source, fileManager: fileManager)
         var deletions = try loadDeletions(in: destination, fileManager: fileManager)
-        deletions.merge(try loadDeletions(in: source, fileManager: fileManager))
+        deletions.merge(theirs)
 
         // Only decks in their own files: a copy made or renamed by hand is
         // the person's, and neither holds off a newer deck nor goes with one.
@@ -634,9 +646,8 @@ public extension LampPresentationDeckSync {
             }
         }
 
-        if !deletions.isEmpty {
-            try saveDeletions(deletions, in: destination, fileManager: fileManager)
-        }
+        // As the record is now: a deck can have been deleted here since.
+        try updateDeletions(in: destination, fileManager: fileManager) { $0.merge(theirs) }
 
         // Images have no deletion ledger of their own, so they union-merge and
         // are then kept only for as long as some deck still names them. A
