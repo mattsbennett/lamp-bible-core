@@ -201,6 +201,30 @@ struct LampSyncRemovalServersTests {
         for client in [traveller, home, native] { #expect(try await installed(client).isEmpty) }
     }
 
+    /// What a pass writes down of the servers is no work for another pass:
+    /// not one that stopped, nor one after which another server still waits.
+    @Test func aRemovalStillWaitingIsNoNewWork() async throws {
+        let devices = try Devices()
+        defer { devices.remove() }
+        let traveller = devices.traveller, root = traveller.library.rootURL
+        try await installBook(traveller)
+        try await devices.settle()
+        try await removeBook(devices, traveller)
+        let work = LampSyncLocalWork.marks(inLibraryAt: root)[Queue.filename]
+        try #require(work != nil)
+        for stops in [true, false] {
+            let before = try queue(traveller)
+            devices.first.stopPasses(stops)
+            do { try await devices.atFirst() } catch is Devices.Refusing.Refused {}
+            try #require(try queue(traveller) != before)
+            #expect(try named(book, traveller) == [stops, true])
+            #expect(LampSyncLocalWork.marks(inLibraryAt: root)[Queue.filename] == work)
+        }
+        try await devices.atSecond()
+        #expect(try queue(traveller).removedAt.isEmpty)
+        #expect(LampSyncLocalWork.marks(inLibraryAt: root)[Queue.filename] != work)
+    }
+
     /// Exported for the second server, which has yet to have it, and deleted
     /// before it was sent.
     @Test func aModuleDeletedAsAnotherServerIsVisitedIsNotSentThere() async throws {

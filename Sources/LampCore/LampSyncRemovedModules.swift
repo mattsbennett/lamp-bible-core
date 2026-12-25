@@ -335,10 +335,15 @@ public struct LampSyncRemovedModules: Codable, Equatable, Sendable {
     }
 
     /// For a change that adds no removal, or says itself which server one is for.
+    ///
+    /// `isTheirPass` is for what the pass at a server writes down of the
+    /// removals it is carrying out. Where the same ones still wait, the file
+    /// keeps its date: a new one tells the client there is more to publish.
     @discardableResult
     static func updateNamingNone<Result>(
         inLibraryAt libraryRoot: URL,
         fileManager: FileManager = .default,
+        isTheirPass: Bool = false,
         _ change: (inout LampSyncRemovedModules) throws -> Result
     ) throws -> Result {
         queueLock.lock()
@@ -346,7 +351,13 @@ public struct LampSyncRemovedModules: Codable, Equatable, Sendable {
         let before = try readHoldingLock(fromLibraryAt: libraryRoot, fileManager: fileManager)
         var records = before
         let result = try change(&records)
-        if records != before { try records.save(toLibraryAt: libraryRoot, fileManager: fileManager) }
+        if records != before {
+            let url = url(inLibraryAt: libraryRoot)
+            let date = isTheirPass && records.removedAt == before.removedAt ? LampFileModification.date(of: url) : nil
+            try records.save(toLibraryAt: libraryRoot, fileManager: fileManager)
+            // Refused, it costs one more pass.
+            if let date { try? fileManager.setAttributes([.modificationDate: date], ofItemAtPath: url.path) }
+        }
         return result
     }
 
@@ -510,7 +521,7 @@ public struct LampSyncRemovedModules: Codable, Equatable, Sendable {
     ) throws {
         let paths = paths.filter { carried[$0] != nil }
         guard !paths.isEmpty else { return }
-        try updateNamingNone(inLibraryAt: libraryRoot, fileManager: fileManager) {
+        try updateNamingNone(inLibraryAt: libraryRoot, fileManager: fileManager, isTheirPass: true) {
             $0.settle(paths, carried: carried, at: here)
         }
     }
