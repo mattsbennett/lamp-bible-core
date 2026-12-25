@@ -271,6 +271,9 @@ struct OneBadPictureLinkTests {
             try await pass(a, held: ["w", "x"])
             try await save("w", "Mended", in: place, at: start + 20, on: a)
             try await pass(a, held: ["x"])
+            #expect(try await a.library.isWritingWaiting("x", inModule: place.moduleID))
+            #expect(try await a.library.isWritingWaiting("w", inModule: place.moduleID) == false)
+            #expect(try await a.library.isWritingWaiting("x", inModule: "elsewhere") == false)
             try await pass(b)
             #expect(try await words(b, place) == ["w": "Mended"])
             try await save("w", "Theirs", in: place, at: start + 30, on: b)
@@ -278,6 +281,56 @@ struct OneBadPictureLinkTests {
             try await pass(a, held: ["x"])
             #expect(try await words(a, place) == ["w": "Theirs", "x": Fault.anotherWriting.text])
             try await quiet(a, b)
+        }
+    }
+
+    nonisolated private static let sun = #"{"id":"lamp-media://w/sun.png","type":"image","filename":"sun.png","mimeType":"image/png"}"#
+
+    /// A list can lack a picture the words link to, and goes out with it. A
+    /// change to another writing then brings the longer list back.
+    @Test(arguments: ["[]", "[\(sun)]"], Place.allCases)
+    func aWritingIsNotInConflictWithItselfOverItsList(stored: String, in place: Place) async throws {
+        try await pair(place) { a, b in
+            for name in ["sun.png", "moon.png"] { _ = try self.place(name, on: a) }
+            let text = "Words ![Sun](lamp-media://w/sun.png) and ![Moon](lamp-media://w/moon.png)"
+            try await save("w", text, media: stored, in: place, at: start + 10, on: a)
+            for client in [a, b] { try await pass(client) }
+            #expect(try serverRow("w", place, in: a.store)?.mediaJSON?.contains("moon.png") == true)
+            try await save("x", "Another", in: place, at: start + 20, on: b)
+            for client in [b, a] { try await pass(client) }
+            #expect(try await words(a, place) == ["w": text, "x": "Another"])
+            let file = a.root.appendingPathComponent("copy.lamp")
+            try #require(a.store.body(at: place.path)).write(to: file)
+            #expect(try await a.library.setAsideSyncConflicts(from: file).setAside == [])
+            try await quiet(a, b)
+        }
+    }
+
+    /// The other way round, the server has the shorter list.
+    @Test func aShorterListOnTheServerIsNoConflict() async throws {
+        try await pair { a, b in
+            for client in [a, b] { _ = try place("sun.png", on: client) }
+            try await save("w", Fault.missingLinked.text, media: "[\(Self.sun)]", at: start + 10, on: a)
+            for client in [a, b] { try await pass(client) }
+            var row = try #require(try serverRow(in: a.store))
+            row.mediaJSON = "[]"
+            try await seed([row], in: a.store)
+            for client in [a, b] { try await pass(client) }
+            #expect(try await a.library.personalDevotional(id: "w")?.mediaJSON?.contains("sun.png") == true)
+        }
+    }
+
+    /// A picture only one copy lists, with no link to it, is still a difference.
+    @Test func aListedPictureNothingLinksToIsStillAConflict() async throws {
+        try await pair { a, _ in
+            _ = try place("sun.png", on: a)
+            try await save("w", Fault.missingLinked.text, media: "[]", at: start + 10, on: a)
+            try await pass(a)
+            var row = try #require(try serverRow(in: a.store))
+            row.mediaJSON = "[\(Self.sun),{\"id\":\"extra\",\"type\":\"image\",\"filename\":\"sun.png\",\"caption\":\"Dawn\"}]"
+            try await seed([row], in: a.store)
+            _ = try await a.pass()
+            #expect(try await a.library.pendingSyncConflicts().count == 1)
         }
     }
 

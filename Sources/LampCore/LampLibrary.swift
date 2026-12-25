@@ -4461,8 +4461,15 @@ public actor LampLibrary {
         let sameContent = sameCore
             && (!LampPersonalWritingFile.hasBlocks(incoming.contentJSON, beyond: incoming.content)
                 || LampSyncJSONComparison.sameValue(local.contentJSON, incoming.contentJSON))
-            && (incoming.mediaJSON == nil || LampSyncJSONComparison.sameValue(local.mediaJSON, incoming.mediaJSON))
+            && (incoming.mediaJSON == nil || LampSyncJSONComparison.sameValue(local.mediaJSON, incoming.mediaJSON)
+                || LampSyncJSONComparison.sameValue(listAsSent(local), listAsSent(incoming)))
         return (sameCore, sameContent)
+    }
+
+    /// The writing's list of pictures as it goes out: with an entry for each
+    /// of its links, which the stored list can lack.
+    private static func listAsSent(_ writing: LampDevotional) -> String? {
+        (try? LampPersonalWritingFile.rowAsWritten(for: writing).mediaJSON) ?? writing.mediaJSON
     }
 
     // MARK: - Sync conflicts
@@ -13920,15 +13927,9 @@ public actor LampLibrary {
         }
     }
 
-    /// Whether the server's row has these words. Its list of pictures can be
-    /// one made from the links as the row went out.
+    /// Whether the server's row has these words.
     private static func saysTheSame(_ writing: LampDevotional, as row: LampPersonalWritingFile.Row) -> Bool {
-        let theirs = LampPersonalWritingFile.writing(from: row)
-        if compareWriting(writing, theirs).sameContent { return true }
-        guard let listed = try? LampPersonalWritingFile.rowAsWritten(for: writing).mediaJSON else { return false }
-        var asSent = writing
-        asSent.mediaJSON = listed
-        return compareWriting(asSent, theirs).sameContent
+        compareWriting(writing, LampPersonalWritingFile.writing(from: row)).sameContent
     }
 
     /// Told that the server holds the last file made for sync here, if
@@ -13948,6 +13949,16 @@ public actor LampLibrary {
         let sent = archive.sending
         try openUserDatabase().write { try LampWaitingWritings.end($0, sent) }
         personalArchives[key]?.sending = []
+    }
+
+    /// Whether sync has held this writing's words back and the server doesn't
+    /// have them yet. One short read, for a status shown over and over, and
+    /// right after a relaunch too. It says nothing of words saved since the
+    /// last pass, as `isWritingUnsent` does.
+    public func isWritingWaiting(_ id: String, inModule moduleID: String) throws -> Bool {
+        try openUserDatabase().read { db in
+            try LampWaitingWritings.holds(db, id) && LampExactID.same(Self.writingOwner(db, id: id), moduleID)
+        }
     }
 
     /// Whether a writing's words here have still to reach the server, whose
