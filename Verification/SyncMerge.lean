@@ -4012,7 +4012,8 @@ theorem whereThereWereSeveralOnlyAnAccountTells (name here : Option Nat)
 
 -- Whose the file records of one address are (`LampSyncFileRecords`): the
 -- account of the last pass to finish there. From the start of one for another
--- account until any finishes they are nobody's, and name nothing.
+-- account until any finishes they are nobody's, and name nothing, unless it
+-- stopped with nothing exchanged (`recordsAtStop`).
 inductive RecordsOf where
   | nobodySaid | between | account (n : Nat)
   deriving DecidableEq, Repr
@@ -4038,6 +4039,14 @@ theorem aStoppedPassLeavesThemNobodys (here next : Nat) (differs : next ≠ here
     beq_false_of_ne fun same => differs (RecordsOf.account.inj same).symm
   rw [recordsAtStart, recordsAtStart, other]
   rfl
+
+-- A pass that stopped. Where it exchanged nothing, as with no network, they
+-- are whose they were before it began.
+def recordsAtStop (before : RecordsOf) (exchanged : Bool) (began : RecordsOf) : RecordsOf :=
+  if exchanged then began else before
+
+theorem aPassThatMetNobodyChangesNothing (before : RecordsOf) (empty : Bool) (here : Option Nat) :
+    recordsAtStop before false (recordsAtStart before empty here) = before := rfl
 
 theorem aFinishedPassMakesThemItsOwn (before : RecordsOf) (here : Nat) :
     recordsAtEnd before (some here) = .account here := rfl
@@ -8878,6 +8887,9 @@ def fieldName (fresh : Nat) : Option PrefField → String
         IO.println <| conformanceLine "recordsAtStart"
           [whose before, toString empty, optNat here, whose (recordsAtStart before empty here)]
       IO.println <| conformanceLine "recordsAtEnd" [whose before, optNat here, whose (recordsAtEnd before here)]
+      for exchanged in [true, false] do
+        IO.println <| conformanceLine "recordsAtStop" [whose before, optNat here, toString exchanged,
+          whose (recordsAtStop before exchanged (recordsAtStart before false here))]
   for flag in [none, some 0, some 1, some 2] do
     IO.println <| conformanceLine "moduleFileReadOnly" [optNat flag, toString (moduleFileReadOnly flag)]
   for adopts in [true, false] do

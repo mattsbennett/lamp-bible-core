@@ -99,7 +99,7 @@ struct SyncModelConformanceTests {
         "installedChoice", "arrivalAgreed", "adoptedItem",
         "documentSavedAt", "documentAgreement", "documentMarksSavedAt", "keptSavedAt",
         "moduleRecord", "moduleRecordStamp", "moduleFileReadOnly", "adoptsInstalled", "arrivalRoute", "moduleExportAgreed", "moduleRemoval", "removalFate",
-        "queuedRemoval", "removalNamesServer", "recordsAtStart", "recordsAtEnd",
+        "queuedRemoval", "removalNamesServer", "recordsAtStart", "recordsAtEnd", "recordsAtStop",
         "fileAnswers", "exportAnswersTheFile", "offersSomethingNew", "decide", "importOutcome", "staleSetAside",
         "landing", "tombstone", "tombstoneSecondsCopy", "tombstoneMerge", "baselessReading",
         "namesSameRevision", "needsImport", "preferenceMerge", "replaceFile", "deckPull",
@@ -322,6 +322,17 @@ struct SyncModelConformanceTests {
             var after = records(f[0])
             after.endPass(in: "a", as: Int(f[1]).map(String.init), since: records(f[0]), manifest: .init())
             return whose(after) == f[2]
+        }
+    }
+
+    @Test func recordsAtStop() throws {
+        try conform("recordsAtStop") { f in
+            let before = records(f[0])
+            var after = before
+            _ = after.beginPass(in: "a", as: Int(f[1]).map(String.init))
+            if f[2] == "true" { after.recordInstall("Books/other.lamp", in: "a", revision: "2") }
+            after.stopPass(in: "a", since: before)
+            return whose(after) == f[3]
         }
     }
 

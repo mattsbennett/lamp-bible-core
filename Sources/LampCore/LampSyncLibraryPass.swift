@@ -918,7 +918,7 @@ public struct LampSyncLibraryPass {
         }
         records.endPass(
             in: source, as: workspaceAccount, since: agreedAtStart,
-            manifest: outcome.written?.bundle.manifest ?? manifest
+            manifest: outcome.written?.bundle.manifest ?? manifest, listing: outcome.listing
         )
         try await Self.saveRecords(records, inLibraryAt: recordsRoot, fileManager: recordsFiles, holding: holdWhileSavingRecords)
         await saveAgreements(outcome.uploaded + outcome.installed + outcome.alreadyInStep)

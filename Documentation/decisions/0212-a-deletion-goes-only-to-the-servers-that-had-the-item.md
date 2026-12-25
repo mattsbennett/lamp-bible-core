@@ -26,7 +26,8 @@ not at the end of a pass.
 Two accounts can share an address, and so its file records. A removal is for an
 address and an account, and the records keep, in the same file, whose they are:
 the account whose pass last finished there. From the start of a pass for another
-account until one finishes, they are nobody's. A file removed then comes back
+account until one finishes, they are nobody's, unless it stopped with nothing
+sent or fetched, as it does with no network. A file removed then comes back
 once, rather than going from a library that never had it from here.
 
 A deleted writing's folder on this device is the same one for every server, but

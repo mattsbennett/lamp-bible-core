@@ -160,18 +160,25 @@ public struct LampSyncFileRecords: Codable, Equatable, Sendable {
 
     /// A pass for `account` has finished, from the records as they were at its
     /// `start`. They are its own from now on, all but those of files it
-    /// neither exchanged nor found as `manifest` has them.
+    /// neither exchanged nor found on the server as the records have them, by
+    /// its `manifest` or its `listing`. A pass cut off after sending a file
+    /// leaves the manifest behind, and nothing need bring it up to date.
     ///
     /// One with no account to give leaves them whose they were.
     package mutating func endPass(
-        in source: String, as account: String?, since start: Self, manifest: LampSyncLibraryManifest
+        in source: String, as account: String?, since start: Self, manifest: LampSyncLibraryManifest,
+        listing: [String: String] = [:]
     ) {
+        func isThere(_ record: Record?, at path: String) -> Bool {
+            Self.names(manifest, record, at: path)
+                || listing[path].map { LampSyncConditionalWrite.namesSameRevision(record?.effectiveRevision, $0) } == true
+        }
         guard var kept = sources[source] else { return }
         let isBetween = kept.isBetweenAccounts == true
         if !isBetween, account == nil || LampExactID.same(kept.account, account) {
-            kept.filesOfAnother?.removeAll { path in Self.names(manifest, kept.files[path], at: path) }
+            kept.filesOfAnother?.removeAll { path in isThere(kept.files[path], at: path) }
         } else {
-            kept.filesOfAnother = kept.files.filter { !Self.names(manifest, $0.value, at: $0.key) }.map(\.key).sorted {
+            kept.filesOfAnother = kept.files.filter { !isThere($0.value, at: $0.key) }.map(\.key).sorted {
                 LampExactID($0) < LampExactID($1)
             }
             (kept.account, kept.isBetweenAccounts) = (account, nil)
@@ -181,9 +188,17 @@ public struct LampSyncFileRecords: Codable, Equatable, Sendable {
     }
 
     /// As `endPass`, for one that stopped: only the files it exchanged are
-    /// the account's now, if the records were its own.
+    /// the account's now, if the records were its own. Where it sent and
+    /// took nothing, as with no network, they are whose they were.
+    /// (`Verification/SyncMerge.lean`: `recordsAtStop`.)
     package mutating func stopPass(in source: String, since start: Self) {
-        sources[source]?.keepUntouched(since: start.sources[source])
+        guard var kept = sources[source] else { return }
+        if kept.isBetweenAccounts == true, let before = start.sources[source], kept.files == before.files {
+            (kept.account, kept.isBetweenAccounts, kept.filesOfAnother)
+                = (before.account, before.isBetweenAccounts, before.filesOfAnother)
+        }
+        kept.keepUntouched(since: start.sources[source])
+        sources[source] = kept
     }
 
     private static func names(_ manifest: LampSyncLibraryManifest, _ record: Record?, at path: String) -> Bool {

@@ -201,6 +201,9 @@ public struct LampSyncBundlePass {
         // Prefer the body's revision because the listing can be stale.
         package var failedInstalls: [(path: String, revision: String, error: Error)] = []
         package var withheld: Set<String> = []
+        /// The revisions the server gave for its files before anything went
+        /// either way.
+        package var listing: [String: String] = [:]
         /// Files fetched although this client's own records say it installed
         /// those very bytes and has not deleted them since
         /// (`LampSyncUnclaimedInstalls`). Not a failure of this pass — it
@@ -572,6 +575,8 @@ public struct LampSyncBundlePass {
                 unanswered.insert(path)
             }
         }
+
+        outcome.listing = listing
 
         // Only a different revision releases a path. An absent listing
         // cannot turn a device's choice into a deletion or a missing file.
