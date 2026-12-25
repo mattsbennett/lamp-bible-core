@@ -201,4 +201,38 @@ struct LampSyncDeletionsByServerTests {
         let atHome = try await highlights(home, verse: 19_001_001)
         #expect(atHome == 1)
     }
+
+    /// Two spellings of one name are two sets, as they are two files.
+    @Test func aDeletedSetLeavesOneSpeltAnotherWay() async throws {
+        let devices = try Devices()
+        defer { devices.remove() }
+        let (traveller, home, native) = (devices.traveller, devices.home, devices.native)
+        let mine = "caf\u{E9}", theirs = "cafe\u{301}", verse = 19_001_001
+        func save(_ id: String, _ name: String, _ client: Client) async throws {
+            _ = try await client.library.saveHighlightSet(LampHighlightSet(id: id, name: name, translationID: "KJVs"))
+            try await client.library.saveVerseHighlight(
+                translationID: "KJVs", reference: verse, startOffset: 0, endOffset: 7, setID: id
+            )
+            try await client.library.saveHighlightTheme(.init(
+                setID: id, color: "112233", style: .highlight, name: "Hope", description: ""
+            ))
+        }
+        try await save(mine, "Mine", traveller)
+        for client in [traveller, home] { _ = try await client.pass() }
+        for (id, name) in [(theirs, "Theirs"), ("other", "Other")] { try await save(id, name, native) }
+        _ = try await native.pass()
+        try await LampLibrary.$fixedMilliseconds.withValue(deletion) {
+            _ = try await native.library.deleteHighlightSet(id: theirs)
+        }
+        _ = try await native.pass()
+
+        _ = try await traveller.pass(secondStore: native.store)
+        for client in [traveller, home] {
+            _ = try await client.pass()
+            #expect(try await client.library.highlightSets().contains { LampExactID.same($0.id, mine) })
+            #expect(try await client.library.verseHighlights(translationID: "KJVs", reference: verse)
+                .contains { LampExactID.same($0.setID, mine) })
+            #expect(try await client.library.highlightThemes(setID: mine).count == 1)
+        }
+    }
 }

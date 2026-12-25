@@ -274,6 +274,21 @@ _Avoid_: cloud, backend
 One run of sync on a device: read what changed, then send and fetch.
 _Avoid_: sync (for one run), cycle
 
+**Meet**:
+What a device does with a **Server** in its first **Pass** to finish there.
+From then on a deletion made on that device is the **Server**'s to hear of too.
+A file the two couldn't agree on stays apart until they do.
+_Avoid_: connect, register
+
+**Set aside**:
+Of a deletion: kept on the device while it syncs with a **Server** the deletion
+says nothing about, and put back for one it does.
+_Avoid_: pending, queued
+
+**Held before**:
+Of an item: already on the device when it first reached a **Server**, or
+brought from another since, and so not that **Server**'s to delete.
+
 **Fold**:
 To bring two **Highlight sets** for the same **Translation** together as
 one set, keeping their marks under one identity.

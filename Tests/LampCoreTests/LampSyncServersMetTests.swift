@@ -113,6 +113,22 @@ struct LampSyncServersMetTests {
         #expect(Met(servers: [.init(number: 1, source: "\u{e9}")]).server(source: "e\u{301}", account: nil) == nil)
     }
 
+    /// The files went both ways and the server's record is written. What a
+    /// client does after that is its own.
+    @Test func aServerIsMetThoughTheClientFailsToSaveItsSettings() async throws {
+        struct Interrupted: Error {}
+        struct FailingPart: LampSyncLibraryPass.SettingsPart {
+            func receive(_ snapshot: LampSyncSettingsStore.Snapshot) async throws {}
+            func contribute(_ bundle: inout LampSyncSettingsBundle) throws {}
+            func committed(_ written: LampSyncSettingsStore.Snapshot) throws { throw Interrupted() }
+        }
+        let client = try Client()
+        defer { client.remove() }
+        _ = try await client.library.setPersonalVerseNote(reference: 1_001_001, content: "Words")
+        await #expect(throws: Interrupted.self) { _ = try await client.pass(settings: .client(FailingPart())) }
+        #expect(try await sources(client) == [client.source])
+    }
+
     // MARK: - Starting the list
 
     @Test func theListStartsFromTheServersTheRecordsHoldFilesOf() async throws {

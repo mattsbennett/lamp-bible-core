@@ -376,9 +376,13 @@ public enum LampPresentationDeckSync {
     /// nothing. The deed itself goes through `applyDeletions`, so a deck saved
     /// since its writing went is kept by the same rule that keeps one saved
     /// since it was deleted elsewhere.
+    ///
+    /// `setAside` are deletions made here that aren't the server's. They take
+    /// the decks of a writing it names nothing of, and no other: a deck in the
+    /// manifest is a writing's there, even before its row has come down.
     static func removeDecksOfDeletedWritings(
         sweep: LampSyncWritingFiles.Sweep, deletedWritings: LampPersonalDeletionLedger,
-        in libraryRoot: URL, fileManager: FileManager, now: Date = Date(),
+        setAside: LampPersonalDeletionLedger = .init(), in libraryRoot: URL, fileManager: FileManager, now: Date = Date(),
         keeps: LampSyncWritingFiles.Keeps, manifest: LampSyncLibraryManifest = .init(),
         log: LampSyncLog, afterRemovingDecks: () throws -> Void
     ) throws -> (removed: [String], times: [String: Int64]) {
@@ -393,23 +397,44 @@ public enum LampPresentationDeckSync {
             let folded = LampBookMediaFiles.fileSystemKey(key)
             deletedAt[folded] = max(deletedAt[folded] ?? Int64.min, when)
         }
-        guard !deletedAt.isEmpty else { return ([], [:]) }
+        var unsent: [String: Int64] = [:]
+        if !setAside.isEmpty {
+            var made = deletedWritings
+            made.merge(setAside)
+            for (key, when) in LampSyncWritingFiles.unknown(
+                LampWritingReviewStore.deletedWritingTimes(in: made), toAServerWith: manifest.members.lazy.map(\.path)
+            ) {
+                let folded = LampBookMediaFiles.fileSystemKey(key)
+                if deletedAt[folded] == nil { unsent[folded] = max(unsent[folded] ?? .min, when) }
+            }
+        }
+        guard !deletedAt.isEmpty || !unsent.isEmpty else { return ([], [:]) }
         var times: [String: Int64] = [:]
 
         var incoming = LampPresentationDeckDeletionLedger()
         let store = LampPresentationDeckStore(rootURL: libraryRoot)
-        for file in try deckFiles(in: decksDirectory(in: libraryRoot), fileManager: fileManager) {
-            guard let data = try? Data(contentsOf: file.url),
-                  let deck = try? LampPresentationDeckStore.decode(data),
-                  // An old copy made by hand can name a writing its deck has
-                  // since left, and a deletion by its ID would take the deck.
-                  store.isOwn(file.url, stating: deck.id),
-                  // Either of the format's names for a writing: a deck that
-                  // came in with an imported writing is named `writing`.
-                  let writing = deck.writingID.map(LampBookMediaFiles.fileSystemKey),
-                  sweep.sweeps(writing),
-                  let when = deletedAt[writing]
-            else { continue }
+        let decks = try deckFiles(in: decksDirectory(in: libraryRoot), fileManager: fileManager).compactMap { file in
+            (try? Data(contentsOf: file.url)).flatMap { try? LampPresentationDeckStore.decode($0) }
+                // An old copy made by hand can name a writing its deck has
+                // since left, and a deletion by its ID would take the deck.
+                .flatMap { store.isOwn(file.url, stating: $0.id) ? (file: file, deck: $0) : nil }
+        }
+        // Either of the format's names for a writing: a deck that came in
+        // with an imported writing is named `writing`.
+        func writing(of deck: LampPresentationDeck) -> String? { deck.writingID.map(LampBookMediaFiles.fileSystemKey) }
+        if !unsent.isEmpty {
+            // The server can hold a deck's file under another case.
+            let live = Set(manifest.members.lazy.map { LampBookMediaFiles.fileSystemKey($0.path) })
+            for (file, deck) in decks {
+                guard let writing = writing(of: deck),
+                      let path = try? LampSyncFolderLayout.deckPath(deckID: file.url.deletingPathExtension().lastPathComponent),
+                      live.contains(LampBookMediaFiles.fileSystemKey(path)) else { continue }
+                unsent[writing] = nil
+            }
+        }
+        for (_, deck) in decks {
+            guard let writing = writing(of: deck), sweep.sweeps(writing),
+                  let when = deletedAt[writing] ?? unsent[writing] else { continue }
             // The writing's own time, not now: a deck edited since is newer
             // than its writing's deletion and survives, which is the rule
             // already in force for a deck deleted on another Mac. The ledger

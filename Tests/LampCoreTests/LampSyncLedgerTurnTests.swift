@@ -11,58 +11,11 @@ struct LampSyncLedgerTurnTests {
     private typealias Client = LampSyncLibraryPassInstallChecksTests.Client
     private typealias Store = LampSyncLibraryPassInstallChecksTests.MemoryStore
     private typealias Refusing = LampSyncServersMetTests.Refusing
+    private typealias Devices = LampSyncTwoServers
 
     private let secondSource = LampSyncFileRecords.webDAVSource(URL(string: "https://second.example.com/sync/")!)
     private let notes = "Notes/notes.lamp"
     private let defaultSet = "personal-highlights:KJVs"
-
-    /// `traveller` syncs with `first`, where `home` is too, and with `second`,
-    /// where `native` is.
-    @MainActor private final class Devices {
-        let first = Refusing(), second = Refusing()
-        let traveller, home, native: Client
-        /// Each change is made after the one before.
-        private(set) var now: Int64 = 1_800_000_000_000
-
-        init() throws {
-            traveller = try Client(sharing: first)
-            home = try Client(sharing: first)
-            native = try Client(sharing: second)
-        }
-
-        func remove() { for client in [traveller, home, native] { client.remove() } }
-
-        func later<T: Sendable>(_ work: () async throws -> T) async rethrows -> T {
-            now += 10_000
-            return try await LampLibrary.$fixedMilliseconds.withValue(now) { try await work() }
-        }
-
-        func note(_ client: Client, _ verse: Int, _ words: String = "Words") async throws {
-            _ = try await later { try await client.library.setPersonalVerseNote(reference: verse, content: words) }
-        }
-
-        func delete(_ client: Client, _ verse: Int) async throws {
-            try await later { try await client.library.deleteVerseNote(id: key(verse)) }
-        }
-
-        func atFirst(_ client: Client? = nil) async throws {
-            try await later { _ = try await (client ?? traveller).pass() }
-        }
-
-        func atSecond() async throws {
-            try await later { _ = try await traveller.pass(secondStore: second) }
-        }
-
-        /// Everyone, until nobody has anything left to say.
-        func settle() async throws {
-            for _ in 1...3 {
-                try await atFirst()
-                try await atFirst(home)
-                try await atSecond()
-                try await atFirst(native)
-            }
-        }
-    }
 
     private nonisolated static func key(_ verse: Int) -> String {
         LampLibrary.noteID(moduleID: LampPersonalModule.notes.id, reference: verse)
@@ -528,6 +481,7 @@ struct LampSyncLedgerTurnTests {
                 try files.reviews.save(LampWritingReview(writingID: id).markingAssistantChange(
                     from: "The fox.", to: "The red fox.", at: Date(timeIntervalSince1970: 1_000)
                 ))
+                try saveDeck(of: id, for: traveller)
             }
         }
         func named(_ store: Store) -> Set<String> {
@@ -543,10 +497,135 @@ struct LampSyncLedgerTurnTests {
         for _ in 1...2 { try await devices.atSecond() }
         #expect(try Set(files.documents.held().keys).union(files.reviews.paths()) == named(devices.second))
         #expect(named(devices.second).count == 2)
+        #expect(try decks(traveller) == ["kept"])
+        #expect(devices.second.paths.filter { LampSyncFolderLayout.kind(of: $0) == .deck }.count == 1)
         #expect(traveller.lastOutcome?.uploaded == [])
         // The first had them, and is told on return.
         try await devices.atFirst()
         #expect(named(devices.first) == named(devices.second))
+    }
+
+    private func saveDeck(of writing: String, for client: Client) throws {
+        var deck = LampPresentationDeck(title: writing, slides: [
+            .init(layout: .scripture, blocks: [.init(kind: .title, text: writing)]),
+        ])
+        deck.source = .init(kind: .writing, id: writing)
+        let url = try LampPresentationDeckStore(rootURL: client.library.rootURL).save(deck)
+        // Older than any deletion here.
+        try FileManager.default.setAttributes([.modificationDate: Date(timeIntervalSince1970: 1_600_000_000)], ofItemAtPath: url.path)
+    }
+
+    private func decks(_ client: Client) throws -> [String] {
+        try LampPresentationDeckStore(rootURL: client.library.rootURL).decks().compactMap { $0.source?.id }.sorted()
+    }
+
+    private func documents(_ client: Client, _ id: String = "w") throws -> [String] {
+        try LampSyncWritingFiles(libraryRoot: client.library.rootURL).documents.documents(writingID: id).map(\.name)
+    }
+
+    /// With a document of its own, as another library's writing under the ID has.
+    private func saveWriting(_ client: Client, document: String?, in devices: Devices) async throws {
+        try await devices.later {
+            _ = try await client.library.savePersonalDevotional(LampDevotional(
+                id: "w", moduleID: LampPersonalModule.writing.id, moduleName: "My Writing", title: "Dawn", content: "Dawn",
+                isEditable: true
+            ))
+            if let document {
+                try LampSyncWritingFiles(libraryRoot: client.library.rootURL).documents
+                    .write(Data([1]), writingID: "w", name: document, replacing: nil)
+            }
+        }
+    }
+
+    private enum Visit: String, CaseIterable, Sendable { case whole, cutOff, refusedThenHome, refused }
+
+    /// Two copies of one library, each with its own server. The writing is
+    /// deleted at one, and has a document and slides at the other.
+    /// With no document, nothing but the slides says there is one there.
+    @Test(arguments: Visit.allCases, [true, false])
+    private func aDeletedWritingLeavesTheOtherLibrarysDocumentAndSlides(visit: Visit, document: Bool) async throws {
+        let devices = try Devices()
+        defer { devices.remove() }
+        let (traveller, native) = (devices.traveller, devices.native)
+        try await saveWriting(traveller, document: "A.md", in: devices)
+        try await devices.atFirst()
+        try await saveWriting(native, document: document ? "B.md" : nil, in: devices)
+        try saveDeck(of: "w", for: native)
+        for _ in 1...2 { try await devices.atFirst(native) }
+        try await devices.later { _ = try await traveller.library.deletePersonalDevotional(id: "w") }
+        try await devices.atFirst()
+
+        switch visit {
+        case .whole: try await devices.atSecond()
+        case .cutOff: try await devices.cutOff(devices.second)
+        case .refused, .refusedThenHome:
+            // Its slides come down, and the writing doesn't.
+            devices.second.refuse([.module(.devotionals)])
+            try await devices.atSecond()
+            devices.second.refuse([])
+            try #require(try decks(traveller) == ["w"])
+            try #require(try await traveller.library.personalDevotional(id: "w") == nil)
+            // As the app does whenever a writing is deleted.
+            #expect(try await traveller.library.removeDecksOfDeletedWritings(inUse: { [] }) {} == [])
+        }
+        if visit == .cutOff || visit == .refusedThenHome { try await devices.atFirst() }
+        for _ in 1...3 {
+            try await devices.atSecond()
+            try await devices.atFirst(native)
+            try await devices.atFirst()
+        }
+        #expect(try await native.library.personalDevotional(id: "w") != nil)
+        #expect(try documents(native) == (document ? ["B.md"] : []))
+        #expect(try decks(native) == ["w"])
+    }
+
+    /// Nothing can say what the first server has of its files, so none go yet.
+    @Test func aDeletedWritingsDocumentIsNotSentOnWhileItsCleanupWaits() async throws {
+        let devices = try Devices()
+        defer { devices.remove() }
+        let traveller = devices.traveller
+        try await saveWriting(traveller, document: "A.md", in: devices)
+        try await devices.atFirst()
+        let folder = LampSyncWritingFiles(libraryRoot: traveller.library.rootURL).documents.folderURL(writingID: "w")
+        let record = try #require(try FileManager.default.subpathsOfDirectory(atPath: folder.path)
+            .first { $0.hasSuffix("sync-files.json") })
+        try Data("not json".utf8).write(to: folder.appendingPathComponent(record))
+        try await devices.later { _ = try await traveller.library.deletePersonalDevotional(id: "w") }
+        try await devices.atFirst()
+        try #require(try documents(traveller) == ["A.md"])
+        for _ in 1...2 { try await devices.atSecond() }
+        #expect(try documents(traveller) == ["A.md"])
+        #expect(!devices.second.paths.contains { LampSyncFolderLayout.kind(of: $0) == .writingDocument })
+    }
+
+    /// The deletion of the first is still aside. The row can go with no
+    /// deletion of its own, as where a library is mended by hand.
+    @Test func aWritingMadeAgainKeepsItsDocumentThoughItsRowIsLost() async throws {
+        let devices = try Devices()
+        defer { devices.remove() }
+        let traveller = devices.traveller
+        try await saveWriting(traveller, document: "A.md", in: devices)
+        try await devices.atFirst()
+        try await devices.later { _ = try await traveller.library.deletePersonalDevotional(id: "w") }
+        for _ in 1...2 { try await devices.atSecond() }
+        try #require(try await beside(traveller)[0] == 1)
+        try await saveWriting(traveller, document: "Again.md", in: devices)
+        try await database(traveller).write { try $0.execute(sql: "DELETE FROM personal_devotionals WHERE id = 'w'") }
+        for _ in 1...2 { try await devices.atSecond() }
+        #expect(try documents(traveller) == ["Again.md"])
+    }
+
+    @Test func aWritingTheServerNamesAnyFileOfIsNotOneItHasNothingOf() throws {
+        let gone: [String: Int64] = ["Document": 1, "Marks": 2, "Picture": 3, "Nothing": 4]
+        let paths = [
+            try LampWritingWorkspaceLayout.documentPath(writingID: "Document", name: "A.md"),
+            try LampSyncFolderLayout.writingReviewPath(writingID: "Marks"),
+            try LampSyncFolderLayout.devotionalMediaPath(
+                moduleID: LampPersonalModule.writing.id, devotionalID: "Picture", filename: "sun.png"
+            ), "Notes/notes.lamp",
+        ]
+        #expect(LampSyncWritingFiles.unknown(gone, toAServerWith: paths) == ["Nothing": 4])
+        #expect(LampSyncWritingFiles.unknown(gone, toAServerWith: [String]()) == gone)
     }
 
     @Test func aBackupDoesNotBringBackWhatWasDeletedHereAndSetAside() async throws {

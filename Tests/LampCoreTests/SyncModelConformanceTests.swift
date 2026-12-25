@@ -151,7 +151,8 @@ struct SyncModelConformanceTests {
             "converges", "quiet", "noLostEdit", "deletionSticks", "neverDeleted",
             "aNamedDeletionSticks", "aLaterPickIsKept", "settles", "quietMeansTheSame", "eraseNeverEmptiesTheServer",
             "noUnsyncedRowIsLost", "SetFold", "DefaultFold",
-            "firstMeetingLosesNothing", "aDeletionGoesEverywhere", "oneServerIsAsItWas",
+            "firstMeetingLosesNothing", "aDeletionGoesEverywhere", "aDeletionIsUndoneOnceAtMost",
+            "whatCameFromAServerGoesWithIt", "oneServerIsAsItWas",
         ])
         for check in checks {
             #expect(check.count == 4 && (Int(check[2]) ?? 0) > 0 && check[3] == "0", "\(check.joined(separator: " "))")
@@ -544,7 +545,8 @@ struct SyncModelConformanceTests {
         _ db: Database, last: String, heard: Bool, belongs: Bool = true, standing: Bool = true, meetsA: Bool = true
     ) throws {
         try db.execute(sql: "CREATE TABLE personal_devotionals (id TEXT, module_id TEXT);" + LampAbsentWritings.schema
-            + LampSyncServersMet.schema + LampSyncDeletionMarks.schema + LampSyncLedgerTurn.schema + """
+            + LampSyncServersMet.schema + LampSyncDeletionMarks.schema + LampSyncLedgerTurn.schema
+            + LampSyncFirstContacts.schema + """
                 CREATE TABLE personal_sync_ledger (
                     kind TEXT, item_key TEXT, present_since INTEGER, deleted_at INTEGER, PRIMARY KEY (kind, item_key)
                 );
@@ -583,10 +585,13 @@ struct SyncModelConformanceTests {
         try conform("arrivedDeletionKeeps") { f in
             try DatabaseQueue().write { db in
                 try ledger(db, last: "a", heard: f[0] == "true", meetsA: f[1] != "-")
+                try LampSyncFirstContacts.note(db, at: .init(source: "a"), isMet: false, arriving: false) { kind in
+                    kind == .note && f[2] == "true" ? [LampExactID("a:1"): .init()] : [:]
+                }
                 let keeps = try LampSyncArrivedDeletions(db, at: .init(source: "a")).keeps(db, .note, "a:1")
                 let entry = try LampPersonalLedgerStore.entry(db, .note, "a:1")
                 // What stays is recorded past the deletion.
-                return "\(keeps)" == f[2] && entry?.isDeleted(itemModified: nil) == !keeps
+                return "\(keeps)" == f[3] && entry?.isDeleted(itemModified: nil) == !keeps
             }
         }
     }

@@ -91,10 +91,13 @@ enum LampSyncLedgerTurn {
         renaming: (LampPersonalItemKind, String) -> String, holdings: Holdings
     ) throws {
         var known: [LampPersonalItemKind: [LampExactID: Held]] = [:]
-        func held(_ item: Item) throws -> Held? {
-            if known[item.kind] == nil { known[item.kind] = try holdings(item.kind) }
-            return known[item.kind]?[LampExactID(item.key)]
+        func allHeld(_ kind: LampPersonalItemKind) throws -> [LampExactID: Held] {
+            if let there = known[kind] { return there }
+            let there = try holdings(kind)
+            known[kind] = there
+            return there
         }
+        func held(_ item: Item) throws -> Held? { try allHeld(item.kind)[LampExactID(item.key)] }
         // The copy's own save outlives a deletion taken from its row. With no
         // copy here the time is of no use to another server.
         func takeOut(_ item: Item) throws {
@@ -134,6 +137,9 @@ enum LampSyncLedgerTurn {
         }
 
         let server = met.server(source: place.source, account: place.account)
+        try LampSyncFirstContacts.note(
+            db, at: place, isMet: server != nil, arriving: last != nil && !isStillAt(place, last), holdings: allHeld
+        )
         let modules = try LampAbsentWritings.modules(db)
         func belongs(_ item: Item) -> Bool {
             guard item.server == 0 else { return item.server == server?.number }
@@ -287,11 +293,14 @@ struct LampSyncArrivedDeletions {
     }
 
     /// Whether the item held here stays: the deletion is the server's own,
-    /// and the server has never had this device's copy of its collection. It
-    /// was made of something else under the same ID.
+    /// the server has never had this device's copy of its collection, and the
+    /// item was here before this device met it. The deletion was made of
+    /// something else under the same ID. A copy taken from the server since
+    /// goes as it does anywhere (`LampSyncFirstContacts`).
     ///
     /// The item is recorded present past it, or the next device at that
-    /// server would be told to remove it.
+    /// server would be told to remove it. It is kept once: a deletion made
+    /// after that is of this copy.
     ///
     /// With no pass running, everything only heard is left for the next one,
     /// which knows whose it is.
@@ -301,7 +310,8 @@ struct LampSyncArrivedDeletions {
             of: kind, key, writingModule: writingModule, setPaths: place.setPaths
         )
         guard server?.number(ofDeletion: kind, inCollection: path) == nil,
-              try LampSyncDeletionMarks.origin(db, kind, key) == .heard else { return false }
+              try LampSyncDeletionMarks.origin(db, kind, key) == .heard,
+              try LampSyncFirstContacts.take(db, at: place, kind, key) else { return false }
         try LampPersonalLedgerStore.recordSave(db, kind, key, at: LampLibrary.nowMilliseconds())
         return true
     }

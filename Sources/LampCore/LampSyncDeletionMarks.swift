@@ -121,9 +121,12 @@ enum LampSyncDeletionMarks {
             """, arguments: [kind.rawValue, key, deletedAt])
     }
 
-    /// Call as a deletion takes a copy held here, in the same transaction. One
-    /// that was only heard is this device's own from then on, and belongs to
-    /// every server that had the copy.
+    /// Call as a deletion takes a copy held here, or a person makes one, in
+    /// the same transaction. One that was only heard is this device's own from
+    /// then on, and belongs to every server that had the copy.
+    ///
+    /// Not where a fold brings a mark under a deletion of the other set's:
+    /// that was never of this copy.
     static func tookACopy(_ db: Database, _ kind: LampPersonalItemKind, _ key: String) throws {
         try db.execute(sql: "DELETE FROM sync_deletion_marks WHERE kind = ? AND item_key = ? AND last_met IS NULL",
                        arguments: [kind.rawValue, key])

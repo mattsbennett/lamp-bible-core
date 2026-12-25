@@ -899,6 +899,12 @@ public struct LampSyncLibraryPass {
         }
         try await Self.saveRecords(records, inLibraryAt: recordsRoot, fileManager: recordsFiles, holding: holdWhileSavingRecords)
         await saveAgreements(outcome.uploaded + outcome.installed + outcome.alreadyInStep)
+        // Before anything here can throw. A client whose commit keeps failing
+        // would otherwise never have met a server it syncs with every day.
+        await meetServer(
+            after: outcome, records: records, manifest: outcome.written?.bundle.manifest ?? manifest,
+            personal: personal, complete: !unreadableLedger && skippedHighlightSets.isEmpty
+        )
         // The manifest carries these now, so this device need not. `tombstoned`
         // is what the manifest took, not what the plan asked for, which
         // matters here more than anywhere: this device's deletions come from the
@@ -956,10 +962,6 @@ public struct LampSyncLibraryPass {
         }
         try clientCommit.get()
         let refused = await refusals.record(outcome, source: source, library: library)
-        await meetServer(
-            after: outcome, records: records, manifest: outcome.written?.bundle.manifest ?? manifest,
-            personal: personal, complete: !unreadableLedger && skippedHighlightSets.isEmpty
-        )
         var kept: [KeptDeck] = []
         if syncsDecks {
             deckRefusals.record(&outcome, source: source)
@@ -1384,19 +1386,25 @@ public struct LampSyncLibraryPass {
         }
         // A writing or a note deleted here before this server had it leaves
         // its files on this device alone. Nothing is said of them there.
+        // What that leaves for a later pass is withheld from this one.
         let setAside = try await library.deletionsSetAside()
+        var left: Set<String> = []
         if !setAside.isEmpty {
+            // Joined to the ledger, where a later save can stand over one.
+            var made = personalLedger
+            made.merge(setAside)
             let unsent = LampSyncWritingFiles.unknown(
-                LampWritingReviewStore.deletedWritingTimes(in: setAside), toAServerWith: manifestTimes.keys
+                LampWritingReviewStore.deletedWritingTimes(in: made), toAServerWith: manifestTimes.keys
             ).filter { deletedAt[$0.key] == nil }
             if !unsent.isEmpty {
-                _ = try await library.sweepWritingFiles(
+                left = try await library.sweepWritingFiles(
                     writingFiles, deletedAt: unsent, held: held, inUse: inUse, asking: openWritings,
                     members: [:], sweepPictures: true, recordedPictures: [], log: log
-                )
+                ).keptIDs
             }
             let named = Set(manifestTimes.keys.compactMap(LampSyncNotePictures.verse))
-            let verses = LampSyncNotePictures.deletedVerses(in: setAside).filter { !named.contains($0.key) }
+                .union(LampSyncNotePictures.deletedVerses(in: personalLedger).keys)
+            let verses = LampSyncNotePictures.deletedVerses(in: made).filter { !named.contains($0.key) }
             if let openNotes, !verses.isEmpty {
                 _ = try await library.sweepNotePictures(
                     deletedAt: verses, open: openNotes, members: [:], recordedPictures: []
@@ -1411,6 +1419,7 @@ public struct LampSyncLibraryPass {
             members: manifestTimes, sweepPictures: !unreadableLedger,
             recordedPictures: recordedPictures, log: log
         )
+        combined.keep(left)
 
         let deletedNotes = openNotes == nil ? [:] : LampSyncNotePictures.deletedVerses(in: personalLedger)
         var sweptNotes = 0

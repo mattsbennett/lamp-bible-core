@@ -334,6 +334,7 @@ extension LampSyncServersMet {
             try LampSyncDeletionMarks.markBeforeANumber(db)
             let number = try add(db, source: source, account: account)
             for path in apart.sorted() { try add(db, collection: path, at: number, settled: false) }
+            if apart.isEmpty { try LampSyncFirstContacts.end(db, at: .init(source: source, account: account)) }
             return
         }
         try db.execute(sql: """
@@ -348,6 +349,9 @@ extension LampSyncServersMet {
                            arguments: [server.number, late.path])
             try add(db, collection: late.path, at: server.number, settled: true)
         }
+        if server.collections.allSatisfy({ $0.number != nil || agreed.contains($0.path) }) {
+            try LampSyncFirstContacts.end(db, at: .init(source: source, account: account))
+        }
     }
 
     /// Back to having met nobody, as a new library is. The file records can
@@ -355,6 +359,7 @@ extension LampSyncServersMet {
     static func forget(_ db: Database) throws {
         try db.execute(sql: "DELETE FROM sync_servers_met")
         try LampSyncLedgerTurn.forget(db)
+        try LampSyncFirstContacts.forget(db)
         try markStarted(db)
     }
 }

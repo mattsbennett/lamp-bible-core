@@ -221,7 +221,7 @@ extension LampSyncBundleLedgers {
 
         guard syncsDecks else { return applied }
         let ledger = try await library.personalDeletionLedger()
-        let gone = try await library.deletionsMadeHere()
+        let setAside = try await library.deletionsSetAside()
         let unreadable = bundle.personalDeletions != nil && !applied.personalDeletionsApplied
         // Asked only now that the rows have gone: an editor can have opened on
         // one since the pass began.
@@ -235,7 +235,7 @@ extension LampSyncBundleLedgers {
             )
             // A writing deleted on the phone leaves its decks for a Mac to sweep.
             return (removed, try LampPresentationDeckSync.removeDecksOfDeletedWritings(
-                sweep: sweep, deletedWritings: gone, in: library.rootURL, fileManager: fileManager,
+                sweep: sweep, deletedWritings: ledger, setAside: setAside, in: library.rootURL, fileManager: fileManager,
                 keeps: keeps, manifest: bundle.manifest, log: log, afterRemovingDecks: afterRemovingDecks
             ))
         }

@@ -75,6 +75,8 @@ public struct LampSyncWritingFiles: Sendable {
         private let onlyFolders: Set<String>?
         fileprivate(set) var sweptPictureFolders = 0
         private(set) var clearedPictures: Set<String> = []
+        /// Those `keep` was told of.
+        private(set) var keptIDs: Set<String> = []
         public fileprivate(set) var deletions: [String: Int64] = [:]
 
         /// `apart` are rows whose files are withheld as a draft's are: another
@@ -109,6 +111,7 @@ public struct LampSyncWritingFiles: Sendable {
         /// Leaves these alone for the rest of the pass, as an open editor's:
         /// the removals found for them so far are not published either.
         mutating func keep(_ ids: some Collection<String>) {
+            keptIDs.formUnion(ids)
             let kept = Self.folders(of: ids, without: heldIDs)
             guard !kept.isEmpty else { return }
             let keys = Set(ids.map(LampBookMediaFiles.fileSystemKey)).subtracting(held)
@@ -316,8 +319,12 @@ public struct LampSyncWritingFiles: Sendable {
         return dates
     }
 
-    /// Those of the deleted writings none of whose files this server has. What
-    /// it does have, another library there may be using.
+    /// Those of the deleted writings none of whose files this server has.
+    ///
+    /// One it does have is a writing of another library there, or this one's
+    /// before a pass stopped. The two share a folder here, and a file that
+    /// came down for the writing before its row did can't be told from what
+    /// was left of the one deleted.
     static func unknown(_ deletedAt: [String: Int64], toAServerWith members: some Sequence<String>) -> [String: Int64] {
         guard !deletedAt.isEmpty else { return [:] }
         var folders: Set<String> = [], owners: Set<String> = []

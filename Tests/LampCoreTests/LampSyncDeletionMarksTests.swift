@@ -397,4 +397,39 @@ struct LampSyncDeletionMarksTests {
         try await library.erasePersonalData(kinds: [.writing], includingLedger: true)
         #expect(try await kept(client).isEmpty)
     }
+
+    /// A server's deletion waits here with its item held, dated ahead of this
+    /// device's clock. Then the person deletes the item too.
+    @Test func whatIsDeletedByHandIsDeletedEverywhereThoughAServerSaidSoFirst() async throws {
+        let client = try Client()
+        defer { client.remove() }
+        let library = client.library, now: Int64 = 1_800_000_000_000
+        let mark = LampVerseHighlightKey(setID: "set", reference: 19_001_001, startOffset: 0, endOffset: 7)
+        try await LampLibrary.$fixedMilliseconds.withValue(now) {
+            try await note(client, 1_001_001)
+            try await write(client, "w")
+            _ = try await library.saveHighlightSet(LampHighlightSet(id: "set", name: "Set", translationID: "KJVs"))
+            try await library.saveVerseHighlight(
+                translationID: "KJVs", reference: 19_001_001, startOffset: 0, endOffset: 7, setID: "set"
+            )
+            _ = try await client.pass()
+        }
+        let items: [(LampPersonalItemKind, String)] = [
+            (.note, key(1_001_001)), (.devotional, "w"), (.highlight, mark.ledgerKey),
+        ]
+        var said = LampPersonalDeletionLedger()
+        for (kind, key) in items { said.recordDeletion(kind, key, at: now + 60_000) }
+        try await LampLibrary.$syncingAt.withValue(.init(source: second)) { try await library.takeDeletionLedger(said) }
+        for (kind, key) in items { try #require(try await origin(client, kind, key) == .heard) }
+        try await LampLibrary.$fixedMilliseconds.withValue(now + 10) {
+            try await library.deleteVerseNote(id: key(1_001_001))
+            _ = try await library.deletePersonalDevotional(id: "w")
+            _ = try await library.deleteVerseHighlight(key: mark)
+        }
+        for (kind, key) in items { #expect(try await origin(client, kind, key) == .own(lastMet: nil)) }
+        _ = try await client.pass()
+        let bundle = try LampSyncSettingsBundle.decode(#require(client.store.body(at: LampSyncFolderLayout.bundlePath)))
+        let sent = try #require(LampSyncBundleLedgers.personalDeletions(in: bundle))
+        for (kind, key) in items { #expect(sent.isDeleted(kind, key, itemModified: nil)) }
+    }
 }

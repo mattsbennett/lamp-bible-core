@@ -1,5 +1,6 @@
 import Foundation
 import GRDB
+import LampModuleKit
 
 /// The deletion ledger as a table, `personal_sync_ledger`: reading an item's
 /// entry, recording a save or a deletion of it, and the whole of a save of an
@@ -16,6 +17,19 @@ public enum LampPersonalLedgerStore {
             WHERE kind = ? AND item_key = ?
             """, arguments: [kind.rawValue, key])
             .map { LampPersonalDeletionLedger.Entry(presentSince: $0["present_since"], deletedAt: $0["deleted_at"]) }
+    }
+
+    /// Every deletion, by its exact key: two spellings of one set's ID are two
+    /// sets here, and only one of them was deleted.
+    static func deletions(_ db: Database) throws -> [LampPersonalItemKind: [LampExactID: LampPersonalDeletionLedger.Entry]] {
+        var deletions: [LampPersonalItemKind: [LampExactID: LampPersonalDeletionLedger.Entry]] = [:]
+        let rows = try Row.fetchCursor(db, sql: "SELECT * FROM personal_sync_ledger WHERE deleted_at IS NOT NULL")
+        while let row = try rows.next() {
+            guard let kind = LampPersonalItemKind(rawValue: row["kind"]) else { continue }
+            deletions[kind, default: [:]][LampExactID(row["item_key"])] =
+                .init(presentSince: row["present_since"], deletedAt: row["deleted_at"])
+        }
+        return deletions
     }
 
     /// Puts the entry in place of any there is. For a caller that has joined
