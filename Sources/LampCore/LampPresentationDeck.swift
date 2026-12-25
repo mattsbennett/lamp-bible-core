@@ -827,78 +827,50 @@ public struct LampPresentationDeckStore: Sendable {
         throw LampPresentationDeckStoreError.fileHoldsAnotherDeck(saving: names.0, holding: names.1)
     }
 
-    /// Copies the images a deck names from a folder delivered beside it into
-    /// this library's asset directory, and reports what arrived.
-    ///
-    /// An agent writing a deck cannot put files in the library — it is told not
-    /// to, and the path is not its to know — so it leaves them in an `Assets`
-    /// folder next to the deck and Lamp brings them in. Only paths the deck
-    /// actually references are copied, and only safe ones, so the folder cannot
-    /// be used to write anywhere else.
-    @discardableResult
-    public func importAssets(
-        from directory: URL,
-        referencedBy deck: LampPresentationDeck,
-        fileManager: FileManager = .default
-    ) throws -> (imported: [String], missing: [String]) {
-        let referenced = Set(
-            deck.slides
-                .flatMap(\.assetPaths)
-                .filter(LampPresentationDeckValidator.isSafeAssetPath)
-        ).sorted()
-        guard !referenced.isEmpty else { return ([], []) }
-
-        var imported: [String] = []
-        var missing: [String] = []
-        let base = directory.standardizedFileURL
-        for assetPath in referenced {
-            let source = base.appendingPathComponent(assetPath).standardizedFileURL
-            // `isSafeAssetPath` already refuses `..`, but a symbolic link in the
-            // delivered folder could still point outside it.
-            let isSymbolicLink = (try? source.resourceValues(forKeys: [.isSymbolicLinkKey]))?
-                .isSymbolicLink == true
-            guard LampPath.relativePath(of: source, under: base) != nil,
-                  LampPath.relativePath(
-                    of: source.resolvingSymlinksInPath(), under: base.resolvingSymlinksInPath()
-                  ) != nil,
-                  !isSymbolicLink,
-                  fileManager.fileExists(atPath: source.path),
-                  let destination = assetURL(forAssetPath: assetPath)
-            else {
-                if assetURL(forAssetPath: assetPath).map({
-                    !fileManager.fileExists(atPath: $0.path)
-                }) ?? true {
-                    missing.append(assetPath)
-                }
-                continue
-            }
-            try fileManager.createDirectory(
-                at: destination.deletingLastPathComponent(),
-                withIntermediateDirectories: true
-            )
-            if fileManager.fileExists(atPath: destination.path) {
-                // Same name, new bytes: the deck's own reference is the record
-                // of which image belongs to it, so the newer file wins.
-                guard (try? Data(contentsOf: destination)) != (try? Data(contentsOf: source)) else {
-                    imported.append(assetPath)
-                    continue
-                }
-                try fileManager.removeItem(at: destination)
-            }
-            try fileManager.copyItem(at: source, to: destination)
-            imported.append(assetPath)
-        }
-        return (imported, missing)
-    }
-
     /// Removes the deck's own file. One that holds another deck, or does not
     /// say which it holds, is left, and that throws. So does a deck held only
     /// in a file copied or renamed by hand, which is left too.
     public func delete(id: String) throws {
+        try delete(id: id) { try $0.map(FileManager.default.removeItem(at:)) }
+    }
+
+    /// Deletes a deck here and, by the record sync passes on, everywhere.
+    ///
+    /// Looked at first: one that `delete(id:)` refuses is recorded nowhere,
+    /// or the other devices would lose a deck this one said it kept. Then
+    /// recorded, and only then removed. A stop between those two leaves a
+    /// file the next pass removes by the record. The other way about, it
+    /// would leave no file and no record, and another device's copy would
+    /// bring the deck back. Where the file can't be removed after all, the
+    /// record is put back as it was. A deck whose file has gone already is
+    /// recorded, since the copies elsewhere are still to go.
+    public func deleteEverywhere(id: String, at now: Date = Date()) throws {
+        try deleteEverywhere(id: id, at: now, removing: FileManager.default.removeItem(at:))
+    }
+
+    func deleteEverywhere(id: String, at now: Date, removing: (URL) throws -> Void) throws {
+        let fileManager = FileManager.default
+        try delete(id: id) { file in
+            let before = try LampPresentationDeckSync.loadDeletions(in: decksDirectoryURL, fileManager: fileManager).deletedAt[id]
+            try LampPresentationDeckSync.recordDeletion(of: id, in: rootURL, at: now)
+            do {
+                try file.map(removing)
+            } catch {
+                var record = try LampPresentationDeckSync.loadDeletions(in: decksDirectoryURL, fileManager: fileManager)
+                record.deletedAt[id] = before
+                try LampPresentationDeckSync.saveDeletions(record, in: decksDirectoryURL, fileManager: fileManager)
+                throw error
+            }
+        }
+    }
+
+    /// `carryOut` is given the file to remove, or nil where there is none,
+    /// and isn't called for a deletion that is refused.
+    private func delete(id: String, carryOut: (URL?) throws -> Void) throws {
         let held = try held(for: id)
         switch LampPresentationDeckFileChange.delete.action(over: held) {
         case .remove:
-            try FileManager.default.removeItem(at: deckFileURL(for: id))
+            try carryOut(deckFileURL(for: id))
         case .refuse:
             guard case .another(let other) = held else { return }
             let deleting = strayFile(of: id)?.stated ?? StatedDeck(id: id, title: nil)
@@ -906,7 +878,7 @@ public struct LampPresentationDeckStore: Sendable {
             let names = Self.names(of: deleting, and: other)
             throw LampPresentationDeckStoreError.notDeleted(names.0, holding: names.1)
         case .nothing:
-            guard let stray = strayFile(of: id) else { return }
+            guard let stray = strayFile(of: id) else { return try carryOut(nil) }
             throw LampPresentationDeckStoreError.inAnotherFile(stray.stated.name, filename: stray.url.lastPathComponent)
         case .place, .replace, .setAside: return
         }

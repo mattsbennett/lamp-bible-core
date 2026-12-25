@@ -42,6 +42,9 @@ struct LampPresentationSlideAssetPathsTests {
         #expect(Self.deck().referencedAssetNames == ["side.png", "side.mp4", "steps-3f9a.png"])
         // A still that isn't safe isn't drawn, so isn't named.
         #expect(!Self.deck(still: "../x.png").slides[0].assetPaths.contains("../x.png"))
+        // Each follows a new name.
+        let names = Dictionary(uniqueKeysWithValues: slide.assetPaths.map { ($0, "\($0)-new") })
+        #expect(Self.deck().renamingAssets(names).slides[0].assetPaths == slide.assetPaths.map { "\($0)-new" })
     }
 
     @Test func thePruneKeepsAStillOnlyADesignNames() throws {
@@ -62,7 +65,11 @@ struct LampPresentationSlideAssetPathsTests {
         for name in ["steps-3f9a.png", "side.png", "side.mp4", "steps.html"] {
             try Data(name.utf8).write(to: fixture.delivery.appendingPathComponent("Assets/\(name)"))
         }
-        let result = try fixture.store.importAssets(from: fixture.delivery, referencedBy: Self.deck())
+        let deck = Self.deck()
+        var result = try fixture.store.stageAssets(from: fixture.delivery, referencedBy: deck)
+        defer { result.discard() }
+        #expect(try result.naming(deck) == deck)
+        try result.place()
         #expect(result.imported == ["Assets/side.mp4", "Assets/side.png", "Assets/steps-3f9a.png"])
         #expect(result.missing.isEmpty)
         #expect(!FileManager.default.fileExists(atPath: fixture.store.assetsDirectoryURL.appendingPathComponent("steps.html").path))

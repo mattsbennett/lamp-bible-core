@@ -224,7 +224,85 @@ struct LampPresentationDeckOwnFileTests {
         #expect(try files(in: store) == ["Easter.lampdeck", "a_b.lampdeck"])
     }
 
+    /// The record goes to every device, so a deck this one keeps is never in
+    /// it: not one another deck's file stands for, nor one in a file named by
+    /// hand, nor one whose file couldn't be removed.
+    @Test func aDeckThatIsNotDeletedIsNotRecordedAsDeleted() throws {
+        let (store, root) = try library()
+        defer { try? FileManager.default.removeItem(at: root) }
+        func recorded() throws -> [String: Date] { try LampPresentationDeckSync.deletions(in: root).deletedAt }
+        let earlier = Date(timeIntervalSince1970: 1_000), now = Date(timeIntervalSince1970: 2_000)
+        let own = try store.save(deck("a/b", title: "Easter Talk"))
+        try FileManager.default.moveItem(at: own, to: store.decksDirectoryURL.appendingPathComponent("Easter.lampdeck"))
+        #expect(throws: LampPresentationDeckStoreError.inAnotherFile("Easter Talk", filename: "Easter.lampdeck")) {
+            try store.deleteEverywhere(id: "a/b", at: now)
+        }
+        try store.save(deck("a_b", title: "Good Friday"))
+        #expect(throws: LampPresentationDeckStoreError.notDeleted("Easter Talk", holding: "Good Friday")) {
+            try store.deleteEverywhere(id: "a/b", at: now)
+        }
+        #expect(try recorded() == [:])
+        for before in [nil, earlier] {
+            if let before { try LampPresentationDeckSync.recordDeletion(of: "a_b", in: root, at: before) }
+            #expect(throws: CocoaError.self) {
+                try store.deleteEverywhere(id: "a_b", at: now) { _ in throw CocoaError(.fileWriteNoPermission) }
+            }
+            #expect(try recorded() == (before.map { ["a_b": $0] } ?? [:]))
+        }
+        #expect(try store.deck(id: "a_b")?.title == "Good Friday")
+    }
+
+    /// A stop between the record and the removal leaves a file the next pass
+    /// removes. The other way about, another device's copy would come back.
+    @Test func aDeletionIsRecordedBeforeTheFileGoes() throws {
+        let (store, root) = try library()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let url = try store.save(deck("sunday", title: "Sunday")), now = Date().addingTimeInterval(60)
+        // Stopped here.
+        var recorded: [String: Date]?, removed: String?
+        try store.deleteEverywhere(id: "sunday", at: now) { file in
+            recorded = try LampPresentationDeckSync.deletions(in: root).deletedAt
+            removed = file.lastPathComponent
+        }
+        #expect(recorded == ["sunday": now] && removed == url.lastPathComponent)
+        #expect(try LampPresentationDeckSync.applyDeletions(.init(), in: root) == ["sunday"])
+        #expect(!FileManager.default.fileExists(atPath: url.path))
+        // Gone already, it's recorded for the copies elsewhere.
+        try store.deleteEverywhere(id: "monday", at: now)
+        #expect(try LampPresentationDeckSync.deletions(in: root).deletedAt == ["sunday": now, "monday": now])
+        let real = try store.save(deck("friday", title: "Friday"))
+        try store.deleteEverywhere(id: "friday")
+        #expect(!FileManager.default.fileExists(atPath: real.path))
+    }
+
     // MARK: - Deletions from elsewhere
+
+    /// Its deck deleted on another device, a version kept beside it stays,
+    /// and so do the pictures it shows.
+    @Test func aKeptVersionOutlivesItsDecksDeletion() throws {
+        let (store, root) = try library()
+        defer { try? FileManager.default.removeItem(at: root) }
+        func showing(_ picture: String) -> LampPresentationDeck {
+            var shown = deck("sunday", title: picture)
+            shown.slides[0].blocks.append(.init(kind: .image, assetPath: "Assets/\(picture)", altText: "A picture"))
+            return shown
+        }
+        try FileManager.default.createDirectory(at: store.assetsDirectoryURL, withIntermediateDirectories: true)
+        for name in ["theirs.png", "mine.png"] {
+            try Data(name.utf8).write(to: store.assetsDirectoryURL.appendingPathComponent(name))
+        }
+        try store.save(showing("theirs.png"))
+        try #require(try store.save(showing("mine.png"), madeFrom: nil) == ["sunday.lampdeck.kept"])
+        let kept = store.decksDirectoryURL.appendingPathComponent("sunday.lampdeck.kept"), words = try Data(contentsOf: kept)
+
+        var elsewhere = LampPresentationDeckDeletionLedger()
+        elsewhere.record("sunday", at: Date().addingTimeInterval(60))
+        #expect(try LampPresentationDeckSync.applyDeletions(elsewhere, in: root) == ["sunday"])
+        try store.pruneUnreferencedAssets()
+        #expect(try store.decks() == [])
+        #expect(try Data(contentsOf: kept) == words)
+        #expect(try FileManager.default.contentsOfDirectory(atPath: store.assetsDirectoryURL.path) == ["theirs.png"])
+    }
 
     /// The copy still names a writing its deck has since left.
     @Test func aCopyMadeByHandDoesNotTakeItsDeckWithADeletedWriting() throws {

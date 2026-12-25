@@ -80,7 +80,7 @@ The records are numbered as each item lands, from 0096 onwards: check origin's
   the frames and the settings schema. `render_deck` and PDF export are
   unchanged.
 - **Sync.**
-  - `referencedAssetNames` and `importAssets` gain the design files in the same
+  - `referencedAssetNames` and `stageAssets` gain the design files in the same
     commit that first writes them.
   - Page sources become a source asset class that phones don't fetch.
   - Asset names are fingerprinted, since the assets folder is flat and shared.

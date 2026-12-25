@@ -686,24 +686,7 @@ public extension LampWritingImport {
                     assets[name] = directory.appendingPathComponent(path)
                     assetFingerprints[name] = fingerprint
                 }
-                for slide in deck.slides.indices {
-                    for block in deck.slides[slide].blocks.indices {
-                        if let path = deck.slides[slide].blocks[block].assetPath, let name = renamed[path] {
-                            deck.slides[slide].blocks[block].assetPath = name
-                        }
-                        if let path = deck.slides[slide].blocks[block].video, let name = renamed[path] {
-                            deck.slides[slide].blocks[block].video = name
-                        }
-                        if let path = deck.slides[slide].blocks[block].clip?.assetPath, let name = renamed[path] {
-                            deck.slides[slide].blocks[block].clip?.source = name
-                        }
-                    }
-                    // A design's still, stored under its new name as a
-                    // block's picture is (record 0125).
-                    if let path = deck.slides[slide].design?.drawnStill, let name = renamed[path] {
-                        deck.slides[slide].design?.still = name
-                    }
-                }
+                deck = deck.renamingAssets(renamed)
                 // The validator's warnings as well as its errors: a deck
                 // that imports can still lose what the source showed.
                 for issue in LampPresentationDeckValidator.validate(deck) {

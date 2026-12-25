@@ -2,7 +2,7 @@
 
 Status: Accepted, 2026-12-01. Core: `LampPresentationSlide.assetPaths`,
 asked by `LampPresentationDeck.referencedAssetNames` (and so the prune and
-`LampPresentationLargeAssets.wanted`), `LampPresentationDeckStore.importAssets`
+`LampPresentationLargeAssets.wanted`), `LampPresentationDeckStore.stageAssets`
 and the writing import's deck plan; held by
 `LampPresentationSlideAssetPathsTests`. The slide design layer plan's item 8
 (`../SlideDesignLayerPlan.md`), its third core commit, and the Mac's
