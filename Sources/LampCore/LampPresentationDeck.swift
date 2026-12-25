@@ -988,6 +988,9 @@ public enum LampPresentationDeckStoreError: LocalizedError, Equatable {
     case notDeleted(String, holding: String?)
     /// The deck to delete is only in a file made or renamed by hand.
     case inAnotherFile(String, filename: String)
+    /// The file holds a version its writer had not seen, which could not be
+    /// kept beside it, so nothing was saved over it.
+    case otherVersionNotKept(String, reason: String)
 
     public var errorDescription: String? {
         switch self {
@@ -1004,6 +1007,9 @@ public enum LampPresentationDeckStoreError: LocalizedError, Equatable {
         case .inAnotherFile(let deck, let filename):
             return "\u{201C}\(deck)\u{201D} wasn\u{2019}t deleted: it\u{2019}s in \u{201C}\(filename)\u{201D}, "
                 + "a file that was copied or renamed by hand. Delete that file to remove it."
+        case .otherVersionNotKept(let deck, let reason):
+            return "\u{201C}\(deck)\u{201D} wasn\u{2019}t saved. Your library has another version of it, which Lamp "
+                + "couldn\u{2019}t keep beside it and so left as it was. \(reason)"
         }
     }
 }

@@ -50,6 +50,9 @@ public struct LampExclusivePlacement: Sendable {
         /// where neither of the others is supported, and only once the place
         /// is seen empty.
         public var plainRename: @Sendable (_ from: String, _ to: String) -> Int32
+        /// Swaps two files. Unsupported unless set, as for a volume that
+        /// has none; `system` has the platform's.
+        package var swap: @Sendable (_ one: String, _ other: String) -> Int32 = { _, _ in ENOTSUP }
 
         public init(
             rename: @escaping @Sendable (String, String) -> Int32,
@@ -61,16 +64,62 @@ public struct LampExclusivePlacement: Sendable {
             self.plainRename = plainRename
         }
 
-        public static let system = Moves(
-            rename: LampPlatformFile.renameExclusive,
-            link: LampPlatformFile.link
-        )
+        public static let system: Moves = {
+            var moves = Moves(rename: LampPlatformFile.renameExclusive, link: LampPlatformFile.link)
+            moves.swap = LampPlatformFile.swap
+            return moves
+        }()
 
         /// Publish only where nothing is. The caller removes the staging
         /// name afterwards since a hard link leaves both names in place.
         package func moveExclusively(_ from: URL, to destination: URL) -> Int32 {
             let failure = rename(from.path, destination.path)
             return LampExclusivePlacement.isUnsupported(failure) ? link(from.path, destination.path) : failure
+        }
+
+        /// What became of a file put in another's place.
+        package enum Replacement: Equatable, Sendable {
+            case replaced
+            /// Another file than the one expected was there. It is still
+            /// there, and the staged one is not.
+            case foundAnother
+        }
+
+        /// Puts `staged` in the place of the file `expected` describes, and
+        /// removes it otherwise. One another writer put there meanwhile
+        /// comes out in the swap and goes back. Where the volume can't swap,
+        /// the place is looked at just before the rename, and a file put
+        /// there in that instant is lost.
+        ///
+        /// Another file yet, put there before the first went back, is handed
+        /// to `displaced`: its place is the first one's again.
+        package func replace(
+            _ expected: LampFileIdentity, at place: URL, with staged: URL, displaced: (URL) throws -> Void
+        ) throws -> Replacement {
+            func same(_ url: URL, as file: LampFileIdentity) -> Bool {
+                (try? LampFileIdentity(regularFileAt: url))?.isTheSameFile(as: file) == true
+            }
+            func check(_ failure: Int32) throws {
+                guard failure == 0 else { throw POSIXError(POSIXErrorCode(rawValue: failure) ?? .EIO) }
+            }
+            var spare = true
+            defer { if spare { try? FileManager.default.removeItem(at: staged) } }
+            let incoming = try LampFileIdentity(regularFileAt: staged)
+            guard same(place, as: expected) else { return .foundAnother }
+            let failure = swap(staged.path, place.path)
+            if failure == ENOENT { return .foundAnother }
+            if LampExclusivePlacement.isUnsupported(failure) {
+                try check(plainRename(staged.path, place.path))
+                return .replaced
+            }
+            try check(failure)
+            if same(staged, as: expected) { return .replaced }
+            // From here what is staged is the other writer's.
+            spare = false
+            try check(swap(staged.path, place.path))
+            if !same(staged, as: incoming) { try displaced(staged) }
+            spare = true
+            return .foundAnother
         }
     }
 
@@ -261,7 +310,7 @@ public struct LampExclusivePlacement: Sendable {
 
     /// The `errno` a volume answers for a call it does not support.
     /// `ENOSYS` is a C library without `renameat2`.
-    private static func isUnsupported(_ failure: Int32) -> Bool {
+    fileprivate static func isUnsupported(_ failure: Int32) -> Bool {
         failure == ENOTSUP || failure == EINVAL || failure == EPERM || failure == EOPNOTSUPP || failure == ENOSYS
     }
 

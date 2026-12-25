@@ -462,6 +462,13 @@ public struct LampSyncLibrarySide: LampSyncSourceLibrary {
             return revision == (try? LampDatabaseFileRevision(url: file))
         }
 
+        private var undated: Set<LampExactID> = []
+        /// The decks taken from the server at a revision its manifest gives
+        /// no date for.
+        var undatedDecks: Set<LampExactID> { lock.withLock { undated } }
+
+        func note(undatedDeck path: String) { lock.withLock { _ = undated.insert(LampExactID(path)) } }
+
         private var damagedDecks: [(path: String, keptAs: String)] = []
         /// The deck files that stated no ID and gave way to the server's
         /// copy, and the name each is kept under beside it.
@@ -1197,10 +1204,6 @@ public struct LampSyncLibrarySide: LampSyncSourceLibrary {
         }
     }
 
-    /// How many versions of one deck are kept beside it. Lamp removes none, so
-    /// past this many a conflict waits until the person moves some.
-    static let mostKeptDecks = 1_000
-
     /// Settles a deck both sides changed: keeps the version that loses
     /// beside it and notes that name, before anything replaces it.
     @discardableResult
@@ -1219,19 +1222,8 @@ public struct LampSyncLibrarySide: LampSyncSourceLibrary {
         }
     }
 
-    /// Puts a copy of a deck's version beside the deck, under a name no
-    /// listing takes for a deck, and answers that name. A version already
-    /// kept is not kept again.
     private func keep(_ version: URL, saying words: Data, besideDeckAt home: URL) throws -> String {
-        let placement = LampExclusivePlacement(
-            stagingFolder: library.rootURL.appendingPathComponent(Self.stagingFolderName, isDirectory: true), moves: exclusiveMoves
-        )
-        for number in 1...Self.mostKeptDecks {
-            let kept = LampPresentationDeckStore.keptVersion(number, besideDeckAt: home)
-            if case .leftAlone = try placement.place(copyOf: version, at: kept),
-               !((try? Data(contentsOf: kept)).map { LampPresentationDeckStore.saysTheSame($0, words) } ?? false) { continue }
-            return kept.lastPathComponent
-        }
+        if let kept = try deckStore.keep(version, saying: words, besideDeckAt: home, moves: exclusiveMoves) { return kept }
         throw PassError.noRoomToKeepADeck(
             LampPresentationDeckStore.keptVersion(1, besideDeckAt: home).lastPathComponent, here: here
         )
@@ -1317,11 +1309,21 @@ public struct LampSyncLibrarySide: LampSyncSourceLibrary {
     private func replaceDeck(at home: URL, with url: URL, remotePath path: String) throws {
         // Hidden, and beside its place, which a rename can always reach.
         let staged = home.deletingLastPathComponent().appendingPathComponent(".installing-\(UUID().uuidString)")
-        defer { try? fileManager.removeItem(at: staged) }
-        try fileManager.copyItem(at: url, to: staged)
-        guard learned.gathered(home, at: path) else { throw LampSyncBundlePass.ChangedDuringPass() }
-        let failure = exclusiveMoves.plainRename(staged.path, home.path)
-        guard failure == 0 else { throw POSIXError(POSIXErrorCode(rawValue: failure) ?? .EIO) }
+        let held: LampFileIdentity
+        do {
+            try fileManager.copyItem(at: url, to: staged)
+            // Described first and then looked at, so a save after the look is
+            // still found once the two files are swapped.
+            held = try LampFileIdentity(regularFileAt: home)
+            guard learned.gathered(home, at: path) else { throw LampSyncBundlePass.ChangedDuringPass() }
+        } catch {
+            try? fileManager.removeItem(at: staged)
+            throw error
+        }
+        let outcome = try exclusiveMoves.replace(held, at: home, with: staged) {
+            _ = try keep($0, saying: Data(contentsOf: $0), besideDeckAt: home)
+        }
+        guard outcome == .replaced else { throw LampSyncBundlePass.ChangedDuringPass() }
     }
 
     private func installFile(from url: URL, to directory: URL, named path: String) throws {

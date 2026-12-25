@@ -55,8 +55,8 @@ struct LampSyncDeckMergeTests {
     }
 
     private func savedThere(_ name: String) -> String {
-        "\(sunday): it was changed on this Mac and on another device. The other device’s version was saved later, "
-            + "so Lamp brought it down. The one from this Mac was kept beside it, as “\(name)”."
+        "\(sunday): it was changed on this Mac and on another device. The other device’s version was sent after "
+            + "the one here was saved, so Lamp brought it down. The one from this Mac was kept beside it, as “\(name)”."
     }
 
     /// Two Macs that agreed on one deck, whose other Mac has since changed it.
@@ -281,7 +281,7 @@ struct LampSyncDeckMergeTests {
         defer { mac.remove(); other.remove() }
         let mine = try save("Mine", in: mac, at: savedLaterHere ? later : earlier)
         let folder = store(mac).decksDirectoryURL
-        for number in 1...LampSyncLibrarySide.mostKeptDecks {
+        for number in 1...LampPresentationDeckStore.mostKept {
             let name = "sunday.lampdeck.kept" + (number == 1 ? "" : "-\(number)")
             try Data("\(number)".utf8).write(to: folder.appendingPathComponent(name))
         }
@@ -293,7 +293,7 @@ struct LampSyncDeckMergeTests {
                 + "that there is no room for one more. Neither was changed. Move the files whose names start with "
                 + "“sunday.lampdeck.kept” to another folder.",
         ])
-        #expect(try kept(mac).count == LampSyncLibrarySide.mostKeptDecks)
+        #expect(try kept(mac).count == LampPresentationDeckStore.mostKept)
         try FileManager.default.removeItem(at: file(mac).appendingPathExtension("kept"))
         _ = try await mac.pass()
         #expect(try kept(mac)[".kept"] == (savedLaterHere ? theirs : mine))

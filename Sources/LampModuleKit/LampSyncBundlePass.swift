@@ -294,6 +294,12 @@ public struct LampSyncBundlePass {
         /// it is then taken in as any other. A client that keeps what loses
         /// does it now, and a throw leaves both copies where they are.
         package var givesWay: ((_ path: String, _ fetched: URL) throws -> Bool)?
+        /// Told of each copy about to be taken in where both sides changed,
+        /// by the revision it was fetched at.
+        package var takingTheirs: ((_ path: String, _ revision: String?) -> Void)?
+        /// Keeps the records on disk before a deck is sent, so that a stop
+        /// before the answer still leaves its digest there. A throw sends nothing.
+        package var beforeSending: ((_ path: String, _ records: LampSyncFileRecords) async throws -> Void)?
         /// A module can need an attachment to re-export before its planned
         /// download. Accept the same response once the library has placed it.
         package var fetchedMedia: ((String) -> (url: URL, revision: String?, digest: String)?)?
@@ -1085,6 +1091,13 @@ public struct LampSyncBundlePass {
             // under a guess; the next pass compares it.
             let kind = LampSyncFolderLayout.kind(of: path)
             do {
+                // The server can take it and the answer be lost. Only a deck
+                // needs it known: its version here would lose to that copy,
+                // which no manifest dates.
+                if kind == .deck {
+                    records.recordSending(path, in: source, digest: digest)
+                    try await gathered.beforeSending?(path, records)
+                }
                 switch try await LampSyncConditionalWrite.write(
                     fileAt: sending, to: path, in: store, condition: condition, patience: patience,
                     confirm: kind.map(confirmByReading) == true ? .reading : .revision
@@ -1516,9 +1529,10 @@ public struct LampSyncBundlePass {
                 outcome.changedDuringPass.append(path)
                 continue
             }
+            let record = records.record(path, in: source)
             switch Self.fetchedForMerge(
                 fetched: fetched, held: local[path]?.digest,
-                lastUpload: records.record(path, in: source)?.uploadedDigest,
+                lastUpload: record?.uploadedDigest, unanswered: record?.unanswered ?? [],
                 repeatsUnmerged: gathered.repeatsUnmergedRows?(path) == true
             ) {
             case .inStep:
@@ -1531,9 +1545,9 @@ public struct LampSyncBundlePass {
                 )
                 unchanged.append(path)
             case .ours:
-                // The server holds what this client last uploaded, so only
-                // this side changed: its copy goes up as it is, under the
-                // revision the plan named, and nothing is merged.
+                // The server holds what this client sent, so only this side
+                // changed: its copy goes up as it is, under the revision
+                // fetched, and nothing is merged.
                 if let held = local[path] { ahead[path] = held.url }
             case .merge:
                 // A later write has its own date. Never use the opening
@@ -1546,6 +1560,7 @@ public struct LampSyncBundlePass {
                     outcome.reconciled.append(path)
                     continue
                 }
+                gathered.takingTheirs?(path, file.revision)
                 downloaded[path] = file.url
                 digests[path] = fetched
             }
@@ -1675,8 +1690,9 @@ public struct LampSyncBundlePass {
     enum FetchedForMerge: Equatable {
         /// The server's copy is the one held here.
         case inStep
-        /// The server's copy is what this client last uploaded: it has not
-        /// changed since, and the copy here is ahead of it.
+        /// The server's copy is what this client last uploaded, or sent
+        /// without hearing of it: nobody has changed it since, and the copy
+        /// here is ahead of it.
         case ours
         case merge
     }
@@ -1687,15 +1703,20 @@ public struct LampSyncBundlePass {
     /// a revision this client recorded can be lost, as when a path is
     /// renamed, and then a change here would otherwise be merged with its
     /// own past, which for a file kept by its date can lose it.
-    /// A copy that is the one held here is agreed only if it holds nothing
-    /// new to this client (`repeatsUnmerged`).
+    /// The same of an upload whose answer never came (`unanswered`), which
+    /// only a deck has.
+    ///
+    /// Asked first is whether the copy is the one held here. It is agreed
+    /// then, whoever sent it, unless it holds something new to this client
+    /// (`repeatsUnmerged`), which only a file of notes or writings can: it
+    /// says it repeated rows it had not merged.
     /// (`Verification/SyncMerge.lean`: `fetchedForMerge`.)
     static func fetchedForMerge(
-        fetched: String?, held: String?, lastUpload: String?, repeatsUnmerged: Bool
+        fetched: String?, held: String?, lastUpload: String?, unanswered: [String], repeatsUnmerged: Bool
     ) -> FetchedForMerge {
         guard let fetched else { return .merge }
         if fetched == held { return repeatsUnmerged ? .merge : .inStep }
-        if fetched == lastUpload { return .ours }
+        if fetched == lastUpload || unanswered.contains(fetched) { return .ours }
         return .merge
     }
 }

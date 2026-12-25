@@ -67,6 +67,13 @@ public struct LampFileIdentity: Codable, Equatable, Sendable {
         self.init(info)
     }
 
+    /// Whether this is the file `other` was, with the same words in it, for a
+    /// file that may have been renamed since: that moves its change time.
+    package func isTheSameFile(as other: Self) -> Bool {
+        device == other.device && inode == other.inode && size == other.size
+            && modifiedSeconds == other.modifiedSeconds && modifiedNanoseconds == other.modifiedNanoseconds
+    }
+
     public init(url: URL) throws {
         var info = stat()
         let result = url.withUnsafeFileSystemRepresentation { path in

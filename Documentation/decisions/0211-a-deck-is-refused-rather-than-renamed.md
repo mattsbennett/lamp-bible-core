@@ -62,6 +62,9 @@ same agent would make another.
   Lamp never syncs, lists or removes a kept version, so each conflict adds at
   most one, none twice, and at a thousand for one deck the next conflict waits
   until some are moved.
+- Slide Studio's save, and a deck opened from a file, keep in the same way a
+  version they weren't made from. Where it can't be kept, the save is refused
+  and the work held as a draft.
 - A file renamed or copied by hand is left alone and not synced. Deleting its
   deck says which file it is in.
 - The phone's mirror of the server's decks still writes by name.

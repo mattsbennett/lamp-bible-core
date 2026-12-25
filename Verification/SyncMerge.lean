@@ -6208,6 +6208,54 @@ theorem aConflictKeepsOneVersionOnce (s : DeckSides) (savedLaterHere : Bool) (on
   by_cases same : s.here = s.server <;> cases savedLaterHere <;>
     simp [settleDeck, deckConflict, same, once, kept]
 
+/-! ### Saving a deck over a file another writer may have changed
+
+`LampPresentationDeckStore.save(_:madeFrom:)`: an editor saves the deck it
+made from `base`, the version it last read or wrote. Sync, or another window,
+can have put another version in the file since, which no other device need
+hold by then. -/
+
+inductive DeckSave where
+  | saves | keepsThenSaves | leaves
+  deriving DecidableEq, Repr
+
+-- `held` is what the file says now, nothing where there is no file. `room` is
+-- whether another version can be kept beside it.
+def deckSave (held base : Option Nat) (mine : Nat) (room : Bool) : DeckSave :=
+  match held with
+  | none => .saves
+  | some h => if base = some h ∨ h = mine then .saves else if room then .keepsThenSaves else .leaves
+
+structure DeckFile where
+  held : Option Nat
+  kept : List Nat
+  deriving DecidableEq, Repr
+
+def saveDeck (f : DeckFile) (base : Option Nat) (mine : Nat) (room : Bool) : DeckFile :=
+  match f.held, deckSave f.held base mine room with
+  | some h, .keepsThenSaves => ⟨some mine, keepVersion h f.kept⟩
+  | _, .leaves => f
+  | _, _ => ⟨some mine, f.kept⟩
+
+-- What the file said is still in it or beside it, unless the writer had read
+-- it and saved over it knowingly.
+theorem aSaveDropsNoVersionItsWriterHadNotSeen (f : DeckFile) (base : Option Nat) (mine h : Nat) (room : Bool)
+    (held : f.held = some h) (unseen : base ≠ some h) :
+    (saveDeck f base mine room).held = some h ∨ h ∈ (saveDeck f base mine room).kept := by
+  by_cases same : h = mine <;> cases room <;>
+    simp [saveDeck, deckSave, held, unseen, same, aVersionIsKept]
+
+-- With nowhere to keep it, nothing is changed.
+theorem aVersionWithNoRoomIsNotSavedOver (f : DeckFile) (base : Option Nat) (mine h : Nat)
+    (held : f.held = some h) (unseen : base ≠ some h) (other : h ≠ mine) :
+    saveDeck f base mine false = f := by
+  simp [saveDeck, deckSave, held, unseen, other]
+
+-- A writer whose own save is still there keeps nothing.
+theorem anUndisturbedSaveKeepsNothing (f : DeckFile) (mine next : Nat) (room : Bool) :
+    (saveDeck ⟨some mine, f.kept⟩ (some mine) next room).kept = f.kept := by
+  simp [saveDeck, deckSave]
+
 -- A copy no library deletes survives any tombstone and goes back up, which
 -- supersedes the tombstone; the plan never asks for a deletion the library
 -- refuses, which would be refused again on every pass.
@@ -6834,28 +6882,56 @@ inductive FetchedForMerge where
   | inStep | ours | merge
   deriving DecidableEq, Repr
 
-def fetchedForMerge (fetched : Option Nat) (held lastUpload : Option Nat)
+-- `unanswered` is what this client sent since, of which it never heard: only
+-- a deck has any. `repeatsUnmerged` says the file held repeats rows it never
+-- merged: only one of notes or writings does. A copy equal to the one held is
+-- judged first, by that alone, whoever sent it.
+def fetchedForMerge (fetched : Option Nat) (held lastUpload : Option Nat) (unanswered : List Nat)
     (repeatsUnmerged : Bool := false) : FetchedForMerge :=
   match fetched with
   | none => .merge
   | some f =>
     if held = some f then (if repeatsUnmerged then .merge else .inStep)
-    else if lastUpload = some f then .ours else .merge
+    else if lastUpload = some f ∨ f ∈ unanswered then .ours else .merge
 
 -- The server's copy being what this client last uploaded means nothing changed
 -- there, so a change here is never merged with its own past.
 theorem aServerCopyThisClientUploadedIsNeverMergedOver (f : Nat) (held : Option Nat)
-    (h : held ≠ some f) : fetchedForMerge (some f) held (some f) = .ours := by
+    (unanswered : List Nat) (h : held ≠ some f) : fetchedForMerge (some f) held (some f) unanswered = .ours := by
   simp [fetchedForMerge, h]
 
+-- Nor does its being one this client sent and never heard was taken.
+theorem anUnansweredUploadIsNeverMergedOver (f : Nat) (held lastUpload : Option Nat) (unanswered : List Nat)
+    (sent : f ∈ unanswered) (h : held ≠ some f) : fetchedForMerge (some f) held lastUpload unanswered = .ours := by
+  simp [fetchedForMerge, h, sent]
+
 -- And a copy changed elsewhere is merged, never written over.
-theorem aCopyChangedElsewhereIsMerged (f : Nat) (held lastUpload : Option Nat)
-    (h1 : held ≠ some f) (h2 : lastUpload ≠ some f) : fetchedForMerge (some f) held lastUpload = .merge := by
-  simp [fetchedForMerge, h1, h2]
+theorem aCopyChangedElsewhereIsMerged (f : Nat) (held lastUpload : Option Nat) (unanswered : List Nat)
+    (h1 : held ≠ some f) (h2 : lastUpload ≠ some f) (h3 : f ∉ unanswered) :
+    fetchedForMerge (some f) held lastUpload unanswered = .merge := by
+  simp [fetchedForMerge, h1, h2, h3]
+
+-- Whether a copy here differs from what the server is known to have been
+-- sent. Put back to the last upload it still does where others went since
+-- with no answer, as the server may hold one of those.
+def changedSinceUpload (held : Nat) (lastUpload : Option Nat) (unanswered : List Nat) : Bool :=
+  lastUpload ≠ some held || unanswered.any (· ≠ held)
+
+-- So whatever unanswered upload the server took, the copy here that differs
+-- from it is planned as a change and goes up, never replaced by it.
+theorem aCopyPutBackGoesUp (held sent : Nat) (lastUpload : Option Nat) (unanswered : List Nat)
+    (there : sent ∈ unanswered) (h : sent ≠ held) :
+    changedSinceUpload held lastUpload unanswered = true
+      ∧ fetchedForMerge (some sent) (some held) lastUpload unanswered = .ours := by
+  refine ⟨?_, ?_⟩
+  · simp only [changedSinceUpload, Bool.or_eq_true, List.any_eq_true]
+    exact .inr ⟨sent, there, by simpa using h⟩
+  · simp [fetchedForMerge, there, Ne.symm h]
 
 -- Nor is a version agreed because this client repeated it.
-theorem aRepeatedVersionIsMergedNotAgreed (f : Nat) (lastUpload read agreed : Option Nat) (different : read ≠ agreed) :
-    fetchedForMerge (some f) (some f) lastUpload (repeatsUnmergedRows true read agreed false) = .merge := by
+theorem aRepeatedVersionIsMergedNotAgreed (f : Nat) (lastUpload read agreed : Option Nat) (unanswered : List Nat)
+    (different : read ≠ agreed) :
+    fetchedForMerge (some f) (some f) lastUpload unanswered (repeatsUnmergedRows true read agreed false) = .merge := by
   simp [fetchedForMerge, repeatsUnmergedRows, repeatsServerRows, different]
 
 inductive FormatFourCopy where
@@ -8030,6 +8106,9 @@ def optNat : Option Nat → String
   | none => "-"
   | some n => toString n
 
+def digestList (digests : List Nat) : String :=
+  if digests.isEmpty then "-" else "+".intercalate (digests.map toString)
+
 def decisionName : Decision → String
   | .local => "local" | .incoming => "incoming" | .conflict => "conflict"
 
@@ -8727,6 +8806,12 @@ def localDeletionName : LocalDeletion → String
       let settled := match deckConflict same later with
         | .none => "none" | .sendsOurs => "sendsOurs" | .takesTheirs => "takesTheirs"
       IO.println <| conformanceLine "deckConflict" [toString same, toString later, settled]
+  for held in [none, some 1, some 2, some 3] do
+    for base in [none, some 1] do
+      for room in [true, false] do
+        let file := saveDeck ⟨held, []⟩ base 2 room
+        IO.println <| conformanceLine "deckSave"
+          [optNat held, optNat base, toString room, optNat file.held, digestList file.kept]
 
 -- One copy of a review over marks 1 and 2 and a clearance 10 of mark 1, as
 -- a copy really is: a retired mark is not held, and neither is a clearance
@@ -9203,11 +9288,18 @@ def bundleCopies : List BundleCopy :=
   for fetched in [none, some 1, some 2] do
     for held in [none, some 1, some 3] do
       for lastUpload in [none, some 1, some 2] do
-        for repeatsUnmerged in [true, false] do
-          IO.println <| conformanceLine "fetchedForMerge"
-            [optNat fetched, optNat held, optNat lastUpload, toString repeatsUnmerged,
-             match fetchedForMerge fetched held lastUpload repeatsUnmerged with
-             | .inStep => "inStep" | .ours => "ours" | .merge => "merge"]
+        for unanswered in [[], [1], [3, 1], [3, 4]] do
+          for repeatsUnmerged in [true, false] do
+            IO.println <| conformanceLine "fetchedForMerge"
+              [optNat fetched, optNat held, optNat lastUpload, digestList unanswered, toString repeatsUnmerged,
+               match fetchedForMerge fetched held lastUpload unanswered repeatsUnmerged with
+               | .inStep => "inStep" | .ours => "ours" | .merge => "merge"]
+  for held in [1, 2] do
+    for lastUpload in [none, some 1, some 2] do
+      for unanswered in [[], [1], [2], [2, 1]] do
+        IO.println <| conformanceLine "changedSinceUpload"
+          [toString held, optNat lastUpload, digestList unanswered,
+           toString (changedSinceUpload held lastUpload unanswered)]
   for versions in [true, false] do
     for outcome in [WriteOutcome.written 4, .writtenUnconfirmed, .refused] do
       IO.println <| conformanceLine "formatFourMoveStep"

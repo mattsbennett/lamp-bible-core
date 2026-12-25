@@ -1,0 +1,186 @@
+import Foundation
+import Testing
+@testable import LampCore
+@testable import LampModuleKit
+
+/// Saving a deck over a file that may have changed since its writer read it.
+struct LampPresentationDeckKeptTests {
+    private struct Fixture {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("lamp-kept-\(UUID().uuidString)")
+        var store: LampPresentationDeckStore { .init(rootURL: root) }
+        var home: URL { store.deckFileURL(for: "sunday") }
+        func remove() { try? FileManager.default.removeItem(at: root) }
+        /// What each file in the decks folder says its title is.
+        func titles() throws -> [String: String?] {
+            try FileManager.default.contentsOfDirectory(atPath: store.decksDirectoryURL.path).reduce(into: [:]) {
+                $0[$1] = LampPresentationDeckStore.stated(
+                    in: try Data(contentsOf: store.decksDirectoryURL.appendingPathComponent($1)))?.title
+            }
+        }
+    }
+
+    private func deck(_ title: String, notes: String = "", follows: Bool = false) -> LampPresentationDeck {
+        LampPresentationDeck(
+            id: "sunday", title: title,
+            slides: [.init(
+                id: "slide", layout: .title, blocks: [.init(id: "block", kind: .title, text: title)], speakerNotes: notes
+            )],
+            speakerNotesSource: follows ? .manuscript : nil
+        )
+    }
+
+    @Test func aFileNobodyElseChangedIsJustSaved() throws {
+        let fixture = Fixture()
+        defer { fixture.remove() }
+        #expect(try fixture.store.save(deck("One"), madeFrom: nil) == [])
+        #expect(try fixture.store.save(deck("Two"), madeFrom: deck("One")) == [])
+        #expect(try fixture.titles() == ["sunday.lampdeck": "Two"])
+        #expect(try Data(contentsOf: fixture.home) == fixture.store.encoded(deck("Two")))
+        #expect(try fixture.store.deck(id: "sunday")?.title == "Two")
+    }
+
+    /// By `base`, or by no knowledge of any version there.
+    @Test(arguments: [true, false])
+    func aVersionPutThereSinceIsKept(knew: Bool) throws {
+        let fixture = Fixture()
+        defer { fixture.remove() }
+        try fixture.store.save(deck("Theirs"))
+        let date = Date(timeIntervalSince1970: 1_000)
+        try FileManager.default.setAttributes([.modificationDate: date], ofItemAtPath: fixture.home.path)
+        #expect(try fixture.store.save(deck("Mine"), madeFrom: knew ? deck("Agreed") : nil) == ["sunday.lampdeck.kept"])
+        #expect(try fixture.titles() == ["sunday.lampdeck": "Mine", "sunday.lampdeck.kept": "Theirs"])
+        // It says when those words were saved.
+        #expect(LampFileModification.date(of: fixture.home.appendingPathExtension("kept")) == date)
+        // Said once: the next save knows what is there.
+        #expect(try fixture.store.save(deck("Mine again"), madeFrom: deck("Mine")) == [])
+        #expect(try fixture.store.deck(id: "sunday")?.title == "Mine again")
+    }
+
+    /// The same words need no second copy, and nor do notes Lamp works out
+    /// from the writing. The author's own notes do.
+    @Test func onlyWordsOfItsOwnMakeAnotherVersion() throws {
+        let fixture = Fixture()
+        defer { fixture.remove() }
+        try fixture.store.save(deck("Mine"))
+        #expect(try fixture.store.save(deck("Mine"), madeFrom: deck("Agreed")) == [])
+        try fixture.store.save(deck("Agreed", notes: "Worked out again", follows: true))
+        #expect(try fixture.store.save(deck("Mine", follows: true), madeFrom: deck("Agreed", notes: "First", follows: true)) == [])
+        try fixture.store.save(deck("Agreed", notes: "Typed"))
+        #expect(try fixture.store.save(deck("Mine"), madeFrom: deck("Agreed")) == ["sunday.lampdeck.kept"])
+        #expect(try fixture.store.save(deck("Mine", follows: true), madeFrom: deck("Mine", follows: true)) == ["sunday.lampdeck.kept-2"])
+    }
+
+    /// Of a later Lamp, say. A file that states no ID is replaced, and
+    /// another deck's is refused, as by any save.
+    @Test func aVersionThisLampCannotReadIsKept() throws {
+        let fixture = Fixture()
+        defer { fixture.remove() }
+        try fixture.store.save(deck("Agreed"))
+        try Data(#"{"id":"sunday","title":"Later","slides":[{"layout":"unheardOf"}]}"#.utf8).write(to: fixture.home)
+        #expect(try fixture.store.save(deck("Mine"), madeFrom: deck("Agreed")) == ["sunday.lampdeck.kept"])
+        try Data(#"{"id":"sun"#.utf8).write(to: fixture.home)
+        #expect(try fixture.store.save(deck("Mine"), madeFrom: deck("Agreed")) == [])
+        #expect(try fixture.titles() == ["sunday.lampdeck": "Mine", "sunday.lampdeck.kept": "Later"])
+        let other = Data(#"{"id":"SUNDAY?","title":"Another"}"#.utf8)
+        try other.write(to: fixture.home)
+        #expect(throws: LampPresentationDeckStoreError.fileHoldsAnotherDeck(saving: "Mine", holding: "Another")) {
+            try fixture.store.save(deck("Mine"), madeFrom: deck("Agreed"))
+        }
+        #expect(try Data(contentsOf: fixture.home) == other)
+    }
+
+    @Test func aVersionThatCannotBeKeptIsNotSavedOver() throws {
+        let fixture = Fixture()
+        defer { fixture.remove() }
+        try fixture.store.save(deck("Theirs"))
+        let theirs = try Data(contentsOf: fixture.home)
+        // No permission.
+        var refusing = LampExclusivePlacement.Moves.system
+        refusing.rename = { _, _ in EACCES }
+        let error = #expect(throws: LampPresentationDeckStoreError.self) {
+            try fixture.store.save(deck("Mine"), madeFrom: deck("Agreed"), moves: refusing)
+        }
+        #expect(error?.localizedDescription.hasPrefix(
+            "“Mine” wasn’t saved. Your library has another version of it, which Lamp couldn’t keep beside it and so left as it was. "
+        ) == true)
+        #expect(try fixture.titles() == ["sunday.lampdeck": "Theirs"])
+        // No room.
+        for number in 1...LampPresentationDeckStore.mostKept {
+            try Data("\(number)".utf8).write(to: LampPresentationDeckStore.keptVersion(number, besideDeckAt: fixture.home))
+        }
+        #expect(throws: LampPresentationDeckStoreError.otherVersionNotKept("Mine", reason: "Lamp has kept so many versions "
+            + "beside it that there is no room for one more. Move the files whose names start with “sunday.lampdeck.kept” "
+            + "to another folder.")) {
+            try fixture.store.save(deck("Mine"), madeFrom: deck("Agreed"))
+        }
+        #expect(try Data(contentsOf: fixture.home) == theirs)
+        let hidden = try FileManager.default.contentsOfDirectory(atPath: fixture.store.decksDirectoryURL.path)
+            .filter { $0.hasPrefix(".") }
+        #expect(hidden == [])
+    }
+
+    /// Another writer saves in the instant between the look and the move,
+    /// where nothing was or over what was.
+    @Test(arguments: [true, false])
+    func aVersionPutThereAsItIsSavedIsKept(wasThere: Bool) throws {
+        let fixture = Fixture()
+        defer { fixture.remove() }
+        if wasThere { try fixture.store.save(deck("Agreed")) } else {
+            try FileManager.default.createDirectory(at: fixture.store.decksDirectoryURL, withIntermediateDirectories: true)
+        }
+        let theirs = try fixture.store.encoded(deck("Theirs")), home = fixture.home
+        let system = LampExclusivePlacement.Moves.system, first = Once()
+        var moves = system
+        moves.swap = { one, other in
+            if first.take() { try? theirs.write(to: home, options: .atomic) }
+            return system.swap(one, other)
+        }
+        moves.rename = { one, other in
+            if !wasThere, first.take() { try? theirs.write(to: home, options: .atomic) }
+            return system.rename(one, other)
+        }
+        #expect(try fixture.store.save(deck("Mine"), madeFrom: wasThere ? deck("Agreed") : nil, moves: moves) == ["sunday.lampdeck.kept"])
+        #expect(try fixture.titles() == ["sunday.lampdeck": "Mine", "sunday.lampdeck.kept": "Theirs"])
+    }
+
+    /// As on a server's volume, where the look is all there is.
+    @Test func aVolumeThatCannotSwapKeepsAVersionItSees() throws {
+        let fixture = Fixture()
+        defer { fixture.remove() }
+        try fixture.store.save(deck("Theirs"))
+        var moves = LampExclusivePlacement.Moves.system
+        moves.swap = { _, _ in ENOTSUP }
+        #expect(try fixture.store.save(deck("Mine"), madeFrom: deck("Agreed"), moves: moves) == ["sunday.lampdeck.kept"])
+        #expect(try fixture.titles() == ["sunday.lampdeck": "Mine", "sunday.lampdeck.kept": "Theirs"])
+    }
+
+    @Test func whatIsSaidNamesTheFile() {
+        #expect(LampPresentationDeckStore.keptNotice(of: deck("Easter"), was: "changed elsewhere.", keptAs: []) == nil)
+        #expect(LampPresentationDeckStore.keptNotice(of: deck("Easter"), was: "changed elsewhere.", keptAs: ["sunday.lampdeck.kept"])
+            == "“Easter” changed elsewhere. The other version was kept beside it, as “sunday.lampdeck.kept”.")
+    }
+
+    /// The reason pictures are no longer cleared names the file to move.
+    @Test func anUnreadableKeptVersionIsNamedWhenPicturesAreCleared() throws {
+        let fixture = Fixture()
+        defer { fixture.remove() }
+        try fixture.store.save(deck("Sunday"))
+        let assets = fixture.store.assetsDirectoryURL
+        try FileManager.default.createDirectory(at: assets, withIntermediateDirectories: true)
+        try Data("x".utf8).write(to: assets.appendingPathComponent("loose.jpg"))
+        try Data(#"{"id":"sunday"}"#.utf8).write(to: fixture.home.appendingPathExtension("kept"))
+        let error = #expect(throws: LampPresentationAssetFiles.UnreadableDeck.self) {
+            try fixture.store.pruneUnreferencedAssets()
+        }
+        #expect(error?.filename == "sunday.lampdeck.kept")
+        #expect(error?.localizedDescription.hasPrefix(
+            "“sunday.lampdeck.kept” can’t be read, so no unused pictures were removed. ") == true)
+        #expect(try FileManager.default.contentsOfDirectory(atPath: assets.path) == ["loose.jpg"])
+    }
+
+    private final class Once: @unchecked Sendable {
+        private let lock = NSLock()
+        private var taken = false
+        func take() -> Bool { lock.withLock { defer { taken = true }; return !taken } }
+    }
+}

@@ -326,6 +326,10 @@ public struct LampSyncLibraryPass {
     /// What passes that threw had removed, by library as `running` names it.
     private static var unreported: [Data: LampSyncPassRemovals] = [:]
 
+    /// What passes that threw had settled and not said, in the same way. Gone
+    /// if the app stops first: the kept file is then all that says it.
+    private static var unsaid: [Data: [String]] = [:]
+
     private static var lastAdoption: [LampExactID: LampLibrary.EditableModuleAdoption] = [:]
 
     private func keepUnreported(_ removals: LampSyncPassRemovals, for key: Data) {
@@ -461,6 +465,11 @@ public struct LampSyncLibraryPass {
         // What the pass learns while installing, which it cannot write to the
         // records itself: the pass holds those exclusively while it runs.
         let learned = LampSyncLibrarySide.Learned()
+        defer {
+            if !returnsResult {
+                Self.unsaid[key, default: []] += settledDecks(learned).filter { Self.unsaid[key]?.contains($0) != true }
+            }
+        }
         // Copied out before the pass, which holds `records` exclusively while
         // it runs. Inverted for the pass: a tombstone names a module path and
         // deleting the set behind it needs the set's own ID.
@@ -647,6 +656,28 @@ public struct LampSyncLibraryPass {
                         source: source, store: .init(rootURL: library.rootURL), here: here,
                         read: gathered.readDecks, into: &files
                     )
+                }
+                files.takingTheirs = { [members = manifest] path, revision in
+                    guard LampSyncFolderLayout.kind(of: path) == .deck else { return }
+                    let entry = members.entry(at: path)
+                    if entry?.presentSince == nil || !LampSyncConditionalWrite.namesSameRevision(entry?.revision, revision) {
+                        learned.note(undatedDeck: path)
+                    }
+                }
+                // As they were at the start but for this, so that a stop
+                // leaves the rest to be found again as it always was.
+                var kept = loaded
+                files.beforeSending = { path, current in
+                    if loaded == nil {
+                        // Nothing on disk to leave alone: as a pass that throws saves them.
+                        kept = agreedAtStart
+                        kept?.sources[source, default: .init()].files = current.sources[source]?.files ?? [:]
+                    } else {
+                        kept?.sources[source, default: .init()].files[path, default: .init()].unanswered
+                            = current.record(path, in: source)?.unanswered
+                    }
+                    guard let kept else { return }
+                    try await Self.saveRecords(kept, inLibraryAt: recordsRoot, fileManager: recordsFiles, holding: holdWhileSavingRecords)
                 }
                 files.revisionMismatch = { [log] path, listed, received in
                     log(.warning, "The server used different revision tags or the module changed since the listing.",
@@ -883,8 +914,9 @@ public struct LampSyncLibraryPass {
             outcome.deferred.append(contentsOf: unansweredDecks)
             // One whose date alone moved leaves nothing to start another pass.
             outcome.deferred.append(contentsOf: outcome.changedDuringPass.filter { LampSyncFolderLayout.kind(of: $0) == .deck })
-            reportDamagedDecks(damagedDecks, replaced: learned.replacedDecks, in: &outcome)
-            reportKeptDecks(learned.keptDecks, in: &outcome)
+            reportDamagedDecks(damagedDecks, replaced: learned.replacedDecks.map(\.path), in: &outcome)
+            let settled = settledDecks(learned)
+            outcome.failures += settled + (Self.unsaid.removeValue(forKey: key) ?? []).filter { !settled.contains($0) }
         }
         // Wait for imports and retries to finish. Nothing in this report
         // feeds the file plan, the removal queue or the committed manifest.
@@ -945,19 +977,13 @@ public struct LampSyncLibraryPass {
         )
     }
 
-    /// Says of each deck file that states no ID what became of it: the
-    /// server's copy took its place, or it stays as it is.
+    /// Says of each deck file that states no ID and stays as it is that it
+    /// does. One the server's copy replaced is said in `settledDecks`.
     private func reportDamagedDecks(
-        _ damaged: [LampSyncLocalFiles.Unreadable], replaced: [(path: String, keptAs: String)],
-        in outcome: inout LampSyncBundlePass.Outcome
+        _ damaged: [LampSyncLocalFiles.Unreadable], replaced: [String], in outcome: inout LampSyncBundlePass.Outcome
     ) {
-        for (path, keptAs) in replaced {
-            outcome.failures.append("\(path): its file on \(here) was damaged, so Lamp brought back the server\u{2019}s copy. "
-                + "The damaged file was kept beside it, as \u{201C}\(keptAs)\u{201D}.")
-            // Fetched again because the bytes here were lost, not by mistake.
-            outcome.fetchedAgain.removeAll { LampExactID.same($0, path) }
-        }
-        let replaced = replaced.map(\.path)
+        // Fetched again because the bytes here were lost, not by mistake.
+        outcome.fetchedAgain.removeAll { path in replaced.contains { LampExactID.same($0, path) } }
         // One saved over during the pass is damaged no more.
         for file in damaged where !(replaced + outcome.changedDuringPass)
             .contains(where: { LampPresentationDeckStore.sameNameButForCase($0, file.path) })
@@ -966,18 +992,25 @@ public struct LampSyncLibraryPass {
         }
     }
 
-    /// Says of each deck changed on both sides which version won, and where
-    /// the other one is.
-    private func reportKeptDecks(
-        _ kept: [(path: String, keptAs: String, outcome: LampPresentationDeckConflict)],
-        in outcome: inout LampSyncBundlePass.Outcome
-    ) {
-        for (path, keptAs, settled) in kept where settled != .none {
+    /// Says of each deck whose damaged file the server's copy replaced, and
+    /// of each changed on both sides, which version is in its place now and
+    /// where the other one is. A pass that throws has done this too, and the
+    /// next that finishes says it.
+    private func settledDecks(_ learned: LampSyncLibrarySide.Learned) -> [String] {
+        learned.replacedDecks.map { path, keptAs in
+            "\(path): its file on \(here) was damaged, so Lamp brought back the server\u{2019}s copy. "
+                + "The damaged file was kept beside it, as \u{201C}\(keptAs)\u{201D}."
+        } + learned.keptDecks.filter { $0.outcome != .none }.map { path, keptAs, settled in
+            let both = "it was changed on \(here) and on another device."
+            // The server's version is dated by when it was sent.
             let won = settled == .sendsOurs
-                ? "The version on \(here) was saved later, so it stays. The other one was"
-                : "The other device\u{2019}s version was saved later, so Lamp brought it down. The one from \(here) was"
-            outcome.failures.append("\(path): it was changed on \(here) and on another device. \(won) kept beside it, "
-                + "as \u{201C}\(keptAs)\u{201D}.")
+                ? "\(both) The version on \(here) was saved later, so it stays. The other one was"
+                : learned.undatedDecks.contains(LampExactID(path))
+                ? "the server has another version than \(here), and Lamp can\u{2019}t tell which was saved last, so it "
+                    + "brought down the server\u{2019}s. The one from \(here) was"
+                : "\(both) The other device\u{2019}s version was sent after the one here was saved, so Lamp brought it down. "
+                    + "The one from \(here) was"
+            return "\(path): \(won) kept beside it, as \u{201C}\(keptAs)\u{201D}."
         }
     }
 

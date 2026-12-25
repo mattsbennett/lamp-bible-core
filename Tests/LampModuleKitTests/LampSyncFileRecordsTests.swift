@@ -19,6 +19,44 @@ struct LampSyncFileRecordsTests {
         URL(string: "https://dav.example.com/sync/")!
     )
 
+    /// Unanswered uploads are told from what the server is known to have.
+    @Test func anUnansweredUploadIsKeptUntilOneIsAnswered() throws {
+        let source = "webdav:one", path = "Workspaces/Presentations/sunday.lampdeck"
+        var records = LampSyncFileRecords()
+        records.recordInstall(path, in: source, revision: "1", digest: "a")
+        for digest in ["b", "c", "b"] { records.recordSending(path, in: source, digest: digest) }
+        #expect(records.record(path, in: source)?.unanswered == ["c", "b"])
+        #expect(records.record(path, in: source)?.uploadedDigest == "a")
+        #expect(records.record(path, in: source)?.effectiveRevision == "1")
+        #expect(records.changedSinceUpload(path, in: source, digest: "a"))
+        #expect(records.changedSinceUpload(path, in: source, digest: "b"))
+
+        // An older Lamp reads the rest, and what one wrote is still read.
+        struct Older: Decodable {
+            struct Record: Decodable { let uploadedDigest: String?, installedRevision: String? }
+            struct Source: Decodable { let files: [String: Record] }
+            let formatVersion: Int, sources: [String: Source]
+        }
+        let older = try JSONDecoder().decode(Older.self, from: JSONEncoder().encode(records))
+        #expect(older.formatVersion == 1)
+        #expect(older.sources[source]?.files[path]?.uploadedDigest == "a")
+        #expect(older.sources[source]?.files[path]?.installedRevision == "1")
+        let written = Data(#"{"formatVersion":1,"sources":{"webdav:one":{"files":{"x":{"uploadedDigest":"a"}},"highlightModuleIDsBySet":{}}}}"#.utf8)
+        let read = try JSONDecoder().decode(LampSyncFileRecords.self, from: written)
+        #expect(read.record("x", in: source)?.unanswered == nil)
+        #expect(!read.changedSinceUpload("x", in: source, digest: "a"))
+
+        var taken = records
+        taken.recordUpload(path, in: source, digest: "b", revision: "2")
+        #expect(taken.record(path, in: source)?.unanswered == nil)
+        records.recordInstall(path, in: source, revision: "2", digest: "d")
+        #expect(records.record(path, in: source)?.unanswered == nil)
+
+        for number in 0...LampSyncFileRecords.mostUnanswered { records.recordSending(path, in: source, digest: "\(number)") }
+        #expect(records.record(path, in: source)?.unanswered?.count == LampSyncFileRecords.mostUnanswered)
+        #expect(records.record(path, in: source)?.unanswered?.last == "\(LampSyncFileRecords.mostUnanswered)")
+    }
+
     @Test func datingWithoutAnActiveSourceRecognisesAgreedAndUnknownBytes() {
         let path = "Notes/study.lamp"
         var records = LampSyncFileRecords()

@@ -31,7 +31,7 @@ the code it describes:
   any error or warning.
 - **The model and Swift answer alike.** The model's last section prints a table
   for each decision that has a Swift counterpart: its inputs and the model's
-  answer, 32,365 cases across 123 decisions. `SyncModelConformanceTests` asks the
+  answer, 32,571 cases across 126 decisions. `SyncModelConformanceTests` asks the
   shipped Swift decision every one of those questions. A decision changed on one
   side and not the other fails the suite and names the case that differs. So
   does a table with no Swift check, or a check with no table.
@@ -353,6 +353,17 @@ any kept before, is dropped (`aDeckConflictDropsNoVersion`), a further pass has
 nothing to send or keep (`aSettledDeckStaysSettled`), and a conflict keeps at
 most one version and none twice (`aConflictKeepsOneVersionOnce`). That two files
 say the same however each is written, and the limit of a thousand, are Swift's.
+
+An editor holds a deck open while a sync puts another version in its file. So a
+save says which version the deck was made from, and one the editor never read is
+kept beside it first (`deckSave`,
+`aSaveDropsNoVersionItsWriterHadNotSeen`), or the save changes nothing
+(`aVersionWithNoRoomIsNotSavedOver`).
+
+A server can take a deck and the answer be lost. What was sent is recorded before
+it goes, so that copy is never taken for another device's
+(`anUnansweredUploadIsNeverMergedOver`), and a deck put back to what was agreed
+before it still goes up (`aCopyPutBackGoesUp`).
 
 The `deleteTarget` table checks concrete document, source and skill paths,
 including parts beginning with marks, against the same abstract kinds.
@@ -1041,6 +1052,7 @@ and writes a literal leading U+FEFF behind one so it survives reopening.
 | Per-file library and settings bundle | `LampSyncFolderLayout`, `LampSyncLibraryManifest`, `LampSyncFilePlan`, `LampSyncSettingsBundle`, `LampSyncSettingsStore`, conditional `delete(path:condition:)` | `mergeManifestEntry`, `recordWrite`, `adoptFile`, `pruneTombstone`, `filePlanAction`, `listedRevision`, `settingsUpdate` and `bundlePathHolds` (conformance), `bundleRead`, `mayClaim` and `settingsWrite` (conformance), `deletingNeedsATombstone`, `anUnknownFileIsAdopted`, `noRecordNeverOverwrites`, `aRecordedMemberIsNeverRead`, `tombstoneLifetimeCost` | Revisions are compared within one provider; a value-equal import must not mark content changed, which each app's importer keeps |
 | Pass engine | `LampSyncBundlePass`, `LampSyncFileRecords`, `LampSyncLocalFile`, `LampSyncLibraryLayout`, `LampSyncBundleLedgers` | `passTrace` (conformance), `aPassKeepsTheOrder`, `aPassStartsByClaimingTheBundle`, `aPublishPassesTheGate`, `oneBundleWriteAtMost`, `aReapComesWithItsBundleWrite` | The settings a client supplies, and what it shows of the result, are the client's |
 | Deleting a copy here | `LampSyncLocalDeletion`, the plan's `deletable` | `deleteTarget` (conformance), `mayRecordRemoval`, `everyRecordedRemovalIsCarriedOut`, `aCollectionIsNeverDeletedWhole`, `aModuleRemovalNamesItsPathsID`, `thePlanNeverAsksForARefusedDeletion`, `aRefusedDeletionGoesBackUp`, `aRefusedTombstoneHidesNothing`, `aWriteSupersedesATombstoneFromAFastClock` | Each app must call it on both sides; its library carries the deletion out |
+| A deck saved over another version | `LampPresentationDeckStore.save(_:madeFrom:)` | `deckSave` (conformance), `aSaveDropsNoVersionItsWriterHadNotSeen`, `aVersionWithNoRoomIsNotSavedOver`, `anUndisturbedSaveKeepsNothing` | The writer must name what its deck was made from. Slide Studio does, its drafts too |
 | A deck both sides changed | `LampPresentationDeckConflict`, `LampSyncLibrarySide.settle` | `deckConflict` (conformance), `aDeckConflictDropsNoVersion`, `aSettledDeckStaysSettled`, `aConflictKeepsOneVersionOnce` | The save times are the gather's: `prefersLocalInstall`. The version is kept before the upload or the replacement, held by Swift tests |
 | Whose file a deck's name is | `LampPresentationDeckFileChange`, `LampPresentationDeckStore.held(for:)`, `LampSyncDeckRefusals` | `deckFileAction` (conformance), `anotherDecksFileIsNeverTouched`, `aPathsDeletionNeverTakesADeckTheLedgerLacks`, `onlyASaveReplacesAFileThatStatesNoID`, `aDownloadKeepsAFileThatStatesNoID`, `noDeletionTakesAFileThatStatesNoID` | What a file states is read in Swift. Another process can still write between the read and a replacement. The phone's mirror doesn't ask |
 | Save times and quiet passes | `LampSyncSavedAt`, `LampSyncFilePlan`, `LampSyncFileRecords`, `LampSyncLibrarySide` | `arrivalAgreed`, `installedChoice`, `installedModuleSavedAt` and `prefersLocalInstall` (conformance), `anAgreedCopyIsNeverAChoice`, `aPathRemovedHereAgreesNothing`, `unreadableRecordsAgreeNothing`, `aSaveAfterTheDeletionSurvives`, `anUnreportedSaveLosesToADeletion`, `aSettledFileNeedsNothing`, `aSettledDeletionNeedsNothing` | Which kinds report a save time is the gather's, held by Swift tests |

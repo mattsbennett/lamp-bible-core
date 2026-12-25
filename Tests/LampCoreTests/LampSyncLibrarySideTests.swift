@@ -567,6 +567,72 @@ struct LampSyncLibrarySideTests {
         #expect(learned.keptDecks.isEmpty)
     }
 
+    /// Saved in the instant between the last look and the move.
+    @Test func aDeckSavedAsItIsReplacedStays() async throws {
+        let (library, root, workspace) = try makeLibrary()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let path = "Workspaces/Presentations/sunday.lampdeck"
+        let home = LampPresentationDeckStore(rootURL: root).deckFileURL(for: "sunday")
+        let incoming = workspace.appendingPathComponent("incoming")
+        try FileManager.default.createDirectory(at: home.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try Data(#"{"id":"sunday","title":"Agreed"}"#.utf8).write(to: home)
+        try Data(#"{"id":"sunday","title":"Theirs"}"#.utf8).write(to: incoming)
+        let learned = LampSyncLibrarySide.Learned()
+        learned.note(gatheredDecks: [LampExactID(path): try LampDatabaseFileRevision(url: home)])
+        let newest = Data(#"{"id":"sunday","title":"Saved now"}"#.utf8)
+        let system = LampExclusivePlacement.Moves.system, saves = Counter()
+        var moves = system
+        moves.swap = { one, other in
+            if saves.next() == 0 { try? newest.write(to: home, options: .atomic) }
+            return system.swap(one, other)
+        }
+        let side = LampSyncLibrarySide(
+            library: library, workspace: workspace, learned: learned, exclusiveMoves: moves
+        ) { _ in Data() }
+        await #expect(throws: LampSyncBundlePass.ChangedDuringPass.self) { try await side.install(path, from: incoming) }
+        #expect(try Data(contentsOf: home) == newest)
+        #expect(try FileManager.default.contentsOfDirectory(atPath: home.deletingLastPathComponent().path) == ["sunday.lampdeck"])
+
+        // And one saved again before that went back: neither is lost.
+        try Data(#"{"id":"sunday","title":"Agreed"}"#.utf8).write(to: home, options: .atomic)
+        learned.note(gatheredDecks: [LampExactID(path): try LampDatabaseFileRevision(url: home)])
+        let last = Data(#"{"id":"sunday","title":"Saved last"}"#.utf8), again = Counter()
+        moves.swap = { one, other in
+            try? (again.next() == 0 ? newest : last).write(to: home, options: .atomic)
+            return system.swap(one, other)
+        }
+        let raced = LampSyncLibrarySide(
+            library: library, workspace: workspace, learned: learned, exclusiveMoves: moves
+        ) { _ in Data() }
+        await #expect(throws: LampSyncBundlePass.ChangedDuringPass.self) { try await raced.install(path, from: incoming) }
+        let folder = home.deletingLastPathComponent()
+        #expect(try FileManager.default.contentsOfDirectory(atPath: folder.path).sorted()
+            == ["sunday.lampdeck", "sunday.lampdeck.kept"])
+        #expect(try Data(contentsOf: home) == newest)
+        #expect(try Data(contentsOf: home.appendingPathExtension("kept")) == last)
+    }
+
+    /// A volume that can't swap two files still takes the server's copy.
+    @Test func aDeckIsReplacedWhereFilesCannotBeSwapped() async throws {
+        let (library, root, workspace) = try makeLibrary()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let home = LampPresentationDeckStore(rootURL: root).deckFileURL(for: "sunday")
+        let incoming = workspace.appendingPathComponent("incoming"), theirs = Data(#"{"id":"sunday","title":"Theirs"}"#.utf8)
+        try FileManager.default.createDirectory(at: home.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try Data(#"{"id":"sunday","title":"Agreed"}"#.utf8).write(to: home)
+        try theirs.write(to: incoming)
+        let side = LampSyncLibrarySide(library: library, workspace: workspace, exclusiveMoves: moves { _ in false }) { _ in Data() }
+        try await side.install("Workspaces/Presentations/sunday.lampdeck", from: incoming)
+        #expect(try Data(contentsOf: home) == theirs)
+        #expect(try FileManager.default.contentsOfDirectory(atPath: home.deletingLastPathComponent().path) == ["sunday.lampdeck"])
+    }
+
+    private final class Counter: @unchecked Sendable {
+        private let lock = NSLock()
+        private var count = -1
+        func next() -> Int { lock.withLock { count += 1; return count } }
+    }
+
     /// The older copy goes only as the newer one takes its place.
     @Test func aDeckThatCannotBeReplacedStaysAsItWas() async throws {
         let (library, root, workspace) = try makeLibrary()

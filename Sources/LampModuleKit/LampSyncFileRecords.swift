@@ -42,6 +42,11 @@ public struct LampSyncFileRecords: Codable, Equatable, Sendable {
         public var pendingRevision: String?
         /// Last mark offered per row key, retained across later installs and uploads.
         public var offered: [String: String]?
+        /// Digests this client sent and never heard the server take, the
+        /// latest last. Any of them may be what is there now. Absent for
+        /// none, and dropped by an older Lamp, which then has to take that
+        /// copy for another device's.
+        public var unanswered: [String]?
         public init(
             uploadedDigest: String? = nil,
             installedRevision: String? = nil,
@@ -115,8 +120,15 @@ public struct LampSyncFileRecords: Codable, Equatable, Sendable {
     /// is a change: the plan's job is then to download or merge, never to
     /// upload over a server copy this client has never seen.
     public func changedSinceUpload(_ path: String, in source: String, digest: String) -> Bool {
-        guard let uploaded = sources[source]?.files[path]?.uploadedDigest else { return true }
-        return uploaded != digest
+        guard let record = sources[source]?.files[path], let uploaded = record.uploadedDigest else { return true }
+        return Self.changed(digest, sinceUploading: uploaded, unanswered: record.unanswered ?? [])
+    }
+
+    /// Bytes put back to the last upload are still a change where others were
+    /// sent since with no answer: the server may hold those.
+    /// (`Verification/SyncMerge.lean`: `changedSinceUpload`.)
+    static func changed(_ digest: String, sinceUploading uploaded: String, unanswered: [String]) -> Bool {
+        digest != uploaded || unanswered.contains { $0 != digest }
     }
 
     /// The revision recorded for each listed file of `source`: what a probe
@@ -152,6 +164,18 @@ public struct LampSyncFileRecords: Codable, Equatable, Sendable {
         sources[source, default: Source()].files[path] = record
     }
 
+    /// How many unanswered uploads of one file are remembered. The server
+    /// holds the latest it took, and a pass that reaches it settles which.
+    static let mostUnanswered = 50
+
+    /// Records an upload about to be sent, before anything is known of it.
+    public mutating func recordSending(_ path: String, in source: String, digest: String) {
+        var record = sources[source, default: Source()].files[path] ?? Record()
+        let earlier = (record.unanswered ?? []).filter { $0 != digest }
+        record.unanswered = earlier.suffix(Self.mostUnanswered - 1) + [digest]
+        sources[source, default: Source()].files[path] = record
+    }
+
     /// Records a write the server took. `pending` until a bundle this client
     /// writes names the revision, at which point `confirmRecorded` moves it.
     public mutating func recordUpload(
@@ -163,6 +187,7 @@ public struct LampSyncFileRecords: Codable, Equatable, Sendable {
         var record = sources[source, default: Source()].files[path] ?? Record()
         record.uploadedDigest = digest
         record.pendingRevision = revision
+        record.unanswered = nil
         sources[source, default: Source()].files[path] = record
     }
 
@@ -188,6 +213,7 @@ public struct LampSyncFileRecords: Codable, Equatable, Sendable {
         record.installedRevision = revision
         record.pendingRevision = nil
         record.uploadedDigest = digest
+        record.unanswered = nil
         sources[source, default: Source()].files[path] = record
     }
 

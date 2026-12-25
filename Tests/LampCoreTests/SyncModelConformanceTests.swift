@@ -108,13 +108,13 @@ struct SyncModelConformanceTests {
         "selectedCandidateIndex", "moduleFolderListing", "initialSync",
         "mediaBatchComplete", "referencedMediaPhaseComplete", "macHighlightAllowsPublish", "archiveCaptureChoice",
         "sameColumn", "manifestMerge", "recordWrite", "adoptFile", "pruneTombstone",
-        "filePlanAction", "fetchModulePicture", "installedModuleSavedAt", "prefersLocalInstall", "deleteTarget", "deckFileAction", "deckConflict", "listedRevision", "fetchedAgain", "recordsAdeletion",
+        "filePlanAction", "fetchModulePicture", "installedModuleSavedAt", "prefersLocalInstall", "deleteTarget", "deckFileAction", "deckConflict", "deckSave", "listedRevision", "fetchedAgain", "recordsAdeletion",
         "reviewWording", "reviewRouting", "reviewFate",
         "deletionNotCarriedOut", "settingsUpdate", "bundlePathHolds", "directoryWrite",
         "directoryDelete", "emptyBundlePath", "versionMerges", "settingsWrite", "versionMerge",
         "preferenceStamp", "bundleRead", "earlierLibrary", "mayClaim", "archiveKeeper", "entryFate",
         "macMigrationStep", "writeOutcome", "passTrace",
-        "formatFourPath", "formatFourEntry", "formatFourMoveStep", "formatFourCopy", "fetchedForMerge",
+        "formatFourPath", "formatFourEntry", "formatFourMoveStep", "formatFourCopy", "fetchedForMerge", "changedSinceUpload",
         "saveStamp", "deletionStamp", "sourceAttachment", "sourceRemoval",
         "planMark", "planStamp", "planApply", "planVersionMerge", "planContribution",
         "readingPosition", "readingStamp", "readingVersionMerge", "readingContribution",
@@ -1496,6 +1496,39 @@ struct SyncModelConformanceTests {
         try conform("deckConflict") { f in
             LampPresentationDeckConflict(sayTheSame: f[0] == "true", savedLaterHere: f[1] == "true").rawValue == f[2]
         }
+        // The store itself, over a folder.
+        try conform("deckSave") { f in
+            let root = FileManager.default.temporaryDirectory.appendingPathComponent("lamp-deck-save-\(UUID().uuidString)")
+            defer { try? FileManager.default.removeItem(at: root) }
+            let store = LampPresentationDeckStore(rootURL: root)
+            func deck(_ version: String) -> LampPresentationDeck? {
+                guard version != "-" else { return nil }
+                var deck = LampPresentationDeck.starter(title: "version \(version)")
+                deck.id = "deck"
+                for index in deck.slides.indices { deck.slides[index].id = "slide-\(index)" }
+                for index in deck.slides.indices {
+                    for block in deck.slides[index].blocks.indices { deck.slides[index].blocks[block].id = "block-\(index)-\(block)" }
+                }
+                return deck
+            }
+            if let held = deck(f[0]) { try store.save(held) }
+            var moves = LampExclusivePlacement.Moves.system
+            if f[2] == "false" {
+                let rename = moves.rename
+                moves.rename = { $1.contains(".kept") ? EACCES : rename($0, $1) }
+            }
+            do {
+                try store.save(#require(deck("2")), madeFrom: deck(f[1]), moves: moves)
+            } catch LampPresentationDeckStoreError.otherVersionNotKept {
+                // The file then says so itself.
+            }
+            func version(_ url: URL) -> String {
+                guard let title = (try? Data(contentsOf: url)).flatMap(LampPresentationDeckStore.stated)?.title else { return "-" }
+                return String(title.dropFirst("version ".count))
+            }
+            let home = store.deckFileURL(for: "deck")
+            return version(home) == f[3] && version(home.appendingPathExtension("kept")) == f[4]
+        }
     }
 
     @Test func workspaceGate() throws {
@@ -2294,10 +2327,16 @@ struct SyncModelConformanceTests {
         try conform("fetchedForMerge") { f in
             func digest(_ field: String) -> String? { field == "-" ? nil : "digest-\(field)" }
             let found = LampSyncBundlePass.fetchedForMerge(
-                fetched: digest(f[0]), held: digest(f[1]), lastUpload: digest(f[2]),
-                repeatsUnmerged: f[3] == "true"
+                fetched: digest(f[0]), held: digest(f[1]), lastUpload: digest(f[2]), unanswered: Self.digests(f[3]),
+                repeatsUnmerged: f[4] == "true"
             )
-            return "\(found)" == f[4]
+            return "\(found)" == f[5]
+        }
+        try conform("changedSinceUpload") { f in
+            var records = LampSyncFileRecords()
+            records.recordInstall("a", in: "s", revision: nil, digest: f[1] == "-" ? nil : "digest-\(f[1])")
+            for digest in Self.digests(f[2]) { records.recordSending("a", in: "s", digest: digest) }
+            return String(records.changedSinceUpload("a", in: "s", digest: "digest-\(f[0])")) == f[3]
         }
         try conform("formatFourMoveStep") { f in
             let outcome: LampSyncConditionalWrite.Outcome = switch f[1] {
@@ -2630,6 +2669,10 @@ struct SyncModelConformanceTests {
     }
 
     private func quoted(_ tag: String) -> String { "\"\(tag)\"" }
+
+    private static func digests(_ field: String) -> [String] {
+        field == "-" ? [] : field.split(separator: "+").map { "digest-\($0)" }
+    }
 
     /// The model's revision spellings: q quoted, b bare, w weak.
     private func spelled(_ field: String) -> String? {

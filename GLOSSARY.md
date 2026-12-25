@@ -348,8 +348,10 @@ _Avoid_: presentation (for the file), slideshow
 _In code_: presentation (`LampPresentationDeck`)
 
 **Kept version**:
-What a **Deck** said on the side that lost, when this device and another both
-changed it. It stays in a file beside the deck, on one device, and never syncs.
+What a **Deck** said before another version took its place: on the side that
+lost, when two devices changed it, or in the library, when it was changed there
+while open in Slide Studio. It stays in a file beside the deck, on one device,
+and never syncs.
 _Avoid_: backup, conflicted copy
 
 **Studio**:

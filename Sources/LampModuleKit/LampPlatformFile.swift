@@ -44,6 +44,19 @@ enum LampPlatformFile {
         #endif
     }
 
+    /// Swaps what is at two paths in one step, so nothing at either is lost:
+    /// 0, or the `errno`, `ENOENT` where either is empty. `renamex_np` with
+    /// `RENAME_SWAP` on Apple, `renameat2` with `RENAME_EXCHANGE` elsewhere,
+    /// and unsupported where `renameExclusive` can be.
+    static func swap(_ one: String, _ other: String) -> Int32 {
+        #if canImport(Darwin)
+        return renamex_np(one, other, UInt32(RENAME_SWAP)) == 0 ? 0 : errno
+        #else
+        guard let renameat2 = renameat2 else { return ENOSYS }
+        return renameat2(AT_FDCWD, one, AT_FDCWD, other, renameExchange) == 0 ? 0 : errno
+        #endif
+    }
+
     #if !canImport(Darwin)
     private typealias RenameAt2 = @convention(c) (
         Int32, UnsafePointer<CChar>, Int32, UnsafePointer<CChar>, UInt32
@@ -55,6 +68,8 @@ enum LampPlatformFile {
 
     /// `RENAME_NOREPLACE`, from `linux/fs.h`, which no Swift module brings in.
     private static let renameNoReplace: UInt32 = 1
+    /// `RENAME_EXCHANGE`, from the same.
+    private static let renameExchange: UInt32 = 2
     #endif
 
     /// `rename(2)`, over whatever is at `to`: 0, or the `errno`.

@@ -3,6 +3,18 @@ import LampModuleKit
 
 /// The same file merge and pruning rules for the Mac author and iOS mirror.
 public enum LampPresentationAssetFiles {
+    /// A deck or a kept version that can't be read, whose pictures are then
+    /// not known. No picture is removed until it can be, or is gone.
+    public struct UnreadableDeck: LocalizedError {
+        public let filename: String
+        public let underlying: any Error
+
+        public var errorDescription: String? {
+            "\u{201C}\(filename)\u{201D} can\u{2019}t be read, so no unused pictures were removed. "
+                + underlying.localizedDescription
+        }
+    }
+
     @discardableResult
     public static func merge(
         _ incoming: [LampPresentationAssetRevision], into directory: URL,
@@ -110,7 +122,11 @@ public extension LampPresentationDeckStore {
         for file in files {
             let values = try file.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey])
             guard values.isRegularFile == true, values.isSymbolicLink != true else { continue }
-            referenced.formUnion(try Self.decode(Data(contentsOf: file)).referencedAssetNames)
+            do {
+                referenced.formUnion(try Self.decode(Data(contentsOf: file)).referencedAssetNames)
+            } catch {
+                throw LampPresentationAssetFiles.UnreadableDeck(filename: file.lastPathComponent, underlying: error)
+            }
         }
         try removing(listed.filter { !referenced.contains($0.lastPathComponent) }) { url in
             // Read afresh: a URL keeps the values it was listed with.
