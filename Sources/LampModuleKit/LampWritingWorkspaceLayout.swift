@@ -268,6 +268,19 @@ public enum LampWritingWorkspaceLayout {
         return path
     }
 
+    /// The writing workspace folder a published path is in, whatever the file
+    /// is: a document, a source, a chat, a version, the skill choice or the
+    /// list of removed files.
+    public static func workspaceFolder(ofPath path: String) -> String? {
+        let components = LampPath.components(path)
+        let writing = LampPath.components(LampSyncFolderLayout.writingWorkspacesDirectory)
+        guard components.count >= writing.count + 2,
+              Array(components.prefix(writing.count)) == writing,
+              components.dropFirst(writing.count).allSatisfy(LampSyncFolderLayout.isSafeComponent)
+        else { return nil }
+        return components[writing.count]
+    }
+
     /// One of a writing's **sources**, by its workspace folder and its
     /// relative path inside `Context/`.
     ///

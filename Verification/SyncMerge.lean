@@ -5588,6 +5588,42 @@ theorem aWaitingMoveKeepsItsSourceFiles (deleted held isOpen : Bool) :
     writingFilesSwept deleted held isOpen true = false := by
   simp [writingFilesSwept]
 
+/-! ### A source of a writing that was once deleted
+
+Clearing up after a deleted writing puts its sources under tombstones, and a
+device still holding the writing meets them. A person can have removed a
+source by hand too, and the folder's list of removed files names those. Until
+the list here is the server's latest it can't be asked, so the source waits. -/
+
+inductive SourceFate where
+  | carriedOut | sentAgain | left
+  deriving DecidableEq
+
+def sourceUnderTombstone (held recordedDeleted namedRemoved listIsLatest : Bool) : SourceFate :=
+  if !held || !recordedDeleted || namedRemoved then .carriedOut
+  else if listIsLatest then .sentAgain else .left
+
+theorem aSourceNobodyRemovedIsNeverTaken (listIsLatest : Bool) :
+    sourceUnderTombstone true true false listIsLatest ≠ .carriedOut := by
+  cases listIsLatest <;> decide
+
+theorem aSourceAPersonRemovedIsTaken (held recordedDeleted listIsLatest : Bool) :
+    sourceUnderTombstone held recordedDeleted true listIsLatest = .carriedOut := by
+  simp [sourceUnderTombstone]
+
+-- Sent again as one attached again is, so the date goes out in the list.
+theorem aSourceSentAgainOutlivesItsTombstone (changed : Bool) (last present written : Option Nat)
+    (now r d : Nat) (tombstone : entryIsMember ⟨written, some r, some d, some r⟩ = false) :
+    let entry : ManifestEntry := ⟨written, some r, some d, some r⟩
+    let file : HeldFile :=
+      ⟨changed, last, (sourceAttachment .discovered now ⟨present, some d⟩).presentSince⟩
+    filePlanAction .unlisted (some entry) (some file) none (some r) =
+        { uploadAction (.ifRevision r) with supersede := some d } ∧
+    filePlanAction .unlisted (some entry) (some file) none none =
+        { uploadAction .ifAbsent with supersede := some d } := by
+  have after : d < max (present.getD 0) (max now (d + 1)) := by omega
+  simp [filePlanAction, tombstone, sourceAttachment, deletesRevision, savedAfter, after]
+
 /-! ### A document saved after its writing was deleted elsewhere
 
 A person's save of a file beside a writing says the writing was still
@@ -9822,6 +9858,14 @@ def documentDecisionName : DocumentDecision → String
           IO.println <| conformanceLine "writingFilesSwept"
             [toString deleted, toString held, toString isOpen, toString moving,
              toString (writingFilesSwept deleted held isOpen moving)]
+  for held in [false, true] do
+    for recorded in [false, true] do
+      for named in [false, true] do
+        for latest in [false, true] do
+          let name := match sourceUnderTombstone held recorded named latest with
+            | .carriedOut => "carriedOut" | .sentAgain => "sentAgain" | .left => "left"
+          IO.println <| conformanceLine "sourceUnderTombstone"
+            [toString held, toString recorded, toString named, toString latest, name]
   for held in [false, true] do
     for here in [none, some false, some true] do
       for deleted in [none, some 4999, some 5000, some 5001] do

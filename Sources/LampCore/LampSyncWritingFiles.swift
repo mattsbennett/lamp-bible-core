@@ -68,6 +68,7 @@ public struct LampSyncWritingFiles: Sendable {
         private var open: Set<String>
         private let moving: Set<String>
         private let movingFolders: Set<String>
+        private let apartFolders: Set<String>
         private var drafts: Set<String>
         private var folders: Set<String>
         /// The folders of the rows, where the client couldn't say. Any other
@@ -91,8 +92,9 @@ public struct LampSyncWritingFiles: Sendable {
             moving = Set(rows.moving.map(LampBookMediaFiles.fileSystemKey))
             drafts = self.open.union(moving).subtracting(held).union(apart.map(LampBookMediaFiles.fileSystemKey))
             movingFolders = Self.folders(of: rows.moving, without: heldIDs)
+            apartFolders = Self.folders(of: apart, without: [])
             folders = movingFolders.union(Self.folders(of: open, without: heldIDs))
-                .union(Self.folders(of: apart, without: []))
+                .union(apartFolders)
             onlyFolders = inUse == nil ? Self.folders(of: rows.held, without: []) : nil
         }
 
@@ -167,6 +169,8 @@ public struct LampSyncWritingFiles: Sendable {
             case .writingDocument:
                 return LampWritingWorkspaceLayout.document(ofPath: path).map { isDraftFolder($0.folder) } == true
             case .workspaceFile:
+                if !apartFolders.isEmpty, let folder = LampWritingWorkspaceLayout.workspaceFolder(ofPath: path),
+                   apartFolders.contains(folder) { return true }
                 guard !movingFolders.isEmpty, let file = LampWritingWorkspaceLayout.contextFile(ofPath: path),
                       movingFolders.contains(file.folder) else { return false }
                 return LampWritingWorkspaceLayout.isToolOutput(relativePath: file.relativePath)
@@ -467,6 +471,97 @@ public struct LampSyncWritingFiles: Sendable {
                 files.savedAt[path] = max(files.savedAt[path] ?? .min, date)
             }
         }
+
+        /// Whether this folder's writing is held here and was once deleted, or
+        /// could have been: the incoming ledger didn't read.
+        func mayHaveBeenDeleted(folder: String) -> Bool { folders[folder] != nil }
+    }
+
+    /// What becomes of a source here that the server has a tombstone for.
+    enum SourceFate: Equatable, Sendable {
+        /// The deletion is carried out here, unless the source was attached
+        /// again since.
+        case carriedOut
+        /// The source stays, and goes to the server again.
+        case sentAgain
+        /// The source stays, and this pass says nothing of it.
+        case left
+    }
+
+    /// A tombstone can say a person removed the source, or only that the
+    /// writing was deleted by a device that never had what is kept here.
+    /// The folder's list of removed files tells them apart, once this
+    /// device has the server's latest.
+    static func sourceUnderTombstone(
+        held: Bool, recordedDeleted: Bool, namedRemoved: Bool, listIsLatest: Bool
+    ) -> SourceFate {
+        guard held, recordedDeleted, !namedRemoved else { return .carriedOut }
+        return listIsLatest ? .sentAgain : .left
+    }
+
+    /// Judges each source here that a tombstone would take from a writing
+    /// that was once deleted (`sourceUnderTombstone`), and answers those this
+    /// pass is to leave alone.
+    ///
+    /// One that goes again is dated past the tombstone in the folder's list,
+    /// as one attached again is, and before the list is exported. Said to the
+    /// pass alone, it would leave the list with an older date than the
+    /// server's: a person's later removal could then be dated before the
+    /// copy it was of, and the source would come back.
+    @LampWritingWorkspaceFiles
+    func judgeSources(
+        keeps: Keeps, manifest: LampSyncLibraryManifest, records: LampSyncFileRecords?, source: String,
+        withholds: (String) -> Bool
+    ) -> Set<String> {
+        guard !keeps.isEmpty else { return [] }
+        var tombstones: [String: [(path: String, name: String, deletedAt: Int64)]] = [:]
+        for entry in manifest.tombstones where entry.kind == .workspaceFile {
+            guard let deletedAt = entry.deletedAt, let file = LampWritingWorkspaceLayout.contextFile(ofPath: entry.path),
+                  keeps.mayHaveBeenDeleted(folder: file.folder), !withholds(entry.path) else { continue }
+            tombstones[file.folder, default: []].append((entry.path, file.relativePath, deletedAt))
+        }
+        var left: Set<String> = []
+        for (folder, files) in tombstones {
+            let workspace = documents.rootURL.appendingPathComponent(folder, isDirectory: true)
+            guard LampWorkspaceSources.isSafeDirectory(workspace) else { continue }
+            let ledger = keeps.unreadable ? nil : LampWorkspaceFileLedger.loadIfReadable(in: workspace)
+            let isLatest = Self.listIsLatest(folder: folder, manifest: manifest, records: records, source: source)
+            let here = try? Set(LampWorkspaceSources.workspaceFiles(in: workspace, fileManager: .default).keys)
+            var dated = ledger, again: Set<String> = []
+            for file in files {
+                let key = LampWorkspaceFileLedger.contextKey(file.name)
+                guard here?.contains(key) != false else { continue }
+                guard let ledger else { left.insert(file.path); continue }
+                // Attached since: the plan sends it as it is.
+                if let since = ledger.presentSince[key], since > file.deletedAt { continue }
+                // By the list's own dates, not the file's: a source is a link
+                // to a shared object, and its date is that object's.
+                switch Self.sourceUnderTombstone(
+                    held: true, recordedDeleted: true, namedRemoved: ledger.isDeleted(key, modified: .min),
+                    listIsLatest: isLatest
+                ) {
+                case .carriedOut: break
+                case .sentAgain where dated?.keepSource(key, past: file.deletedAt) == true: again.insert(file.path)
+                case .sentAgain, .left: left.insert(file.path)
+                }
+            }
+            guard !again.isEmpty else { continue }
+            do { try dated?.save(in: workspace) } catch { left.formUnion(again) }
+        }
+        return left
+    }
+
+    /// Whether the server's list of a folder's removed files names nothing
+    /// that the one here doesn't.
+    private static func listIsLatest(
+        folder: String, manifest: LampSyncLibraryManifest, records: LampSyncFileRecords?, source: String
+    ) -> Bool {
+        let path = [LampSyncFolderLayout.writingWorkspacesDirectory, folder, LampWorkspaceFileLedger.portableFilename]
+            .joined(separator: "/")
+        guard let entry = manifest.entry(at: path), entry.isMember else { return true }
+        guard let revision = entry.revision, let agreed = records?.record(path, in: source)?.effectiveRevision
+        else { return false }
+        return LampSyncConditionalWrite.namesSameRevision(agreed, revision)
     }
 
     /// Whether anything is beside a writing that a move would still take.

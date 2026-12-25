@@ -221,6 +221,14 @@ public struct LampWorkspaceFileLedger: Codable, Equatable {
         presentSince[key] = stamp
     }
 
+    /// Dates a source kept here past a tombstone the server has for it, as
+    /// one attached again. False where no date could be later.
+    mutating func keepSource(_ key: String, past deletion: Int64) -> Bool {
+        guard deletion < .max else { return false }
+        presentSince[key] = max(presentSince[key] ?? .min, deletion + 1)
+        return true
+    }
+
     /// Record an explicit removal and return its time for the manifest queue.
     @discardableResult
     public mutating func recordDeletion(of key: String, now: Date = Date()) -> Int64 {

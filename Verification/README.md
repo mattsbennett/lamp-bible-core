@@ -722,6 +722,14 @@ if an import has put identical bytes back in the inventory. Only confirmed
 absence settles a missing file. A failed read counts as changed. An
 unreadable ledger cannot disprove the inventory and stays untouched.
 
+A tombstone on a source of a writing that was once deleted can come from a
+device clearing up after the deletion, and not from a person who removed the
+source. A device holding the writing takes the source only where the folder's
+list of removed files names it (`aSourceAPersonRemovedIsTaken`,
+`aSourceNobodyRemovedIsNeverTaken`). Where the list here is behind the
+server's the source waits a pass (`sourceUnderTombstone`). Otherwise it goes up
+again, dated as one attached again (`aSourceSentAgainOutlivesItsTombstone`).
+
 A writing or a note saved or deleted on a device is dated by one stamp in milliseconds:
 stored as its second, recorded in the ledger as itself. A save is stamped in a
 later second than the stored copy it replaces and the deletion it follows,

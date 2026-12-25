@@ -199,7 +199,7 @@ public enum LampWorkspaceContextFileStore {
         // telling the server, and the lock on where sync points free to lift.
         try finishRemoval(of: digests, libraryRootURL: libraryRootURL, fileManager: fileManager) {
             guard !members.isEmpty else { return }
-            let now = Date()
+            let now = Date(timeIntervalSince1970: Double(LampLibrary.nowMilliseconds()) / 1_000)
             try LampSyncRemovedModules.update(inLibraryAt: libraryRootURL, fileManager: fileManager) { removed in
                 for (key, member) in members {
                     removed.record(member, at: ledger.recordDeletion(of: key, now: now))

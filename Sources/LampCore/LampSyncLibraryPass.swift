@@ -1720,6 +1720,13 @@ public struct LampSyncLibraryPass {
             }
         }
 
+        if syncsWorkspaceFiles {
+            result.gathered.withheld.formUnion(await writingFiles.judgeSources(
+                keeps: keeps, manifest: manifest, records: recordsReadable ? agreed : nil, source: source,
+                withholds: sweep.withholds
+            ))
+        }
+
         // Off the main thread, which this controller otherwise holds. Hashing
         // every file is most of a pass's own work, a second and a half on a
         // full library, and a launch sync doing it here froze the splash half

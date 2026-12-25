@@ -124,7 +124,7 @@ struct SyncModelConformanceTests {
         "mergedRecord", "asksRevision",
         "probeWorkHolds", "probeStartsAPass",
         "workspaceStatus", "workspaceDue", "workspaceStep",
-        "writingFilesSwept", "documentSaveFate", "joinDocumentSave", "documentDeletionStamp", "queuedDeletionStamp", "defersDeletion",
+        "writingFilesSwept", "sourceUnderTombstone", "documentSaveFate", "joinDocumentSave", "documentDeletionStamp", "queuedDeletionStamp", "defersDeletion",
         "belongsToServer", "collectionNumber", "unknownCollectionNumber", "markWhenNumbered",
         "turnedDeletion", "ownDeletionBelongs", "arrivedDeletionKeeps",
         "setForModule", "foldSurvivor", "foldKeeps", "foldsIntoDefault", "pathDeletion",
@@ -1821,12 +1821,20 @@ struct SyncModelConformanceTests {
         }
     }
 
-    /// Which writings lose their files and when a document deletion is dated.
+    /// Which writings lose their files, which sources outlive a tombstone and
+    /// when a document deletion is dated.
     @Test func writingFilesSwept() throws {
         try conform("writingFilesSwept") { f in
             String(LampSyncWritingFiles.Sweep.swept(
                 deleted: f[0] == "true", held: f[1] == "true", open: f[2] == "true", moving: f[3] == "true"
             )) == f[4]
+        }
+        try conform("sourceUnderTombstone") { f in
+            let fate = LampSyncWritingFiles.sourceUnderTombstone(
+                held: f[0] == "true", recordedDeleted: f[1] == "true",
+                namedRemoved: f[2] == "true", listIsLatest: f[3] == "true"
+            )
+            return "\(fate)" == f[4]
         }
         try conform("documentDeletionStamp") { f in
             let path = "Workspaces/Writing/w/Documents/a.md"
