@@ -180,9 +180,14 @@ extension LampSyncBundleLedgers {
         log: LampSyncLog = { _, _, _ in },
         afterRemovingDecks: () throws -> Void
     ) async throws -> Applied {
-        try await LampLibrary.$syncingAt.withValue(place) {
+        var decks: LampSyncDecksAtServer?
+        if syncsDecks, let place {
+            let records = LampSyncFileRecords.load(fromLibraryAt: library.rootURL, fileManager: fileManager)
+            decks = try await library.decks(at: place.source, account: place.account, records: records)
+        }
+        return try await LampLibrary.$syncingAt.withValue(place) { [decks] in
             try await apply(
-                bundle, to: library, fileManager: fileManager, syncsDecks: syncsDecks,
+                bundle, to: library, fileManager: fileManager, syncsDecks: syncsDecks, decks: decks,
                 syncsPlanProgress: syncsPlanProgress, inUse: inUse, removals: nil,
                 log: log, afterRemovingDecks: afterRemovingDecks
             )
@@ -190,10 +195,11 @@ extension LampSyncBundleLedgers {
     }
 
     /// `removals` hears of the items as soon as they are removed, so they are
-    /// known even if a later step fails.
+    /// known even if a later step fails. Without `decks`, the bundle is no
+    /// server's and every deck deletion in it counts.
     static func apply(
         _ bundle: LampSyncSettingsBundle, to library: LampLibrary, fileManager: FileManager,
-        syncsDecks: Bool, syncsPlanProgress: Bool, inUse: LampSyncWritingFiles.InUse?, removals: LampSyncPassRemovals?,
+        syncsDecks: Bool, decks: LampSyncDecksAtServer? = nil, syncsPlanProgress: Bool, inUse: LampSyncWritingFiles.InUse?, removals: LampSyncPassRemovals?,
         log: LampSyncLog, afterRemovingDecks: () throws -> Void
     ) async throws -> Applied {
         var applied = Applied()
@@ -231,7 +237,7 @@ extension LampSyncBundleLedgers {
             // editor held the draft. The local ledger still counts.
             let removed = bundle.deckDeletions == nil && keeps.isEmpty ? [] : try LampPresentationDeckSync.applyDeletions(
                 deckDeletions(in: bundle) ?? .init(), in: library.rootURL, fileManager: fileManager,
-                keeping: sweep, keeps: keeps, manifest: bundle.manifest, log: log
+                at: decks, keeping: sweep, keeps: keeps, manifest: bundle.manifest, log: log
             )
             // A writing deleted on the phone leaves its decks for a Mac to sweep.
             return (removed, try LampPresentationDeckSync.removeDecksOfDeletedWritings(
@@ -250,7 +256,8 @@ extension LampSyncBundleLedgers {
     /// update's change must be synchronous and may run more than once.
     ///
     /// `place` is the server the bundle is for, which gets only the deletions
-    /// that are its own, or nil for a bundle that is no server's.
+    /// that are its own, or nil for a bundle that is no server's. A server
+    /// hears of decks from a pass alone, which can ask it for its copy.
     public static func prepareContribution(
         for place: LampSyncServersMet.Place?,
         from library: LampLibrary,
@@ -260,10 +267,12 @@ extension LampSyncBundleLedgers {
         syncsPlanProgress: Bool = true
     ) async throws -> Contribution {
         try await LampLibrary.$syncingAt.withValue(place) {
-            try await prepareContribution(
+            var contribution = try await prepareContribution(
                 from: library, fileManager: fileManager, readingState: readingState,
                 syncsDecks: syncsDecks, syncsPlanProgress: syncsPlanProgress
             )
+            if place != nil { contribution.decks = .init() }
+            return contribution
         }
     }
 

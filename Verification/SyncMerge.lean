@@ -4051,6 +4051,57 @@ theorem aPassThatMetNobodyChangesNothing (before : RecordsOf) (empty : Bool) (he
 theorem aFinishedPassMakesThemItsOwn (before : RecordsOf) (here : Nat) :
     recordsAtEnd before (some here) = .account here := rfl
 
+-- What the file records say has passed between this library and a server of
+-- one deck (`LampSyncDecksAtServer`). A deletion passes between them only by
+-- that: a deck one of them never had from the other is its own.
+inductive DeckStanding where
+  | agreed | sent | apart
+  deriving DecidableEq, Repr
+
+-- The server's copy of a deck that was only sent, once it is asked for.
+inductive SentCopy where
+  | unknown | anothers | sentFromHere
+  deriving DecidableEq, Repr
+
+inductive DeckSending where
+  | goes | stays | waits
+  deriving DecidableEq, Repr
+
+def deckStanding (named digest revision unanswered : Bool) : DeckStanding :=
+  if !named then .apart
+  else if digest || revision then .agreed
+  else if unanswered then .sent
+  else .apart
+
+def takesDeckDeletion (standing : DeckStanding) : Bool := standing == .agreed
+
+def sendsDeckDeletion (standing : DeckStanding) (copy : SentCopy) : DeckSending :=
+  match standing, copy with
+  | .agreed, _ => .goes
+  | .apart, _ => .stays
+  | .sent, .sentFromHere => .goes
+  | .sent, .anothers => .stays
+  | .sent, .unknown => .waits
+
+theorem noDeckGoesFromAServerThatNeverHadIt (digest revision unanswered : Bool) (copy : SentCopy) :
+    sendsDeckDeletion (deckStanding false digest revision unanswered) copy = .stays := by
+  simp [deckStanding, sendsDeckDeletion]
+
+theorem noServerDeletesADeckItNeverHad (digest revision unanswered : Bool) :
+    takesDeckDeletion (deckStanding false digest revision unanswered) = false := by
+  simp [deckStanding, takesDeckDeletion]
+
+-- Either half of a record is enough, as an older build can leave one.
+theorem anAgreedDeckGoesBothWays (digest revision unanswered : Bool) (copy : SentCopy)
+    (agreed : (digest || revision) = true) :
+    takesDeckDeletion (deckStanding true digest revision unanswered) = true
+      ∧ sendsDeckDeletion (deckStanding true digest revision unanswered) copy = .goes := by
+  simp [deckStanding, takesDeckDeletion, sendsDeckDeletion, agreed]
+
+theorem aDeckOnlySentGoesOnlyAsItWasSent (copy : SentCopy)
+    (goes : sendsDeckDeletion .sent copy = .goes) : copy = .sentFromHere := by
+  cases copy <;> simp_all [sendsDeckDeletion]
+
 inductive Holding where
   | absent | installed | editable
   deriving DecidableEq, Repr
@@ -8890,6 +8941,18 @@ def fieldName (fresh : Nat) : Option PrefField → String
       for exchanged in [true, false] do
         IO.println <| conformanceLine "recordsAtStop" [whose before, optNat here, toString exchanged,
           whose (recordsAtStop before exchanged (recordsAtStart before false here))]
+  for named in [true, false] do
+    for digest in [true, false] do
+      for revision in [true, false] do
+        for unanswered in [true, false] do
+          let standing := deckStanding named digest revision unanswered
+          let said := match standing with | .agreed => "agreed" | .sent => "sent" | .apart => "apart"
+          IO.println <| conformanceLine "deckStanding" [toString named, toString digest, toString revision,
+            toString unanswered, said, toString (takesDeckDeletion standing)]
+  for (said, standing) in [("agreed", DeckStanding.agreed), ("sent", .sent), ("apart", .apart)] do
+    for (found, copy) in [("unknown", SentCopy.unknown), ("anothers", .anothers), ("sentFromHere", .sentFromHere)] do
+      let sending := match sendsDeckDeletion standing copy with | .goes => "goes" | .stays => "stays" | .waits => "waits"
+      IO.println <| conformanceLine "sendsDeckDeletion" [said, found, sending]
   for flag in [none, some 0, some 1, some 2] do
     IO.println <| conformanceLine "moduleFileReadOnly" [optNat flag, toString (moduleFileReadOnly flag)]
   for adopts in [true, false] do

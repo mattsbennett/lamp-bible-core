@@ -30,6 +30,17 @@ account until one finishes, they are nobody's, unless it stopped with nothing
 sent or fetched, as it does with no network. A file removed then comes back
 once, rather than going from a library that never had it from here.
 
+A presentation is a file and its deletion is in a record that syncs, so it goes
+by the file records both ways. A server's deletion takes the deck here only
+where the two agreed on it, and one made here is sent only there. Otherwise the
+deck here is dated after the server's deletion and goes up. One that was sent
+with no answer is asked about: its deletion goes only if the server's copy is a
+version this device sent, and waits while the server can't say. A deck that
+comes down from a server after it was deleted for another's sake is dated after
+that deletion, so the record of it stays for the servers still to hear. A
+deletion on the server's own record is carried out there by whichever Mac finds
+it, and so is that of a deck whose writing the server deleted.
+
 A deleted writing's folder on this device is the same one for every server, but
 its 30 days are counted for each. That they are over at one says nothing of
 another, where the writing may still be. So the folder may go only once every
@@ -41,7 +52,10 @@ returns from it, and can be deleted again. The same happens to something of this
 device's own that reached a server in a pass that was cut off and is deleted
 before that server is met, and to the items of an installed module that is made
 editable after first passes that were cut off, since an installed copy can have
-come from anywhere. With several servers listed it happens as well to a mark or
+come from anywhere. It happens to a presentation whose file records are gone or
+are nobody's, or that was last synced under another address of the same server,
+and to a module deleted again while an older deletion of it, for another
+server, comes in from the phone's old store. With several servers listed it happens as well to a mark or
 theme deleted from one highlight set as another joins it, unless the ledger says
 both held the same save.
 
@@ -58,6 +72,9 @@ both held the same save.
 - **Keep a time per server for each deletion.** Clocks differ between devices,
   and a deletion made during a pass has no order against it. The order in which
   servers were met needs no clock.
+- **Judge a presentation by when its server was met,** as an item is. A server
+  is met by a pass with presentations off, and would then have been told to
+  delete one it never had from here.
 - **Keep a whole ledger per server.** Every deletion would be written once for
   each, and one made here would still need a rule for which to write.
 - **Keep everything a server deletes until it is met.** A new device whose first

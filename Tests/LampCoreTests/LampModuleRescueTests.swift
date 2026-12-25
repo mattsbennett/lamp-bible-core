@@ -1769,6 +1769,10 @@ struct LampModuleRescueTests {
                 .removing(path, at: deletion + 5_000, revision: "old")
             try await a.store.seed(.init(personalDeletions: deletionLedger(), deckDeletions: decks.encoded(),
                                          manifest: manifest))
+            // The two agreed on the deck, so its deletion counts here.
+            var records = LampSyncFileRecords()
+            records.recordUpload(path, in: a.source, digest: "old", revision: "old")
+            try records.save(toLibraryAt: a.library.rootURL)
             _ = try await a.pass(openWritings: { ["original"] })
             try #require(try await a.library.heldWriting(id: "original") == nil)
             try #require(try store.decks().map(\.id) == [deck.id])

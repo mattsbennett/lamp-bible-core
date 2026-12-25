@@ -499,6 +499,26 @@ struct LampSyncLibrarySideTests {
         #expect(try Data(contentsOf: installed) == Data(#"{"id":"sunday","title":"Second"}"#.utf8))
     }
 
+    /// Its deletion was another server's, so this one's stays. A deletion
+    /// made as it comes down is later than what the gather weighed, and the
+    /// next pass carries it out.
+    @Test(arguments: [false, true])
+    func anArrivingDeckOutlivesOnlyADeletionThatIsNotItsServers(notItsServers: Bool) async throws {
+        let (library, root, workspace) = try makeLibrary()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let incoming = workspace.appendingPathComponent("incoming")
+        try Data(#"{"id":"sunday"}"#.utf8).write(to: incoming)
+        let saved = Date(timeIntervalSince1970: 1_000), deleted = Date(timeIntervalSince1970: 2_000)
+        try FileManager.default.setAttributes([.modificationDate: saved], ofItemAtPath: incoming.path)
+        try LampPresentationDeckSync.recordDeletion(of: "sunday", in: root, at: deleted)
+        let learned = LampSyncLibrarySide.Learned()
+        if notItsServers { learned.note(deckDeletionsNotTheirs: .init(deletedAt: ["sunday": deleted])) }
+        let side = LampSyncLibrarySide(library: library, workspace: workspace, learned: learned) { _ in Data() }
+        try await side.install("Workspaces/Presentations/sunday.lampdeck", from: incoming)
+        let home = LampPresentationDeckStore(rootURL: root).deckFileURL(for: "sunday")
+        #expect(try (#require(LampFileModification.date(of: home)) > deleted) == notItsServers)
+    }
+
     @Test func aDeckDeletedElsewhereIsRemovedAndAMissingOneIsNotAnError() async throws {
         let (library, root, workspace) = try makeLibrary()
         defer { try? FileManager.default.removeItem(at: root) }

@@ -21,6 +21,8 @@ struct LampSyncServersMetTests {
         private var refusesReads = true
         private var isStopping = false
         private var isLosingAnswers = false
+        private var isOffline = false
+        private var unreadable: String?
         private var beforeBundle: (@Sendable () async throws -> Void)?
         struct Refused: Error {}
 
@@ -29,6 +31,10 @@ struct LampSyncServersMetTests {
         }
         /// Takes the files it is sent, and the device never hears that it did.
         func loseAnswers(_ lose: Bool) { refusals.withLock { isLosingAnswers = lose } }
+        /// Can't be reached at all.
+        func goOffline(_ offline: Bool) { refusals.withLock { isOffline = offline } }
+        /// Won't say what is in this file.
+        func refuseData(at path: String?) { refusals.withLock { unreadable = path } }
         func stopPasses(_ stop: Bool) { refusals.withLock { isStopping = stop } }
 
         /// Runs once, as a pass is about to name what it sent.
@@ -56,6 +62,11 @@ struct LampSyncServersMetTests {
             let revision = try await super.write(fileAt: url, to: path, condition: condition)
             if refusals.withLock({ isLosingAnswers }) { throw Refused() }
             return revision
+        }
+
+        override func read(path: String) async throws -> LampSyncRemoteFile? {
+            if refusals.withLock({ isOffline || unreadable == path }) { throw Refused() }
+            return try await super.read(path: path)
         }
 
         override func read(path: String, into url: URL) async throws -> LampSyncDownloadedFile? {

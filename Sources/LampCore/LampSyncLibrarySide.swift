@@ -462,6 +462,13 @@ public struct LampSyncLibrarySide: LampSyncSourceLibrary {
             return revision == (try? LampDatabaseFileRevision(url: file))
         }
 
+        private var notTheirs = LampPresentationDeckDeletionLedger()
+        /// The decks deleted here whose deletions the gather found are not
+        /// the server's.
+        var deckDeletionsNotTheirs: LampPresentationDeckDeletionLedger { lock.withLock { notTheirs } }
+
+        func note(deckDeletionsNotTheirs ledger: LampPresentationDeckDeletionLedger) { lock.withLock { notTheirs = ledger } }
+
         private var undated: Set<LampExactID> = []
         /// The decks taken from the server at a revision its manifest gives
         /// no date for.
@@ -1244,6 +1251,14 @@ public struct LampSyncLibrarySide: LampSyncSourceLibrary {
         let name = LampPath.splitLast(path).name
         let home = deckStore.decksDirectoryURL.appendingPathComponent(name)
         let arriving = LampPresentationDeckStore.stated(in: try Data(contentsOf: url))
+        // Deleted here before it was ever this server's, so it stays, or the
+        // next pass would delete it from both. A deletion made since the
+        // gather still counts.
+        if let id = arriving?.id, let deleted = learned.deckDeletionsNotTheirs.deletedAt[id], let modified = LampFileModification.date(of: url) {
+            _ = LampPresentationDeckSync.dating(
+                .init(url: url, modified: modified), past: LampSyncSavedAt.milliseconds(deleted), fileManager: fileManager, log: log
+            )
+        }
         let placement = LampExclusivePlacement(
             stagingFolder: library.rootURL.appendingPathComponent(Self.stagingFolderName, isDirectory: true),
             moves: exclusiveMoves, beforeMoving: beforePlacingAPicture

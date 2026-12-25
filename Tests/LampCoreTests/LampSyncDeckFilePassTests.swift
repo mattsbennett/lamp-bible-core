@@ -340,10 +340,11 @@ struct LampSyncDeckFilePassTests {
         let other = try Client(sharing: server)
         defer { other.remove() }
         try save(deck("sunday", title: "Theirs"), in: other, at: 1_000)
+        for client in [other, mac] { _ = try await client.pass() }
+        // Changed since this Mac had it.
+        try save(deck("sunday", title: "Changed"), in: other, at: 3_000_000_000)
         _ = try await other.pass()
-        try LampPresentationDeckSync.recordDeletion(
-            of: "sunday", in: mac.library.rootURL, at: Date(timeIntervalSince1970: 4_000_000_000)
-        )
+        try delete("sunday", in: mac, at: 4_000_000_000)
         server.stopReading(sunday)
         _ = try await mac.pass()
         #expect(server.body(at: sunday) != nil)
@@ -389,11 +390,9 @@ struct LampSyncDeckFilePassTests {
         defer { mac.remove() }
         let other = try Client(sharing: mac.store)
         defer { other.remove() }
-        let file = try save(deck("a/b", title: "Easter Talk"), in: other, at: 1_000)
-        _ = try await other.pass()
         try save(deck("a_b", title: "Good Friday"), in: mac, at: 1_000)
-        _ = try await mac.pass()
-        #expect(said(mac, about: shared).count == 1)
+        for client in [mac, other] { _ = try await client.pass() }
+        let file = store(other).deckFileURL(for: "a_b")
         // Changed since this Mac looked, and before it deletes its own.
         try FileManager.default.removeItem(at: file)
         try save(deck(id, title: "Changed"), in: other, at: 3_000_000_000)

@@ -254,14 +254,16 @@ public enum LampPresentationDeckSync {
 
     static func applyDeletions(
         _ incoming: LampPresentationDeckDeletionLedger,
-        in libraryRoot: URL, fileManager: FileManager, keeping sweep: LampSyncWritingFiles.Sweep?,
+        in libraryRoot: URL, fileManager: FileManager, at server: LampSyncDecksAtServer? = nil,
+        keeping sweep: LampSyncWritingFiles.Sweep?,
         keeps: LampSyncWritingFiles.Keeps? = nil, manifest: LampSyncLibraryManifest = .init(),
         fromSweep: Bool = false, log: LampSyncLog = { _, _, _ in }
     ) throws -> [String] {
         let directory = decksDirectory(in: libraryRoot)
         var deletions = try loadDeletions(in: directory, fileManager: fileManager)
-        deletions.merge(incoming)
-        var heard = incoming
+        // A server's record takes only the decks the two agreed on.
+        var (heard, notOurs) = server?.divided(incoming) ?? (incoming, .init())
+        deletions.merge(heard)
 
         let store = LampPresentationDeckStore(rootURL: libraryRoot)
         var localFiles: [String: Weighed] = [:]
@@ -274,10 +276,16 @@ public enum LampPresentationDeckSync {
             // Another device may have swept the deck along with its writing.
             if let id = deck.writingID, sweep?.isDraft(id) == true { continue }
             var modified = file.modified
+            // Published under its file's name, which its ID need not be.
+            let path = try? LampSyncFolderLayout.deckPath(deckID: file.url.deletingPathExtension().lastPathComponent)
+            if let deleted = notOurs.deletedAt[deck.id] {
+                // It goes up, so it has to be newer than what the server
+                // says of it, by its ID and by its path.
+                let tombstone = path.flatMap { manifest.entry(at: $0)?.deletedAt } ?? .min
+                modified = dating(file, past: max(LampSyncSavedAt.milliseconds(deleted), tombstone), fileManager: fileManager, log: log)
+            }
             if let keeps, deletions.deletes(deck.id, modifiedAt: modified) {
                 if let id = deck.writingID, keeps.withholds(id) { continue }
-                // Published under its file's name, which its ID need not be.
-                let path = try? LampSyncFolderLayout.deckPath(deckID: file.url.deletingPathExtension().lastPathComponent)
                 modified = keptModificationDate(
                     of: file, writingID: deck.writingID, keeps: keeps,
                     written: path.flatMap { manifest.entry(at: $0)?.presentSince },
@@ -341,6 +349,16 @@ public enum LampPresentationDeckSync {
                   deletion: keeps.deletion(of: writingID), written: written,
                   deletedAt: LampSyncSavedAt.milliseconds(deletedAt), saved: nil
               ) else { return file.modified }
+        return raising(file, to: saved, fileManager: fileManager, log: log)
+    }
+
+    /// Dates a deck after a deletion it is to outlive, where it isn't
+    /// already, and gives the date it has.
+    static func dating(_ file: DeckFile, past deletion: Int64, fileManager: FileManager, log: LampSyncLog) -> Date {
+        raising(file, to: deletion == .max ? deletion : deletion + 1, fileManager: fileManager, log: log)
+    }
+
+    private static func raising(_ file: DeckFile, to saved: Int64, fileManager: FileManager, log: LampSyncLog) -> Date {
         let raised = Date(timeIntervalSince1970: Double(saved) / 1_000)
         guard raised > file.modified else { return file.modified }
         do {

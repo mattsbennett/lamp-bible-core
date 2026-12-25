@@ -100,6 +100,7 @@ struct SyncModelConformanceTests {
         "documentSavedAt", "documentAgreement", "documentMarksSavedAt", "keptSavedAt",
         "moduleRecord", "moduleRecordStamp", "moduleFileReadOnly", "adoptsInstalled", "arrivalRoute", "moduleExportAgreed", "moduleRemoval", "removalFate",
         "queuedRemoval", "removalNamesServer", "recordsAtStart", "recordsAtEnd", "recordsAtStop",
+        "deckStanding", "sendsDeckDeletion",
         "fileAnswers", "exportAnswersTheFile", "offersSomethingNew", "decide", "importOutcome", "staleSetAside",
         "landing", "tombstone", "tombstoneSecondsCopy", "tombstoneMerge", "baselessReading",
         "namesSameRevision", "needsImport", "preferenceMerge", "replaceFile", "deckPull",
@@ -334,6 +335,35 @@ struct SyncModelConformanceTests {
             after.stopPass(in: "a", since: before)
             return whose(after) == f[3]
         }
+    }
+
+    @Test func deckDeletionsByServer() async throws {
+        typealias Decks = LampSyncDecksAtServer
+        let path = "Workspaces/Presentations/talk.lampdeck"
+        try conform("deckStanding") { f in
+            var record = LampSyncFileRecords.Record(uploadedDigest: f[1] == "true" ? "d" : nil, installedRevision: f[2] == "true" ? "1" : nil)
+            if f[3] == "true" { record.unanswered = ["e"] }
+            var records = LampSyncFileRecords()
+            records.sources["a", default: .init()].files[path] = record
+            records.sources["a"]?.account = f[0] == "true" ? "x" : "y"
+            let standing = Decks(records: records, here: .init("a", account: "x")).standing(ofDeck: "talk")
+            let said = switch standing { case .agreed: "agreed"; case .sent: "sent"; case .apart: "apart" }
+            return said == f[4] && standing.takesDeletion == (f[5] == "true")
+        }
+        try #require(SyncModel.run.problem == nil)
+        var copies = 0
+        for f in SyncModel.cases("sendsDeckDeletion") {
+            let standing: Decks.Standing = switch f[0] {
+            case "agreed": .agreed
+            case "sent": .sent(path: path, digests: ["e"])
+            default: .apart
+            }
+            let copy: Decks.Copy = switch f[1] { case "unknown": .unknown; case "anothers": .anothers; default: .sentFromHere }
+            let sending = await Decks.sending(standing) { copies += 1; return copy }
+            #expect("\(sending)" == f[2], "\(f)")
+        }
+        // Only a deck that was only sent is asked about.
+        #expect(copies == 3)
     }
 
     @Test func removalFate() throws {

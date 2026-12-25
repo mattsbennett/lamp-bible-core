@@ -529,6 +529,7 @@ public struct LampSyncLibraryPass {
         // any source, so its digest is checked against them all.
         let agreedAtStart = records
         _ = records.beginPass(in: source, as: workspaceAccount)
+        let decksThere = syncsDecks ? try await library.decks(at: source, account: workspaceAccount, records: agreedAtStart) : nil
         // Built from the sets that *exist*, not from the whole mapping.
         //
         // `forget(path:)` clears a file's record and leaves the set mapping
@@ -591,6 +592,10 @@ public struct LampSyncLibraryPass {
         var resolvingVersions: Set<String> = []
         var versionDeckDeletions = LampPresentationDeckDeletionLedger()
         var mirrorDeckDeletions = LampPresentationDeckDeletionLedger()
+        // The server's record of deleted decks, and which of this library's
+        // are its to hear of, once the gather has weighed them.
+        var deckDeletionsThere = LampPresentationDeckDeletionLedger()
+        var deckDeletionsSent = LampPresentationDeckDeletionLedger()
         var plannedSettings: LampSyncBundleSettings.Planned?
         var ledgers: LampSyncBundleLedgers.Contribution?
         var manifest = LampSyncLibraryManifest()
@@ -602,6 +607,7 @@ public struct LampSyncLibraryPass {
         var gaps: [LampSyncLocalFiles.Unreadable] = []
         var damagedDecks: [LampSyncLocalFiles.Unreadable] = []
         var unansweredDecks: [String] = []
+        var neverArrived: [String] = []
         var skippedHighlightSets: [String] = []
         // What the gather saw of the server, handed to `observe` as soon as
         // it is known, and again as the pass leaves the server.
@@ -693,15 +699,17 @@ public struct LampSyncLibraryPass {
                     exports: exports, staging: staging,
                     highlightModuleIDs: highlightModuleIDs, manifest: manifest,
                     unreadableLedger: unreadableLedger, ledgerMerged: ledgerMerged, sweptDecks: sweptDecks,
+                    decksThere: decksThere, deckDeletionsThere: deckDeletionsThere,
                     agreed: agreedAtStart, recordsReadable: loaded != nil, recordsAbsent: recordsAbsent,
                     passLibrary: passLibrary, learned: learned, deckRefusals: deckRefusals
                 )
-                // A deck deleted since the contribution was read is in the
-                // ledger that its path's deletion came from. Published
+                // From the same look as its path's deletion. Published
                 // apart, the path would name no deck on the other devices.
-                if let deckLedger = gathered.deckLedger { ledgers?.decks = deckLedger }
+                deckDeletionsSent = gathered.deckDeletions
+                ledgers?.decks = deckDeletionsSent
                 damagedDecks = gathered.damagedDecks
                 unansweredDecks = gathered.unansweredDecks
+                neverArrived = gathered.neverArrived
                 migratedInstalledDates = gathered.migratedInstalledDates
                 gaps = gathered.gaps
                 skippedHighlightSets = gathered.skippedHighlightSets
@@ -824,7 +832,7 @@ public struct LampSyncLibraryPass {
                 preparedFrom = bundle
                 plannedSettings = try macSettings?.receive(bundle)
                 let applied = try await LampSyncBundleLedgers.apply(
-                    bundle, to: library, fileManager: self.fileManager, syncsDecks: syncsDecks,
+                    bundle, to: library, fileManager: self.fileManager, syncsDecks: syncsDecks, decks: decksThere,
                     syncsPlanProgress: libraryOwnsPlans, inUse: openWritings,
                     removals: removals, log: log, afterRemovingDecks: afterRemovingDecks
                 )
@@ -840,6 +848,9 @@ public struct LampSyncLibraryPass {
                     from: library, fileManager: self.fileManager, readingState: readingState,
                     syncsDecks: syncsDecks, syncsPlanProgress: libraryOwnsPlans
                 )
+                // This library's own record is of every server's decks.
+                deckDeletionsThere = LampSyncBundleLedgers.deckDeletions(in: bundle) ?? .init()
+                ledgers?.decks = deckDeletionsSent
                 if let mirroredDecksRoot {
                     mirrorDeckDeletions = try LampPresentationDeckSync.deletions(
                         in: mirroredDecksRoot, mirroring: source, fileManager: self.fileManager
@@ -915,6 +926,10 @@ public struct LampSyncLibraryPass {
             if case .client(let part) = settings, let written = outcome.written {
                 try part.committed(written)
             }
+        }
+        // Or each pass would ask after them again.
+        for path in neverArrived where records.record(path, in: source) == agreedAtStart.record(path, in: source) {
+            records.forget(path, in: source)
         }
         records.endPass(
             in: source, as: workspaceAccount, since: agreedAtStart,
@@ -1130,8 +1145,11 @@ public struct LampSyncLibraryPass {
         var workspaceObservations = LampSyncWorkspaceInventory.Observed()
         var gathered = LampSyncBundlePass.Gathered()
         var editablePaths: [String] = []
-        /// Read once the decks were, for the bundle to carry the same one.
-        var deckLedger: LampPresentationDeckDeletionLedger?
+        /// This library's deletions of decks that the server is to hear of.
+        var deckDeletions = LampPresentationDeckDeletionLedger()
+        /// Decks sent with no answer and deleted since, which the server
+        /// turned out not to have.
+        var neverArrived: [String] = []
         var damagedDecks: [LampSyncLocalFiles.Unreadable] = []
         /// The server's decks read to see whose they are, and found to be
         /// another than the one kept under that name here.
@@ -1221,6 +1239,7 @@ public struct LampSyncLibraryPass {
         staging: URL,
         highlightModuleIDs: [LampExactID: String],
         manifest: LampSyncLibraryManifest, unreadableLedger: Bool, ledgerMerged: Bool, sweptDecks: [String: Int64],
+        decksThere: LampSyncDecksAtServer?, deckDeletionsThere: LampPresentationDeckDeletionLedger,
         agreed: LampSyncFileRecords, recordsReadable: Bool, recordsAbsent: Bool,
         passLibrary: LampSyncLibrarySide,
         learned: LampSyncLibrarySide.Learned, deckRefusals: LampSyncDeckRefusals
@@ -1837,11 +1856,10 @@ public struct LampSyncLibraryPass {
         // back — a deck deleted here would be removed by its own ledger and
         // fetched again on every pass, for ever.
         var deckDates: [(path: String, modifiedAt: Date)] = []
-        if syncsDecks {
-            let deckLedger = try LampPresentationDeckSync.deletions(
-                in: library.rootURL, fileManager: fileManager
-            )
-            result.deckLedger = deckLedger
+        if let decksThere {
+            let own = try LampPresentationDeckSync.deletions(in: library.rootURL, fileManager: fileManager)
+            var deckLedger = own
+            deckLedger.merge(deckDeletionsThere)
             var removals = deckLedger.deletedAt
             var gatheredDecks: [LampExactID: LampDatabaseFileRevision] = [:]
             // Whatever was read above, a deck saved from here on is newer.
@@ -1885,6 +1903,36 @@ public struct LampSyncLibraryPass {
                 if let kept = settled.keptAs { learned.note(keptDeck: kept, as: settled.outcome, at: path) }
                 return settled.outcome == .sendsOurs
             }
+            // This library's deletions go to the server only where the deck
+            // passed between the two. Those on the server's own record are
+            // carried out there whoever finds them, and so are those of decks
+            // that just went with a writing it deleted.
+            var notTheirs = LampPresentationDeckDeletionLedger()
+            for (deckID, deletedAt) in own.deletedAt where removals[deckID] != nil {
+                let standing = sweptDecks[deckID] == nil ? decksThere.standing(ofDeck: deckID) : .agreed
+                let sending = try await LampSyncDecksAtServer.sending(standing) { () -> LampSyncDecksAtServer.Copy in
+                    guard case .sent(let path, let digests) = standing else { return .anothers }
+                    do {
+                        guard let copy = try await store.read(path: path) else {
+                            result.neverArrived.append(path)
+                            return .anothers
+                        }
+                        return digests.contains(LampSyncContentRevision.digest(for: copy.data)) ? .sentFromHere : .anothers
+                    } catch {
+                        try Task.checkCancellation()
+                        result.gathered.withheld.insert(path)
+                        result.unansweredDecks.append(path)
+                        return .unknown
+                    }
+                }
+                if sending == .goes {
+                    result.deckDeletions.record(deckID, at: deletedAt)
+                } else {
+                    removals[deckID] = deckDeletionsThere.deletedAt[deckID]
+                    notTheirs.record(deckID, at: deletedAt)
+                }
+            }
+            learned.note(deckDeletionsNotTheirs: notTheirs)
             for (deckID, deletedAt) in removals {
                 // Any other ID's deck was published under a name that several
                 // IDs are given, so the path could be any of theirs. So could
