@@ -13,6 +13,10 @@ import LampModuleKit
 /// (`LampSyncLedgerTurn`). Anything not written down is taken for this
 /// device's own, so a copy can come back once, and none is lost.
 ///
+/// An item of this device's own that was kept from a deletion heard there is
+/// written down as `kept`, only so that it is kept once. It didn't come from
+/// there, and a deletion made of it here says nothing of what the server has.
+///
 /// A key is written in the transaction that stores the item. Nothing is
 /// written of a server that is met, with no collection apart.
 ///
@@ -28,6 +32,7 @@ enum LampSyncTakenIn {
             contact INTEGER NOT NULL,
             kind TEXT NOT NULL,
             item_key TEXT NOT NULL,
+            kept INTEGER NOT NULL DEFAULT 0,
             PRIMARY KEY (contact, kind, item_key)
         ) WITHOUT ROWID;
         """
@@ -43,9 +48,11 @@ enum LampSyncTakenIn {
         return found?["id"]
     }
 
-    /// Writes down that an item came from the server.
+    /// Writes down that an item came from the server, or was kept from a
+    /// deletion there. One that came from there stays so.
     static func add(
-        _ db: Database, at place: LampSyncServersMet.Place, _ kind: LampPersonalItemKind, _ key: String
+        _ db: Database, at place: LampSyncServersMet.Place, _ kind: LampPersonalItemKind, _ key: String,
+        kept: Bool = false
     ) throws {
         let contact: Int64
         if let known = try open(db, at: place) {
@@ -59,16 +66,29 @@ enum LampSyncTakenIn {
                            arguments: [place.source, place.account])
             contact = db.lastInsertedRowID
         }
-        try db.execute(sql: "INSERT OR IGNORE INTO sync_taken_in (contact, kind, item_key) VALUES (?, ?, ?)",
-                       arguments: [contact, kind.rawValue, key])
+        try write(db, contact, kind, key, kept: kept)
     }
 
+    private static func write(
+        _ db: Database, _ contact: Int64, _ kind: LampPersonalItemKind, _ key: String, kept: Bool
+    ) throws {
+        try db.execute(sql: """
+            INSERT INTO sync_taken_in (contact, kind, item_key, kept) VALUES (?, ?, ?, ?)
+            ON CONFLICT(contact, kind, item_key) DO UPDATE SET kept = MIN(kept, excluded.kept)
+            """, arguments: [contact, kind.rawValue, key, kept])
+    }
+
+    /// Whether the item came from the server. With `orKept`, whether it did or
+    /// was kept from a deletion there.
     static func has(
-        _ db: Database, at place: LampSyncServersMet.Place, _ kind: LampPersonalItemKind, _ key: String
+        _ db: Database, at place: LampSyncServersMet.Place, _ kind: LampPersonalItemKind, _ key: String,
+        orKept: Bool = false
     ) throws -> Bool {
         try Bool.fetchOne(db, sql: """
-            SELECT EXISTS (SELECT 1 FROM sync_taken_in WHERE contact = ? AND kind = ? AND item_key = ?)
-            """, arguments: [open(db, at: place), kind.rawValue, key]) == true
+            SELECT EXISTS (
+                SELECT 1 FROM sync_taken_in WHERE contact = ? AND kind = ? AND item_key = ? AND (NOT kept OR ?)
+            )
+            """, arguments: [open(db, at: place), kind.rawValue, key, orKept]) == true
     }
 
     /// Call once a server has a number and no collection apart.
@@ -93,8 +113,7 @@ enum LampSyncTakenIn {
             let moved = renaming(kind, key)
             guard !LampExactID.same(moved, key) else { continue }
             if kind != .highlightSet, !held.contains(LampExactID(moved)) {
-                try db.execute(sql: "INSERT OR IGNORE INTO sync_taken_in (contact, kind, item_key) VALUES (?, ?, ?)",
-                               arguments: [contact, kind.rawValue, moved])
+                try write(db, contact, kind, moved, kept: row["kept"])
             }
             try db.execute(sql: "DELETE FROM sync_taken_in WHERE contact = ? AND kind = ? AND item_key = ?",
                            arguments: [contact, kind.rawValue, key])

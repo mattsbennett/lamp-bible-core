@@ -10130,6 +10130,21 @@ public actor LampLibrary {
                 """, arguments: [from]).map {
                     Self.highlightThemeKey(setID: into, color: $0["color"], style: $0["style"])
                 }
+            let renamed = [LampExactID(from): into]
+            // With several servers listed, a deletion only heard was of its
+            // own set's copy, and may not take one held in the other.
+            var live: [(kind: LampPersonalItemKind, key: String)] = []
+            if try LampSyncServersMet(db).servers.count > 1 {
+                let kept = try Row.fetchAll(db, sql: "SELECT * FROM highlights WHERE set_id IN (?, ?)", arguments: [from, into])
+                    .map { (kind: LampPersonalItemKind.highlight, key: Self.highlightKey($0)) }
+                    + Row.fetchAll(db, sql: "SELECT * FROM highlight_themes WHERE set_id IN (?, ?)", arguments: [from, into])
+                    .map { (kind: .highlightTheme,
+                            key: Self.highlightThemeKey(setID: $0["set_id"], color: $0["color"], style: $0["style"])) }
+                for (kind, key) in kept
+                where try LampPersonalLedgerStore.entry(db, kind, key)?.isDeleted(itemModified: nil) != true {
+                    live.append((kind, Self.renamingSet(in: key, kind: kind, by: renamed)))
+                }
+            }
 
             // Prefer the survivor's local row ID. GROUP BY puts two NULL
             // colours together, just as the single-mark lookup does.
@@ -10166,7 +10181,6 @@ public actor LampLibrary {
                 """, arguments: [into, from, later])
             try db.execute(sql: "DELETE FROM highlight_themes WHERE set_id = ?", arguments: [from])
 
-            let renamed = [LampExactID(from): into]
             try Self.moveRenamedSetKeys(db, by: renamed, folding: from)
             try LampSyncDeletionMarks.moveAside(db, folding: from) { Self.renamingSet(in: $1, kind: $0, by: renamed) }
             try LampSyncTakenIn.rename(db, held: Set(held)) { Self.renamingSet(in: $1, kind: $0, by: renamed) }
@@ -10184,6 +10198,10 @@ public actor LampLibrary {
                 }
                 try keep(.highlight, marks)
                 try keep(.highlightTheme, themes)
+            }
+            for (kind, key) in live
+            where try Self.isDeleted(db, kind, key, itemModified: nil) && LampSyncDeletionMarks.origin(db, kind, key) == .heard {
+                try LampPersonalLedgerStore.recordSave(db, kind, key, at: Self.nowMilliseconds())
             }
             try Self.sweepFoldedHighlights(db, setID: into)
             try db.execute(sql: "DELETE FROM highlight_sets WHERE id = ?", arguments: [from])

@@ -13,13 +13,16 @@ are unchanged, so older builds need no change.
 A first pass that is cut off leaves a server's items here before it is met. So
 until then the device writes down which items it took in from there, as each is
 stored. A deletion heard there takes only those, and one made here is sent there
-only of those.
+only of those. An item kept from a deletion there is written down apart: it is
+kept once, and still didn't come from there.
 
 Where the record can't say, an item comes back once rather than a deletion
 going where it doesn't belong: a note deleted before the first pass at a server
 returns from it, and can be deleted again. The same happens to something of this
 device's own that reached a server in a pass that was cut off and is deleted
-before that server is met.
+before that server is met, and to the items of an installed module that is made
+editable after first passes that were cut off, since an installed copy can have
+come from anywhere.
 
 ## Considered options
 

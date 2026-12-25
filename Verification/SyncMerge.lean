@@ -2623,9 +2623,11 @@ def ownDeletionBelongs (number lastMet : Option Nat) (takenIn : Bool) : Bool :=
   belongsToServer number lastMet || (number.isNone && lastMet.isNone && takenIn)
 
 /-- Whether the item held here stays, though the ledger has it deleted.
-`number` is the server's for its collection. -/
-def arrivedDeletionKeeps (heard : Bool) (number : Option Nat) (takenIn : Bool) : Bool :=
-  heard && number.isNone && !takenIn
+`number` is the server's for its collection. `writtenDown` is whether the item
+is recorded as having come from the server, or as kept from a deletion there
+already. -/
+def arrivedDeletionKeeps (heard : Bool) (number : Option Nat) (writtenDown : Bool) : Bool :=
+  heard && number.isNone && !writtenDown
 
 theorem noDeletionOfThisDevicesOwnIsEverForgotten (sameServer standing held belongs : Bool) :
     turnedDeletion false sameServer standing held belongs ≠ .forgotten := by
@@ -2650,8 +2652,8 @@ theorem aServerWithANumberIsJudgedByItAlone (n : Nat) (lastMet : Option Nat) (ta
 theorem aMarkedDeletionIsJudgedByNumbersAlone (number : Option Nat) (m : Nat) (takenIn : Bool) :
     ownDeletionBelongs number (some m) takenIn = belongsToServer number (some m) := by simp [ownDeletionBelongs]
 
-theorem aServerThatHasTheCopyMayDeleteIt (heard takenIn : Bool) (n : Nat) :
-    arrivedDeletionKeeps heard (some n) takenIn = false := by simp [arrivedDeletionKeeps]
+theorem aServerThatHasTheCopyMayDeleteIt (heard writtenDown : Bool) (n : Nat) :
+    arrivedDeletionKeeps heard (some n) writtenDown = false := by simp [arrivedDeletionKeeps]
 
 theorem aServerMayDeleteWhatCameFromIt (heard : Bool) (number : Option Nat) :
     arrivedDeletionKeeps heard number true = false := by simp [arrivedDeletionKeeps]
@@ -2669,7 +2671,9 @@ pass does again.
 Checked to a bound, over every run:
 - `firstMeetingLosesNothing`: whatever either library held when the two first
   met is held by everyone in the end, however many passes stopped before. Not
-  what the traveller took in from B, and was then deleted by it or there.
+  what the traveller took in from B, and was then deleted by it or there, nor
+  what was kept from one deletion at B and had another reach it before the two
+  met. Also run from where B had deleted one under the ID already.
 - `aDeletionGoesEverywhere`: one made by anyone takes the item from everyone,
   where each server is met and has it, or the traveller took it in from there.
 - `aDeletionIsUndoneOnceAtMost`: with both servers holding it, neither met, and
@@ -2716,6 +2720,9 @@ structure Traveller where
   /-- Whether the item is written down as taken in from the server. -/
   tookA : Bool := false
   tookB : Bool := false
+  /-- Whether it is written down as kept from a deletion there. -/
+  keptA : Bool := false
+  keptB : Bool := false
   deriving DecidableEq
 
 structure World where
@@ -2730,7 +2737,8 @@ structure World where
 /-- `remembers` keeps what was heard from a server aside as its own. The rest
 are on what was taken in from a server not met: `asks` lets a deletion there
 take it, `judges` sends it one made here, and `exempts` leaves such a deletion
-unmarked as the server is met. -/
+unmarked as the server is met. `separates` has the last two tell an item only
+kept from a deletion there from one that was taken in. -/
 structure Rules where
   turns : Bool := true
   keeps : Bool := true
@@ -2738,6 +2746,7 @@ structure Rules where
   asks : Bool := true
   judges : Bool := true
   exempts : Bool := true
+  separates : Bool := true
 
 def standing (t : Tombstone) : Bool := tombstoneDeletes t none
 
@@ -2773,6 +2782,12 @@ def takenIn (me : Traveller) (toB : Bool) : Bool := if toB then me.tookB else me
 def writeDown (toB taken : Bool) (me : Traveller) : Traveller :=
   if toB then { me with tookB := taken } else { me with tookA := taken }
 
+def kept (me : Traveller) (toB : Bool) : Bool := if toB then me.keptB else me.keptA
+
+/-- Whether a deletion made here is sent there on the item's account. -/
+def cameFrom (rules : Rules) (me : Traveller) (toB : Bool) : Bool :=
+  takenIn me toB || (!rules.separates && kept me toB)
+
 /-- Whether an exchange leaves the server's copy here: there was none, or an
 earlier one with nothing of its own in it. -/
 def takesIn (d server : Resident) : Bool :=
@@ -2807,7 +2822,7 @@ def turn (rules : Rules) (now : Nat) (toB : Bool) (start : Traveller) : Travelle
   let mine := number me toB
   if me.ledger.deletedAt.isSome then
     match turnedDeletion me.heard same (standing me.ledger) (me.copy.words != 0)
-        (ownDeletionBelongs mine me.lastMet (rules.judges && takenIn me toB)) with
+        (ownDeletionBelongs mine me.lastMet (rules.judges && cameFrom rules me toB)) with
     | .inForce => pure ()
     | .forgotten => me := takeOut me
     | .aside =>
@@ -2834,18 +2849,20 @@ def turn (rules : Rules) (now : Nat) (toB : Bool) (start : Traveller) : Travelle
 def carryOut (rules : Rules) (now : Nat) (toB : Bool) (me : Traveller) : Traveller :=
   if me.copy.words == 0 || !gone me.ledger me.copy then me
   else if rules.keeps && arrivedDeletionKeeps me.heard (number me toB)
-      (rules.asks && takenIn me toB) then
-    writeDown toB true (keepWhatIsHeld now me)
+      ((rules.asks && takenIn me toB) || kept me toB) then
+    let me := keepWhatIsHeld now me
+    if toB then { me with keptB := true } else { me with keptA := true }
   else { me with copy := {}, heard := false, lastMet := if me.heard then none else me.lastMet }
 
 def meet (rules : Rules) (toB : Bool) (me : Traveller) : Traveller :=
   if (number me toB).isSome then me else
   let highest := highest me
-  let last := if me.ledger.deletedAt.isSome && !me.heard && !(rules.exempts && takenIn me toB) then
+  let last := if me.ledger.deletedAt.isSome && !me.heard && !(rules.exempts && cameFrom rules me toB) then
       some (me.lastMet.getD highest) else me.lastMet
   let aside := me.ownAside.map fun own => { own with lastMet := some (own.lastMet.getD highest) }
   let me := writeDown toB false { me with lastMet := last, ownAside := aside }
-  if toB then { me with metB := some (highest + 1) } else { me with metA := some (highest + 1) }
+  if toB then { me with metB := some (highest + 1), keptB := false }
+  else { me with metA := some (highest + 1), keptA := false }
 
 /-- Where a pass ends: whole, with nothing exchanged, or with the file
 exchanged, the ledger unpublished and the server not met. -/
@@ -2907,9 +2924,14 @@ have met. -/
 def firstMeetingLosesNothing (rules : Rules) (before : List Step) : Bool :=
   let apart := run rules {} (before ++ [.pass false .whole, .homePass, .pass false .whole, .nativePass])
   let deletedHere := apart.me.copy.words == 0 && standing apart.me.ledger && !apart.me.heard && apart.me.lastMet.isNone
-  if apart.me.tookB && (deletedHere || gone apart.b.ledger apart.me.copy) then true else
+  let deletedThere := gone apart.b.ledger apart.me.copy
+  if (apart.me.tookB && (deletedHere || deletedThere)) || (apart.me.keptB && deletedThere) then true else
   let words := apart.a.copy.words ||| apart.b.copy.words
   (everyone (run rules apart (.pass true .whole :: round ++ round ++ round))).all (·.words == words)
+
+/-- The traveller has met A and has an item there, under the ID of one B
+deleted before the traveller first went there. -/
+def bOnceDeletedOne : List Step := [.save, .nativeSave, .nativeDelete, .nativePass, .pass false .whole]
 
 /-- Both servers holding it. Both are met, or one is and the traveller took it
 in from the other, or neither is and it took it in from both. -/
@@ -2962,6 +2984,10 @@ def oneServerIsAsItWas (steps : List Step) : Bool := Id.run do
 -- in goes by a new one.
 #guard firstMeetingLosesNothing {} [.homeSave, .homePass, .nativeSave, .nativeDelete, .nativePass, .pass true .cutOff]
 #guard whatCameFromAServerGoesWithIt {} [.homePass, .pass false .cutOff]
+-- What was kept from B's old deletion never came from B. A deletion of it
+-- leaves what is made there since.
+#guard firstMeetingLosesNothing {} (bOnceDeletedOne ++ [.pass true .early, .nativeSave, .delete])
+#guard !firstMeetingLosesNothing { separates := false } (bOnceDeletedOne ++ [.pass true .early, .nativeSave, .delete])
 #guard !whatCameFromAServerGoesWithIt { asks := false } [.homePass, .pass false .cutOff]
 -- By its numbers alone, a deletion of what came from a server isn't sent there.
 #guard bothHold.all fun start => aDeletionGoesEverywhere {} start [] .delete []
@@ -2974,7 +3000,7 @@ def oneServerIsAsItWas (steps : List Step) : Bool := Id.run do
   let apart : List Step :=
     [.pass false .whole, .pass false .early, .pass true .early, .pass true .cutOff, .save, .delete, .homePass, .homeSave, .homeDelete,
      .nativePass, .nativeSave, .nativeDelete]
-  for steps in runs apart 5 do
+  for steps in runs apart 5 ++ (runs apart 4).map (bOnceDeletedOne ++ ·) do
     made := made + 1
     unless firstMeetingLosesNothing {} steps do failed := failed + 1
   IO.println s!"SYSTEMCHECK firstMeetingLosesNothing {made} {failed}"

@@ -291,7 +291,8 @@ struct LampSyncArrivedDeletions {
     ///
     /// The item is recorded present past it, or the next device at that
     /// server would be told to remove it. It is kept once: the server is told
-    /// of this copy, and a deletion made after that is of it.
+    /// of this copy, and another deletion heard there is taken to be of it,
+    /// though a pass that was cut off may never have sent it.
     ///
     /// With no pass running, everything only heard is left for the next one,
     /// which knows whose it is.
@@ -299,9 +300,9 @@ struct LampSyncArrivedDeletions {
         guard let unmet else { return try LampSyncDeletionMarks.origin(db, kind, key) == .heard }
         guard unmet.include(kind, key, writingModule: writingModule),
               try LampSyncDeletionMarks.origin(db, kind, key) == .heard,
-              try !LampSyncTakenIn.has(db, at: unmet.place, kind, key) else { return false }
+              try !LampSyncTakenIn.has(db, at: unmet.place, kind, key, orKept: true) else { return false }
         try LampPersonalLedgerStore.recordSave(db, kind, key, at: LampLibrary.nowMilliseconds())
-        try LampSyncTakenIn.add(db, at: unmet.place, kind, key)
+        try LampSyncTakenIn.add(db, at: unmet.place, kind, key, kept: true)
         return true
     }
 }

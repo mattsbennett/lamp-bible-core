@@ -383,6 +383,216 @@ struct LampSyncTakenInTests {
         #expect(try await written(traveller) == [0, 0])
     }
 
+    /// A note kept from the server's old deletion never came from there. Its
+    /// own deletion leaves one made there since, on the same verse.
+    @Test(arguments: NotFinished.allCases)
+    private func aNoteKeptAndThenDeletedLeavesTheOtherLibrarysNewOne(first: NotFinished) async throws {
+        let devices = try Devices()
+        defer { devices.remove() }
+        let (traveller, home, native) = (devices.traveller, devices.home, devices.native)
+        try await devices.note(traveller, verse, "Mine")
+        for other in [verse, 1_001_002] { try await devices.note(native, other, "Theirs") }
+        try await devices.atFirst(native)
+        try await devices.delete(native, verse)
+        try await devices.atFirst(native)
+        // Either way the note never goes there.
+        devices.second.refuse([.module(.notes)], readsToo: false)
+        if first == .cutOff { try await devices.cutOff(devices.second) } else { try await devices.atSecond() }
+        devices.second.refuse([])
+        try #require(try await devices.words(traveller, verse) == "Mine")
+        #expect(try await written(traveller) == [1, 2])
+
+        try await devices.note(native, verse, "New")
+        try await devices.atFirst(native)
+        try await devices.delete(traveller, verse)
+        try await devices.atSecond()
+        try await devices.atFirst(native)
+        #expect(try await devices.words(native, verse) == "New")
+        try await devices.settle()
+        for client in [traveller, home, native] { #expect(try await devices.words(client, verse) == "New") }
+        #expect(try await written(traveller) == [0, 0])
+    }
+
+    /// One can be made as the pass that meets the server ends, too late for
+    /// the turn to set it aside.
+    @Test func aDeletionOfANoteOnlyKeptIsMarkedAsItsServerIsMet() async throws {
+        let devices = try Devices()
+        defer { devices.remove() }
+        let place = LampSyncServersMet.Place(source: secondSource)
+        _ = try await devices.traveller.library.personalDeletionLedger()
+        let origins = try await database(devices.traveller).write { db in
+            for (key, kept) in [("kept", true), ("taken", false)] {
+                try LampPersonalLedgerStore.write(db, .note, key, .init(presentSince: nil, deletedAt: 5))
+                try LampSyncTakenIn.add(db, at: place, .note, key, kept: kept)
+            }
+            try LampSyncDeletionMarks.markBeforeANumber(db, at: place)
+            return try ["kept", "taken"].map { try LampSyncDeletionMarks.origin(db, .note, $0) }
+        }
+        #expect(origins == [.own(lastMet: 0), .own(lastMet: nil)])
+    }
+
+    /// Once the server's own copy comes down it is taken in, though this
+    /// device's was kept there before.
+    @Test func aNoteKeptAndThenReplacedByTheServersGoesWithItsDeletion() async throws {
+        let devices = try Devices()
+        defer { devices.remove() }
+        let (traveller, home, native) = (devices.traveller, devices.home, devices.native)
+        try await devices.note(traveller, verse, "Mine")
+        try await devices.atFirst()
+        for other in [verse, 1_001_002] { try await devices.note(native, other, "Theirs") }
+        try await devices.atFirst(native)
+        try await devices.delete(native, verse)
+        try await devices.atFirst(native)
+        func visit() async throws {
+            devices.second.refuse([.module(.notes)], readsToo: false)
+            try await devices.atSecond()
+            devices.second.refuse([])
+        }
+        try await visit()
+        try #require(try await devices.words(traveller, verse) == "Mine")
+        try await devices.note(native, verse, "New")
+        try await devices.atFirst(native)
+        try await visit()
+        try #require(try await devices.words(traveller, verse) == "New")
+        try await devices.delete(traveller, verse)
+        try await devices.settle()
+        for client in [traveller, home, native] { #expect(try await devices.words(client, verse) == nil) }
+    }
+
+    /// The set's file is at the server and its revision known here, and the set
+    /// is deleted before the server has a number for it. That server's copy
+    /// comes back once, as anything else would. Where both had the set, this
+    /// device has taken the file in and was refused its own, so it knows whose
+    /// file it is. Theirs has no marks, whose deletions would have the file
+    /// written again. Where the visit was cut off as it sent it, it doesn't.
+    @Test(arguments: [false, true])
+    func aSetDeletedHereComesBackOnceFromAServerThatHasItsFile(bothHadIt: Bool) async throws {
+        let devices = try Devices()
+        defer { devices.remove() }
+        let (traveller, home, native) = (devices.traveller, devices.home, devices.native)
+        for client in bothHadIt ? [traveller, native] : [traveller] {
+            try await devices.later {
+                _ = try await client.library.saveHighlightSet(LampHighlightSet(id: "psalms", name: "Mine", translationID: "KJVs"))
+                if client === traveller { try await mark(client, "psalms", 19_001_002) }
+            }
+            let second = devices.now / 1_000
+            try await database(client).write {
+                try $0.execute(sql: "UPDATE highlight_sets SET created = ?, last_modified = ?", arguments: [second, second])
+            }
+        }
+        try await devices.atFirst()
+        try await devices.atFirst(home)
+        if bothHadIt {
+            try await devices.atFirst(native)
+            devices.second.refuse([.module(.highlights)], readsToo: false)
+            try await devices.atSecond()
+            devices.second.refuse([])
+            let server = try await traveller.library.syncServersMet().server(source: secondSource, account: nil)
+            try #require(server?.collections.map(\.number) == [nil])
+        } else {
+            try await devices.cutOff(devices.second)
+        }
+        try #require(devices.second.paths.contains { LampSyncFolderLayout.kind(of: $0) == .module(.highlights) })
+        func delete() async throws { try await devices.later { _ = try await traveller.library.deleteHighlightSet(id: "psalms") } }
+        func names(_ client: Client) async throws -> [String] { try await client.library.highlightSets().map(\.name) }
+        try await delete()
+        for _ in 1...2 { try await devices.atFirst(native) }
+        try #require(try await names(native) == ["Mine"])
+        // Straight back. A visit to the first server has the file forgotten.
+        try await devices.atSecond()
+        #expect(try await names(traveller) == ["Mine"])
+        try await devices.settle()
+        for client in [traveller, home, native] {
+            #expect(try await names(client) == ["Mine"])
+            #expect(try await client.library.verseHighlights(translationID: "KJVs", reference: 19_001_002).count == (bothHadIt ? 0 : 1))
+        }
+        try await delete()
+        try await devices.settle()
+        for client in [traveller, home, native] { #expect(try await names(client) == []) }
+    }
+
+    /// Leaves two sets here that both had one mark and one theme. The other
+    /// device deleted them from its own set before this one took that in.
+    private func shareAMark(_ devices: Devices, with other: Client, visit: () async throws -> Void) async throws {
+        for (client, set) in [(devices.traveller, "mine"), (other, "theirs")] {
+            try await devices.later {
+                _ = try await client.library.saveHighlightSet(LampHighlightSet(id: set, name: set, translationID: "KJVs"))
+                for verse in [19_001_001, 19_001_002] { try await mark(client, set, verse) }
+                try await client.library.saveHighlightTheme(.init(
+                    setID: set, color: "112233", style: .highlight, name: "Hope", description: ""
+                ))
+            }
+        }
+        try await devices.atFirst()
+        try await devices.atFirst(other)
+        try await unmark(devices, other, "theirs")
+        try await devices.atFirst(other)
+        try await visit()
+        try #require(try await devices.traveller.library.highlightSets().count == 2)
+    }
+
+    private func unmark(_ devices: Devices, _ client: Client, _ set: String) async throws {
+        try await devices.later {
+            try await client.library.deleteVerseHighlights(setID: set, reference: 19_001_001)
+            try await client.library.deleteHighlightTheme(setID: set, color: "112233", style: .highlight)
+        }
+    }
+
+    private func fold(_ devices: Devices, into survivor: String) async throws {
+        let library = devices.traveller.library
+        try await devices.later {
+            try #require(try await library.foldHighlightSet(survivor == "mine" ? "theirs" : "mine", into: survivor) != nil)
+        }
+    }
+
+    private func expectTheMark(_ clients: [Client], in set: String, held: Bool) async throws {
+        for client in clients {
+            let marks = try await client.library.verseHighlights(translationID: "KJVs", reference: 19_001_001)
+            #expect(marks.contains { $0.setID == set } == held)
+            #expect(try await client.library.highlightThemes(setID: set).map(\.name) == (held ? ["Hope"] : []))
+        }
+    }
+
+    /// Both servers are met. Whichever set the other joins, what the second
+    /// once deleted was never this device's.
+    @Test(arguments: ["mine", "theirs"])
+    func aMarkStaysAsItsSetAndAnotherLibrarysAreFolded(survivor: String) async throws {
+        let devices = try Devices()
+        defer { devices.remove() }
+        let (traveller, home) = (devices.traveller, devices.home)
+        try await shareAMark(devices, with: devices.native) { try await devices.atSecond() }
+        try #require(try await traveller.library.syncServersMet().servers.count == 2)
+        try await fold(devices, into: survivor)
+        try await devices.atSecond()
+        try await expectTheMark([traveller], in: survivor, held: true)
+        try await devices.settle()
+        try await expectTheMark([traveller, home], in: survivor, held: true)
+    }
+
+    /// With one server every deletion is of the one library, and one made
+    /// here was meant wherever it was made.
+    @Test(arguments: ["mine", "theirs"], [false, true])
+    func aDeletionOfThisLibrarysTakesTheMarkFromBothSetsAsTheyAreFolded(survivor: String, madeHere: Bool) async throws {
+        let devices = try Devices()
+        defer { devices.remove() }
+        let (traveller, home) = (devices.traveller, devices.home)
+        if madeHere {
+            try await shareAMark(devices, with: devices.native) { try await devices.atSecond() }
+            try await devices.later {
+                try await mark(traveller, "theirs", 19_001_001)
+                try await traveller.library.saveHighlightTheme(.init(
+                    setID: "theirs", color: "112233", style: .highlight, name: "Hope", description: ""
+                ))
+            }
+            try await unmark(devices, traveller, "theirs")
+        } else {
+            try await shareAMark(devices, with: home) { try await devices.atFirst() }
+        }
+        try await fold(devices, into: survivor)
+        for _ in 1...2 { try await devices.atFirst() }
+        try await expectTheMark([traveller], in: survivor, held: false)
+    }
+
     @Test func aHighlightStaysThoughItsSetJoinedAnotherAfterTheFirstVisit() async throws {
         let devices = try Devices()
         defer { devices.remove() }
@@ -421,9 +631,10 @@ struct LampSyncTakenInTests {
 
     /// The other library's default set came from a phone, under an ID of its
     /// own. It joins this one's on the second visit, and brings its deletions.
-    /// Where the first was cut off, that is before the server is met.
-    @Test(arguments: [false, true])
-    func aHighlightStaysAsAnotherLibrarysDefaultSetJoinsItsOwn(firstVisitCutOff: Bool) async throws {
+    /// Where the first was cut off, that is before the server is met. With no
+    /// other device at home, this one's is the only copy.
+    @Test(arguments: [false, true], [false, true])
+    func aHighlightStaysAsAnotherLibrarysDefaultSetJoinsItsOwn(firstVisitCutOff: Bool, homeHasIt: Bool) async throws {
         let devices = try Devices()
         defer { devices.remove() }
         let (traveller, home, native) = (devices.traveller, devices.home, devices.native)
@@ -436,7 +647,7 @@ struct LampSyncTakenInTests {
         }
         for verse in [43_003_016, 43_003_017] { try await highlight(traveller, verse) }
         try await devices.atFirst()
-        try await devices.atFirst(home)
+        if homeHasIt { try await devices.atFirst(home) }
         try await devices.later {
             _ = try await native.library.saveHighlightSet(LampHighlightSet(
                 id: "phone-set", name: "My KJVS Highlights", translationID: "KJVs"
@@ -452,9 +663,7 @@ struct LampSyncTakenInTests {
         try #require(try await traveller.library.highlightSets().count == 2)
         try await devices.atSecond()
         try #require(try await traveller.library.highlightSets().count == 1)
-        if firstVisitCutOff {
-            #expect(try await traveller.library.verseHighlights(translationID: "KJVs", reference: 43_003_016).count == 1)
-        }
+        #expect(try await traveller.library.verseHighlights(translationID: "KJVs", reference: 43_003_016).count == 1)
         for _ in 1...2 {
             try await devices.atFirst()
             try await devices.atFirst(home)
@@ -613,6 +822,26 @@ struct LampSyncTakenInTests {
             ),
         ])
         #expect(try await taken(traveller, .highlightTheme).map { $0.split(separator: "\u{1F}").prefix(2) } == [["mine", "445566"]])
+    }
+
+    /// What was only kept stays so by its new name, unless the name it takes
+    /// is of one that was taken in.
+    @Test func whatWasKeptOfASetIsStillNotTakenInOnceItIsFolded() async throws {
+        let devices = try Devices()
+        defer { devices.remove() }
+        let place = LampSyncServersMet.Place(source: secondSource)
+        _ = try await devices.traveller.library.personalDeletionLedger()
+        let found = try await database(devices.traveller).write { db in
+            for (key, kept) in [("old\u{1F}1", true), ("old\u{1F}2", false), ("old\u{1F}3", true), ("new\u{1F}2", true), ("new\u{1F}3", false)] {
+                try LampSyncTakenIn.add(db, at: place, .highlight, key, kept: kept)
+            }
+            try LampSyncTakenIn.rename(db, held: []) { $1.replacingOccurrences(of: "old", with: "new") }
+            return try ["new\u{1F}1", "new\u{1F}2", "new\u{1F}3", "old\u{1F}1"].map {
+                try [LampSyncTakenIn.has(db, at: place, .highlight, $0),
+                     LampSyncTakenIn.has(db, at: place, .highlight, $0, orKept: true)]
+            }
+        }
+        #expect(found == [[false, true], [true, true], [true, true], [false, false]])
     }
 
     /// An import that can't write one down doesn't keep its rows either.

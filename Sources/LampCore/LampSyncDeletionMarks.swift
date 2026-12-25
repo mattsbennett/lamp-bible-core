@@ -83,7 +83,8 @@ enum LampSyncDeletionMarks {
             INSERT INTO sync_deletion_marks (kind, item_key, deleted_at, last_met)
             SELECT l.kind, l.item_key, l.deleted_at, ? FROM personal_sync_ledger l
                 WHERE l.deleted_at IS NOT NULL AND NOT EXISTS (
-                    SELECT 1 FROM sync_taken_in t WHERE t.contact = ? AND t.kind = l.kind AND t.item_key = l.item_key
+                    SELECT 1 FROM sync_taken_in t
+                    WHERE t.contact = ? AND t.kind = l.kind AND t.item_key = l.item_key AND NOT t.kept
                 )
             ON CONFLICT(kind, item_key) DO UPDATE SET
                 deleted_at = excluded.deleted_at, last_met = excluded.last_met

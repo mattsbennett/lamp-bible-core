@@ -588,7 +588,8 @@ struct SyncModelConformanceTests {
                 if let lastMet = Int64(f[1]) {
                     try LampSyncDeletionMarks.mark(db, .note, "a:1", deletedAt: 5, lastMet: lastMet)
                 }
-                if f[2] == "true" { try LampSyncTakenIn.add(db, at: .init(source: "a"), .note, "a:1") }
+                // One only kept is not one taken in, and is as good as none.
+                try LampSyncTakenIn.add(db, at: .init(source: "a"), .note, "a:1", kept: f[2] == "false")
                 try LampSyncLedgerTurn.turn(
                     db, to: .init(source: "a"), now: 9, renaming: { $1 }, holdings: { _ in [] }
                 )
@@ -598,16 +599,17 @@ struct SyncModelConformanceTests {
     }
 
     @Test func arrivedDeletionKeeps() throws {
-        try conform("arrivedDeletionKeeps") { f in
+        // Taken in or kept before, it is written down.
+        for kept in [false, true] { try conform("arrivedDeletionKeeps") { f in
             try DatabaseQueue().write { db in
                 try ledger(db, last: "a", heard: f[0] == "true", meetsA: f[1] != "-")
-                if f[2] == "true" { try LampSyncTakenIn.add(db, at: .init(source: "a"), .note, "a:1") }
+                if f[2] == "true" { try LampSyncTakenIn.add(db, at: .init(source: "a"), .note, "a:1", kept: kept) }
                 let keeps = try LampSyncArrivedDeletions(db, at: .init(source: "a")).keeps(db, .note, "a:1")
                 let entry = try LampPersonalLedgerStore.entry(db, .note, "a:1")
                 // What stays is recorded past the deletion.
                 return "\(keeps)" == f[3] && entry?.isDeleted(itemModified: nil) == !keeps
             }
-        }
+        } }
     }
 
     // MARK: - Plan progress

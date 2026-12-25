@@ -745,7 +745,9 @@ Until a server has a number for a collection, `LampSyncTakenIn` writes down
 which of its items came from there, and that decides both ways. A deletion
 heard from the server doesn't take an item that didn't come from it
 (`arrivedDeletionKeeps`, `aServerMayDeleteWhatCameFromIt`), and one made here is
-sent to it only of an item that did (`ownDeletionBelongs`). The second is asked
+sent to it only of an item that did (`ownDeletionBelongs`). An item kept that way
+is written down apart, so that it is kept once, and still isn't the server's. The
+second is asked
 only of a deletion with no mark (`aMarkedDeletionIsJudgedByNumbersAlone`) that
 is still in the ledger. One set aside waits for the server to be met, and is
 marked then whatever has come from there since. Once the server has a number,
@@ -756,7 +758,9 @@ A second system model, `Servers`, has two servers that hold different items
 under one ID, a device at each, and one that travels between them. Every run up
 to its bound is checked, with passes among them that stop before the files are
 exchanged or are cut off right after. Whatever either library held when the two
-first met is held by everyone in the end (`firstMeetingLosesNothing`). A
+first met is held by everyone in the end (`firstMeetingLosesNothing`), short of
+what came from a server and was deleted, and of what was kept from one deletion
+there and had another reach it before the server was met. A
 deletion reaches everyone where each server is met and holds the item, or the
 traveller took it in from there (`aDeletionGoesEverywhere`), as a new device
 does at its only server (`whatCameFromAServerGoesWithIt`). An item the

@@ -287,7 +287,10 @@ _Avoid_: pending, queued
 
 **Taken in**:
 Of an item: stored on the device from a **Server** it hasn't **Met** yet. A
-deletion of it goes between the two, as it would once they have met.
+deletion of it goes between the two, as it would once they have met. An
+item only kept from a deletion there isn't taken in, and nor are those of an
+installed module made editable: deleted before the two have met, one of these
+can come back once.
 _Avoid_: imported, downloaded
 
 **Fold**:

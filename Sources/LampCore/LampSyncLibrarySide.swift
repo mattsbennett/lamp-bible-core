@@ -1837,13 +1837,30 @@ public struct LampSyncLibrarySide: LampSyncSourceLibrary {
                 else { released.insert(LampExactID(path)) }
             }
         }
+        // The file of a set this device deleted is no longer dealt with at a
+        // server the deletion isn't for, and comes down like any other. A pass
+        // that sent it and was cut off saved its revision but not whose it is,
+        // so a file of no known set can be that of one with no known file.
+        var named = Set<LampExactID>(), returning = Set<LampExactID>()
+        var anyCanReturn = false
+        if kinds.contains(.highlights) {
+            func path(_ module: String) -> LampExactID? {
+                (try? LampSyncFolderLayout.modulePath(kind: .highlights, moduleID: module)).map { LampExactID($0) }
+            }
+            named = Set(knownHighlightModuleIDs.values.compactMap(path))
+            for set in try await library.deletionsSetAside().entries[.highlightSet, default: [:]].keys {
+                if let file = knownHighlightModuleIDs[LampExactID(set)].flatMap(path) { returning.insert(file) }
+                else { anyCanReturn = true }
+            }
+        }
         var foldedAwayPaths = Set<String>()
         var heldWithoutAFile: Set<String> = []
         for member in manifest.members where !produced.contains(member.path) {
             if let kind = Self.mergedKind(of: member.path), kinds.contains(kind) {
                 let key = LampExactID(member.path)
                 if folded.contains(key) { foldedAwayPaths.insert(member.path) }
-                else if released.contains(key) { continue }
+                else if released.contains(key) || returning.contains(key) { continue }
+                else if kind == .highlights, anyCanReturn, !named.contains(key) { continue }
                 heldWithoutAFile.insert(member.path)
             }
         }
