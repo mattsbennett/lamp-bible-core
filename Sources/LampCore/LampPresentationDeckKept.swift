@@ -48,25 +48,22 @@ public extension LampPresentationDeckStore {
                 return kept
             }
             if Self.holdsAnotherVersion(held, than: [base, deck]) { try keepOther(home, held) }
-            do {
-                let outcome = try moves.replace(found, at: home, with: stage(data)) {
-                    try keepOther($0, Data(contentsOf: $0))
-                }
-                if outcome == .replaced { return kept }
-            } catch let left as LampExclusivePlacement.Moves.LeftHidden {
-                throw LampPresentationDeckStoreError.otherVersionHidden(
-                    Self.name(ofDeck: deck.id, titled: deck.title), filename: left.file.lastPathComponent,
-                    folder: decksDirectoryURL.path
-                )
-            }
+            let outcome = try Self.replace(
+                found, at: home, with: stage(data), named: Self.name(ofDeck: deck.id, titled: deck.title), moves: moves
+            ) { try keepOther($0, Data(contentsOf: $0)) }
+            if outcome == .replaced { return kept }
         }
         throw CocoaError(.fileWriteFileExists, userInfo: [NSFilePathErrorKey: home.path])
     }
 
     /// Saves a deck worked out from `read`, the version its writer read from
     /// the file, or nil where there was none, only while the file is still
-    /// that one. Says whether it saved. Anything saved there since stays, so
-    /// nothing is kept beside the deck and there is nothing to tell anyone.
+    /// that one. Says whether it saved. Anything saved there since stays.
+    ///
+    /// Nearly always that leaves nothing beside the deck. A version put there
+    /// in the instant of the save that can't go back is kept there, and
+    /// logged, since what this answers can't say it. Where it can't be kept
+    /// either, `otherVersionHidden` is thrown.
     func save(_ deck: LampPresentationDeck, onlyOver read: LampPresentationDeck?) throws -> Bool {
         try save(deck, onlyOver: read, moves: .system)
     }
@@ -85,9 +82,30 @@ public extension LampPresentationDeckStore {
         }
         guard let found = try? LampFileIdentity(regularFileAt: home), let held = try? Data(contentsOf: home),
               (try? Self.decodeUnvalidated(held)) == read else { return false }
-        return try moves.replace(found, at: home, with: stage(data)) {
-            _ = try keepOther($0, saying: Data(contentsOf: $0), of: deck, moves: moves)
+        return try Self.replace(
+            found, at: home, with: stage(data), named: Self.name(ofDeck: deck.id, titled: deck.title), moves: moves
+        ) {
+            let kept = try keepOther($0, saying: Data(contentsOf: $0), of: deck, moves: moves)
+            Self.logKeptVersion("Kept a deck saved twice at the same moment as \(kept)")
         } == .replaced
+    }
+
+    @TaskLocal internal static var logKeptVersion: @Sendable (String) -> Void = { NSLog("%@", $0) }
+
+    /// `LampExclusivePlacement.Moves.replace` for a deck's file, `name` being
+    /// the deck's to the person. A version left under a hidden name is thrown
+    /// as `otherVersionHidden`, which tells them what is in it.
+    internal static func replace(
+        _ expected: LampFileIdentity, at home: URL, with staged: URL, named name: String,
+        moves: LampExclusivePlacement.Moves, displaced: (URL) throws -> Void
+    ) throws -> LampExclusivePlacement.Moves.Replacement {
+        do {
+            return try moves.replace(expected, at: home, with: staged, displaced: displaced)
+        } catch let left as LampExclusivePlacement.Moves.LeftHidden {
+            throw LampPresentationDeckStoreError.otherVersionHidden(
+                name, filename: left.file.lastPathComponent, folder: left.file.deletingLastPathComponent().path
+            )
+        }
     }
 
     /// A deck's bytes under a hidden name, and not a deck's, as an ordinary

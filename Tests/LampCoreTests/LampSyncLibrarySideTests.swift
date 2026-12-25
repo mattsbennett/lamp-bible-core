@@ -613,8 +613,9 @@ struct LampSyncLibrarySideTests {
     }
 
     /// The one saved in that instant can't be put back: it's kept, and the
-    /// pass says so.
-    @Test func aDeckSavedAsItIsReplacedIsKeptWhereItCannotGoBack() async throws {
+    /// pass says so, or says which hidden file it's in where it can't be.
+    @Test(arguments: [true, false])
+    func aDeckSavedAsItIsReplacedIsKeptWhereItCannotGoBack(hasRoom: Bool) async throws {
         let (library, root, workspace) = try makeLibrary()
         defer { try? FileManager.default.removeItem(at: root) }
         let path = "Workspaces/Presentations/sunday.lampdeck"
@@ -632,9 +633,22 @@ struct LampSyncLibrarySideTests {
             try? newest.write(to: home, options: .atomic)
             return system.swap(one, other)
         }
+        if !hasRoom { moves.rename = { _, _ in EACCES } }
         let side = LampSyncLibrarySide(
             library: library, workspace: workspace, learned: learned, exclusiveMoves: moves
         ) { _ in Data() }
+        guard hasRoom else {
+            let error = await #expect(throws: LampPresentationDeckStoreError.self) {
+                try await side.install(path, from: incoming)
+            }
+            let folder = home.deletingLastPathComponent()
+            let hidden = try #require(try FileManager.default.contentsOfDirectory(atPath: folder.path)
+                .first { $0.hasPrefix(".") })
+            #expect(try Data(contentsOf: folder.appendingPathComponent(hidden)) == newest)
+            #expect(error == .otherVersionHidden("Theirs", filename: hidden, folder: folder.path))
+            #expect(learned.keptDecks.isEmpty)
+            return
+        }
         try await side.install(path, from: incoming)
         #expect(try Data(contentsOf: home) == theirs)
         #expect(try Data(contentsOf: home.appendingPathExtension("kept")) == newest)

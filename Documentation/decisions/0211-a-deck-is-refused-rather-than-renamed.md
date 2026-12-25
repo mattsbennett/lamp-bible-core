@@ -64,8 +64,8 @@ same agent would make another.
   until some are moved.
 - Slide Studio's save, and a deck opened from a file, keep in the same way a
   version they weren't made from. Where it can't be kept, the save is refused
-  and the work held as a draft. Notes that follow a writing keep nothing: they
-  give way to the newer version and are worked out again.
+  and the work held as a draft. Notes that follow a writing
+  give way to the newer version instead, and are worked out again.
 - A file renamed or copied by hand is left alone and not synced. Deleting its
   deck says which file it is in.
 - The phone's mirror of the server's decks still writes by name.

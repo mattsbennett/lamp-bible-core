@@ -1252,7 +1252,7 @@ public struct LampSyncLibrarySide: LampSyncSourceLibrary {
                     // the plan had nothing to weigh this copy against.
                     guard learned.gathered(home, at: path) else { throw LampSyncBundlePass.ChangedDuringPass() }
                     let settled = bothChanged ? try settle(path, theirs: url, savedLaterHere: false) : nil
-                    try replaceDeck(at: home, with: url, remotePath: path)
+                    try replaceDeck(at: home, with: url, named: arriving?.name ?? name, remotePath: path)
                     if let settled, let kept = settled.keptAs { learned.note(keptDeck: kept, as: settled.outcome, at: path) }
                 case .setAside:
                     damaged = try setAside(home) ?? damaged
@@ -1306,7 +1306,7 @@ public struct LampSyncLibrarySide: LampSyncSourceLibrary {
 
     /// Replaces a deck's file in one step, so that a failure leaves the older
     /// copy and never no deck.
-    private func replaceDeck(at home: URL, with url: URL, remotePath path: String) throws {
+    private func replaceDeck(at home: URL, with url: URL, named name: String, remotePath path: String) throws {
         // Hidden, and beside its place, which a rename can always reach.
         let staged = home.deletingLastPathComponent().appendingPathComponent(".installing-\(UUID().uuidString)")
         let held: LampFileIdentity
@@ -1321,7 +1321,9 @@ public struct LampSyncLibrarySide: LampSyncSourceLibrary {
             throw error
         }
         var kept: String?
-        let outcome = try exclusiveMoves.replace(held, at: home, with: staged) {
+        let outcome = try LampPresentationDeckStore.replace(
+            held, at: home, with: staged, named: name, moves: exclusiveMoves
+        ) {
             kept = try keep($0, saying: Data(contentsOf: $0), besideDeckAt: home)
         }
         guard outcome == .replaced else {

@@ -192,9 +192,10 @@ struct LampPresentationDeckKeptTests {
     }
 
     /// The volume swaps once, taking a version saved in that instant out, and
-    /// won't put it back.
-    @Test(arguments: [true, false])
-    func aVersionThatCannotGoBackIsKeptOrNamed(hasRoom: Bool) throws {
+    /// won't put it back. So for a deck that gives way to a newer one, which
+    /// can only log what was kept.
+    @Test(arguments: [true, false], [true, false])
+    func aVersionThatCannotGoBackIsKeptOrNamed(hasRoom: Bool, givesWay: Bool) throws {
         let fixture = Fixture()
         defer { fixture.remove() }
         try fixture.store.save(deck("Agreed"))
@@ -206,15 +207,22 @@ struct LampPresentationDeckKeptTests {
             try? theirs.write(to: home, options: .atomic)
             return system.swap(one, other)
         }
+        let logged = Lines()
+        func save() throws -> [String]? {
+            guard givesWay else { return try fixture.store.save(deck("Mine"), madeFrom: deck("Agreed"), moves: moves) }
+            return try LampPresentationDeckStore.$logKeptVersion.withValue({ logged.add($0) }) {
+                try fixture.store.save(deck("Mine"), onlyOver: deck("Agreed"), moves: moves) ? nil : []
+            }
+        }
         if hasRoom {
-            #expect(try fixture.store.save(deck("Mine"), madeFrom: deck("Agreed"), moves: moves) == ["sunday.lampdeck.kept"])
+            #expect(try save() == (givesWay ? nil : ["sunday.lampdeck.kept"]))
+            #expect(logged.all == (givesWay ? ["Kept a deck saved twice at the same moment as sunday.lampdeck.kept"] : []))
             #expect(try fixture.titles() == ["sunday.lampdeck": "Mine", "sunday.lampdeck.kept": "Theirs"])
             return
         }
         moves.rename = { _, _ in EACCES }
-        let error = #expect(throws: LampPresentationDeckStoreError.self) {
-            try fixture.store.save(deck("Mine"), madeFrom: deck("Agreed"), moves: moves)
-        }
+        let error = #expect(throws: LampPresentationDeckStoreError.self) { try save() }
+        #expect(logged.all == [])
         let folder = fixture.store.decksDirectoryURL
         let hidden = try FileManager.default.contentsOfDirectory(atPath: folder.path).filter { $0.hasPrefix(".") }
         #expect(hidden.count == 1)
@@ -258,6 +266,13 @@ struct LampPresentationDeckKeptTests {
         #expect(error?.localizedDescription.hasPrefix(
             "“sunday.lampdeck.kept” can’t be read, so no unused pictures were removed. ") == true)
         #expect(try FileManager.default.contentsOfDirectory(atPath: assets.path) == ["loose.jpg"])
+    }
+
+    private final class Lines: @unchecked Sendable {
+        private let lock = NSLock()
+        private var lines: [String] = []
+        var all: [String] { lock.withLock { lines } }
+        func add(_ line: String) { lock.withLock { lines.append(line) } }
     }
 
     private final class Once: @unchecked Sendable {

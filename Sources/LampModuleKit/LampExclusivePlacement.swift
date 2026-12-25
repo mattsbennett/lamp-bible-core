@@ -118,22 +118,17 @@ public struct LampExclusivePlacement: Sendable {
             // From here what is staged is the other writer's.
             spare = false
             if swap(staged.path, place.path) != 0 || !same(staged, as: incoming) {
-                do { try displaced(staged) } catch { throw LeftHidden(file: staged, underlying: error) }
+                do { try displaced(staged) } catch { throw LeftHidden(file: staged) }
             }
             spare = true
             return same(place, as: incoming) ? .replaced : .foundAnother
         }
 
         /// Another writer's file is under the name one was staged by, since it
-        /// could be neither put back nor handed over.
-        package struct LeftHidden: LocalizedError {
+        /// could be neither put back nor handed over. Whoever catches it tells
+        /// the person what the file is.
+        package struct LeftHidden: Error {
             package let file: URL
-            package let underlying: any Error
-
-            package var errorDescription: String? {
-                "It is in the hidden file \u{201C}\(file.lastPathComponent)\u{201D} in "
-                    + "\u{201C}\(file.deletingLastPathComponent().path)\u{201D}. \(underlying.localizedDescription)"
-            }
         }
     }
 
