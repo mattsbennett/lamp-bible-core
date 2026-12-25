@@ -445,6 +445,24 @@ struct LampSyncRemovalServersTests {
         #expect(pass(as: "user:y") { $0.recordUpload(deck, in: firstSource, digest: "c", revision: "2") } == ["user:y"])
     }
 
+    /// The other account's until the manifest names the copy recorded here.
+    @Test func aFileFoundOnTheServerIsItsAccounts() throws {
+        var records = LampSyncFileRecords(), manifest = LampSyncLibraryManifest()
+        func pass(as account: String, _ change: (inout LampSyncFileRecords) -> Void = { _ in }) -> [String?] {
+            let start = records
+            _ = records.beginPass(in: firstSource, as: account)
+            change(&records)
+            records.endPass(in: firstSource, as: account, since: start, manifest: manifest)
+            return records.servers(holding: book).map(\.account)
+        }
+        #expect(pass(as: "user:x") { $0.recordUpload(book, in: firstSource, digest: "a", revision: "1") } == ["user:x"])
+        for _ in 1...2 { #expect(pass(as: "user:y").isEmpty) }
+        manifest = try manifest.recordingWrite(book, revision: "1", replacing: nil, at: 1_000)
+        #expect(pass(as: "user:y") == ["user:y"])
+        manifest = .init()
+        #expect(pass(as: "user:y") == ["user:y"])
+    }
+
     /// Records nobody spoke for can be another account's than the first to
     /// finish, whether or not one of its passes stopped before.
     @Test(arguments: [false, true]) func recordsNobodySpokeForAreAskedAbout(stoppedFirst: Bool) {
@@ -733,7 +751,7 @@ struct LampSyncRemovalServersTests {
         try rewriteAsAnOlderBuild(traveller)
         if stale {
             var file = try queueFile(traveller)
-            file["servers"] = [book: ["removedAt": 1, "sources": [secondSource], "judged": true] as [String: Any]]
+            file["servers"] = [book: ["removedAt": 1, "names": [["source": secondSource]], "judged": true] as [String: Any]]
             try JSONSerialization.data(withJSONObject: file).write(to: Queue.url(inLibraryAt: traveller.library.rootURL))
         }
         #expect(try named(book, traveller) == [false, false])

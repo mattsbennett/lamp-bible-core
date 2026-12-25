@@ -62,6 +62,16 @@ With several servers listed it happens as well to a mark or theme deleted from
 one highlight set as another joins it, unless the ledger says both held the same
 save.
 
+An upload the server took without its answer arriving is remembered only for a
+presentation. Any other file sent that way and removed before the next pass has
+no record of that server. A book or module comes back once. A source, document
+or skill doesn't, as no list names it, and its copy stays on the server.
+
+An older build that saves the list of removals drops the names. The next pass
+asks the file records again. If another server's own file of the same name came
+down before that, the records name that server, and its file is deleted. It takes
+going back to an older build with a removal still waiting.
+
 ## Considered options
 
 - **Ask the list of servers met about removed files too.** A book deleted after
