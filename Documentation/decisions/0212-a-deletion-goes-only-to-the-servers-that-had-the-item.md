@@ -102,7 +102,13 @@ writings and highlights are named for the server it last finished a sync with,
 and only while that server is still the one in use. After a switch, a deletion
 it had yet to send there names none, and the item comes back from that server
 once. By then the store may hold deletions heard from the next server, which
-must not count as the first one's.
+should not count as the first one's. The phone still says that it had met the
+first server, so what was deleted there meanwhile is deleted here. One case
+can't be told apart: a first sync at the next server is cut off, and the phone
+goes back to the first before it converts. What it heard at the next server
+then counts as the first one's, as its old store would have sent it.
+Only the last server is named. After a sync at one, then at another, then the
+update, what other devices deleted at the first since comes back there once.
 
 An older build that saves the list of removals drops the names. The next pass
 asks the file records again. If another server's own file of the same name came
