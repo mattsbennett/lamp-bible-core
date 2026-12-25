@@ -98,7 +98,8 @@ struct SyncModelConformanceTests {
     static let checkedRules: Set<String> = [
         "installedChoice", "arrivalAgreed", "adoptedItem",
         "documentSavedAt", "documentAgreement", "documentMarksSavedAt", "keptSavedAt",
-        "moduleRecord", "moduleRecordStamp", "moduleFileReadOnly", "adoptsInstalled", "arrivalRoute", "moduleExportAgreed", "moduleRemoval", "removalFate", "queuedRemoval",
+        "moduleRecord", "moduleRecordStamp", "moduleFileReadOnly", "adoptsInstalled", "arrivalRoute", "moduleExportAgreed", "moduleRemoval", "removalFate",
+        "queuedRemoval", "removalNamesServer", "recordsAtStart", "recordsAtEnd",
         "fileAnswers", "exportAnswersTheFile", "offersSomethingNew", "decide", "importOutcome", "staleSetAside",
         "landing", "tombstone", "tombstoneSecondsCopy", "tombstoneMerge", "baselessReading",
         "namesSameRevision", "needsImport", "preferenceMerge", "replaceFile", "deckPull",
@@ -278,8 +279,49 @@ struct SyncModelConformanceTests {
         try conform("queuedRemoval") { f in
             LampSyncRemovedModules.fate(
                 namedHere: f[0] == "true", namedElsewhere: f[1] == "true",
-                judged: f[2] == "true", otherAccount: f[3] == "true"
-            ).rawValue == f[4]
+                judged: f[2] == "true"
+            ).rawValue == f[3]
+        }
+    }
+
+    @Test func removalNamesServer() throws {
+        try conform("removalNamesServer") { f in
+            let (name, here) = (Int(f[0]), Int(f[1]))
+            return LampSyncRemovedModules.isNamed(
+                bySameAccount: name.flatMap { name in here.map { $0 == name } }, hasSeveralAccounts: f[2] == "true"
+            ) == (f[3] == "true")
+        }
+    }
+
+    /// The records of one address, whose they are written as in the tables.
+    private func records(_ whose: String, empty: Bool = false) -> LampSyncFileRecords {
+        var records = LampSyncFileRecords()
+        if empty { records.sources["a"] = .init() } else { records.recordInstall("Books/a.lamp", in: "a", revision: "1") }
+        records.sources["a"]?.account = Int(whose).map(String.init)
+        records.sources["a"]?.isBetweenAccounts = whose == "between" ? true : nil
+        return records
+    }
+
+    private func whose(_ records: LampSyncFileRecords) -> String? {
+        guard let source = records.sources["a"] else { return nil }
+        if source.isBetweenAccounts == true { return source.account == nil ? "between" : nil }
+        return source.account ?? "nobodySaid"
+    }
+
+    @Test func recordsAtStart() throws {
+        try conform("recordsAtStart") { f in
+            let before = records(f[0], empty: f[1] == "true")
+            var after = before
+            let mustBeSaved = after.beginPass(in: "a", as: Int(f[2]).map(String.init))
+            return whose(after) == f[3] && mustBeSaved == (f[3] == "between" && f[0] != "between")
+        }
+    }
+
+    @Test func recordsAtEnd() throws {
+        try conform("recordsAtEnd") { f in
+            var after = records(f[0])
+            after.endPass(in: "a", as: Int(f[1]).map(String.init), since: records(f[0]), manifest: .init())
+            return whose(after) == f[2]
         }
     }
 

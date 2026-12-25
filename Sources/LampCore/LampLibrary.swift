@@ -1379,9 +1379,11 @@ public actor LampLibrary {
         Self.beforeSettledRemovals?()
         let lock = try lockModuleIDs()
         defer { lock.unlock() }
-        let otherAccount = try syncServersMet().isMetOnlyAsAnother(than: account, at: source)
+        let here = LampSyncRemovedModules.Here(
+            source, account: account, accounts: try syncServersMet().accounts(at: source)
+        )
         return try LampSyncRemovedModules.updateNamingNone(inLibraryAt: rootURL, fileManager: fileManager) { queue in
-            (queue.removedAt, queue.judge(by: files, at: source, otherAccount: otherAccount, kept: kept))
+            (queue.removedAt, queue.judge(by: files, at: here, kept: kept))
         }
     }
 

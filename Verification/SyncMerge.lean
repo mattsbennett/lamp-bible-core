@@ -3969,32 +3969,78 @@ theorem anEmptyWritingHasNothingToRescue (pending exportAgreed : Bool)
 
 -- A file removed here waits in a queue, with the servers it is for: those the
 -- file records named (`LampSyncRemovedModules`). `judged` says a pass has asked
--- its records too, before sending or fetching anything. `otherAccount` says the
--- server at this address has only been met as somebody else.
+-- its records too, before sending or fetching anything.
 inductive QueuedRemoval where
   | acts | waits | dropped
   deriving DecidableEq, Repr
 
-def queuedRemoval (namedHere namedElsewhere judged otherAccount : Bool) : QueuedRemoval :=
-  if namedHere then (if otherAccount then .waits else .acts)
+def queuedRemoval (namedHere namedElsewhere judged : Bool) : QueuedRemoval :=
+  if namedHere then .acts
   else if namedElsewhere || !judged then .waits
   else .dropped
 
-theorem aRemovalNamedElsewhereAsksNothingHere (namedElsewhere judged otherAccount : Bool) :
-    queuedRemoval false namedElsewhere judged otherAccount ≠ .acts := by
+theorem aRemovalNamedElsewhereAsksNothingHere (namedElsewhere judged : Bool) :
+    queuedRemoval false namedElsewhere judged ≠ .acts := by
   cases namedElsewhere <;> cases judged <;> simp [queuedRemoval]
 
-theorem aNamedRemovalIsNeverDropped (namedHere namedElsewhere judged otherAccount : Bool)
+theorem aNamedRemovalIsNeverDropped (namedHere namedElsewhere judged : Bool)
     (named : (namedHere || namedElsewhere) = true) :
-    queuedRemoval namedHere namedElsewhere judged otherAccount ≠ .dropped := by
-  cases namedHere <;> cases namedElsewhere <;> cases otherAccount <;> simp_all [queuedRemoval]
+    queuedRemoval namedHere namedElsewhere judged ≠ .dropped := by
+  cases namedHere <;> cases namedElsewhere <;> simp_all [queuedRemoval]
 
-theorem anUnjudgedRemovalIsNeverDropped (namedHere namedElsewhere otherAccount : Bool) :
-    queuedRemoval namedHere namedElsewhere false otherAccount ≠ .dropped := by
-  cases namedHere <;> cases otherAccount <;> simp [queuedRemoval]
+theorem anUnjudgedRemovalIsNeverDropped (namedHere namedElsewhere : Bool) :
+    queuedRemoval namedHere namedElsewhere false ≠ .dropped := by
+  cases namedHere <;> simp [queuedRemoval]
 
-theorem aRemovalForNoServerIsDropped (otherAccount : Bool) :
-    queuedRemoval false false true otherAccount = .dropped := rfl
+theorem aRemovalForNoServerIsDropped : queuedRemoval false false true = .dropped := rfl
+
+-- A server is an address and an account there. A name and a pass at one
+-- address are of the same server where their accounts are the same, or, where
+-- either has none, where this device has only ever been one there.
+def removalNamesServer (name here : Option Nat) (several : Bool) : Bool :=
+  match name, here with
+  | some name, some here => name == here
+  | _, _ => !several
+
+theorem aRemovalNeverActsForAnotherAccount (name here : Nat) (several : Bool) (other : name ≠ here) :
+    removalNamesServer (some name) (some here) several = false := by
+  simp [removalNamesServer, other]
+
+theorem whereThereWereSeveralOnlyAnAccountTells (name here : Option Nat)
+    (told : removalNamesServer name here true = true) : ∃ account, name = some account ∧ here = some account := by
+  cases name <;> cases here <;> simp_all [removalNamesServer]
+
+-- Whose the file records of one address are (`LampSyncFileRecords`): the
+-- account of the last pass to finish there. From the start of one for another
+-- account until any finishes they are nobody's, and name nothing.
+inductive RecordsOf where
+  | nobodySaid | between | account (n : Nat)
+  deriving DecidableEq, Repr
+
+def recordsAtStart (before : RecordsOf) (empty : Bool) : Option Nat → RecordsOf
+  | none => before
+  | some here => if empty || before == .account here then .account here else .between
+
+def recordsAtEnd (before : RecordsOf) : Option Nat → RecordsOf
+  | none => if before == .between then .nobodySaid else before
+  | some here => .account here
+
+theorem noPassRunsOnAnothersRecords (before : RecordsOf) (here other : Nat) (differs : other ≠ here) :
+    recordsAtStart before false (some here) ≠ .account other := by
+  simp only [recordsAtStart, Bool.false_or]
+  split
+  · exact fun same => differs (RecordsOf.account.inj same).symm
+  · exact fun same => RecordsOf.noConfusion same
+
+theorem aStoppedPassLeavesThemNobodys (here next : Nat) (differs : next ≠ here) :
+    recordsAtStart (recordsAtStart (.account here) false (some next)) false (some here) = .between := by
+  have other : (RecordsOf.account here == .account next) = false :=
+    beq_false_of_ne fun same => differs (RecordsOf.account.inj same).symm
+  rw [recordsAtStart, recordsAtStart, other]
+  rfl
+
+theorem aFinishedPassMakesThemItsOwn (before : RecordsOf) (here : Nat) :
+    recordsAtEnd before (some here) = .account here := rfl
 
 inductive Holding where
   | absent | installed | editable
@@ -8336,7 +8382,7 @@ def plan (d : Device) (s : Server) : PlanAction :=
   let member := if entryIsMember m then Prod.mk <$> m.presentSince <*> m.revision else none
   -- Named as it was made, or by the record this pass has. The world has one
   -- server, so one named by neither is dropped.
-  let queued := if queuedRemoval (d.named || last.isSome) false true false != .acts then none
+  let queued := if queuedRemoval (d.named || last.isSome) false true != .acts then none
     else d.removal.map fun t => queuedDeletionStamp .notes held.isSome t member last listed
   filePlanAction .listed (some m) held queued listed true last
 
@@ -8812,13 +8858,26 @@ def fieldName (fresh : Nat) : Option PrefField → String
   for here in [true, false] do
     for elsewhere in [true, false] do
       for judged in [true, false] do
-        for otherAccount in [true, false] do
-          let fate := match queuedRemoval here elsewhere judged otherAccount with
-            | .acts => "acts"
-            | .waits => "waits"
-            | .dropped => "dropped"
-          IO.println <| conformanceLine "queuedRemoval"
-            [toString here, toString elsewhere, toString judged, toString otherAccount, fate]
+        let fate := match queuedRemoval here elsewhere judged with
+          | .acts => "acts"
+          | .waits => "waits"
+          | .dropped => "dropped"
+        IO.println <| conformanceLine "queuedRemoval"
+          [toString here, toString elsewhere, toString judged, fate]
+  let whose : RecordsOf → String
+    | .nobodySaid => "nobodySaid"
+    | .between => "between"
+    | .account n => toString n
+  for here in [none, some 1, some 2] do
+    for name in [none, some 1, some 2] do
+      for several in [true, false] do
+        IO.println <| conformanceLine "removalNamesServer"
+          [optNat name, optNat here, toString several, toString (removalNamesServer name here several)]
+    for before in [RecordsOf.nobodySaid, .between, .account 1, .account 2] do
+      for empty in [true, false] do
+        IO.println <| conformanceLine "recordsAtStart"
+          [whose before, toString empty, optNat here, whose (recordsAtStart before empty here)]
+      IO.println <| conformanceLine "recordsAtEnd" [whose before, optNat here, whose (recordsAtEnd before here)]
   for flag in [none, some 0, some 1, some 2] do
     IO.println <| conformanceLine "moduleFileReadOnly" [optNat flag, toString (moduleFileReadOnly flag)]
   for adopts in [true, false] do

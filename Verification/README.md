@@ -31,7 +31,7 @@ the code it describes:
   any error or warning.
 - **The model and Swift answer alike.** The model's last section prints a table
   for each decision that has a Swift counterpart: its inputs and the model's
-  answer, 32,990 cases across 135 decisions. `SyncModelConformanceTests` asks the
+  answer, 33,036 cases across 138 decisions. `SyncModelConformanceTests` asks the
   shipped Swift decision every one of those questions. A decision changed on one
   side and not the other fails the suite and names the case that differs. So
   does a table with no Swift check, or a check with no table.
@@ -586,7 +586,18 @@ the next server sends to that path isn't removed there. `queuedRemoval` says
 what a pass then does. It acts where its server is named. Named only elsewhere
 it waits (`aRemovalNamedElsewhereAsksNothingHere`), and an unpublished export
 of a module still gone is left out. Named nowhere it is dropped
-(`aRemovalForNoServerIsDropped`), and the file can come back once. On each bundle update attempt Swift checks the original queued time again.
+(`aRemovalForNoServerIsDropped`), and the file can come back once.
+
+A server is an address and an account there, and two accounts can share one
+address and so its file records. Those are of the account whose pass last
+finished there (`aFinishedPassMakesThemItsOwn`). From the start of a pass for
+another until one finishes they name nothing (`noPassRunsOnAnothersRecords`, `aStoppedPassLeavesThemNobodys`),
+and after it all but the files that pass neither exchanged nor found as its
+manifest has them. A removal for one account is never carried out for another
+(`aRemovalNeverActsForAnotherAccount`). Where a name or a pass has no account it
+is, unless this device has been two there (`removalNamesServer`).
+
+On each bundle update attempt Swift checks the original queued time again.
 A cancelled removal neither tombstones the path nor reaps its bytes.
 The check and the server write are separate operations.
 For a module, a writing document or a writing's marks still absent here,
@@ -1149,7 +1160,7 @@ and writes a literal leading U+FEFF behind one so it survives reopening.
 | Writing content and media | `LampPortableDevotionalContent`, `LampDevotionalMediaReference`, `LampPortableDevotionalMedia`, `LampSyncReferencedMedia`, `LampSyncDevotionalMedia`, `LampSyncPersonalExport` | `richDevotionalBlocksKeepTheirContent`, `unchangedRichDevotionalBlockIsExact`, `movedRichSectionKeepsIdentity`, `iosRichEditStoresRevisedBlocks`, `bracketedMarkdownWithoutBlockSchemaKeepsMarkdown`, `existingMediaMetadataIsPreserved`, `mediaBatchComplete` and `referencedMediaPhaseComplete` (conformance), `failedMediaTransferBlocksCompletion`, `publishedWritingRow`, `repeatsServerRows`, `macHighlightAllowsPublish` (conformance), `emptyMacHighlightSetMayBeSkipped` | Media has no merge base; local media files and SQLite rows are separate writes |
 | Phone provider switching | `LampSyncBackendTransition`, `LampSyncEngine`, local recovery record | `deferredBackendWipe`, `backendActivationOccurs`, `backendTransition` and `cancellableRunTrace` (conformance), `pendingBackendMarker`, `newBackendAt` | The switch spans user.db, the old module store and the library, with no transaction across them; sync is suspended until a failed rollback can be recovered |
 | Personal deletions (notes, writing, highlights, themes, sets) | `LampPersonalDeletionLedger`, `LampLibrary` ledger merge and apply, `LampSyncBundleLedgers` | `tombstoneDeletes` and `mergeTombstone` (conformance: `tombstone`, `tombstoneMerge`), `mergeTombstone_comm`, `mergeTombstone_assoc`, `mergeTombstone_idem`, `exchangedLedgersAgree`, `editAfterDeletionSurvives`, `equalTimeFavoursDeletion` | Device clocks are assumed comparable; the SQL upsert is the Swift `merged(with:)` rule |
-| Files removed here, by server | `LampSyncRemovedModules`, `LampSyncFileRecords`, `LampSyncLibraryPass` | `queuedRemoval` (conformance), `aRemovalNamedElsewhereAsksNothingHere`, `aNamedRemovalIsNeverDropped`, `anUnjudgedRemovalIsNeverDropped`, `aRemovalForNoServerIsDropped` | When the servers are named, the file they are kept in, and what cancels a removal are held by Swift tests |
+| Files removed here, by server | `LampSyncRemovedModules`, `LampSyncFileRecords`, `LampSyncLibraryPass` | `queuedRemoval`, `removalNamesServer`, `recordsAtStart` and `recordsAtEnd` (conformance), `aRemovalNeverActsForAnotherAccount`, `noPassRunsOnAnothersRecords`, `aRemovalNamedElsewhereAsksNothingHere`, `aNamedRemovalIsNeverDropped`, `anUnjudgedRemovalIsNeverDropped`, `aRemovalForNoServerIsDropped` | When the servers are named, the file they are kept in, and what cancels a removal are held by Swift tests |
 | Deletions by server (system model, checked to a bound) | `LampSyncServersMet`, `LampSyncDeletionMarks`, `LampSyncTakenIn`, `LampSyncLedgerTurn`, `LampLibrary` ledger merge and apply | `belongsToServer`, `collectionNumber`, `unknownCollectionNumber`, `markWhenNumbered`, `turnedDeletion`, `ownDeletionBelongs` and `arrivedDeletionKeeps` (conformance), `firstMeetingLosesNothing`, `aDeletionGoesEverywhere`, `aDeletionIsUndoneOnceAtMost`, `whatCameFromAServerGoesWithIt`, `whatNeverCameFromAServerLeavesItsItem`, `oneServerIsAsItWas` | One item, two servers and three devices; up to five or six steps. A stopped pass ends before the exchange or right after it. Collections apart, set names, clocks that disagree and an older build are held by Swift tests |
 | Slide decks | `LampPresentationDeckDeletionLedger`, `LampPresentationDeckPortablePull`, macOS `LampPresentationDeckSync` | `tombstoneDeletes` (conformance: `tombstone`), `deckPull`, `deckPullNeverKeepsADeletedDeck`, `deckPullIgnoresArrivalOrder` | Assets have no ledger and are kept while any deck names them |
 | Workspace files | Core’s `LampWorkspaceFileLedger`, `LampWorkspaceSources` and `LampWorkspaceSync` | `tombstoneDeletes`, `workspaceDeletionTime`, `documentDeletionSparesALaterEdit`, `sourceAttachment`, `sourceDeletionTime`, `sourceRemoval`, `mergeFile` | Swift tests check that the inventory confirms a supported document’s absence before inferring deletion. Sources require explicit removal. |

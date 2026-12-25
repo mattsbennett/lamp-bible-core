@@ -222,28 +222,267 @@ struct LampSyncRemovalServersTests {
         #expect(try queue(traveller).removedAt.isEmpty)
     }
 
-    /// Another account at one address, on the Mac, shares its file records.
-    @Test func aRemovalIsNotToldToAnotherAccountAtTheAddress() async throws {
+    // MARK: - Two accounts at one address
+
+    /// The first server is one account's and the second another's, at the one
+    /// address, whose file records they share. Each has a book of the same
+    /// name, and the traveller has the first's.
+    private func atTwoAccounts() async throws -> Devices {
         let devices = try Devices()
+        try await installBook(devices.native, title: "Another study")
+        try await devices.atFirst(devices.native)
+        // The two servers' revisions of the book are different ones.
+        try await devices.note(devices.home, 1_001_001)
+        try await devices.atFirst(devices.home)
+        try await installBook(devices.home)
+        try await devices.atFirst(devices.home)
+        try await visit(devices, "user:x")
+        try #require(try await installed(devices.traveller) == ["study"])
+        try #require(records(devices.traveller)?.effectiveRevision != nil)
+        return devices
+    }
+
+    private func records(_ client: Client) -> LampSyncFileRecords.Record? { client.record(book) }
+
+    private func visit(_ devices: Devices, _ account: String?, _ store: Devices.Refusing? = nil) async throws {
+        let store = store ?? (account == "user:y" ? devices.second : devices.first)
+        try await devices.later { _ = try await devices.traveller.pass(account: account, itsStore: store) }
+    }
+
+    private func isNamed(_ client: Client, as account: String?) throws -> Bool {
+        try queue(client).isNamed(book, for: firstSource, account: account)
+    }
+
+    @Test func aRemovalIsNeverToldToAnotherAccountAtTheAddress() async throws {
+        let devices = try await atTwoAccounts()
         defer { devices.remove() }
         let (mac, home, native) = (devices.traveller, devices.home, devices.native)
-        try await installBook(native, title: "Another study")
-        try await devices.atFirst(native)
-        try await installBook(home)
-        try await devices.atFirst(home)
-        try await devices.later { _ = try await mac.pass(account: "user:x") }
         try await removeBook(devices, mac)
-        try await devices.later { _ = try await mac.pass(account: "user:y", itsStore: devices.second) }
-        #expect(bookIsOn(devices.second))
-        #expect(try queue(mac).removedAt[book] != nil)
-        try await devices.later { _ = try await mac.pass(account: "user:x") }
+        try #require(try isNamed(mac, as: "user:x"))
+        // Listed after the first of these.
+        for _ in 1...3 {
+            try await visit(devices, "user:y")
+            #expect(mac.lastOutcome?.tombstoned == [])
+            #expect(bookIsOn(devices.second))
+            #expect(try isNamed(mac, as: "user:x") && !isNamed(mac, as: "user:y"))
+        }
+        try await visit(devices, "user:x")
         #expect(!bookIsOn(devices.first))
         #expect(try queue(mac).removedAt.isEmpty)
+        try await devices.atFirst(home)
+        #expect(try await installed(home).isEmpty)
         try await devices.atFirst(native)
         #expect(try await installed(native) == ["study"])
     }
 
-    // MARK: - When the records can't say
+    /// The records are whoever's was there last.
+    @Test func aRemovalAfterSeveralAccountsIsForTheLast() async throws {
+        let devices = try await atTwoAccounts()
+        defer { devices.remove() }
+        let mac = devices.traveller
+        for account in ["user:y", "user:x"] { try await visit(devices, account) }
+        try await removeBook(devices, mac)
+        #expect(try isNamed(mac, as: "user:x") && !isNamed(mac, as: "user:y"))
+        try await visit(devices, "user:x")
+        #expect(!bookIsOn(devices.first))
+        #expect(try queue(mac).removedAt.isEmpty)
+        try await visit(devices, "user:y")
+        #expect(bookIsOn(devices.second))
+        #expect(try await installed(mac) == ["study"])
+        // Come back once from there, it goes from there.
+        try await removeBook(devices, mac)
+        #expect(try isNamed(mac, as: "user:y"))
+        try await visit(devices, "user:y")
+        #expect(!bookIsOn(devices.second))
+    }
+
+    /// Whose copy the book here is can't be told, so it comes back.
+    @Test func aRemovalAfterAnotherAccountsPassStoppedIsForNobody() async throws {
+        let devices = try await atTwoAccounts()
+        defer { devices.remove() }
+        let mac = devices.traveller
+        devices.second.stopPasses(true)
+        await #expect(throws: Devices.Refusing.Refused.self) { try await visit(devices, "user:y") }
+        devices.second.stopPasses(false)
+        try await removeBook(devices, mac)
+        #expect(try !isNamed(mac, as: "user:x") && !isNamed(mac, as: "user:y") && !isNamed(mac, as: nil))
+        try await visit(devices, "user:x")
+        #expect(mac.lastOutcome?.tombstoned == [])
+        #expect(bookIsOn(devices.first) && bookIsOn(devices.second))
+        #expect(try await installed(mac) == ["study"])
+        #expect(try queue(mac).removedAt.isEmpty)
+        // And once only.
+        try await removeBook(devices, mac)
+        try await visit(devices, "user:x")
+        #expect(!bookIsOn(devices.first) && bookIsOn(devices.second))
+        #expect(try await installed(mac).isEmpty)
+    }
+
+    private func saveDeck(_ client: Client) throws {
+        _ = try LampPresentationDeckStore(rootURL: client.library.rootURL).save(LampPresentationDeck(id: "deck", title: "Talk", slides: [
+            .init(layout: .scripture, blocks: [.init(kind: .title, text: "Talk")])
+        ]))
+    }
+
+    /// Killed as the other account's book comes down, and as late as just
+    /// before the records are saved. They are in one file with whose they are,
+    /// which is also written before each deck is sent.
+    @Test(arguments: [false, true], [false, true])
+    func aKillLeavesTheRecordsNobodys(late: Bool, sendingADeck: Bool) async throws {
+        let devices = try await atTwoAccounts()
+        defer { devices.remove() }
+        let mac = devices.traveller, file = recordsFile(mac), then = LockedData()
+        if sendingADeck { try saveDeck(mac) }
+        let keep: @Sendable () throws -> Void = { then.data = try Data(contentsOf: file) }
+        if late { devices.second.beforeTheBundleGoes { try keep() } }
+        else { devices.second.beforeDownload(book) { try keep() } }
+        try await visit(devices, "user:y")
+        #expect(LampSyncFileRecords.load(fromLibraryAt: mac.library.rootURL).sources[firstSource]?.account == "user:y")
+        try #require(then.data).write(to: file)
+        try await removeBook(devices, mac)
+        for account in ["user:y", "user:x"] {
+            #expect(try !isNamed(mac, as: account))
+            try await visit(devices, account)
+            #expect(mac.lastOutcome?.tombstoned == [])
+        }
+        #expect(bookIsOn(devices.first) && bookIsOn(devices.second))
+    }
+
+    /// The first records there have ever been, written as a deck is sent by a
+    /// pass that is killed.
+    @Test func recordsBegunByAKilledPassAreItsAccounts() async throws {
+        let devices = try Devices()
+        defer { devices.remove() }
+        let mac = devices.traveller, file = recordsFile(mac), then = LockedData()
+        try await installBook(devices.home)
+        try await devices.atFirst(devices.home)
+        try await installBook(devices.native, title: "Another study")
+        try await devices.atFirst(devices.native)
+        try saveDeck(mac)
+        devices.first.beforeTheBundleGoes { then.data = try Data(contentsOf: file) }
+        try await visit(devices, "user:x")
+        try #require(then.data).write(to: file)
+        try #require(records(mac) != nil)
+        try await removeBook(devices, mac)
+        #expect(try isNamed(mac, as: "user:x") && !isNamed(mac, as: "user:y"))
+        try await visit(devices, "user:y")
+        #expect(bookIsOn(devices.second))
+        try await visit(devices, "user:x")
+        #expect(!bookIsOn(devices.first))
+    }
+
+    /// The other account's server wouldn't give its book, so the one here is
+    /// still the first's, and so is its record.
+    @Test(arguments: [false, true]) func aFileTheOtherAccountsServerNeverGaveIsNotItsOwn(givenByAPassThatStops: Bool) async throws {
+        let devices = try await atTwoAccounts()
+        defer { devices.remove() }
+        let mac = devices.traveller
+        devices.second.refuse([.module(.books)])
+        for _ in 1...2 { try await visit(devices, "user:y") }
+        try #require(try await mac.library.syncServersMet().servers.count == 2)
+        if givenByAPassThatStops {
+            devices.second.refuse([])
+            try await devices.note(mac, 1_001_002)
+            devices.second.stopPasses(true)
+            await #expect(throws: Devices.Refusing.Refused.self) { try await visit(devices, "user:y") }
+            devices.second.stopPasses(false)
+            try await removeBook(devices, mac)
+            #expect(try isNamed(mac, as: "user:y"))
+            return
+        }
+        try await removeBook(devices, mac)
+        #expect(try !isNamed(mac, as: "user:y"))
+        devices.second.refuse([])
+        try await visit(devices, "user:y")
+        #expect(bookIsOn(devices.second))
+        try #require(try await installed(mac) == ["study"])
+        // Given at last, it is.
+        try await removeBook(devices, mac)
+        #expect(try isNamed(mac, as: "user:y"))
+        try await visit(devices, "user:y")
+        #expect(!bookIsOn(devices.second) && bookIsOn(devices.first))
+    }
+
+    /// Nor is a deck only sent there, with no answer.
+    @Test func aDeckSentWithNoAnswerIsStillTheOtherAccounts() {
+        var records = LampSyncFileRecords()
+        let deck = "Workspaces/Presentations/deck.lampdeck"
+        func pass(as account: String, _ change: (inout LampSyncFileRecords) -> Void) -> [String?] {
+            let start = records
+            _ = records.beginPass(in: firstSource, as: account)
+            change(&records)
+            records.endPass(in: firstSource, as: account, since: start, manifest: .init())
+            return records.servers(holding: deck).map(\.account)
+        }
+        #expect(pass(as: "user:x") { $0.recordUpload(deck, in: firstSource, digest: "a", revision: "1") } == ["user:x"])
+        for digest in ["b", "c"] {
+            #expect(pass(as: "user:y") { $0.recordSending(deck, in: firstSource, digest: digest) }.isEmpty)
+        }
+        #expect(pass(as: "user:y") { $0.recordUpload(deck, in: firstSource, digest: "c", revision: "2") } == ["user:y"])
+    }
+
+    /// A pass that can't say who it is takes the address for one account's,
+    /// unless there have been two.
+    @Test(arguments: [false, true]) func aPassWithNoAccount(others: Bool) async throws {
+        let devices = try await atTwoAccounts()
+        defer { devices.remove() }
+        let mac = devices.traveller
+        if others { for account in ["user:y", "user:x"] { try await visit(devices, account) } }
+        try await removeBook(devices, mac)
+        try #require(try isNamed(mac, as: "user:x"))
+        try await visit(devices, nil)
+        #expect(bookIsOn(devices.first) == others)
+        #expect(try queue(mac).removedAt.isEmpty == !others)
+        try await visit(devices, "user:x")
+        #expect(!bookIsOn(devices.first))
+    }
+
+    /// A build from before says neither which servers a removal is for nor
+    /// whose the records are.
+    @Test(arguments: [false, true]) func anOlderBuildsRemovalAtAnAddressWithAccounts(others: Bool) async throws {
+        let devices = try await atTwoAccounts()
+        defer { devices.remove() }
+        let mac = devices.traveller
+        if others { for account in ["user:y", "user:x"] { try await visit(devices, account) } }
+        try await removeBook(devices, mac)
+        try rewriteAsAnOlderBuild(mac)
+        var kept = LampSyncFileRecords.load(fromLibraryAt: mac.library.rootURL)
+        kept.sources[firstSource]?.account = nil
+        try kept.save(toLibraryAt: mac.library.rootURL)
+        try await visit(devices, "user:x")
+        #expect(bookIsOn(devices.first) == others)
+        #expect(try await installed(mac) == (others ? ["study"] : []))
+        guard others else { return }
+        // Back once. The records say whose they are again by now.
+        try await removeBook(devices, mac)
+        try #require(try isNamed(mac, as: "user:x"))
+        try await visit(devices, "user:x")
+        #expect(!bookIsOn(devices.first) && bookIsOn(devices.second))
+    }
+
+    /// Named by the first pass to see it, which is another account's: from the
+    /// records as that pass found them.
+    @Test func aRemovalWithoutNamesIsAskedOfTheRecordsAsTheyWere() async throws {
+        let devices = try await atTwoAccounts()
+        defer { devices.remove() }
+        let mac = devices.traveller
+        try await removeBook(devices, mac)
+        try rewriteAsAnOlderBuild(mac)
+        try await visit(devices, "user:y")
+        #expect(bookIsOn(devices.second))
+        #expect(try isNamed(mac, as: "user:x") && !isNamed(mac, as: "user:y"))
+        try await visit(devices, "user:x")
+        #expect(!bookIsOn(devices.first))
+    }
+
+    private final class LockedData: @unchecked Sendable {
+        private let lock = NSLock()
+        private var kept: Data?
+        var data: Data? {
+            get { lock.withLock { kept } }
+            set { lock.withLock { kept = newValue } }
+        }
+    }
 
     /// Deleted once it was sent and before anything recorded it.
     @Test func aModuleDeletedAsItGoesUpGoesOnTheNextPass() async throws {
@@ -477,15 +716,15 @@ struct LampSyncRemovalServersTests {
         try Queue.update(inLibraryAt: root) { $0.record(composed, at: 1) }
         var queue = try Queue.read(fromLibraryAt: root)
         #expect(queue.isNamed(composed, for: source) && !queue.isNamed(composed, for: other))
-        #expect(queue.judge(by: files, at: other, otherAccount: false).isEmpty)
-        queue.settle([composed], carried: [composed: 1], at: other)
-        #expect(queue.judge(by: files, at: source, otherAccount: false) == [composed: 1])
+        #expect(queue.judge(by: files, at: .init(other)).isEmpty)
+        queue.settle([composed], carried: [composed: 1], at: .init(other))
+        #expect(queue.judge(by: files, at: .init(source)) == [composed: 1])
 
         try Queue.forget([composed], inLibraryAt: root)
         try Queue.update(inLibraryAt: root) { $0.record(decomposed, at: 1) }
         queue = try Queue.read(fromLibraryAt: root)
         #expect(!queue.isNamed(decomposed, for: source))
-        #expect(queue.judge(by: files, at: source, otherAccount: false).isEmpty)
+        #expect(queue.judge(by: files, at: .init(source)).isEmpty)
         #expect(queue.removedAt.isEmpty)
     }
 
@@ -512,13 +751,13 @@ struct LampSyncRemovalServersTests {
         let old = "Devotionals/sermons.lamp", new = "Writing/sermons.lamp"
         try JSONSerialization.data(withJSONObject: [
             "removedAt": [old: 5, new: 6],
-            "servers": [old: ["removedAt": 5, "sources": ["a"], "judged": true] as [String: Any],
-                        new: ["removedAt": 6, "sources": ["b"], "judged": true] as [String: Any]],
+            "servers": [old: ["removedAt": 5, "names": [["source": "a"]], "judged": true] as [String: Any],
+                        new: ["removedAt": 6, "names": [["source": "b"]], "judged": true] as [String: Any]],
         ]).write(to: Queue.url(inLibraryAt: root))
         var queue = try Queue.read(fromLibraryAt: root)
         #expect(queue.removedAt == [new: 6])
         for source in ["a", "b"] {
-            #expect(queue.judge(by: .init(), at: source, otherAccount: false) == [new: 6])
+            #expect(queue.judge(by: .init(), at: .init(source)) == [new: 6])
         }
     }
 
@@ -529,6 +768,6 @@ struct LampSyncRemovalServersTests {
         var queue = try Queue.read(fromLibraryAt: root)
         #expect(queue.removedAt == [book: 5])
         let files = LampSyncFileRecords.load(fromLibraryAt: root)
-        #expect(queue.judge(by: files, at: "a", otherAccount: false) == [book: 5])
+        #expect(queue.judge(by: files, at: .init("a")) == [book: 5])
     }
 }

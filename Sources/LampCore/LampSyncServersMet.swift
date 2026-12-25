@@ -199,9 +199,9 @@ extension LampSyncServersMet {
 }
 
 extension LampSyncServersMet {
-    /// Whether someone else is all this device has been at that address.
-    func isMetOnlyAsAnother(than account: String?, at source: String) -> Bool {
-        servers.contains { LampExactID.same($0.source, source) } && server(source: source, account: account) == nil
+    /// Everyone this device has been at that address, as far as anybody said.
+    func accounts(at source: String) -> Set<LampExactID> {
+        Set(servers.filter { LampExactID.same($0.source, source) }.compactMap { $0.account.map(LampExactID.init) })
     }
 }
 

@@ -23,6 +23,12 @@ removal, and once more at the next pass, before it fetches anything. Whether the
 server has been met isn't asked, because a record is made as each file goes and
 not at the end of a pass.
 
+Two accounts can share an address, and so its file records. A removal is for an
+address and an account, and the records keep, in the same file, whose they are:
+the account whose pass last finished there. From the start of a pass for another
+account until one finishes, they are nobody's. A file removed then comes back
+once, rather than going from a library that never had it from here.
+
 A deleted writing's folder on this device is the same one for every server, but
 its 30 days are counted for each. That they are over at one says nothing of
 another, where the writing may still be. So the folder may go only once every
@@ -43,6 +49,9 @@ both held the same save.
 - **Ask the list of servers met about removed files too.** A book deleted after
   a first pass that was cut off, or a module deleted while it was apart, then
   came back from the server that gave it.
+- **Hold a removal back at an address met only as another account.** That lasts
+  one visit. The other account is on the list from then on, and the next pass
+  deleted its file.
 - **Filter the ledger wherever it is used.** About ten places read it, and one
   forgotten sends a deletion to the wrong library.
 - **Keep a time per server for each deletion.** Clocks differ between devices,

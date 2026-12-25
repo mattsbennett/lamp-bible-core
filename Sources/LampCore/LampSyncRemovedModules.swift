@@ -30,6 +30,9 @@ import LampModuleKit
 /// it: those the file records name (`LampSyncFileRecords`). Another server's
 /// file at that path is another file, and stays. The records forget a removed
 /// file as the first server hears of it, so the names are written here.
+///
+/// A server is an address and an account there, as the records say whose they
+/// are. Where they can't, it isn't named, and the file can come back once.
 public struct LampSyncRemovedModules: Codable, Equatable, Sendable {
     public static let filename = ".lamp-sync-removed-modules.json"
 
@@ -44,20 +47,66 @@ public struct LampSyncRemovedModules: Codable, Equatable, Sendable {
     private struct Servers: Codable, Equatable, Sendable {
         /// The removal these are for. For one of any other time they are void.
         var removedAt: Int64
-        /// As the file records name them, in order.
-        var sources: [String]
+        /// In order.
+        var names: [Server]
         /// Whether a pass has asked its records. Nothing is added after that:
         /// a file the next server sends to the same path is no reason to
         /// remove it there.
         var judged: Bool
 
-        init(removedAt: Int64, sources: [String], judged: Bool) {
+        init(removedAt: Int64, names: [Server], judged: Bool) {
             self.removedAt = removedAt
-            self.sources = Set(sources.map(LampExactID.init)).sorted().map(\.string)
+            self.names = names.reduce(into: []) { found, name in if !found.contains(name) { found.append(name) } }
+                .sorted()
             self.judged = judged
         }
+    }
 
-        func names(_ source: String) -> Bool { sources.contains { LampExactID.same($0, source) } }
+    /// A server as the file records name it, and who this device was there.
+    struct Server: Codable, Equatable, Comparable, Sendable {
+        let source: String
+        /// Nil where the records couldn't say, or a client has none to give.
+        var account: String?
+
+        static func == (one: Self, other: Self) -> Bool {
+            LampExactID.same(one.source, other.source) && LampExactID.same(one.account, other.account)
+        }
+
+        static func < (one: Self, other: Self) -> Bool {
+            LampExactID.same(one.source, other.source)
+                ? LampExactID(one.account ?? "") < LampExactID(other.account ?? "")
+                : LampExactID(one.source) < LampExactID(other.source)
+        }
+    }
+
+    /// The server a pass is at, with every account this device has been met
+    /// as at its address (`LampSyncServersMet.accounts`).
+    struct Here {
+        let server: Server
+        let accounts: Set<LampExactID>
+
+        init(_ source: String, account: String? = nil, accounts: Set<LampExactID> = []) {
+            server = Server(source: source, account: account)
+            self.accounts = accounts.union(account.map { [LampExactID($0)] } ?? [])
+        }
+
+        /// Without an account on both sides the two are the same only where
+        /// there has never been a second.
+        func isNamed(by name: Server) -> Bool {
+            guard LampExactID.same(name.source, server.source) else { return false }
+            let known = accounts.union(name.account.map { [LampExactID($0)] } ?? [])
+            return LampSyncRemovedModules.isNamed(
+                bySameAccount: name.account.flatMap { theirs in server.account.map { LampExactID.same(theirs, $0) } },
+                hasSeveralAccounts: known.count > 1
+            )
+        }
+    }
+
+    /// Whether a name at this address is of the server a pass is at.
+    /// `bySameAccount` is nil where either has no account.
+    /// (`Verification/SyncMerge.lean`: `removalNamesServer`.)
+    static func isNamed(bySameAccount: Bool?, hasSeveralAccounts: Bool) -> Bool {
+        bySameAccount ?? !hasSeveralAccounts
     }
 
     public init() {}
@@ -222,7 +271,7 @@ public struct LampSyncRemovedModules: Codable, Equatable, Sendable {
             moved.removedAt[target] = max(moved.removedAt[target] ?? .min, time)
             guard let latest = moved.removedAt[target], mine != nil || other != nil else { continue }
             moved.setServers(.init(
-                removedAt: latest, sources: (mine?.sources ?? []) + (other??.sources ?? []),
+                removedAt: latest, names: (mine?.names ?? []) + (other??.names ?? []),
                 judged: mine?.judged == true && (other.map { $0?.judged == true } ?? true)
             ), of: target)
         }
@@ -276,9 +325,13 @@ public struct LampSyncRemovedModules: Codable, Equatable, Sendable {
         let made = removedAt.filter { path, time in before.removedAt[path].map { time > $0 } ?? true }
         guard !made.isEmpty, let files = files() else { return }
         for (path, time) in made {
-            let sources = (servers(of: path)?.sources ?? []) + files.sources(holding: path)
-            if !sources.isEmpty { setServers(.init(removedAt: time, sources: sources, judged: false), of: path) }
+            let names = (servers(of: path)?.names ?? []) + Self.servers(holding: path, in: files)
+            if !names.isEmpty { setServers(.init(removedAt: time, names: names, judged: false), of: path) }
         }
+    }
+
+    private static func servers(holding path: String, in files: LampSyncFileRecords) -> [Server] {
+        files.servers(holding: path).map { Server(source: $0.source, account: $0.account) }
     }
 
     /// For a change that adds no removal, or says itself which server one is for.
@@ -318,40 +371,42 @@ public struct LampSyncRemovedModules: Codable, Equatable, Sendable {
         guard time > earlier else { return }
         let known = servers(of: path)
         removedAt[path] = time
-        setServers(known.map { .init(removedAt: time, sources: $0.sources, judged: false) }, of: path)
+        setServers(known.map { .init(removedAt: time, names: $0.names, judged: false) }, of: path)
     }
 
     /// A removal the pass at `source` found for itself, of a file that server
     /// has. The records are not asked: they may never have had it.
-    mutating func record(_ path: String, at time: Int64, for source: String) {
+    mutating func record(_ path: String, at time: Int64, for source: String, account: String? = nil) {
         let known = servers(of: path)
         let isNew = removedAt[path] == nil
         let latest = max(removedAt[path] ?? .min, time)
         removedAt[path] = latest
         setServers(.init(
-            removedAt: latest, sources: (known?.sources ?? []) + [source], judged: known?.judged ?? isNew
+            removedAt: latest, names: (known?.names ?? []) + [Server(source: source, account: account)],
+            judged: known?.judged ?? isNew
         ), of: path)
     }
 
-    func isNamed(_ path: String, for source: String) -> Bool { servers(of: path)?.names(source) == true }
+    /// Whether it is written down as just this server's.
+    func isNamed(_ path: String, for source: String, account: String? = nil) -> Bool {
+        servers(of: path)?.names.contains(Server(source: source, account: account)) == true
+    }
 
     /// What a pass does with a removal (`Verification/SyncMerge.lean`:
     /// `queuedRemoval`).
     enum Fate: String { case acts, waits, dropped }
 
-    /// `otherAccount` where the server at this address has only been met as
-    /// somebody else: the records go by address alone, and can't tell.
-    static func fate(namedHere: Bool, namedElsewhere: Bool, judged: Bool, otherAccount: Bool) -> Fate {
-        if namedHere { return otherAccount ? .waits : .acts }
+    static func fate(namedHere: Bool, namedElsewhere: Bool, judged: Bool) -> Fate {
+        if namedHere { return .acts }
         return namedElsewhere || !judged ? .waits : .dropped
     }
 
-    private func fate(of path: String, at source: String, otherAccount: Bool) -> Fate {
+    private func fate(of path: String, at here: Here) -> Fate {
         let known = servers(of: path)
-        let isHere = known?.names(source) == true
         return Self.fate(
-            namedHere: isHere, namedElsewhere: known.map { $0.sources.count > (isHere ? 1 : 0) } ?? false,
-            judged: known?.judged == true, otherAccount: otherAccount
+            namedHere: known?.names.contains(where: here.isNamed) == true,
+            namedElsewhere: known?.names.contains { !here.isNamed(by: $0) } == true,
+            judged: known?.judged == true
         )
     }
 
@@ -360,36 +415,36 @@ public struct LampSyncRemovedModules: Codable, Equatable, Sendable {
     /// what is for none. An upload under way when the file was removed is
     /// recorded only as its pass ends, too late for `update`.
     ///
-    /// Answers with the removals the server at `source` is to hear of. Those
+    /// Answers with the removals the server `here` is to hear of. Those
     /// a writing's unfinished move still needs are `kept` for a later pass:
     /// dropped, the move would queue them again at every try.
     mutating func judge(
-        by files: LampSyncFileRecords, at source: String, otherAccount: Bool, kept: (String) -> Bool = { _ in false }
+        by files: LampSyncFileRecords, at here: Here, kept: (String) -> Bool = { _ in false }
     ) -> [String: Int64] {
         for (path, time) in removedAt where !kept(path) {
             let known = servers(of: path)
             if known?.judged != true {
                 setServers(.init(
-                    removedAt: time, sources: (known?.sources ?? []) + files.sources(holding: path), judged: true
+                    removedAt: time, names: (known?.names ?? []) + Self.servers(holding: path, in: files), judged: true
                 ), of: path)
             }
-            if fate(of: path, at: source, otherAccount: otherAccount) == .dropped { forget([path]) }
+            if fate(of: path, at: here) == .dropped { forget([path]) }
         }
-        return removedAt.filter { fate(of: $0.key, at: source, otherAccount: otherAccount) == .acts }
+        return removedAt.filter { fate(of: $0.key, at: here) == .acts }
     }
 
-    /// The server at `source` has heard of these, so they no longer wait for
+    /// The server `here` has heard of these, so they no longer wait for
     /// it: from then on its tombstone is what every device there reads. They
     /// wait for any others named. `carried` as for `forget`.
-    mutating func settle(_ paths: some Sequence<String>, carried: [String: Int64], at source: String) {
+    mutating func settle(_ paths: some Sequence<String>, carried: [String: Int64], at here: Here) {
         for path in paths {
             guard let at = carried[path], let removed = removedAt[path], removed <= at,
-                  let known = servers(of: path), known.names(source) else { continue }
-            let left = known.sources.filter { !LampExactID.same($0, source) }
+                  let known = servers(of: path), known.names.contains(where: here.isNamed) else { continue }
+            let left = known.names.filter { !here.isNamed(by: $0) }
             if left.isEmpty {
                 forget([path])
             } else {
-                setServers(.init(removedAt: removed, sources: left, judged: known.judged), of: path)
+                setServers(.init(removedAt: removed, names: left, judged: known.judged), of: path)
             }
         }
     }
@@ -450,13 +505,13 @@ public struct LampSyncRemovedModules: Codable, Equatable, Sendable {
     /// As `forget` does, opens the queue only for a path it could settle and
     /// writes only if something moved.
     static func settle(
-        _ paths: some Sequence<String>, carried: [String: Int64], at source: String,
+        _ paths: some Sequence<String>, carried: [String: Int64], at here: Here,
         inLibraryAt libraryRoot: URL, fileManager: FileManager = .default
     ) throws {
         let paths = paths.filter { carried[$0] != nil }
         guard !paths.isEmpty else { return }
         try updateNamingNone(inLibraryAt: libraryRoot, fileManager: fileManager) {
-            $0.settle(paths, carried: carried, at: source)
+            $0.settle(paths, carried: carried, at: here)
         }
     }
 
@@ -554,6 +609,7 @@ public extension LampSyncRemovedModules {
     static func queueToolOutput(
         amongMembers members: [(path: String, presentSince: Int64?)],
         from source: String,
+        account: String? = nil,
         inLibraryAt libraryRoot: URL,
         at date: Date = Date(),
         fileManager: FileManager = .default
@@ -570,9 +626,11 @@ public extension LampSyncRemovedModules {
         guard !toolOutput.isEmpty else { return [] }
         let now = Int64(date.timeIntervalSince1970 * 1_000)
         return try updateNamingNone(inLibraryAt: libraryRoot, fileManager: fileManager) { records in
-            let fresh = toolOutput.filter { !records.isNamed($0.path, for: source) }.sorted { $0.path < $1.path }
+            let fresh = toolOutput.filter { !records.isNamed($0.path, for: source, account: account) }.sorted { $0.path < $1.path }
             for member in fresh {
-                records.record(member.path, at: max(now, (member.presentSince ?? .min) &+ 1), for: source)
+                records.record(
+                    member.path, at: max(now, (member.presentSince ?? .min) &+ 1), for: source, account: account
+                )
             }
             return fresh.map(\.path)
         }

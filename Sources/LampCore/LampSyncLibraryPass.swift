@@ -486,6 +486,12 @@ public struct LampSyncLibraryPass {
             records: loaded, recordsAbsent: recordsAbsent,
             settled: Set((macSettings?.agreedSources ?? []).map { $0 == preferenceSource ? source : $0 })
         )
+        // Whose the records are, too. As they were, they still say who had
+        // what was removed before now (`agreedAtStart`).
+        var begun = loaded
+        if begun?.beginPass(in: source, as: workspaceAccount) == true, let begun {
+            try await Self.saveRecords(begun, inLibraryAt: recordsRoot, fileManager: recordsFiles, holding: holdWhileSavingRecords)
+        }
         // The mapping used to live in a client's defaults alone. Seeded
         // rather than read, so a client that has synced before does not mint
         // fresh module IDs and publish a second module for every highlight
@@ -522,6 +528,7 @@ public struct LampSyncLibraryPass {
         // Skills and documents use the active source. A module may have arrived from
         // any source, so its digest is checked against them all.
         let agreedAtStart = records
+        _ = records.beginPass(in: source, as: workspaceAccount)
         // Built from the sets that *exist*, not from the whole mapping.
         //
         // `forget(path:)` clears a file's record and leaves the set mapping
@@ -722,14 +729,16 @@ public struct LampSyncLibraryPass {
                         learned.note(undatedDeck: path)
                     }
                 }
-                // As they were at the start but for this, so that a stop
-                // leaves the rest to be found again as it always was.
-                var kept = loaded
+                // As they were at the start but for this and whose they are,
+                // so that a stop leaves the rest to be found again as it
+                // always was.
+                var kept = begun
                 files.beforeSending = { path, current in
                     if loaded == nil {
                         // Nothing on disk to leave alone: as a pass that throws saves them.
                         kept = agreedAtStart
                         kept?.sources[source, default: .init()].files = current.sources[source]?.files ?? [:]
+                        kept?.sources[source]?.account = current.sources[source]?.account
                     } else {
                         kept?.sources[source, default: .init()].files[path, default: .init()].unanswered
                             = current.record(path, in: source)?.unanswered
@@ -874,6 +883,7 @@ public struct LampSyncLibraryPass {
             // be told from it. A name that has no file yet is chosen again:
             // another device can publish under it first.
             rememberNames { hasHighlightFile($0, in: records) }
+            records.stopPass(in: source, since: agreedAtStart)
             do {
                 try await Self.saveRecords(records, inLibraryAt: recordsRoot, fileManager: recordsFiles, holding: holdWhileSavingRecords)
                 // No outcome on a throw. Only records this pass moved count.
@@ -906,6 +916,10 @@ public struct LampSyncLibraryPass {
                 try part.committed(written)
             }
         }
+        records.endPass(
+            in: source, as: workspaceAccount, since: agreedAtStart,
+            manifest: outcome.written?.bundle.manifest ?? manifest
+        )
         try await Self.saveRecords(records, inLibraryAt: recordsRoot, fileManager: recordsFiles, holding: holdWhileSavingRecords)
         await saveAgreements(outcome.uploaded + outcome.installed + outcome.alreadyInStep)
         // Before anything here can throw. A client whose commit keeps failing
@@ -928,10 +942,13 @@ public struct LampSyncLibraryPass {
         // back. Kept, each would plan its path as deleted here for good.
         // A queue that can't be read fails the pass, but only once what this
         // committed pass owes besides is done.
+        let accounts: Swift.Result<Set<LampExactID>, Error>
+        do { accounts = .success(try await library.syncServersMet().accounts(at: source)) }
+        catch { accounts = .failure(error) }
         let forgotten = Swift.Result {
             try LampSyncRemovedModules.settle(
-                outcome.tombstoned + outcome.settled, carried: carriedDeletions, at: source,
-                inLibraryAt: library.rootURL, fileManager: fileManager
+                outcome.tombstoned + outcome.settled, carried: carriedDeletions,
+                at: .init(source, account: workspaceAccount, accounts: accounts.get()), inLibraryAt: library.rootURL, fileManager: fileManager
             )
         }
         if let macSettings, let plannedSettings {
@@ -1936,7 +1953,7 @@ public struct LampSyncLibraryPass {
                 amongMembers: manifest.members.compactMap {
                     sweep.withholds($0.path) ? nil : (path: $0.path, presentSince: $0.presentSince)
                 },
-                from: source, inLibraryAt: library.rootURL, fileManager: fileManager
+                from: source, account: workspaceAccount, inLibraryAt: library.rootURL, fileManager: fileManager
             )
             : []
         if !toolOutput.isEmpty {
@@ -2151,7 +2168,7 @@ public struct LampSyncLibraryPass {
             try? LampSyncRemovedModules.updateNamingNone(inLibraryAt: library.rootURL, fileManager: fileManager) { records in
                 for (path, removedAt) in reviewRemovals {
                     guard let removedAt else { continue }
-                    records.record(path, at: removedAt, for: source)
+                    records.record(path, at: removedAt, for: source, account: workspaceAccount)
                 }
             }
             let cancelled = reviewRemovals.filter { $0.value == nil }.map(\.key)

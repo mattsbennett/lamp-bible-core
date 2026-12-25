@@ -73,8 +73,41 @@ public struct LampSyncFileRecords: Codable, Equatable, Sendable {
         /// sanitising the set ID and publishes a second module for a set that
         /// already has one.
         public var highlightModuleIDsBySet: [String: String] = [:]
+        /// Whose files these are: the account the last pass to finish here
+        /// used, since two can share an address. Nil where nobody has said,
+        /// as in records from before this was kept.
+        package var account: String?
+        /// A pass for another account has begun and none has finished since,
+        /// so the records can be a mixture and speak for nobody.
+        package var isBetweenAccounts: Bool?
+        /// Files the account's server and this device haven't agreed on since
+        /// it took over. Their records are still another account's.
+        package var filesOfAnother: [String]?
 
         public init() {}
+
+        private func exact(_ path: String) -> Record? {
+            files.index(forKey: path).flatMap { LampExactID.same(files[$0].key, path) ? files[$0].value : nil }
+        }
+
+        /// Whether the account's server had this file from here, or gave it.
+        fileprivate func speaks(for path: String) -> Bool {
+            isBetweenAccounts != true && exact(path) != nil
+                && filesOfAnother?.contains { LampExactID.same($0, path) } != true
+        }
+
+        /// One only sent, with no answer, is no more agreed on than it was.
+        fileprivate mutating func keepUntouched(since start: Source?) {
+            func settled(_ record: Record?) -> Record? {
+                var record = record
+                record?.unanswered = nil
+                return record
+            }
+            let left = (filesOfAnother ?? []).filter { path in
+                exact(path) != nil && settled(exact(path)) == settled(start?.exact(path))
+            }
+            filesOfAnother = left.isEmpty ? nil : left
+        }
     }
 
     public var formatVersion = LampSyncFileRecords.currentFormatVersion
@@ -99,12 +132,63 @@ public struct LampSyncFileRecords: Codable, Equatable, Sendable {
         }
     }
 
-    /// Every source with a record of the file at `path`: the server there took
-    /// this device's copy, or this device took the server's.
-    package func sources(holding path: String) -> [String] {
-        sources.filter { _, source in
-            source.files.index(forKey: path).map { LampExactID.same(source.files[$0].key, path) } == true
-        }.map(\.key)
+    /// Every server known to have had the file at `path` from here, or to have
+    /// given it: its source, and the account the records there are of.
+    package func servers(holding path: String) -> [(source: String, account: String?)] {
+        sources.filter { $0.value.speaks(for: path) }.map { ($0.key, $0.value.account) }
+    }
+
+    // MARK: - Whose they are
+
+    /// A pass for `account` is to begin. Says whether the records must be
+    /// saved before it touches anything, because they were another account's:
+    /// from then on they are nobody's until a pass finishes (`endPass`). Saved
+    /// in one file with the records themselves, neither can be lost alone.
+    package mutating func beginPass(in source: String, as account: String?) -> Bool {
+        guard let account else { return false }
+        var kept = sources[source] ?? Source()
+        guard !kept.files.isEmpty else {
+            (kept.account, kept.isBetweenAccounts, kept.filesOfAnother) = (account, nil, nil)
+            sources[source] = kept
+            return false
+        }
+        guard kept.isBetweenAccounts != true, !LampExactID.same(kept.account, account) else { return false }
+        (kept.account, kept.isBetweenAccounts) = (nil, true)
+        sources[source] = kept
+        return true
+    }
+
+    /// A pass for `account` has finished, from the records as they were at its
+    /// `start`. They are its own from now on, all but those of files it
+    /// neither exchanged nor found as `manifest` has them.
+    ///
+    /// One with no account to give leaves them whose they were.
+    package mutating func endPass(
+        in source: String, as account: String?, since start: Self, manifest: LampSyncLibraryManifest
+    ) {
+        guard var kept = sources[source] else { return }
+        let isBetween = kept.isBetweenAccounts == true
+        if !isBetween, account == nil || LampExactID.same(kept.account, account) {
+            kept.filesOfAnother?.removeAll { path in Self.names(manifest, kept.files[path], at: path) }
+        } else {
+            kept.filesOfAnother = kept.files.filter { !Self.names(manifest, $0.value, at: $0.key) }.map(\.key).sorted {
+                LampExactID($0) < LampExactID($1)
+            }
+            (kept.account, kept.isBetweenAccounts) = (account, nil)
+        }
+        kept.keepUntouched(since: start.sources[source])
+        sources[source] = kept
+    }
+
+    /// As `endPass`, for one that stopped: only the files it exchanged are
+    /// the account's now, if the records were its own.
+    package mutating func stopPass(in source: String, since start: Self) {
+        sources[source]?.keepUntouched(since: start.sources[source])
+    }
+
+    private static func names(_ manifest: LampSyncLibraryManifest, _ record: Record?, at path: String) -> Bool {
+        guard let entry = manifest.entry(at: path), entry.isMember, let revision = entry.revision else { return false }
+        return LampSyncConditionalWrite.namesSameRevision(record?.effectiveRevision, revision)
     }
 
     /// Only the bytes can be recognised across sources. Never plan against
