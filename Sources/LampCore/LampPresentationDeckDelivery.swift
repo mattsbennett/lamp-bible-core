@@ -3,66 +3,52 @@ import LampModuleKit
 
 public extension LampPresentationDeckStore {
     /// The files a deck names, copied from the folder it was delivered in and
-    /// waiting beside the library until the deck is saved.
+    /// waiting beside the library until the deck is about to be saved.
     struct Delivery {
         /// By the paths the deck was delivered with.
         public let imported: [String], missing: [String]
         fileprivate let store: LampPresentationDeckStore, folder: URL
         fileprivate let staged: [String: URL]
-        /// Where each goes that isn't in the library already, once `naming`
-        /// has said what the deck calls it.
-        private var destinations: [(from: URL, to: String)] = []
-
-        fileprivate init(
-            imported: [String], missing: [String], store: LampPresentationDeckStore, folder: URL, staged: [String: URL]
-        ) {
-            (self.imported, self.missing, self.store, self.folder, self.staged) = (imported, missing, store, folder, staged)
-        }
 
         /// The delivered file at this path, or the library's where none was.
         public func url(forAssetPath path: String) -> URL? {
             staged[path] ?? store.assetURL(forAssetPath: path)
         }
 
-        /// The deck with a name of its own for each file whose name another
-        /// deck, or a version kept beside one, shows other bytes under. The
-        /// name comes from the bytes, so delivering them again changes
-        /// nothing. Said just before the save, since the library can have
-        /// changed while the deck was being worked out.
-        public mutating func naming(_ deck: LampPresentationDeck) throws -> LampPresentationDeck {
-            destinations = []
-            var renamed: [String: String] = [:], shown: Set<String>?
+        /// Puts the files in the library and answers the deck naming them as
+        /// they went in, to be saved next. Nothing shows them before that, so
+        /// where the save is refused after all, the next prune takes them.
+        /// A deck the save is sure to refuse throws here, with none put in.
+        ///
+        /// No file already there is replaced. Sync takes a picture as never
+        /// changing under its name, and an undo, a draft or another deck can
+        /// be showing the old one. A file with other bytes than the one of
+        /// its name has a name of its own, made from its bytes, so
+        /// delivering it again changes nothing.
+        public func place(for deck: LampPresentationDeck) throws -> LampPresentationDeck {
+            let errors = LampPresentationDeckValidator.errors(in: deck)
+            guard errors.isEmpty else { throw LampPresentationDeckStoreError.invalidDeck(errors) }
+            try store.refusingAnothersFile(for: deck)
+            let placement = LampExclusivePlacement(
+                stagingFolder: store.rootURL.appendingPathComponent(LampSyncLibrarySide.stagingFolderName, isDirectory: true)
+            )
+            var renamed: [String: String] = [:]
             for (path, file) in staged.sorted(by: { $0.key < $1.key }) {
-                guard let place = store.assetURL(forAssetPath: path) else { continue }
-                guard FileManager.default.fileExists(atPath: place.path) else {
-                    destinations.append((file, path))
-                    continue
+                func goesIn(as path: String) throws -> Bool {
+                    guard let place = store.assetURL(forAssetPath: path) else { return false }
+                    if case .leftAlone = try placement.place(copyOf: file, at: place) { return false }
+                    return true
                 }
-                if FileManager.default.contentsEqual(atPath: file.path, andPath: place.path) { continue }
-                let names = try shown ?? store.assetNamesShown(besides: deck.id, among: staged.keys)
-                shown = names
-                guard names.contains(LampPresentationDeckStore.assetKey(path)) else {
-                    destinations.append((file, path))
-                    continue
-                }
-                let digest = LampSyncContentRevision.digest(for: try Data(contentsOf: file)).prefix(12)
+                if try goesIn(as: path) { continue }
+                let digest = try LampSyncContentRevision.digest(forFileAt: file).prefix(12)
                 let whole = path as NSString, ending = whole.pathExtension
                 let own = "\(whole.deletingPathExtension)-\(digest)" + (ending.isEmpty ? "" : ".\(ending)")
+                guard try goesIn(as: own) else {
+                    throw CocoaError(.fileWriteFileExists, userInfo: [NSFilePathErrorKey: own])
+                }
                 renamed[path] = own
-                destinations.append((file, own))
             }
             return deck.renamingAssets(renamed)
-        }
-
-        /// Puts the files in the library, the deck that names them being
-        /// saved. Each replaces what is there in one step.
-        public func place() throws {
-            for (file, path) in destinations {
-                guard let place = store.assetURL(forAssetPath: path) else { continue }
-                try FileManager.default.createDirectory(at: place.deletingLastPathComponent(), withIntermediateDirectories: true)
-                let failure = LampExclusivePlacement.Moves.system.plainRename(file.path, place.path)
-                guard failure == 0 else { throw POSIXError(POSIXErrorCode(rawValue: failure) ?? .EIO) }
-            }
         }
 
         /// Takes away what wasn't placed.
@@ -73,8 +59,7 @@ public extension LampPresentationDeckStore {
 
     /// Copies the files a deck names from the folder it was delivered in, and
     /// says which weren't there. Nothing in the library changes before
-    /// `Delivery.place()`, so a deck that is then refused, or a disk that
-    /// fills, leaves every other deck's pictures as they were.
+    /// `Delivery.place(for:)`.
     ///
     /// An agent writing a deck cannot put files in the library — it is told not
     /// to, and the path is not its to know — so it leaves them in an `Assets`
@@ -84,8 +69,10 @@ public extension LampPresentationDeckStore {
     func stageAssets(
         from directory: URL, referencedBy deck: LampPresentationDeck, fileManager: FileManager = .default
     ) throws -> Delivery {
+        let name = Self.deliveryPrefix + UUID().uuidString
+        LampPresentationDeliveries.make(name)
         let folder = rootURL.appendingPathComponent(LampSyncLibrarySide.stagingFolderName, isDirectory: true)
-            .appendingPathComponent("delivery-\(UUID().uuidString)", isDirectory: true)
+            .appendingPathComponent(name, isDirectory: true)
         var staged: [String: URL] = [:], missing: [String] = []
         let base = directory.standardizedFileURL
         do {
@@ -93,12 +80,12 @@ public extension LampPresentationDeckStore {
                 let source = base.appendingPathComponent(path).standardizedFileURL
                 // `isSafeAssetPath` already refuses `..`, but a symbolic link in the
                 // delivered folder could still point outside it.
-                let isSymbolicLink = (try? source.resourceValues(forKeys: [.isSymbolicLinkKey]))?.isSymbolicLink == true
+                let isFile = (try? source.resourceValues(forKeys: [.isRegularFileKey]))?.isRegularFile == true
                 guard LampPath.relativePath(of: source, under: base) != nil,
                       LampPath.relativePath(
                         of: source.resolvingSymlinksInPath(), under: base.resolvingSymlinksInPath()
                       ) != nil,
-                      !isSymbolicLink, fileManager.fileExists(atPath: source.path), let place = assetURL(forAssetPath: path)
+                      isFile, let place = assetURL(forAssetPath: path)
                 else {
                     if !(assetURL(forAssetPath: path).map { fileManager.fileExists(atPath: $0.path) } ?? false) { missing.append(path) }
                     continue
@@ -106,6 +93,8 @@ public extension LampPresentationDeckStore {
                 // Its own ending, which says what kind of file it is.
                 let copy = folder.appendingPathComponent("\(staged.count)-\(place.lastPathComponent)")
                 try fileManager.createDirectory(at: folder, withIntermediateDirectories: true)
+                // A copy keeps Finder's Locked flag, and couldn't be removed.
+                defer { LampExclusivePlacement.unlock(copy) }
                 try fileManager.copyItem(at: source, to: copy)
                 staged[path] = copy
             }
@@ -116,30 +105,30 @@ public extension LampPresentationDeckStore {
         return Delivery(imported: staged.keys.sorted(), missing: missing, store: self, folder: folder, staged: staged)
     }
 
-    /// Which of these paths' files a deck other than this one shows, or a
-    /// version kept beside any deck, by `assetKey`. A file that isn't a deck
-    /// this Lamp can read counts as showing each name that is written in it.
-    private func assetNamesShown(besides id: String, among paths: some Sequence<String>) throws -> Set<String> {
-        let own = deckFileURL(for: id).lastPathComponent
-        let asked = Set(paths.map { ($0 as NSString).lastPathComponent })
-        var shown: Set<String> = []
-        for file in try FileManager.default.contentsOfDirectory(at: decksDirectoryURL, includingPropertiesForKeys: nil) {
-            let isDeck = file.pathExtension.lowercased() == LampPresentationDeckPortableLayout.deckExtension
-            guard (isDeck && !Self.sameNameButForCase(file.lastPathComponent, own)) || Self.isKeptVersion(file) else { continue }
-            let data = try Data(contentsOf: file)
-            if let deck = try? Self.decodeUnvalidated(data) {
-                shown.formUnion(deck.referencedAssetNames.map(Self.assetKey))
-            } else {
-                shown.formUnion(asked.filter { data.range(of: Data($0.utf8)) != nil }.map(Self.assetKey))
+    /// Removes the deliveries a stop left behind, but none this process has
+    /// made. Asked at launch.
+    func removeLeftDeliveries() {
+        let folder = rootURL.appendingPathComponent(LampSyncLibrarySide.stagingFolderName, isDirectory: true)
+        for left in (try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)) ?? []
+        where left.lastPathComponent.hasPrefix(Self.deliveryPrefix) && !LampPresentationDeliveries.made(left.lastPathComponent) {
+            // A stop can come before a copy was unlocked.
+            for file in (try? FileManager.default.contentsOfDirectory(at: left, includingPropertiesForKeys: nil)) ?? [] {
+                LampExclusivePlacement.unlock(file)
             }
+            try? FileManager.default.removeItem(at: left)
         }
-        return shown
     }
 
-    /// A stored file by its name, as a disk that ignores case knows it.
-    fileprivate static func assetKey(_ path: String) -> String {
-        LampBookMediaFiles.fileSystemKey((path as NSString).lastPathComponent)
-    }
+    fileprivate static let deliveryPrefix = "delivery-"
+}
+
+/// The deliveries this process has made, by their folders' names.
+private enum LampPresentationDeliveries {
+    private static let lock = NSLock()
+    nonisolated(unsafe) private static var names: Set<String> = []
+
+    static func make(_ name: String) { lock.withLock { _ = names.insert(name) } }
+    static func made(_ name: String) -> Bool { lock.withLock { names.contains(name) } }
 }
 
 extension LampPresentationDeck {

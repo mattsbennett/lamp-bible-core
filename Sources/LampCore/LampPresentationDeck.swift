@@ -831,56 +831,26 @@ public struct LampPresentationDeckStore: Sendable {
     /// say which it holds, is left, and that throws. So does a deck held only
     /// in a file copied or renamed by hand, which is left too.
     public func delete(id: String) throws {
-        try delete(id: id) { try $0.map(FileManager.default.removeItem(at:)) }
+        guard try refusingDeletion(of: id) else { return }
+        try FileManager.default.removeItem(at: deckFileURL(for: id))
     }
 
-    /// Deletes a deck here and, by the record sync passes on, everywhere.
-    ///
-    /// Looked at first: one that `delete(id:)` refuses is recorded nowhere,
-    /// or the other devices would lose a deck this one said it kept. Then
-    /// recorded, and only then removed. A stop between those two leaves a
-    /// file the next pass removes by the record. The other way about, it
-    /// would leave no file and no record, and another device's copy would
-    /// bring the deck back. Where the file can't be removed after all, the
-    /// record is put back as it was. A deck whose file has gone already is
-    /// recorded, since the copies elsewhere are still to go.
-    public func deleteEverywhere(id: String, at now: Date = Date()) throws {
-        try deleteEverywhere(id: id, at: now, removing: FileManager.default.removeItem(at:))
-    }
-
-    func deleteEverywhere(id: String, at now: Date, removing: (URL) throws -> Void) throws {
-        let fileManager = FileManager.default
-        try delete(id: id) { file in
-            let before = try LampPresentationDeckSync.loadDeletions(in: decksDirectoryURL, fileManager: fileManager).deletedAt[id]
-            try LampPresentationDeckSync.recordDeletion(of: id, in: rootURL, at: now)
-            do {
-                try file.map(removing)
-            } catch {
-                var record = try LampPresentationDeckSync.loadDeletions(in: decksDirectoryURL, fileManager: fileManager)
-                record.deletedAt[id] = before
-                try LampPresentationDeckSync.saveDeletions(record, in: decksDirectoryURL, fileManager: fileManager)
-                throw error
-            }
-        }
-    }
-
-    /// `carryOut` is given the file to remove, or nil where there is none,
-    /// and isn't called for a deletion that is refused.
-    private func delete(id: String, carryOut: (URL?) throws -> Void) throws {
+    /// Whether there is a file of the deck's own to delete. Throws where its
+    /// name holds another deck, or it is only in a file named by hand.
+    func refusingDeletion(of id: String) throws -> Bool {
         let held = try held(for: id)
         switch LampPresentationDeckFileChange.delete.action(over: held) {
-        case .remove:
-            try carryOut(deckFileURL(for: id))
+        case .remove: return true
         case .refuse:
-            guard case .another(let other) = held else { return }
+            guard case .another(let other) = held else { return false }
             let deleting = strayFile(of: id)?.stated ?? StatedDeck(id: id, title: nil)
             guard let other else { throw LampPresentationDeckStoreError.notDeleted(deleting.name, holding: nil) }
             let names = Self.names(of: deleting, and: other)
             throw LampPresentationDeckStoreError.notDeleted(names.0, holding: names.1)
         case .nothing:
-            guard let stray = strayFile(of: id) else { return try carryOut(nil) }
+            guard let stray = strayFile(of: id) else { return false }
             throw LampPresentationDeckStoreError.inAnotherFile(stray.stated.name, filename: stray.url.lastPathComponent)
-        case .place, .replace, .setAside: return
+        case .place, .replace, .setAside: return false
         }
     }
 
@@ -966,6 +936,9 @@ public enum LampPresentationDeckStoreError: LocalizedError, Equatable {
     /// A version saved as this one was could be neither put back nor kept,
     /// and is in a hidden file in the decks folder.
     case otherVersionHidden(String, filename: String, folder: String)
+    /// The deck stayed, and the record that it was deleted couldn't be put
+    /// back as it was.
+    case stillRecordedAsDeleted(String, reason: String, recordReason: String)
 
     public var errorDescription: String? {
         switch self {
@@ -988,6 +961,11 @@ public enum LampPresentationDeckStoreError: LocalizedError, Equatable {
         case .otherVersionHidden(let deck, let filename, let folder):
             return "Another version of \u{201C}\(deck)\u{201D} was saved at the same moment, and Lamp couldn\u{2019}t keep it "
                 + "beside the deck. It\u{2019}s in the hidden file \u{201C}\(filename)\u{201D} in \u{201C}\(folder)\u{201D}."
+        case .stillRecordedAsDeleted(let deck, let reason, let recordReason):
+            // The system's own reasons can come without a full stop.
+            let reasons = [reason, recordReason].map { $0.hasSuffix(".") ? $0 : $0 + "." }.joined(separator: " ")
+            return "\u{201C}\(deck)\u{201D} wasn\u{2019}t deleted, but it\u{2019}s still on Lamp\u{2019}s list of deleted "
+                + "presentations, so it may go from all your devices at the next sync. Save it again to keep it. \(reasons)"
         }
     }
 }

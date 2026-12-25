@@ -33,16 +33,19 @@ struct LampPresentationAssetDeliveryTests {
 
         func remove() { try? FileManager.default.removeItem(at: root) }
 
-        /// What an import does with the files, the deck saved in between.
+        /// What an import does with the files before it saves the deck.
         @discardableResult
         func bringIn(
             from folder: URL, referencedBy deck: LampPresentationDeck
         ) throws -> (imported: [String], missing: [String], deck: LampPresentationDeck) {
-            var delivery = try store.stageAssets(from: folder, referencedBy: deck)
+            let delivery = try store.stageAssets(from: folder, referencedBy: deck)
             defer { delivery.discard() }
-            let named = try delivery.naming(deck)
-            try delivery.place()
-            return (delivery.imported, delivery.missing, named)
+            return (delivery.imported, delivery.missing, try delivery.place(for: deck))
+        }
+
+        func staging() throws -> [String] {
+            try FileManager.default.contentsOfDirectory(
+                atPath: library.appendingPathComponent(LampSyncLibrarySide.stagingFolderName).path)
         }
 
         func stored() throws -> [String: String] {
@@ -111,17 +114,27 @@ struct LampPresentationAssetDeliveryTests {
         #expect(result.missing == ["Assets/absent.png"])
     }
 
-    @Test func replacesAnImageWhoseBytesChanged() throws {
+    /// Sync takes a picture as never changing under its name, and an undo or
+    /// a draft can still show the old one.
+    @Test func aPictureThatChangedHasANameOfItsOwn() throws {
         let fixture = try Fixture()
         defer { fixture.remove() }
-        let subject = deck(referencing: ["Assets/cover.png"])
+        let subject = deck(referencing: ["Assets/cover.png", "Assets/map"])
         try fixture.write("cover.png", "first")
-        try fixture.bringIn(from: fixture.delivery, referencedBy: subject)
+        try fixture.write("map", "map")
+        #expect(try fixture.bringIn(from: fixture.delivery, referencedBy: subject).deck == subject)
+        try fixture.store.save(subject)
         try fixture.write("cover.png", "second")
-        try fixture.bringIn(from: fixture.delivery, referencedBy: subject)
-
-        let landed = fixture.library.appendingPathComponent("Presentations/Assets/cover.png")
-        #expect(try Data(contentsOf: landed) == Data("second".utf8))
+        try fixture.write("map", "new map")
+        let named = try fixture.bringIn(from: fixture.delivery, referencedBy: subject).deck
+        func own(_ bytes: String) -> String { String(LampSyncContentRevision.digest(for: Data(bytes.utf8)).prefix(12)) }
+        let cover = "cover-\(own("second")).png", map = "map-\(own("new map"))"
+        #expect(named.slides.flatMap(\.assetPaths) == ["Assets/\(cover)", "Assets/\(map)"])
+        let stored = ["cover.png": "first", "map": "map", cover: "second", map: "new map"]
+        #expect(try fixture.stored() == stored)
+        // Delivered again, it changes nothing.
+        #expect(try fixture.bringIn(from: fixture.delivery, referencedBy: subject).deck == named)
+        #expect(try fixture.stored() == stored)
     }
 
     @Test func refusesAPathThatClimbsOutOfTheDeliveredFolder() throws {
@@ -132,7 +145,7 @@ struct LampPresentationAssetDeliveryTests {
 
         // The validator refuses these too, but the copier must not depend on
         // having been validated.
-        let result = try fixture.bringIn(
+        let result = try fixture.store.stageAssets(
             from: fixture.delivery,
             referencedBy: deck(referencing: ["Assets/../../secret.txt"])
         )
@@ -176,36 +189,6 @@ struct LampPresentationAssetDeliveryTests {
         #expect(result.missing == ["Assets/photo.jpg"])
     }
 
-    /// By another deck, by one this Lamp can't read, or by a version kept
-    /// beside a deck, this one's own too.
-    @Test(arguments: ["other.lampdeck", "later.lampdeck", "mine.lampdeck.kept", "mine.lampdeck.kept-2"])
-    func aPictureShownElsewhereKeepsItsNameAndTheNewOneTakesItsOwn(shownBy file: String) throws {
-        let fixture = try Fixture()
-        defer { fixture.remove() }
-        var mine = deck(referencing: ["Assets/cover.png", "Assets/map.png"])
-        mine.id = "mine"
-        try fixture.write("cover.png", "theirs")
-        try fixture.write("map.png", "map")
-        try fixture.bringIn(from: fixture.delivery, referencedBy: mine)
-        try fixture.store.save(mine)
-        var other = deck(referencing: ["Assets/cover.png"])
-        other.id = "other"
-        let bytes = file == "later.lampdeck"
-            ? Data(#"{"id":"later","slides":[{"layout":"unheardOf","picture":"Assets\/cover.png"}]}"#.utf8)
-            : try fixture.store.encoded(other)
-        try bytes.write(to: fixture.store.decksDirectoryURL.appendingPathComponent(file))
-
-        try fixture.write("cover.png", "mine")
-        try fixture.write("map.png", "new map")
-        let named = try fixture.bringIn(from: fixture.delivery, referencedBy: mine).deck
-        let own = "cover-\(LampSyncContentRevision.digest(for: Data("mine".utf8)).prefix(12)).png"
-        #expect(named.slides.flatMap(\.assetPaths) == ["Assets/\(own)", "Assets/map.png"])
-        #expect(try fixture.stored() == ["cover.png": "theirs", own: "mine", "map.png": "new map"])
-        // Delivered again, it changes nothing.
-        #expect(try fixture.bringIn(from: fixture.delivery, referencedBy: mine).deck == named)
-        #expect(try fixture.stored().count == 3)
-    }
-
     /// Every kind of file a slide names follows a new name.
     @Test func eachFileASlideNamesIsRenamed() {
         var subject = deck(referencing: ["Assets/still.jpg"])
@@ -216,24 +199,69 @@ struct LampPresentationAssetDeliveryTests {
         #expect(subject.renamingAssets(names).slides[0].assetPaths == subject.slides[0].assetPaths.map { names[$0] })
     }
 
-    /// A deck that is then refused leaves the library's pictures alone, and
-    /// nothing behind.
-    @Test func nothingInTheLibraryChangesBeforeTheFilesArePlaced() throws {
+    /// A deck the save would refuse brings nothing in, and leaves nothing
+    /// behind.
+    @Test func aDeckThatIsRefusedBringsNoPicturesIn() throws {
         let fixture = try Fixture()
         defer { fixture.remove() }
-        let subject = deck(referencing: ["Assets/cover.png", "Assets/new.png"])
+        var held = deck(referencing: ["Assets/cover.png"]), refused = held, invalid = held
+        (held.id, refused.id, invalid.title) = ("a_b", "a/b", "")
         try fixture.write("cover.png", "first")
-        try fixture.bringIn(from: fixture.delivery, referencedBy: subject)
+        try fixture.bringIn(from: fixture.delivery, referencedBy: held)
+        try fixture.store.save(held)
         try fixture.write("cover.png", "second")
-        try fixture.write("new.png", "new")
-        var delivery = try fixture.store.stageAssets(from: fixture.delivery, referencedBy: subject)
-        #expect(try delivery.naming(subject) == subject)
-        // What is checked before the save is what was delivered.
-        #expect(try delivery.url(forAssetPath: "Assets/cover.png").map { try Data(contentsOf: $0) } == Data("second".utf8))
-        #expect(try fixture.stored() == ["cover.png": "first"])
+        for subject in [refused, invalid] {
+            let delivery = try fixture.store.stageAssets(from: fixture.delivery, referencedBy: subject)
+            // What is checked before the save is what was delivered.
+            #expect(try delivery.url(forAssetPath: "Assets/cover.png").map { try Data(contentsOf: $0) } == Data("second".utf8))
+            #expect(throws: LampPresentationDeckStoreError.self) { try delivery.place(for: subject) }
+            delivery.discard()
+            #expect(try fixture.stored() == ["cover.png": "first"])
+            #expect(try fixture.staging() == [])
+        }
+    }
+
+    #if canImport(Darwin)
+    /// Finder's Locked flag comes with a copy, which could then be neither
+    /// moved into the library nor cleared away.
+    @Test func aLockedPictureComesInUnlocked() throws {
+        let fixture = try Fixture()
+        defer { fixture.remove() }
+        try fixture.write("cover.png", "cover")
+        let source = fixture.delivery.appendingPathComponent("Assets/cover.png").path
+        try FileManager.default.setAttributes([.immutable: true], ofItemAtPath: source)
+        defer { try? FileManager.default.setAttributes([.immutable: false], ofItemAtPath: source) }
+        try fixture.bringIn(from: fixture.delivery, referencedBy: deck(referencing: ["Assets/cover.png"]))
+        #expect(try fixture.stored() == ["cover.png": "cover"])
+        let landed = fixture.store.assetsDirectoryURL.appendingPathComponent("cover.png").path
+        #expect(try FileManager.default.attributesOfItem(atPath: landed)[.immutable] as? Bool == false)
+        #expect(try fixture.staging() == [])
+    }
+    #endif
+
+    /// A stop in the middle of an import leaves its copies. The next launch
+    /// takes them away, and none this process is using.
+    @Test func whatAStopLeftGoesAtTheNextLaunch() throws {
+        let fixture = try Fixture()
+        defer { fixture.remove() }
+        try fixture.write("cover.png", "cover")
+        let subject = deck(referencing: ["Assets/cover.png"])
+        let delivery = try fixture.store.stageAssets(from: fixture.delivery, referencedBy: subject)
+        let mine = try fixture.staging()
+        try #require(mine.count == 1)
+        let folder = fixture.library.appendingPathComponent(LampSyncLibrarySide.stagingFolderName)
+        let left = folder.appendingPathComponent("delivery-left")
+        try FileManager.default.createDirectory(at: left, withIntermediateDirectories: true)
+        try Data("left".utf8).write(to: left.appendingPathComponent("0-cover.png"))
+        try Data("sync's".utf8).write(to: folder.appendingPathComponent("another"))
+        #if canImport(Darwin)
+        try FileManager.default.setAttributes([.immutable: true], ofItemAtPath: left.appendingPathComponent("0-cover.png").path)
+        #endif
+        fixture.store.removeLeftDeliveries()
+        #expect(try Set(fixture.staging()) == Set(mine + ["another"]))
+        _ = try delivery.place(for: subject)
+        #expect(try fixture.stored() == ["cover.png": "cover"])
         delivery.discard()
-        #expect(try fixture.stored() == ["cover.png": "first"])
-        let staging = fixture.library.appendingPathComponent(LampSyncLibrarySide.stagingFolderName)
-        #expect(try FileManager.default.contentsOfDirectory(atPath: staging.path) == [])
+        #expect(try fixture.staging() == ["another"])
     }
 }

@@ -66,10 +66,9 @@ struct LampPresentationSlideAssetPathsTests {
             try Data(name.utf8).write(to: fixture.delivery.appendingPathComponent("Assets/\(name)"))
         }
         let deck = Self.deck()
-        var result = try fixture.store.stageAssets(from: fixture.delivery, referencedBy: deck)
+        let result = try fixture.store.stageAssets(from: fixture.delivery, referencedBy: deck)
         defer { result.discard() }
-        #expect(try result.naming(deck) == deck)
-        try result.place()
+        #expect(try result.place(for: deck) == deck)
         #expect(result.imported == ["Assets/side.mp4", "Assets/side.png", "Assets/steps-3f9a.png"])
         #expect(result.missing.isEmpty)
         #expect(!FileManager.default.fileExists(atPath: fixture.store.assetsDirectoryURL.appendingPathComponent("steps.html").path))
