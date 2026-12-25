@@ -7578,7 +7578,8 @@ public actor LampLibrary {
             Gate.beforeReading?()
             let gate = Gate(source: source, account: account, inUse: inUse,
                             ledgerMerged: ledgerMerged, manifest: manifest, records: records,
-                            root: rootURL, files: fileManager, storageKey: storageKey(for:))
+                            root: rootURL, files: fileManager, storageKey: storageKey(for:),
+                            turnLedger: { try self.turnLedger($0, to: $1) })
             return try gate.count(queue, now: Self.nowMilliseconds(), attempt: &workspaceAttempt)
         } catch is CancellationError {
             throw CancellationError()
@@ -12323,7 +12324,11 @@ public actor LampLibrary {
     /// Call before a pass's import asks the ledger what was deleted. A
     /// deletion made since the pass began can be of another server's item.
     private func turnLedger(_ db: Database) throws {
-        guard let place = Self.syncingAt, try LampSyncLedgerTurn.isNeeded(db, at: place) else { return }
+        if let place = Self.syncingAt { try turnLedger(db, to: place) }
+    }
+
+    private func turnLedger(_ db: Database, to place: LampSyncServersMet.Place) throws {
+        guard try LampSyncLedgerTurn.isNeeded(db, at: place) else { return }
         let renamed = try highlightSetRenamings(in: db)
         try LampSyncLedgerTurn.turn(
             db, to: place, now: Self.nowMilliseconds(),

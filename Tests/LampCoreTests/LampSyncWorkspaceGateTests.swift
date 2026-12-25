@@ -989,6 +989,86 @@ struct LampSyncWorkspaceGateTests {
         }
     }
 
+    // MARK: - Another server's wait
+
+    /// As a pass at that server leaves the ledger.
+    private func turn(_ c: Client, to source: String) async throws {
+        try await LampLibrary.$syncingAt.withValue(.init(source: source, account: "user:a")) {
+            try await c.library.takeDeletionLedger(.init())
+        }
+    }
+
+    @Test func aDeletionSetAsideAtAnotherServerKeepsItsDaysHere() async throws {
+        try await fixture { c in
+            for t: Int64 in 0...3 {
+                try await turn(c, to: c.source)
+                #expect(try await count(c, 2 * t).days == [name("gone"): t])
+                // Not met, so the deletion isn't its own.
+                try await turn(c, to: "second")
+                #expect(try await count(c, 2 * t, source: "second").days.isEmpty)
+                #expect(try await count(c, 2 * t + 1, source: "second").days.isEmpty)
+                #expect(try await waitCount(c) == 1)
+                // Asking after the other server's leaves the ledger at this one.
+                #expect(try await c.library.personalDeletionLedger().isDeleted(.devotional, "gone", itemModified: nil) == false)
+            }
+        }
+    }
+
+    /// One server had My Writing when this device's copies went, and not the
+    /// module. A wait there for a writing of the module is for no deletion it
+    /// knows, though the same one is in force at the other.
+    @Test func anotherServersWaitGoesByTheWritingsCollection() async throws {
+        try await fixture([]) { c in
+            let study = try LampSyncFolderLayout.modulePath(kind: .devotionals, moduleID: "study")
+            try await c.library.meetServer(source: "second", account: "user:a", agreed: [], apart: [study])
+            try await c.library.createEditableModule(kind: .devotional, name: "Study", id: "study", renamedAt: 1)
+            for (id, module) in [("mine", LampPersonalModule.writing.id), ("lesson", "study")] {
+                try await c.library.savePersonalDevotional(writing(id, module: module))
+                if module == "study" { _ = try await c.library.deleteEditableModuleWriting(moduleID: module, id: id) }
+                else { _ = try await c.library.deletePersonalDevotional(id: id) }
+                try fm.createDirectory(
+                    at: c.documentsRoot.appendingPathComponent(name(id)), withIntermediateDirectories: true
+                )
+            }
+            // Before any pass has turned the ledger, it reads as everyone's.
+            #expect(try await count(c, 0, source: "second").days.count == 2)
+            try await turn(c, to: c.source)
+            #expect(try await count(c, 0).days.count == 2)
+            let there = try await database(c).read {
+                try String.fetchAll($0, sql: "SELECT id FROM workspace_waits WHERE source = 'second'")
+            }
+            #expect(there == ["mine"])
+        }
+    }
+
+    /// The document was saved after one deletion and before the next. Away
+    /// from the server that has the next, only the save is known.
+    @Test func aSaveOutrankedByTheDeletionThereLeavesTheWait() async throws {
+        try await fixture { c in
+            let folder = c.documentsRoot.appendingPathComponent(name("gone"))
+            guard case .recorded(.awaitsItsWriting) = LampDocumentSaver.person(
+                writingID: "gone", inLibraryAt: c.library.rootURL).record(folder, at: 95_000)
+            else { Issue.record("waits for its writing"); return }
+            var later = LampPersonalDeletionLedger()
+            later.recordDeletion(.devotional, "gone", at: 96_000)
+            try await c.library.mergePersonalDeletionLedger(later)
+            try await turn(c, to: c.source)
+            #expect(try await count(c, 0).days == [name("gone"): 0])
+            try await turn(c, to: "second")
+            #expect(try await count(c, 1, source: "second").owned == [name("gone")])
+            try await turn(c, to: c.source)
+            #expect(try await count(c, 2).days == [name("gone"): 1])
+            // Saved again while away, the document waits for its writing there too.
+            try await turn(c, to: "second")
+            guard case .recorded(.awaitsItsWriting) = LampDocumentSaver.person(
+                writingID: "gone", inLibraryAt: c.library.rootURL).record(folder, at: 97_000)
+            else { Issue.record("waits for its writing"); return }
+            #expect(try await waitCount(c) == 1)
+            try await count(c, 2, source: "second")
+            #expect(try await waitCount(c) == 0)
+        }
+    }
+
     @Test func quietPassReusesRequestsAndDigests() async throws {
         try await fixture { c in
             let cache = LampSyncDigestCache()

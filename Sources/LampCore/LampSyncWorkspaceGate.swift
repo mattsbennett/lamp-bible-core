@@ -47,6 +47,8 @@ public struct LampSyncWorkspaceGate {
     let root: URL
     let files: FileManager
     let storageKey: (String) -> String
+    /// Turns the deletion ledger to another server (`LampSyncLedgerTurn`).
+    let turnLedger: (Database, LampSyncServersMet.Place) throws -> Void
 
     static let version: Int64 = 3
     @TaskLocal static var beforeCommit: (@Sendable () -> Void)?
@@ -146,6 +148,57 @@ public struct LampSyncWorkspaceGate {
         func holds(_ id: String) -> Bool {
             keys.contains(LampBookMediaFiles.fileSystemKey(id))
         }
+
+        func holds(_ folder: LampExactID, of id: String?) -> Bool {
+            folders.contains(folder) || id.map(holds) == true
+        }
+    }
+
+    /// What the ledger says of the folders asked about, turned to one server.
+    private struct Deletions {
+        var entries: [LampExactID: Entry] = [:]
+        var ambiguous = Set<LampExactID>()
+        /// Writings deleted before a document of theirs was last saved.
+        var awaiting: Owners?
+
+        init(_ db: Database, of targets: Set<LampExactID>) throws {
+            let ledger = try Entry.fetchCursor(db, sql: """
+                SELECT item_key, present_since, deleted_at FROM personal_sync_ledger WHERE kind = ?
+                """, arguments: [LampPersonalItemKind.devotional.rawValue])
+            while let row = try ledger.next() {
+                try Task.checkCancellation()
+                let name = LampSyncWorkspaceGate.folderKey(LampWritingWorkspaceLayout.directoryName(for: row.item_key))
+                guard targets.contains(name) else { continue }
+                if entries.updateValue(row, forKey: name) != nil { ambiguous.insert(name) }
+            }
+            // Judged against the ledger, whose own failure is a gap already.
+            guard let ids = try? LampAbsentWritings.awaiting(db) else { return }
+            awaiting = Owners()
+            for id in ids { awaiting?.protect(id) }
+        }
+
+        func keeps(_ wait: Wait, of name: LampExactID) -> Bool {
+            guard let entry = entries[name], awaiting?.holds(name, of: wait.id) != true else { return false }
+            return entry.deleted && entry.matches(wait) && !ambiguous.contains(name)
+        }
+    }
+
+    /// The deletions as the next pass at another server will have them. Many
+    /// are set aside while the ledger is turned to this one, and its own are
+    /// no reason to wait there. Nil where that can't be read.
+    private func deletions(_ db: Database, at place: LampSyncServersMet.Place, of targets: Set<LampExactID>) throws -> Deletions? {
+        var found: Deletions?
+        do {
+            try db.inSavepoint {
+                try turnLedger(db, place)
+                found = try Deletions(db, of: targets)
+                return .rollback
+            }
+        } catch {
+            try Task.checkCancellation()
+            return nil
+        }
+        return found
     }
 
     fileprivate struct Installs {
@@ -254,7 +307,8 @@ public struct LampSyncWorkspaceGate {
             result.gaps.append(.missingModule(path))
         }
         // An owner seen under any account ends the wait for this local
-        // folder everywhere. Only the active account earns a day.
+        // folder everywhere. Only the active account earns a day. Another
+        // server's wait goes by the deletion that is in force there.
         let saved = try Wait.fetchAll(db, sql: "SELECT * FROM workspace_waits")
         let waits = Dictionary(grouping: saved, by: { Self.folderKey($0.folder) })
         let targets = names.union(waits.keys)
@@ -283,56 +337,46 @@ public struct LampSyncWorkspaceGate {
             rowsReadable = false
             result.gaps.append(.moves)
         }
-        var entries: [LampExactID: Entry] = [:]
-        var ambiguous = Set<LampExactID>()
-        var ledgerReadable = true
+        var here: Deletions?
         do {
-            let ledger = try Entry.fetchCursor(db, sql: """
-                SELECT item_key, present_since, deleted_at FROM personal_sync_ledger WHERE kind = ?
-                """, arguments: [LampPersonalItemKind.devotional.rawValue])
-            while let row = try ledger.next() {
-                try Task.checkCancellation()
-                let name = Self.folderKey(LampWritingWorkspaceLayout.directoryName(for: row.item_key))
-                guard targets.contains(name) else { continue }
-                if entries.updateValue(row, forKey: name) != nil { ambiguous.insert(name) }
-            }
+            here = try Deletions(db, of: targets)
         } catch {
             try Task.checkCancellation()
-            ledgerReadable = false
             result.gaps.append(.localLedger)
         }
-        // Judged against the ledger, whose own failure is already a gap.
-        if ledgerReadable {
-            do {
-                for id in try LampAbsentWritings.awaiting(db) { owners.protect(id) }
-            } catch {
-                rowsReadable = false
-                result.gaps.append(.writings)
+        let ledgerReadable = here != nil
+        if ledgerReadable, here?.awaiting == nil {
+            rowsReadable = false
+            result.gaps.append(.writings)
+        }
+        var elsewhere: [[LampExactID]: Deletions?] = [:]
+        func isKept(_ wait: Wait, of name: LampExactID) throws -> Bool {
+            guard ledgerReadable else { return true }
+            let server = [LampExactID(wait.source), LampExactID(wait.account)]
+            if elsewhere[server] == nil {
+                elsewhere[server] = .some(try deletions(db, at: .init(source: wait.source, account: wait.account), of: targets))
             }
+            return elsewhere[server]??.keeps(wait, of: name) ?? true
         }
         var absent: [Wait] = []
         for name in targets.sorted() {
             try Task.checkCancellation()
-            let entry = entries[name]
+            let entry = here?.entries[name]
             let folder = entry.map { LampWritingWorkspaceLayout.directoryName(for: $0.item_key) } ?? name.string
-            let unique = ledgerReadable && entry != nil && !ambiguous.contains(name)
-            func unchanged(_ wait: Wait) -> Bool {
-                guard let entry else { return !ledgerReadable }
-                return entry.deleted && entry.matches(wait) && !ambiguous.contains(name)
-            }
+            let unique = entry != nil && here?.ambiguous.contains(name) == false
             var old: Wait?
             for wait in waits[name] ?? [] {
                 if LampExactID.same(wait.source, source), LampExactID.same(wait.account, account) {
                     old = wait
-                } else if owners.holds(wait.id) || owners.folders.contains(name)
-                            || !unchanged(wait) || wait.rule != Self.version {
+                } else if try owners.holds(name, of: wait.id) || wait.rule != Self.version || !isKept(wait, of: name) {
                     try clear(wait, in: db)
                 }
             }
             // Only this account's manifest can establish remote absence.
             if let old, local != nil, !names.contains(name) { absent.append(old) }
-            let owned = owners.folders.contains(name) || old.map { owners.holds($0.id) } == true
-                || entry.map { owners.holds($0.item_key) } == true
+            let owned = [owners, here?.awaiting].contains { holder in
+                holder?.holds(name, of: old?.id) == true || holder?.holds(name, of: entry?.item_key) == true
+            }
             if owned { result.owned.insert(folder) }
             if names.contains(name) && ledgerReadable && !unique {
                 if entry != nil { result.gaps.append(.ambiguous(folder)) }
@@ -346,7 +390,11 @@ public struct LampSyncWorkspaceGate {
                               archiveIDs: installs.archiveIDs, agreed: agreed,
                               localCopy: localCopy, clock: clock, unique: unique, deleted: entry?.deleted == true,
                               free: rowsReadable && !owned, readable: readable)
-            let samePair = old.map(unchanged) ?? false
+            // A ledger that can't be read says nothing against the wait.
+            let samePair = old.map { wait in
+                guard let entry else { return !ledgerReadable }
+                return unique && entry.deleted && entry.matches(wait)
+            } ?? false
             let sameRule = old?.rule == Self.version
             let next = Counter.step(old?.counter, day: day, proved: proof.complete, owner: owned,
                                     samePair: samePair, sameRule: sameRule)
