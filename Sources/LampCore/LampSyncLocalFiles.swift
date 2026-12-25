@@ -485,17 +485,20 @@ extension LampSyncLocalFiles {
     /// members, so a server that refuses a listing behaves as it did.
     ///
     /// The manifest has no lengths. The ones the same listings already give
-    /// are kept when asked for, so a report never has to request a file.
+    /// are kept when asked for, so a report never has to request a file. The
+    /// folders of `sizing` are listed for their lengths alone.
     static func unlistedMembers(
-        _ paths: [String], from store: any LampSyncRemoteStore, reportingWorkspaceSizes: Bool = false
+        _ paths: [String], sizing: some Sequence<String> = [], from store: any LampSyncRemoteStore,
+        reportingWorkspaceSizes: Bool = false
     ) async -> (revisions: [String: String], sizes: [String: (bytes: Int64, revision: String?)]) {
         var sizes: [String: (bytes: Int64, revision: String?)] = [:]
         var byDirectory: [String: [String]] = [:]
-        for path in paths {
+        func directory(of path: String) -> String {
             let scalars = path.unicodeScalars
-            let directory = scalars.lastIndex(of: "/").map { String(String.UnicodeScalarView(scalars[..<$0])) } ?? ""
-            byDirectory[directory, default: []].append(path)
+            return scalars.lastIndex(of: "/").map { String(String.UnicodeScalarView(scalars[..<$0])) } ?? ""
         }
+        for path in paths { byDirectory[directory(of: path), default: []].append(path) }
+        if reportingWorkspaceSizes { for path in sizing { byDirectory[directory(of: path), default: []] += [] } }
         var revisions: [String: String] = [:]
         for (directory, members) in byDirectory.sorted(by: { $0.key < $1.key }) {
             let listing = try? await store.list(directory: directory)

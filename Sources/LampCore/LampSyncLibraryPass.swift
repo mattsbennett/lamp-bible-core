@@ -1435,12 +1435,15 @@ public struct LampSyncLibraryPass {
         // What that leaves for a later pass is withheld from this one.
         let setAside = try await library.deletionsSetAside()
         var left: Set<String> = []
+        // Deleted for this device's files, whether or not here at this server.
+        var deletedWritings = deletedAt
         if !setAside.isEmpty {
             // Joined to the ledger, where a later save can stand over one.
             var made = personalLedger
             made.merge(setAside)
+            deletedWritings = LampWritingReviewStore.deletedWritingTimes(in: made)
             let unsent = LampSyncWritingFiles.unknown(
-                LampWritingReviewStore.deletedWritingTimes(in: made), toAServerWith: manifestTimes.keys
+                deletedWritings, toAServerWith: manifestTimes.keys
             ).filter { deletedAt[$0.key] == nil }
             if !unsent.isEmpty {
                 left = try await library.sweepWritingFiles(
@@ -1795,6 +1798,20 @@ public struct LampSyncLibraryPass {
         if sweep.hasDrafts {
             result.gathered.withheld.formUnion(described.files.lazy.map(\.path).filter(sweep.withholds))
         }
+        var workspaces = LampSyncWritingFiles.Workspaces(
+            deleted: syncsWorkspaceFiles ? Array(deletedWritings.keys) : [], sweep: sweep, manifest: manifest,
+            here: Set(described.files.lazy.map(\.path)).union(described.unreadable.lazy.map(\.path))
+        )
+        if !workspaces.frozen.isEmpty {
+            workspaces.askedBack = await LampWorkspaceSources.sourcesAskedBack(
+                in: workspaces.frozen, under: documentStore.rootURL
+            )
+        }
+        // A person's removal of a source from one stays queued: the writing
+        // can come back, and the removal still stands then.
+        let frozen = workspaces.frozenPaths()
+        result.gathered.withheld.formUnion(frozen.left)
+        result.gathered.reapedOnly = frozen.reaped
         // A revision this device compacted away leaves no file at its path, and
         // a member with no local copy is downloaded — then written back by
         // the merge and deleted again by the compaction that follows it, on
@@ -2009,7 +2026,8 @@ public struct LampSyncLibraryPass {
         let toolOutput = syncsWorkspaceFiles
             ? try await LampSyncRemovedModules.queueToolOutput(
                 amongMembers: manifest.members.compactMap {
-                    sweep.withholds($0.path) ? nil : (path: $0.path, presentSince: $0.presentSince)
+                    sweep.withholds($0.path) || frozen.left.contains($0.path)
+                        ? nil : (path: $0.path, presentSince: $0.presentSince)
                 },
                 from: source, account: workspaceAccount, inLibraryAt: library.rootURL, fileManager: fileManager
             )
@@ -2337,6 +2355,16 @@ public struct LampSyncLibraryPass {
         result.gathered.savedAt.merge(dates, uniquingKeysWith: max)
         keeps.raise(in: &result.gathered, manifest: manifest)
 
+        if syncsWorkspaceFiles {
+            let left = frozen.left.union(workspaces.sourcesWithoutARow(savedAt: result.gathered.savedAt))
+            if !left.isEmpty {
+                result.gathered.withheld.formUnion(left)
+                result.gathered.isDraftPath = { [isDraftPath = result.gathered.isDraftPath] path in
+                    left.contains(path) || isDraftPath?(path) == true
+                }
+            }
+        }
+
         // The paths no folder listing reaches: the manifest names them, and
         // their folders are listed for them — one request a folder rather
         // than one a file. See `unlistedMembers`.
@@ -2359,6 +2387,8 @@ public struct LampSyncLibraryPass {
                 // picture the manifest names on every pass.
                 .filter { $0.kind != .bookMedia && $0.kind != .commentaryMedia && $0.kind != .dictionaryMedia }
                 .map(\.path),
+            // What a deleted writing's files take up there is still told.
+            sizing: manifest.members.lazy.map(\.path).filter(frozen.left.contains),
             from: store, reportingWorkspaceSizes: syncsWorkspaceFiles
         )
         let unlisted = listing.revisions

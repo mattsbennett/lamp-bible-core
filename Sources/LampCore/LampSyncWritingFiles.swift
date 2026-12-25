@@ -182,6 +182,64 @@ public struct LampSyncWritingFiles: Sendable {
         }
     }
 
+    /// The workspaces of writings recorded deleted that nobody is using, and
+    /// the files a pass leaves alone there and wherever it has no row.
+    ///
+    /// Judged by the ledger, never by the days counted for a folder: those
+    /// belong to one server and start again, and a deletion made here stands
+    /// for this device's files at a server that is not to hear of it too.
+    struct Workspaces: Sendable {
+        let frozen: Set<String>
+        /// Sources a person asked to have back from the server. They come down
+        /// whatever became of the writing: until they do, Lamp won't let the
+        /// person sync with any other server.
+        var askedBack: Set<String> = []
+        private let held: Set<String>
+        private let manifest: LampSyncLibraryManifest
+        private let here: Set<String>
+
+        /// `here` is every path the gather found, readable or not.
+        init(deleted: some Sequence<String>, sweep: Sweep, manifest: LampSyncLibraryManifest, here: Set<String>) {
+            held = Set(sweep.rows.held.map(LampWritingWorkspaceLayout.directoryName))
+            frozen = Set(deleted.filter(sweep.sweeps).map(LampWritingWorkspaceLayout.directoryName)).subtracting(held)
+            (self.manifest, self.here) = (manifest, here)
+        }
+
+        /// Sorts the frozen folders' paths into those left alone and those
+        /// planned only to be reaped.
+        func frozenPaths() -> (left: Set<String>, reaped: Set<String>) {
+            guard !frozen.isEmpty else { return ([], []) }
+            let paths = manifest.paths.union(here).filter(isInAFrozenFolder)
+            let left = paths.filter { leaves($0, frozen: true, savedSince: false) }
+            return (left, paths.subtracting(left))
+        }
+
+        /// Sources with no row here that only a tombstone would take.
+        func sourcesWithoutARow(savedAt: [String: Int64]) -> Set<String> {
+            here.filter { path in
+                guard let entry = manifest.entry(at: path), !entry.isMember, let deletedAt = entry.deletedAt,
+                      LampSyncFolderLayout.kind(of: path) == .workspaceFile,
+                      let folder = LampWritingWorkspaceLayout.contextFile(ofPath: path)?.folder,
+                      !held.contains(folder) else { return false }
+                return leaves(path, frozen: false, savedSince: savedAt[path].map { $0 > deletedAt } == true)
+            }
+        }
+
+        private func isInAFrozenFolder(_ path: String) -> Bool {
+            guard !frozen.isEmpty, LampSyncFolderLayout.kind(of: path) == .workspaceFile,
+                  let folder = LampWritingWorkspaceLayout.workspaceFolder(ofPath: path) else { return false }
+            return frozen.contains(folder) && !askedBack.contains(path)
+        }
+
+        private func leaves(_ path: String, frozen: Bool, savedSince: Bool) -> Bool {
+            let entry = manifest.entry(at: path)
+            return LampSyncFilePlan.leavesWorkspaceFile(
+                frozen: frozen, hasRow: false, tombstoned: entry.map { !$0.isMember && $0.deletedAt != nil } == true,
+                here: here.contains(path), savedSince: savedSince, putBack: false
+            )
+        }
+    }
+
     // Editors can save synchronously on the main actor. They cannot take
     // the module lock while its holder is asking that actor for open IDs.
     // Remember only writes overlapping a sweep. Record and check under

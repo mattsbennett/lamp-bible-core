@@ -5624,6 +5624,91 @@ theorem aSourceSentAgainOutlivesItsTombstone (changed : Bool) (last present writ
   have after : d < max (present.getD 0) (max now (d + 1)) := by omega
   simp [filePlanAction, tombstone, sourceAttachment, deletesRevision, savedAfter, after]
 
+/-! ### The folder of a deleted writing, and one with no row
+
+A folder is frozen while its writing is recorded deleted and nobody uses it.
+A pass sends, fetches and deletes nothing there but the server's copy of a
+file under a tombstone, and only where this device holds none. A folder with
+no row and no such record may be that of a writing still on its way, so a
+tombstone takes nothing from it either. -/
+
+def workspaceFileLeft (frozen hasRow tombstoned here savedSince putBack : Bool) : Bool :=
+  if !tombstoned then frozen
+  else if frozen then here || putBack
+  else here && !hasRow && !savedSince
+
+def workspaceFilePlan (frozen hasRow : Bool) (entry : Option ManifestEntry) (held : Option HeldFile)
+    (listed : Option Nat) : PlanAction :=
+  let tombstoned := entry.any fun e => !entryIsMember e && e.deletedAt.isSome
+  let savedSince := match held, entry.bind (·.deletedAt) with
+    | some h, some d => savedAfter h d
+    | _, _ => false
+  let putBack := match entry, listed with
+    | some e, some r => !deletesRevision e r
+    | _, _ => false
+  if workspaceFileLeft frozen hasRow tombstoned held.isSome savedSince putBack then {}
+  else filePlanAction .unlisted entry held none listed
+
+theorem aFrozenFolderIsOnlyReaped (hasRow : Bool) (entry : Option ManifestEntry)
+    (held : Option HeldFile) (listed : Option Nat) :
+    workspaceFilePlan true hasRow entry held listed = {} ∨
+      (held = none ∧ workspaceFilePlan true hasRow entry held listed = { reap := listed }) := by
+  cases entry with
+  | none => simp [workspaceFilePlan, workspaceFileLeft]
+  | some e =>
+    cases hd : e.deletedAt with
+    | none => simp [workspaceFilePlan, workspaceFileLeft, hd]
+    | some d =>
+      cases hm : entryIsMember e with
+      | true => simp [workspaceFilePlan, workspaceFileLeft, hd, hm]
+      | false =>
+        cases held with
+        | some h => simp [workspaceFilePlan, workspaceFileLeft, hd, hm]
+        | none =>
+          cases listed with
+          | none => simp [workspaceFilePlan, workspaceFileLeft, filePlanAction, hd, hm]
+          | some r =>
+            cases hr : deletesRevision e r <;>
+              simp [workspaceFilePlan, workspaceFileLeft, filePlanAction, hd, hm, hr]
+
+theorem aTombstoneTakesNoFileWithoutARow (frozen : Bool) (entry : Option ManifestEntry)
+    (held : Option HeldFile) (listed : Option Nat) :
+    (workspaceFilePlan frozen false entry held listed).deleteLocally = false := by
+  cases frozen with
+  | true =>
+    rcases aFrozenFolderIsOnlyReaped false entry held listed with h | ⟨_, h⟩ <;> rw [h]
+  | false =>
+    have keeps := (changeActionNeverDeletes .unlisted held listed).1
+    cases entry with
+    | none =>
+      cases listed <;> cases held <;>
+        simp_all [workspaceFilePlan, workspaceFileLeft, filePlanAction, uploadAction]
+    | some e =>
+      cases hd : e.deletedAt with
+      | none =>
+        cases hm : entryIsMember e <;> cases listed <;> cases held <;>
+          simp_all [workspaceFilePlan, workspaceFileLeft, filePlanAction, uploadAction]
+      | some d =>
+        cases hm : entryIsMember e with
+        | true => simp [workspaceFilePlan, workspaceFileLeft, filePlanAction, hd, hm, keeps]
+        | false =>
+          cases held with
+          | none =>
+            cases listed with
+            | none => simp [workspaceFilePlan, workspaceFileLeft, filePlanAction, hd, hm]
+            | some r =>
+              cases hr : deletesRevision e r <;>
+                simp_all [workspaceFilePlan, workspaceFileLeft, filePlanAction]
+          | some h =>
+            cases hs : savedAfter h d with
+            | false => simp [workspaceFilePlan, workspaceFileLeft, hd, hm, hs]
+            | true =>
+              cases listed with
+              | none => simp [workspaceFilePlan, workspaceFileLeft, filePlanAction, uploadAction, hd, hm, hs]
+              | some r =>
+                cases hr : deletesRevision e r <;>
+                  simp_all [workspaceFilePlan, workspaceFileLeft, filePlanAction, uploadAction]
+
 /-! ### A document saved after its writing was deleted elsewhere
 
 A person's save of a file beside a writing says the writing was still
@@ -9866,6 +9951,15 @@ def documentDecisionName : DocumentDecision → String
             | .carriedOut => "carriedOut" | .sentAgain => "sentAgain" | .left => "left"
           IO.println <| conformanceLine "sourceUnderTombstone"
             [toString held, toString recorded, toString named, toString latest, name]
+  for frozen in [false, true] do
+    for hasRow in [false, true] do
+      for tombstoned in [false, true] do
+        for here in [false, true] do
+          for saved in [false, true] do
+            for putBack in [false, true] do
+              IO.println <| conformanceLine "workspaceFileLeft"
+                [toString frozen, toString hasRow, toString tombstoned, toString here, toString saved,
+                 toString putBack, toString (workspaceFileLeft frozen hasRow tombstoned here saved putBack)]
   for held in [false, true] do
     for here in [none, some false, some true] do
       for deleted in [none, some 4999, some 5000, some 5001] do

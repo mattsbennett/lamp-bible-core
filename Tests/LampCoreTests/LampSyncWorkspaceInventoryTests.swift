@@ -268,7 +268,6 @@ struct LampSyncWorkspaceInventoryTests {
             // Only the closing manifest contains the new upload, so cancellation follows commit.
             let sent = "Workspaces/Writing/\(folder("new"))/Context/new.pdf"
             try put(c, "new", "context/new.pdf")
-            try await deleted(c, ["new"])
             let pass = LampSyncLibraryPass(
                 library: c.library, store: c.store, source: c.source, preferenceSource: c.source,
                 workspace: c.root.appendingPathComponent("cancelled"), defaults: c.defaults, defaultsDomain: c.suiteName,
@@ -585,19 +584,17 @@ struct LampSyncWorkspaceInventoryTests {
             let source = try put(c, "gone", "context/here.pdf", "Source")
             let version = try put(c, "gone", ".lamp/revisions/v.json", "{}")
             let tombstone = "Workspaces/Writing/\(folder("dead"))/Context/lost.pdf"
-            var ledger = LampPersonalDeletionLedger()
-            ledger.recordDeletion(.devotional, "gone", at: now - 100)
             // An older tombstone keeps reap retries out of the listing check.
             let deletion = now - LampSyncBundlePass.reapRetryWindow - 1
             let manifest = try LampSyncLibraryManifest().removing(tombstone, at: deletion, revision: nil)
-            try await c.store.seed(.init(personalDeletions: ledger.encoded(), manifest: manifest))
+            try await c.store.seed(.init(manifest: manifest))
             @MainActor func workspaceRecords() throws -> [String] {
                 try fm.contentsOfDirectory(atPath: c.library.rootURL.path).filter { $0.hasPrefix(".lamp-sync-workspace-") }
             }
             _ = try await c.pass(syncsWorkspaceFiles: true)
             #expect(try workspaceRecords().isEmpty)
             let first = try #require(c.lastResult?.workspaceInventory?.folders.first)
-            #expect(first.kind == .leftover)
+            #expect(first.kind == .unrecorded)
             #expect(first.manifest.sources.bytes == 6)
             let before = try #require(c.lastOutcome?.written?.bundle.manifest)
             try #require(before.entry(at: tombstone)?.isMember == false)

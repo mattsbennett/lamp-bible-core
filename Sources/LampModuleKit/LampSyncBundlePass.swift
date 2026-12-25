@@ -362,6 +362,10 @@ public struct LampSyncBundlePass {
         /// never downloads an evicted member. Check the body again because
         /// a listing can go stale before the download.
         package var withheldRevisions: [LampExactID: Set<String>] = [:]
+        /// Tombstoned files of a deleted writing's workspace with no copy
+        /// here. They are planned only to be reaped: another copy put back at
+        /// the path is withheld (`LampSyncFilePlan.leavesWorkspaceFile`).
+        package var reapedOnly: Set<String> = []
 
         package var revisionMismatch: ((String, String, String) -> Void)?
 
@@ -582,6 +586,13 @@ public struct LampSyncBundlePass {
         // cannot turn a device's choice into a deletion or a missing file.
         for path in gathered.withheldRevisions.keys where gathered.withholds(path.string, revision: listing[path.string]) {
             gathered.withheld.insert(path.string)
+        }
+        for path in gathered.reapedOnly {
+            guard let entry = manifest.entry(at: path), let revision = listing[path], LampSyncFilePlan.leavesWorkspaceFile(
+                frozen: true, hasRow: false, tombstoned: true, here: false, savedSince: false,
+                putBack: !entry.deletes(revision: revision)
+            ) else { continue }
+            gathered.withheld.insert(path)
         }
         outcome.withheld = gathered.withheld
 

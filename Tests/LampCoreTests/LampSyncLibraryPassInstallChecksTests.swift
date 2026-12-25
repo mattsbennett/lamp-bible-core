@@ -657,7 +657,12 @@ struct LampSyncLibraryPassInstallChecksTests {
         let client = try Client()
         defer { client.remove() }
         let root = client.documentsRoot
-        let path = "Workspaces/Writing/W1/Context/map.pdf"
+        // A tombstone takes a source only from a writing held here.
+        try await client.library.savePersonalDevotional(LampDevotional(
+            id: "W1", moduleID: LampPersonalModule.writing.id, moduleName: "My Writing", title: "W1", content: "Words"
+        ))
+        let writing = LampWritingWorkspaceLayout.directoryName(for: "W1")
+        let path = "Workspaces/Writing/\(writing)/Context/map.pdf"
         let deletion: Int64 = 4_000_000_000_000
         try LampSyncRemovedModules.update(inLibraryAt: client.library.rootURL) {
             $0.record(path, at: deletion, for: client.source)
@@ -666,7 +671,7 @@ struct LampSyncLibraryPassInstallChecksTests {
         try #require(client.lastOutcome?.written?.bundle.manifest.entry(at: path)?.deletedAt == deletion)
 
         // No upload record exists for this file. Only the gather knows its bytes.
-        let folder = root.appendingPathComponent("W1", isDirectory: true)
+        let folder = root.appendingPathComponent(writing, isDirectory: true)
         let file = folder.appendingPathComponent("context/map.pdf")
         try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
         try Data("map".utf8).write(to: file)

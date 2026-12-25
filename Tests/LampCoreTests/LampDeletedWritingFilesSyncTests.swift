@@ -395,4 +395,251 @@ struct LampDeletedWritingFilesSyncTests {
             }
         }
     }
+
+    // MARK: - A deleted writing's folder
+
+    func talk(_ text: String, on client: Client, id: String = "w") throws {
+        try LampAgentChatTranscriptStore.save(LampAgentChatTranscript(
+            conversationID: UUID(), startedAt: Date(timeIntervalSince1970: 1_000), sessionID: "here",
+            messages: [.init(role: .user, text: text, date: Date(timeIntervalSince1970: 1_001))]
+        ), providerID: "claude", in: workspace(client, id))
+    }
+
+    /// Everything in the folder but Lamp's own record of it.
+    func contents(_ client: Client, _ id: String = "w") -> [String: Data] {
+        let folder = workspace(client, id)
+        var found: [String: Data] = [:]
+        for name in (try? FileManager.default.subpathsOfDirectory(atPath: folder.path)) ?? [] where !name.hasSuffix("sync-files.json") {
+            found[name] = FileManager.default.contents(atPath: folder.appendingPathComponent(name).path)
+        }
+        return found
+    }
+
+    /// Two Macs that agree on a writing with two sources and a chat, which
+    /// the first has now deleted. The second has more it never sent.
+    func deletedWriting(
+        store: MemoryStore = MemoryStore(), _ work: (_ deleter: Client, _ other: Client) async throws -> Void
+    ) async throws {
+        try await twoMacs(store: store) { deleter, other in
+            try await at(20) {
+                try talk("What is dawn?", on: deleter)
+                for client in [deleter, other, deleter] { try await pass(client) }
+                #expect(try members(store).contains("Conversations/native-chat-claude.json"))
+            }
+            try await at(day) {
+                try await deleter.library.deletePersonalDevotional(id: "w")
+                try await pass(deleter)
+                try await attach("Unsent.txt", on: other)
+                try talk("Is it morning?", on: other)
+            }
+            try await work(deleter, other)
+        }
+    }
+
+    /// The other Mac clears up first. Nothing here goes, and nothing here
+    /// goes out again.
+    @Test func aDeletedWritingsFolderIsLeftAlone() async throws {
+        try await deletedWriting { deleter, other in
+            try await at(day + 10) {
+                let before = contents(other), counted = try members(other.store)
+                for _ in 1...2 { try await pass(other) }
+                #expect(try await words(other) == nil)
+                #expect(contents(other) == before)
+                #expect(try members(other.store) == counted)
+                try await clearUp(["Context/Notes.txt", "Context/Maps.txt"], at: day + 10, on: deleter)
+                try await pass(deleter)
+                #expect(try members(other.store).isDisjoint(with: ["Context/Notes.txt", "Context/Maps.txt"]))
+                for _ in 1...2 {
+                    try await pass(other)
+                    #expect(contents(other) == before)
+                    #expect(try ours(other) == [])
+                }
+                // Trashed there, nothing comes back down either.
+                try await pass(deleter)
+                #expect(contents(deleter) == [:])
+                try await idle(deleter, other)
+            }
+        }
+    }
+
+    /// A Mac that joins later has no folder and is given none.
+    @Test func aDeletedWritingsFilesAreNotFetched() async throws {
+        try await deletedWriting { deleter, _ in
+            try await at(day + 10) {
+                let output = member("Context/node_modules/a.js")
+                let revision = try await deleter.store.write(Data("a".utf8), to: output, condition: .ifAbsent)
+                _ = try await LampSyncSettingsStore.update(in: deleter.store) {
+                    $0.manifest = try $0.manifest.recordingWrite(output, revision: revision, replacing: nil, at: 1)
+                }
+                let new = try Client(sharing: deleter.store)
+                defer { new.remove() }
+                for _ in 1...2 { try await pass(new) }
+                #expect(!FileManager.default.fileExists(atPath: workspace(new).path))
+                #expect(try members(deleter.store).isSuperset(of: ["Context/Notes.txt", "Context/node_modules/a.js"]))
+                #expect(try LampSyncRemovedModules.read(fromLibraryAt: new.library.rootURL).removedAt == [:])
+                // What it takes up there is told all the same.
+                let folder = try #require(new.lastResult?.workspaceInventory?.folders.first)
+                #expect(folder.kind == .leftover && folder.manifest.sources.files == 2)
+                #expect(folder.manifest.sources.missingSizes == 0)
+                try await idle(new)
+            }
+        }
+    }
+
+    /// A server first met after the deletion is not to hear of it, and is
+    /// not sent what the writing left here either.
+    @Test func aLeftoverFolderIsNotSentToAServerMetLater() async throws {
+        try await deletedWriting { deleter, _ in
+            let second = MemoryStore()
+            try await at(day + 10) {
+                for _ in 1...2 { try await pass(deleter, second: second) }
+                #expect(sources(deleter) == ["Notes.txt", "Maps.txt"])
+                #expect(second.paths.filter { $0.hasPrefix(member("")) } == [])
+                try await pass(deleter)
+                #expect(sources(deleter) == ["Notes.txt", "Maps.txt"])
+            }
+        }
+    }
+
+    /// Someone still has it open, and has no row to say it is kept.
+    @Test func anOpenWritingsSourcesOutliveATombstone() async throws {
+        try await deletedWriting { deleter, other in
+            try await at(day + 10) {
+                try await pass(other, open: ["w"])
+                // In use, its folder syncs as ever.
+                #expect(try members(other.store).contains("Context/Unsent.txt"))
+                try await clearUp(["Context/Notes.txt", "Context/Maps.txt"], at: day + 10, on: deleter)
+                try await pass(deleter)
+                for open in [["w"], nil, []] as [Set<String>?] {
+                    try await pass(other, open: open)
+                    #expect(sources(other) == ["Notes.txt", "Maps.txt", "Unsent.txt"])
+                    #expect(try members(other.store).isDisjoint(with: ["Context/Notes.txt", "Context/Maps.txt"]))
+                }
+            }
+            // One attached again since is this Mac's own.
+            try await at(day + 20) {
+                try await remove("Maps.txt", on: other)
+                try await attach("Maps.txt", on: other)
+                for _ in 1...2 { try await pass(other, open: ["w"]) }
+                #expect(sources(other) == ["Notes.txt", "Maps.txt", "Unsent.txt"])
+                #expect(try members(other.store).contains("Context/Maps.txt"))
+                #expect(try !members(other.store).contains("Context/Notes.txt"))
+            }
+        }
+    }
+
+    /// A deletion the server refused is tried again by whoever syncs next,
+    /// but another copy put at the path is no one's to fetch.
+    @Test func aRefusedDeletionInADeletedWritingsFolderIsTriedAgain() async throws {
+        let store = MemoryStore()
+        try await deletedWriting(store: store) { deleter, _ in
+            try await at(day + 10) {
+                try await clearUp(["Context/Notes.txt", "Context/Maps.txt"], at: day + 10, on: deleter, reaps: false)
+                let notes = member("Context/Notes.txt"), maps = member("Context/Maps.txt")
+                #expect(try manifest(store).entry(at: notes)?.isMember == false)
+                #expect(store.body(at: notes) != nil && store.body(at: maps) != nil)
+                _ = try await store.write(Data("Another's".utf8), to: maps, condition: .unconditional)
+
+                let new = try Client(sharing: store)
+                defer { new.remove() }
+                try await pass(new)
+                #expect(store.body(at: notes) == nil)
+                #expect(store.body(at: maps) == Data("Another's".utf8))
+                #expect(!FileManager.default.fileExists(atPath: workspace(new).path))
+                try await idle(new)
+            }
+        }
+    }
+
+    /// Lamp won't change servers while a source is only on this one, so a
+    /// person who asks for them all has to get this one too.
+    @Test func aSourceAskedBackComesDownThoughItsWritingIsDeleted() async throws {
+        try await deletedWriting { deleter, _ in
+            try await at(day + 10) {
+                let place = workspace(deleter), root = deleter.library.rootURL
+                try await Task { @LampWritingWorkspaceFiles in
+                    var ledger = LampWorkspaceFileLedger.load(in: place)
+                    _ = ledger.noteOffloaded(LampWorkspaceFileLedger.contextKey("Maps.txt"))
+                    try ledger.save(in: place)
+                    try FileManager.default.removeItem(at: place.appendingPathComponent("context/Maps.txt"))
+                }.value
+                for _ in 1...2 { try await pass(deleter) }
+                #expect(sources(deleter) == ["Notes.txt"])
+
+                #expect(await LampWorkspaceSources.askForEverySourceOnTheServer(inLibraryAt: root) == 1)
+                try await pass(deleter)
+                #expect(sources(deleter) == ["Notes.txt", "Maps.txt"])
+                #expect(await LampWorkspaceSources.sourcesOnlyOnTheServer(inLibraryAt: root).isConfirmedEmpty)
+                try await idle(deleter)
+            }
+        }
+    }
+
+    /// Deleted and saved again the same day, it syncs from the next pass on,
+    /// with what was added while it was gone.
+    @Test func aWritingThatReturnsSyncsItsFolderAgain() async throws {
+        try await deletedWriting { deleter, other in
+            try await at(day + 10) { try await pass(other) }
+            try await at(day + 20) {
+                try await remove("Maps.txt", on: other)
+                try await pass(other)
+                #expect(try members(other.store).contains("Context/Maps.txt"))
+                try await save("Back", at: day + 20, on: deleter)
+                for client in [deleter, other, other, deleter] { try await pass(client) }
+                #expect(try members(other.store).isSuperset(of: ["Context/Notes.txt", "Context/Unsent.txt"]))
+                // The removal made meanwhile waited for the writing too.
+                #expect(try !members(other.store).contains("Context/Maps.txt"))
+                for client in [deleter, other, deleter, other] { try await pass(client) }
+                for client in [deleter, other] { #expect(sources(client) == ["Notes.txt", "Unsent.txt"]) }
+                try await idle(deleter, other, deleter)
+            }
+        }
+    }
+
+    // MARK: - A writing with no row that nobody deleted
+
+    /// Files can come before the row they belong to. They stay and sync, and
+    /// a tombstone made meanwhile takes none of them.
+    @Test func aNewWritingsFilesMayComeBeforeItsRow() async throws {
+        let store = MemoryStore()
+        try await twoMacs(store: store) { first, other in
+            try await at(20) {
+                try await save("New", id: "n", at: 20, on: first)
+                try await attach("Early.txt", to: "n", on: first)
+                try await attach("Extra.txt", to: "n", on: first)
+                for _ in 1...2 { try await pass(first) }
+                // The file that holds the row can't be read this time.
+                store.beforeRead("Writing/writing.lamp") { throw URLError(.networkConnectionLost) }
+                _ = try? await other.pass(syncsWorkspaceFiles: true)
+            }
+            try await at(30) {
+                #expect(try await words(other, "n") == nil)
+                #expect(sources(other, "n") == ["Early.txt", "Extra.txt"])
+                for client in [other, first, other, first, other] { try await pass(client) }
+                #expect(try await words(other, "n") == "New")
+                #expect(sources(other, "n") == ["Early.txt", "Extra.txt"])
+                try await idle(first, other)
+            }
+        }
+    }
+
+    @Test func aTombstoneTakesNothingWhereThereIsNoRow() async throws {
+        try await twoMacs { first, other in
+            try await at(20) {
+                // A folder of an ID that is neither here nor deleted.
+                try await attach("Early.txt", to: "n", on: first)
+                try await attach("Extra.txt", to: "n", on: first)
+                for client in [first, other, other] { try await pass(client) }
+                #expect(sources(other, "n") == ["Early.txt", "Extra.txt"])
+            }
+            try await at(day) {
+                try await clearUp(["Context/Early.txt"], of: "n", at: day, on: first)
+                for client in [first, other, other] { try await pass(client) }
+                #expect(sources(other, "n") == ["Early.txt", "Extra.txt"])
+                #expect(try members(first.store, of: "n").contains("Context/Extra.txt"))
+                #expect(try !members(first.store, of: "n").contains("Context/Early.txt"))
+                try await idle(other, first, other)
+            }
+        }
+    }
 }

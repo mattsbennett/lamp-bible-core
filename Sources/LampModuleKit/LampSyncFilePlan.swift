@@ -246,6 +246,27 @@ public enum LampSyncFilePlan {
         return Action(deleteLocally: local != nil, reap: listed)
     }
 
+    /// Whether a pass leaves a file of a writing's workspace, other than a
+    /// document, out of its plan: not sent, not fetched, and not deleted here.
+    ///
+    /// `frozen` is a folder whose writing is recorded deleted, with nobody
+    /// using it. All that is still done there is reaping: a file the server
+    /// has a tombstone for, with no copy here, is planned so that a deletion
+    /// the server refused is tried again. Not if someone has `putBack` another
+    /// copy at its path, which would come down.
+    ///
+    /// Without a row here a tombstone takes nothing, whatever the folder: it
+    /// can't be told from one made in clearing up after a writing whose row
+    /// is still on its way. Only a copy saved since goes on, back up.
+    /// (`workspaceFileLeft`.)
+    package static func leavesWorkspaceFile(
+        frozen: Bool, hasRow: Bool, tombstoned: Bool, here: Bool, savedSince: Bool, putBack: Bool
+    ) -> Bool {
+        guard tombstoned else { return frozen }
+        if frozen { return here || putBack }
+        return here && !hasRow && !savedSince
+    }
+
     /// A member, or a file being adopted: compare this client's copy with
     /// the server's.
     private static func change(kind: LampSyncFileKind, local: Local?, listed: String?) -> Action {

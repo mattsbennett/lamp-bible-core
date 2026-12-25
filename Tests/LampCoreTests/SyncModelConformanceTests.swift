@@ -124,7 +124,7 @@ struct SyncModelConformanceTests {
         "mergedRecord", "asksRevision",
         "probeWorkHolds", "probeStartsAPass",
         "workspaceStatus", "workspaceDue", "workspaceStep",
-        "writingFilesSwept", "sourceUnderTombstone", "documentSaveFate", "joinDocumentSave", "documentDeletionStamp", "queuedDeletionStamp", "defersDeletion",
+        "writingFilesSwept", "sourceUnderTombstone", "workspaceFileLeft", "documentSaveFate", "joinDocumentSave", "documentDeletionStamp", "queuedDeletionStamp", "defersDeletion",
         "belongsToServer", "collectionNumber", "unknownCollectionNumber", "markWhenNumbered",
         "turnedDeletion", "ownDeletionBelongs", "arrivedDeletionKeeps",
         "setForModule", "foldSurvivor", "foldKeeps", "foldsIntoDefault", "pathDeletion",
@@ -1821,8 +1821,9 @@ struct SyncModelConformanceTests {
         }
     }
 
-    /// Which writings lose their files, which sources outlive a tombstone and
-    /// when a document deletion is dated.
+    /// Which writings lose their files, which sources outlive a tombstone,
+    /// which files a deleted writing's folder keeps out of sync and when a
+    /// document deletion is dated.
     @Test func writingFilesSwept() throws {
         try conform("writingFilesSwept") { f in
             String(LampSyncWritingFiles.Sweep.swept(
@@ -1835,6 +1836,12 @@ struct SyncModelConformanceTests {
                 namedRemoved: f[2] == "true", listIsLatest: f[3] == "true"
             )
             return "\(fate)" == f[4]
+        }
+        try conform("workspaceFileLeft") { f in
+            String(LampSyncFilePlan.leavesWorkspaceFile(
+                frozen: f[0] == "true", hasRow: f[1] == "true", tombstoned: f[2] == "true",
+                here: f[3] == "true", savedSince: f[4] == "true", putBack: f[5] == "true"
+            )) == f[6]
         }
         try conform("documentDeletionStamp") { f in
             let path = "Workspaces/Writing/w/Documents/a.md"

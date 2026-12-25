@@ -236,6 +236,20 @@ public enum LampWorkspaceSources {
         sourcesNotHere(in: workspace).filter { $0.value == .wanted }.keys.sorted()
     }
 
+    /// The same for these folders, as published member paths.
+    @LampWritingWorkspaceFiles
+    static func sourcesAskedBack(in folders: Set<String>, under root: URL) -> Set<String> {
+        var paths: Set<String> = []
+        for folder in folders {
+            let workspace = root.appendingPathComponent(folder, isDirectory: true)
+            guard isSafeDirectory(workspace) else { continue }
+            paths.formUnion(awaitedSourceNames(in: workspace).compactMap {
+                try? LampWritingWorkspaceLayout.contextPath(folder: folder, relativePath: $0)
+            })
+        }
+        return paths
+    }
+
     /// Forgets whatever this device did to any source the server no longer
     /// counts as a member — offloaded or wanted alike.
     ///

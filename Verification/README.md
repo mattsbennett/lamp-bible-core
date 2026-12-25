@@ -730,6 +730,12 @@ list of removed files names it (`aSourceAPersonRemovedIsTaken`,
 server's the source waits a pass (`sourceUnderTombstone`). Otherwise it goes up
 again, dated as one attached again (`aSourceSentAgainOutlivesItsTombstone`).
 
+The workspace of a writing recorded deleted, with nobody using it, is frozen:
+a pass leaves its files as they are, on this device and the server, and only
+reaps a file under a tombstone of which it has no copy
+(`aFrozenFolderIsOnlyReaped`). In a folder that has no row here for any other
+reason a tombstone takes no file (`aTombstoneTakesNoFileWithoutARow`).
+
 A writing or a note saved or deleted on a device is dated by one stamp in milliseconds:
 stored as its second, recorded in the ledger as itself. A save is stamped in a
 later second than the stored copy it replaces and the deletion it follows,
