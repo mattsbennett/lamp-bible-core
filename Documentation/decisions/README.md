@@ -486,3 +486,6 @@ what becomes of a damaged deck file, and of the version that loses when two
 devices changed one deck.
 0212 (a deletion goes only to the servers that had the item) covers why a
 deletion is set aside at some servers, and why an item can come back once.
+0213 (the Mac chat's place is a state with one writer) covers why Lamp draws
+the chat's list itself, what following a reply means, and why only one thing
+moves the view.
