@@ -459,14 +459,18 @@ struct LampSyncTakenInTests {
         for client in [traveller, home, native] { #expect(try await devices.words(client, verse) == nil) }
     }
 
-    /// The set's file is at the server and its revision known here, and the set
-    /// is deleted before the server has a number for it. That server's copy
-    /// comes back once, as anything else would. Where both had the set, this
-    /// device has taken the file in and was refused its own, so it knows whose
-    /// file it is. Theirs has no marks, whose deletions would have the file
-    /// written again. Where the visit was cut off as it sent it, it doesn't.
-    @Test(arguments: [false, true])
-    func aSetDeletedHereComesBackOnceFromAServerThatHasItsFile(bothHadIt: Bool) async throws {
+    private enum SetSent: CaseIterable { case bothHadIt, cutOff, killed }
+
+    /// The set's file is at the server, and the set is deleted before the
+    /// server has a number for it. That server's copy comes back once, as
+    /// anything else would. Where both had the set, this device has taken the
+    /// file in and was refused its own. Theirs has no marks, whose deletions
+    /// would have the file written again. A visit cut off as it sent the file
+    /// saves its revision and whose it is; an app killed there saves neither,
+    /// and the file is then one it has never seen.
+    @Test(arguments: SetSent.allCases)
+    private func aSetDeletedHereComesBackOnceFromAServerThatHasItsFile(sent: SetSent) async throws {
+        let bothHadIt = sent == .bothHadIt
         let devices = try Devices()
         defer { devices.remove() }
         let (traveller, home, native) = (devices.traveller, devices.home, devices.native)
@@ -490,7 +494,9 @@ struct LampSyncTakenInTests {
             let server = try await traveller.library.syncServersMet().server(source: secondSource, account: nil)
             try #require(server?.collections.map(\.number) == [nil])
         } else {
+            let records = LampSyncFileRecords.load(fromLibraryAt: traveller.library.rootURL)
             try await devices.cutOff(devices.second)
+            if sent == .killed { try records.save(toLibraryAt: traveller.library.rootURL) }
         }
         try #require(devices.second.paths.contains { LampSyncFolderLayout.kind(of: $0) == .module(.highlights) })
         func delete() async throws { try await devices.later { _ = try await traveller.library.deleteHighlightSet(id: "psalms") } }
@@ -509,6 +515,92 @@ struct LampSyncTakenInTests {
         try await delete()
         try await devices.settle()
         for client in [traveller, home, native] { #expect(try await names(client) == []) }
+    }
+
+    /// A visit is cut off before this set's file goes. Another device's set
+    /// then takes the name chosen for it, and the two stay two sets.
+    @Test func aNameWithNoFileIsLeftToWhoeverPublishesFirst() async throws {
+        let devices = try Devices()
+        defer { devices.remove() }
+        let (traveller, native) = (devices.traveller, devices.native)
+        for (client, id) in [(traveller, "Psalms"), (native, "psalms")] {
+            try await devices.later {
+                _ = try await client.library.saveHighlightSet(LampHighlightSet(id: id, name: id, translationID: "KJVs"))
+            }
+        }
+        devices.second.refuse([.module(.highlights)], readsToo: false)
+        try await devices.cutOff(devices.second)
+        devices.second.refuse([])
+        try await devices.atFirst(native)
+        for _ in 1...2 {
+            try await devices.atSecond()
+            try await devices.atFirst(native)
+        }
+        for client in [traveller, native] {
+            #expect(try await Set(client.library.highlightSets().map(\.id)) == ["Psalms", "psalms"])
+        }
+        #expect(devices.second.paths.filter { $0.hasPrefix("Highlights/") }.count == 2)
+    }
+
+    private enum LeftAlone: CaseIterable { case twoFiles, deletedThereToo, unnamed }
+
+    /// A set deleted here is no reason to fetch, visit after visit, a file
+    /// that brings nothing. It is of another set, that has two files there; or
+    /// that server's own deletion takes the set as well; or nothing here says
+    /// whose it is, and it is then left at the server as it is.
+    @Test(arguments: LeftAlone.allCases)
+    private func aSetDeletedHereHasNoFileFetchedAtEveryVisit(why: LeftAlone) async throws {
+        let devices = try Devices()
+        defer { devices.remove() }
+        let (traveller, native) = (devices.traveller, devices.native)
+        let other = try Client(sharing: devices.second)
+        defer { other.remove() }
+        func save(_ client: Client, _ id: String, as module: String? = nil) async throws {
+            if let module { client.seedHighlightModuleIDs = [id: module] }
+            try await devices.later {
+                _ = try await client.library.saveHighlightSet(LampHighlightSet(id: id, name: id, translationID: "KJVs"))
+                try await mark(client, id, 19_001_002)
+            }
+        }
+        func delete(_ client: Client, _ id: String) async throws {
+            try await devices.later { _ = try await client.library.deleteHighlightSet(id: id) }
+        }
+        switch why {
+        case .twoFiles:
+            for (client, module) in [(native, "one"), (other, "two")] {
+                try await save(client, "psalms", as: module)
+                try await devices.atFirst(client)
+            }
+        case .deletedThereToo:
+            try await save(native, "mine", as: "theirs")
+            try await devices.atFirst(native)
+            try await delete(native, "mine")
+            try await devices.atFirst(native)
+        case .unnamed: break
+        }
+        try await save(traveller, "mine")
+        try await devices.atFirst()
+        if why != .twoFiles { try await devices.cutOff(devices.second) }
+        if why == .unnamed {
+            var records = LampSyncFileRecords.load(fromLibraryAt: traveller.library.rootURL)
+            records.sources[secondSource]?.highlightModuleIDsBySet = [:]
+            try records.save(toLibraryAt: traveller.library.rootURL)
+        }
+        try await delete(traveller, "mine")
+        try await devices.atFirst(native)
+        try await devices.atSecond()
+        let files = devices.second.paths.filter { LampSyncFolderLayout.kind(of: $0) == .module(.highlights) }
+        try #require(files.count == (why == .twoFiles ? 2 : 1))
+        let fetched = files.map(devices.second.downloads)
+        // One of the two is sent what the other had.
+        if why == .twoFiles { try await devices.atSecond() }
+        for _ in 1...3 {
+            try await devices.atSecond()
+            #expect(traveller.lastOutcome?.uploaded == [])
+        }
+        #expect(files.map(devices.second.downloads) == fetched)
+        #expect(files.allSatisfy { devices.second.body(at: $0) != nil })
+        #expect(try await traveller.library.highlightSets().map(\.id) == (why == .twoFiles ? ["psalms"] : []))
     }
 
     /// Leaves two sets here that both had one mark and one theme. The other

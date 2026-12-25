@@ -31,6 +31,20 @@ public enum LampSyncHighlightModules {
         return min(LampExactID(a), LampExactID(b)).string
     }
 
+    /// Whether a mark or theme held under its own set's name stays as the sets
+    /// fold, though a deletion heard under the other's name now reaches it
+    /// (`foldKeeps`). Both entries are as they were before the fold.
+    ///
+    /// One recorded save under both names is one save: the other set had taken
+    /// this copy in, and the deletion was of it. Two saves, or none recorded,
+    /// don't say so, and then a copy is kept that may have to be deleted again.
+    static func staysAsSetsFold(
+        _ mine: LampPersonalDeletionLedger.Entry, other: LampPersonalDeletionLedger.Entry
+    ) -> Bool {
+        let joinedBefore = mine.presentSince != nil && mine.presentSince == other.presentSince
+        return !mine.isDeleted(itemModified: nil) && !(joinedBefore && other.isDeleted(itemModified: nil))
+    }
+
     /// A stored phone publication name and the matching automatic title
     /// are both required. A UUID mint belongs to a pair already split.
     static func foldsIntoDefault(_ set: LampHighlightSet, default survivor: LampHighlightSet) -> Bool {

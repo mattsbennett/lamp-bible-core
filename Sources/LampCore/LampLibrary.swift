@@ -10132,7 +10132,8 @@ public actor LampLibrary {
                 }
             let renamed = [LampExactID(from): into]
             // With several servers listed, a deletion only heard was of its
-            // own set's copy, and may not take one held in the other.
+            // own set's copy, and may not take one held in the other that the
+            // set hadn't joined yet.
             var live: [(kind: LampPersonalItemKind, key: String)] = []
             if try LampSyncServersMet(db).servers.count > 1 {
                 let kept = try Row.fetchAll(db, sql: "SELECT * FROM highlights WHERE set_id IN (?, ?)", arguments: [from, into])
@@ -10140,8 +10141,13 @@ public actor LampLibrary {
                     + Row.fetchAll(db, sql: "SELECT * FROM highlight_themes WHERE set_id IN (?, ?)", arguments: [from, into])
                     .map { (kind: .highlightTheme,
                             key: Self.highlightThemeKey(setID: $0["set_id"], color: $0["color"], style: $0["style"])) }
-                for (kind, key) in kept
-                where try LampPersonalLedgerStore.entry(db, kind, key)?.isDeleted(itemModified: nil) != true {
+                let otherSet = [LampExactID(from): into, LampExactID(into): from]
+                for (kind, key) in kept {
+                    let mine = try LampPersonalLedgerStore.entry(db, kind, key) ?? .init()
+                    let other = try LampPersonalLedgerStore.entry(
+                        db, kind, Self.renamingSet(in: key, kind: kind, by: otherSet)
+                    ) ?? .init()
+                    guard LampSyncHighlightModules.staysAsSetsFold(mine, other: other) else { continue }
                     live.append((kind, Self.renamingSet(in: key, kind: kind, by: renamed)))
                 }
             }

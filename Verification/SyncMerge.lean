@@ -4762,6 +4762,25 @@ theorem foldingAgainChangesNothing (k m : Tombstone) (p u : Option Nat) (l : Boo
   simp only [absorb, unchanged]
   rw [mergeTombstone_assoc _ _ (Tombstone.mk _ none), mergeTombstone_idem]
 
+/-- With several servers listed, whether a mark held under its own set's name
+stays, though a deletion only heard under the other set's name now reaches it.
+`mine` and `other` are the two names' entries before the fold. The same
+recorded save under both is one save: the other set had taken this copy in, and
+the deletion was of it. -/
+def foldKeeps (mine other : Tombstone) : Bool :=
+  let joinedBefore := mine.presentSince.isSome && Decidable.decide (mine.presentSince = other.presentSince)
+  !tombstoneDeletes mine none && !(joinedBefore && tombstoneDeletes other none)
+
+theorem aCopyTheOtherSetTookInGoesWithItsDeletion (mine : Option Nat) (s d : Nat) (h : s ≤ d) :
+    foldKeeps ⟨some s, mine⟩ ⟨some s, some d⟩ = false := by
+  simp [foldKeeps, tombstoneDeletes, later, h]
+
+theorem twoMissingTimesProveNothing (d : Nat) : foldKeeps ⟨none, none⟩ ⟨none, some d⟩ = true := by rfl
+
+theorem aCopySavedAtAnotherTimeStays (mine other : Tombstone) (live : tombstoneDeletes mine none = false)
+    (h : mine.presentSince ≠ other.presentSince) : foldKeeps mine other = true := by
+  simp [foldKeeps, live, h]
+
 def foldedName (kept moved : Nat) (here there : Int) : Nat :=
   if here < there then moved else kept
 
@@ -9145,6 +9164,15 @@ def highlightName : MacHighlightExport → String
         | .remove id => toString id
         | .ambiguous => "ambiguous"
       IO.println <| conformanceLine "pathDeletion" [optNat owner, toString ambiguous, answer]
+
+#eval show IO Unit from do
+  let times := [none, some 1, some 2, some 3]
+  for p in times do
+    for d in times do
+      for q in times do
+        for e in times do
+          IO.println <| conformanceLine "foldKeeps"
+            [optNat p, optNat d, optNat q, optNat e, toString (foldKeeps ⟨p, d⟩ ⟨q, e⟩)]
 
 -- IDs 3 and 4 are reader defaults. Ranks follow the byte order
 -- of the strings used by the Swift checker.

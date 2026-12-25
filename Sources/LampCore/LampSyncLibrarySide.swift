@@ -1838,19 +1838,18 @@ public struct LampSyncLibrarySide: LampSyncSourceLibrary {
             }
         }
         // The file of a set this device deleted is no longer dealt with at a
-        // server the deletion isn't for, and comes down like any other. A pass
-        // that sent it and was cut off saved its revision but not whose it is,
-        // so a file of no known set can be that of one with no known file.
-        var named = Set<LampExactID>(), returning = Set<LampExactID>()
-        var anyCanReturn = false
+        // server the deletion isn't for, and comes down like any other. Not
+        // where that server's own deletion takes the set too: it would come
+        // down at every pass and bring nothing. A file whose set isn't known
+        // here is left as it is.
+        var returning = Set<LampExactID>()
         if kinds.contains(.highlights) {
-            func path(_ module: String) -> LampExactID? {
-                (try? LampSyncFolderLayout.modulePath(kind: .highlights, moduleID: module)).map { LampExactID($0) }
-            }
-            named = Set(knownHighlightModuleIDs.values.compactMap(path))
-            for set in try await library.deletionsSetAside().entries[.highlightSet, default: [:]].keys {
-                if let file = knownHighlightModuleIDs[LampExactID(set)].flatMap(path) { returning.insert(file) }
-                else { anyCanReturn = true }
+            let aside = try await library.deletionsSetAside().entries[.highlightSet, default: [:]].keys
+            let ledger = aside.isEmpty ? .init() : try await library.personalDeletionLedger()
+            for set in aside where !ledger.isDeleted(.highlightSet, set, itemModified: nil) {
+                guard let module = knownHighlightModuleIDs[LampExactID(set)],
+                      let path = try? LampSyncFolderLayout.modulePath(kind: .highlights, moduleID: module) else { continue }
+                returning.insert(LampExactID(path))
             }
         }
         var foldedAwayPaths = Set<String>()
@@ -1860,7 +1859,6 @@ public struct LampSyncLibrarySide: LampSyncSourceLibrary {
                 let key = LampExactID(member.path)
                 if folded.contains(key) { foldedAwayPaths.insert(member.path) }
                 else if released.contains(key) || returning.contains(key) { continue }
-                else if kind == .highlights, anyCanReturn, !named.contains(key) { continue }
                 heldWithoutAFile.insert(member.path)
             }
         }

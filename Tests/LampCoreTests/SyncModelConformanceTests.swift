@@ -125,7 +125,7 @@ struct SyncModelConformanceTests {
         "writingFilesSwept", "documentSaveFate", "joinDocumentSave", "documentDeletionStamp", "queuedDeletionStamp", "defersDeletion",
         "belongsToServer", "collectionNumber", "unknownCollectionNumber", "markWhenNumbered",
         "turnedDeletion", "ownDeletionBelongs", "arrivedDeletionKeeps",
-        "setForModule", "foldSurvivor", "foldsIntoDefault", "pathDeletion",
+        "setForModule", "foldSurvivor", "foldKeeps", "foldsIntoDefault", "pathDeletion",
     ]
 
     // MARK: - The model itself
@@ -213,6 +213,16 @@ struct SyncModelConformanceTests {
         try conform("foldSurvivor") { f in
             let answer = LampSyncHighlightModules.foldSurvivor(ids[f[0]]!, ids[f[1]]!, fileSet: ids[f[2]])
             return LampExactID.same(answer, ids[f[3]])
+        }
+    }
+
+    @Test func foldKeeps() throws {
+        try conform("foldKeeps") { f in
+            let stays = LampSyncHighlightModules.staysAsSetsFold(
+                .init(presentSince: Int64(f[0]), deletedAt: Int64(f[1])),
+                other: .init(presentSince: Int64(f[2]), deletedAt: Int64(f[3]))
+            )
+            return "\(stays)" == f[4]
         }
     }
 

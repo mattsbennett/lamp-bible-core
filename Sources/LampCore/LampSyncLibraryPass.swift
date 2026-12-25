@@ -656,6 +656,17 @@ public struct LampSyncLibraryPass {
             }
         }
 
+        // Keep this source's mappings even if the client fails to record the commit.
+        func rememberNames(where keeps: (String) -> Bool = { _ in true }) {
+            let learnedNames = learned.highlightModuleIDsBySet
+            let representable = LampSyncHighlightModules.unambiguousModuleIDs(
+                highlightModuleIDs.merging(learnedNames) { _, learned in learned }
+            )
+            for (setID, moduleID) in learnedNames where representable[setID.string] != nil && keeps(moduleID) {
+                records.setHighlightModuleID(moduleID, forSet: setID.string, in: source)
+            }
+        }
+
         let place = LampSyncServersMet.Place(source: source, account: workspaceAccount, highlightModuleIDs: highlightModuleIDs)
         var outcome: LampSyncBundlePass.Outcome
         do {
@@ -858,6 +869,11 @@ public struct LampSyncLibraryPass {
             // their revisions in `records`, unrecorded in the manifest, and
             // the next pass records them. Lost, a copy this device sent and then
             // deleted reads as one someone else put back, and comes back.
+            //
+            // With whose each highlight file is, or a set deleted here couldn't
+            // be told from it. A name that has no file yet is chosen again:
+            // another device can publish under it first.
+            rememberNames { hasHighlightFile($0, in: records) }
             do {
                 try await Self.saveRecords(records, inLibraryAt: recordsRoot, fileManager: recordsFiles, holding: holdWhileSavingRecords)
                 // No outcome on a throw. Only records this pass moved count.
@@ -882,14 +898,7 @@ public struct LampSyncLibraryPass {
             log(.notice, "Rescued \(count) unsynced \(count == 1 ? "item" : "items") from a deleted module", nil)
         }
         if migratedInstalledDates { records.migratedInstalledModuleDates = true }
-        // Keep this source's mappings even if the client fails to record the commit.
-        let learnedNames = learned.highlightModuleIDsBySet
-        let representable = LampSyncHighlightModules.unambiguousModuleIDs(
-            highlightModuleIDs.merging(learnedNames) { _, learned in learned }
-        )
-        for (setID, moduleID) in learnedNames where representable[setID.string] != nil {
-            records.setHighlightModuleID(moduleID, forSet: setID.string, in: source)
-        }
+        rememberNames()
         // The bundle succeeded. Save its records and retire its deletions
         // before reporting any error recording the client's settings.
         let clientCommit = Swift.Result {

@@ -1,4 +1,5 @@
 import Foundation
+import GRDB
 import LampModuleKit
 @testable import LampCore
 import Testing
@@ -933,10 +934,12 @@ struct LampHighlightSetFoldTests {
         #expect(try await marks(c).map(\.startOffset) == [0, 1])
     }
 
-    @Test func aRecolourUnderTheRetiredPhoneIDSettlesOnBothDevices() async throws {
+    @Test(arguments: [1, 2])
+    func aRecolourUnderTheRetiredPhoneIDSettlesOnBothDevices(servers: Int) async throws {
         let phone = try Client()
         let mac = try Client(sharing: phone.store)
         defer { phone.remove(); mac.remove() }
+        try await meet(servers: servers, phone, mac)
         try await firstFold(phone, mac)
         let old = LampVerseHighlightKey(setID: "phone", reference: verse, startOffset: 1, endOffset: 2)
         let new = LampVerseHighlightKey(setID: "phone", reference: verse, startOffset: 1, endOffset: 2, color: "123456")
@@ -947,6 +950,59 @@ struct LampHighlightSetFoldTests {
             try await check(c, reader, offsets: [0, 1])
             #expect(try await marks(c).map(\.color) == [nil, "123456"])
         }
+    }
+
+    private enum Copies: CaseIterable { case joined, separate, undated }
+
+    /// The Mac's set took the phone's mark and theme in, and the Mac deletes
+    /// them before the phone has folded its own copy. With more servers than
+    /// one listed, a copy the Mac made for itself, or one with no record of
+    /// when it was saved, can't be told from another library's: it comes back
+    /// once.
+    @Test(arguments: [1, 2], Copies.allCases)
+    private func whatTheMacDeletesFromTheDefaultGoesFromThePhone(servers: Int, copies: Copies) async throws {
+        let phone = try Client()
+        let mac = try Client(sharing: phone.store)
+        defer { phone.remove(); mac.remove() }
+        try await meet(servers: servers, phone, mac)
+        try await LampLibrary.$fixedMilliseconds.withValue(early) {
+            try await phoneSet(phone)
+            try await theme(phone, "phone", "Hope")
+        }
+        if copies == .undated {
+            // As one made before saves were recorded.
+            try await database(phone).write {
+                try $0.execute(sql: "DELETE FROM personal_sync_ledger WHERE kind IN ('highlight', 'highlightTheme')")
+            }
+        }
+        if copies == .separate {
+            try await LampLibrary.$fixedMilliseconds.withValue(early + 1) {
+                try await mark(mac, nil, 1)
+                try await theme(mac, reader, "Hope")
+            }
+        }
+        _ = try await phone.pass()
+        try await mark(mac, nil)
+        for _ in 1...2 { _ = try await mac.pass() }
+        try await check(mac, reader, offsets: [0, 1])
+        func delete() async throws {
+            _ = try await mac.library.deleteVerseHighlight(key: #require(try await marks(mac).last))
+            try await mac.library.deleteHighlightTheme(setID: reader, color: "123456", style: .highlight)
+            for c in [mac, phone, phone, mac] { _ = try await c.pass() }
+        }
+        func expect(held: Bool) async throws {
+            for c in [phone, mac] {
+                try await c.expectQuietPass()
+                try await check(c, reader, offsets: held ? [0, 1] : [0])
+                #expect(try await c.library.highlightThemes(setID: reader).map(\.name) == (held ? ["Hope"] : []))
+            }
+        }
+        try await delete()
+        let returns = servers > 1 && copies != .joined
+        try await expect(held: returns)
+        guard returns else { return }
+        try await delete()
+        try await expect(held: false)
     }
 
     @Test func anUnpublishedFoldCannotRetireAnotherPhonesFile() async throws {
@@ -998,6 +1054,16 @@ struct LampHighlightSetFoldTests {
 
     // The publisher still has only the phone set at its second gather.
     // Its edit goes up before it sees the reader's file for the first time.
+    private func database(_ c: Client) throws -> DatabaseQueue {
+        try DatabaseQueue(path: LampLibrary.userDatabaseURL(inLibraryAt: c.library.rootURL).path)
+    }
+
+    /// Lists another server first, so that a fold sees as many as this.
+    private func meet(servers: Int, _ clients: Client...) async throws {
+        guard servers > 1 else { return }
+        for c in clients { try await c.library.meetServer(source: "another", account: nil) }
+    }
+
     private func firstFold(_ phone: Client, _ mac: Client) async throws {
         try await phoneSet(phone)
         _ = try await phone.pass()
@@ -1180,10 +1246,12 @@ struct LampHighlightSetFoldTests {
         #expect(mac.store.body(at: path) != nil)
     }
 
-    @Test func anOldBuildsRemovalFromThePhoneSetReachesTheDefault() async throws {
+    @Test(arguments: [1, 2])
+    func anOldBuildsRemovalFromThePhoneSetReachesTheDefault(servers: Int) async throws {
         let phone = try Client()
         let mac = try Client(sharing: phone.store)
         defer { phone.remove(); mac.remove() }
+        try await meet(servers: servers, phone, mac)
         try await firstFold(phone, mac)
         let key = try #require(try await marks(phone).first { $0.startOffset == 1 })
         let other = try await mark(phone, "phone", 0)

@@ -22,7 +22,9 @@ returns from it, and can be deleted again. The same happens to something of this
 device's own that reached a server in a pass that was cut off and is deleted
 before that server is met, and to the items of an installed module that is made
 editable after first passes that were cut off, since an installed copy can have
-come from anywhere.
+come from anywhere. With several servers listed it happens as well to a mark or
+theme deleted from one highlight set as another joins it, unless the ledger says
+both held the same save.
 
 ## Considered options
 

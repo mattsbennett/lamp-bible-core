@@ -31,7 +31,7 @@ the code it describes:
   any error or warning.
 - **The model and Swift answer alike.** The model's last section prints a table
   for each decision that has a Swift counterpart: its inputs and the model's
-  answer, 32,718 cases across 133 decisions. `SyncModelConformanceTests` asks the
+  answer, 32,974 cases across 134 decisions. `SyncModelConformanceTests` asks the
   shipped Swift decision every one of those questions. A decision changed on one
   side and not the other fails the suite and names the case that differs. So
   does a table with no Swift check, or a check with no table.
@@ -249,6 +249,14 @@ presence one millisecond past that set deletion. The proofs cover a repeat
 merge, a later removal, an absent row and a repeat fold. Swift supplies
 the live rows before deduplication and skips the raise at the largest
 representable timestamp.
+
+With several servers listed, a deletion heard under one set's name can be of
+another library's mark, so it leaves a copy held under the other's. Where both
+names have the same recorded save, that copy had already joined the other set,
+and the deletion takes it (`foldKeeps`, 256 cases,
+`aCopyTheOtherSetTookInGoesWithItsDeletion`). Two missing times are not one
+save (`twoMissingTimesProveNothing`): such a copy stays, and may have to be
+deleted a second time.
 
 `SetFold` checks two ordinary IDs, one mark each and one path. Either device
 published first. For each of 31 orders of zero through four atomic passes,
