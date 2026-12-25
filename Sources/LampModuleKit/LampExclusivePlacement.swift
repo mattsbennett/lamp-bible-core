@@ -124,6 +124,62 @@ public struct LampExclusivePlacement: Sendable {
             return same(place, as: incoming) ? .replaced : .foundAnother
         }
 
+        /// What became of a file to be removed.
+        package enum Removal: Equatable, Sendable {
+            case removed
+            /// Another file than the one expected was there, and still is.
+            case foundAnother
+        }
+
+        /// Removes the file `expected` describes, which held `words`, and no
+        /// other. It is moved aside and looked at there, where nobody else
+        /// writes, so one put in its place since the last look is found and
+        /// goes back. One already gone counts as removed.
+        ///
+        /// A file that can't go back is handed to `displaced`. Where that
+        /// throws, `LeftHidden` says where the file is.
+        package func remove(
+            _ expected: LampFileIdentity, saying words: Data, at place: URL,
+            removing: (URL) throws -> Void, displaced: (URL) throws -> Void
+        ) throws -> Removal {
+            // A volume can number a file anew when it is renamed, as exFAT
+            // does, so the same words of the same date are the file too.
+            func isExpected(_ url: URL) -> Bool {
+                guard let found = try? LampFileIdentity(regularFileAt: url) else { return false }
+                return found.isTheSameFile(as: expected)
+                    || (found.isDated(as: expected) && (try? Data(contentsOf: url)) == words)
+            }
+            func putBack(_ aside: URL) throws {
+                var failure = moveExclusively(aside, to: place)
+                if LampExclusivePlacement.isUnsupported(failure), FileIdentity(of: place) == nil {
+                    failure = plainRename(aside.path, place.path)
+                }
+                if failure != 0 {
+                    do { try displaced(aside) } catch { throw LeftHidden(file: aside) }
+                }
+                // A link leaves both names, and so does a copy.
+                try? FileManager.default.removeItem(at: aside)
+            }
+            guard FileIdentity(of: place) != nil else { return .removed }
+            guard isExpected(place) else { return .foundAnother }
+            // Nothing else has the name, so a plain rename replaces nothing.
+            let aside = place.deletingLastPathComponent().appendingPathComponent(".deleting-\(UUID().uuidString)")
+            let failure = plainRename(place.path, aside.path)
+            if failure == ENOENT { return .removed }
+            guard failure == 0 else { throw POSIXError(POSIXErrorCode(rawValue: failure) ?? .EIO) }
+            guard isExpected(aside) else {
+                try putBack(aside)
+                return .foundAnother
+            }
+            do {
+                try removing(aside)
+            } catch {
+                try putBack(aside)
+                throw error
+            }
+            return .removed
+        }
+
         /// Another writer's file is under the name one was staged by, since it
         /// could be neither put back nor handed over. Whoever catches it tells
         /// the person what the file is.

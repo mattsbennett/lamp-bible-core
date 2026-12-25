@@ -274,6 +274,34 @@ struct LampPresentationDeckSyncTests {
         #expect(try LampPresentationDeckStore(rootURL: library).decks().map(\.id) == (byABackup ? ["advent"] : []))
     }
 
+    /// Weighed with the rest, before any of them went. Saved after its
+    /// deletion, it is the newer change.
+    @Test(arguments: [false, true]) func aDeckSavedMeanwhileStays(byABackup: Bool) throws {
+        let root = try makeRoot()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let library = try library("mac", in: root)
+        for id in ["christmas", "easter"] { _ = try save(starter(id: id), in: library, at: 0) }
+        let files = Meanwhile(), theirs = base.addingTimeInterval(10)
+        var mine = starter(id: "easter")
+        mine.title = "Saved since"
+        files.during = { _ = try self.save(mine, in: library, at: 20) }
+        let gone = LampPresentationDeckDeletionLedger(deletedAt: ["christmas": theirs, "easter": theirs])
+        if byABackup {
+            let other = try self.library("other", in: root), backup = root.appendingPathComponent("backup")
+            _ = try save(starter(id: "advent"), in: other, at: 0)
+            for (id, date) in gone.deletedAt { try LampPresentationDeckSync.recordDeletion(of: id, in: other, at: date) }
+            try LampPresentationDeckSync.exportDecks(from: other, to: backup)
+            #expect(try LampPresentationDeckSync.importDecks(from: backup, into: library, fileManager: files).isEmpty)
+        } else {
+            #expect(try LampPresentationDeckSync.applyDeletions(gone, in: library, fileManager: files) == ["christmas"])
+        }
+        #expect(files.during == nil)
+        #expect(try LampPresentationDeckStore(rootURL: library).decks().filter { $0.id != "advent" } == [mine])
+        #expect(try FileManager.default.contentsOfDirectory(
+            atPath: LampPresentationDeckSync.decksDirectory(in: library).path
+        ).sorted() == (byABackup ? ["advent.lampdeck"] : []) + ["deleted-decks.json", "easter.lampdeck"])
+    }
+
     // MARK: - Deleting a deck from a mirror
 
     private final class Refusing: FileManager {

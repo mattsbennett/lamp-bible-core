@@ -99,13 +99,35 @@ public extension LampPresentationDeckStore {
         _ expected: LampFileIdentity, at home: URL, with staged: URL, named name: String,
         moves: LampExclusivePlacement.Moves, displaced: (URL) throws -> Void
     ) throws -> LampExclusivePlacement.Moves.Replacement {
+        try naming(name) { try moves.replace(expected, at: home, with: staged, displaced: displaced) }
+    }
+
+    private static func naming<T>(_ name: String, _ body: () throws -> T) throws -> T {
         do {
-            return try moves.replace(expected, at: home, with: staged, displaced: displaced)
+            return try body()
         } catch let left as LampExclusivePlacement.Moves.LeftHidden {
             throw LampPresentationDeckStoreError.otherVersionHidden(
                 name, filename: left.file.lastPathComponent, folder: left.file.deletingLastPathComponent().path
             )
         }
+    }
+
+    /// Removes a deck's file that a deletion was weighed against, and says
+    /// whether it did. Another version saved there since stays, for the
+    /// deletion to be weighed against that one. One that can't go back to its
+    /// place is kept beside the deck saved there meanwhile.
+    internal func remove(
+        _ found: LampFileIdentity, saying words: Data, at home: URL,
+        moves: LampExclusivePlacement.Moves = .system, fileManager: FileManager = .default
+    ) throws -> Bool {
+        let name = Self.stated(in: words)?.name ?? home.lastPathComponent
+        return try Self.naming(name) {
+            try moves.remove(found, saying: words, at: home, removing: fileManager.removeItem(at:)) { other in
+                guard try keep(other, saying: Data(contentsOf: other), besideDeckAt: home, moves: moves) != nil else {
+                    throw CocoaError(.fileWriteFileExists)
+                }
+            }
+        } == .removed
     }
 
     /// A deck's bytes under a hidden name, and not a deck's, as an ordinary

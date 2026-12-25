@@ -244,6 +244,114 @@ struct LampPresentationDeckKeptTests {
         #expect(try fixture.titles() == ["sunday.lampdeck": "Mine", "sunday.lampdeck.kept": "Theirs"])
     }
 
+    // MARK: - Removing a deck that was looked at
+
+    private enum Meanwhile: CaseIterable { case nothing, saved, savedAlike, gone }
+
+    /// Something happens to the file between the last look and the move, on a
+    /// volume that keeps a file's number when it is renamed, and one like
+    /// exFAT that doesn't.
+    @Test(arguments: Meanwhile.allCases, [true, false])
+    private func aDeckIsRemovedOnlyAsItWasLookedAt(meanwhile: Meanwhile, keepsNumbers: Bool) throws {
+        let fixture = Fixture()
+        defer { fixture.remove() }
+        try fixture.store.save(deck("Agreed"))
+        let home = fixture.home, words = try Data(contentsOf: home), found = try LampFileIdentity(regularFileAt: home)
+        let system = LampExclusivePlacement.Moves.system, first = Once()
+        let theirs = try fixture.store.encoded(deck("Theirs")), later = Date(timeIntervalSince1970: 4_000_000_000)
+        var moves = system
+        moves.plainRename = { from, to in
+            if first.take() {
+                switch meanwhile {
+                case .nothing: break
+                case .saved: try? theirs.write(to: home, options: .atomic)
+                case .savedAlike:
+                    try? words.write(to: home, options: .atomic)
+                    try? FileManager.default.setAttributes([.modificationDate: later], ofItemAtPath: home.path)
+                case .gone: try? FileManager.default.removeItem(at: home)
+                }
+            }
+            guard !keepsNumbers else { return system.plainRename(from, to) }
+            let from = URL(fileURLWithPath: from), to = URL(fileURLWithPath: to)
+            guard let data = try? Data(contentsOf: from) else { return ENOENT }
+            try? data.write(to: to)
+            _ = LampPlatformFile.copyModificationTime(from: from.path, to: to.path)
+            try? FileManager.default.removeItem(at: from)
+            return 0
+        }
+        let stays = meanwhile == .saved || meanwhile == .savedAlike
+        #expect(try fixture.store.remove(found, saying: words, at: home, moves: moves) == !stays)
+        #expect(try fixture.titles() == (stays ? ["sunday.lampdeck": meanwhile == .saved ? "Theirs" : "Agreed"] : [:]))
+        #expect(try FileManager.default.contentsOfDirectory(atPath: fixture.store.decksDirectoryURL.path).count == (stays ? 1 : 0))
+    }
+
+    /// Already another version at the last look, so nothing is moved at all.
+    @Test func aDeckSavedSinceItWasLookedAtIsNotMoved() throws {
+        let fixture = Fixture()
+        defer { fixture.remove() }
+        try fixture.store.save(deck("Agreed"))
+        let words = try Data(contentsOf: fixture.home), found = try LampFileIdentity(regularFileAt: fixture.home)
+        try fixture.store.save(deck("Theirs"))
+        var moves = LampExclusivePlacement.Moves.system
+        moves.plainRename = { _, _ in EIO }
+        #expect(try !fixture.store.remove(found, saying: words, at: fixture.home, moves: moves))
+        #expect(try fixture.titles() == ["sunday.lampdeck": "Theirs"])
+    }
+
+    /// One version comes out in the move, and a second is in the place before
+    /// it can go back.
+    @Test(arguments: [true, false]) func aVersionMovedOutIsKeptOrNamed(hasRoom: Bool) throws {
+        let fixture = Fixture()
+        defer { fixture.remove() }
+        try fixture.store.save(deck("Agreed"))
+        let home = fixture.home, words = try Data(contentsOf: home), found = try LampFileIdentity(regularFileAt: home)
+        let theirs = try fixture.store.encoded(deck("Theirs")), last = try fixture.store.encoded(deck("Last"))
+        let system = LampExclusivePlacement.Moves.system, first = Once()
+        var moves = system
+        moves.plainRename = { from, to in
+            try? theirs.write(to: home, options: .atomic)
+            return system.plainRename(from, to)
+        }
+        moves.rename = { from, to in
+            if first.take() { try? last.write(to: home, options: .atomic) } else if !hasRoom { return EACCES }
+            return system.rename(from, to)
+        }
+        func remove() throws -> Bool { try fixture.store.remove(found, saying: words, at: home, moves: moves) }
+        if hasRoom {
+            #expect(try !remove())
+            #expect(try fixture.titles() == ["sunday.lampdeck": "Last", "sunday.lampdeck.kept": "Theirs"])
+            return
+        }
+        let error = #expect(throws: LampPresentationDeckStoreError.self) { try remove() }
+        let folder = fixture.store.decksDirectoryURL
+        let name = try #require(try FileManager.default.contentsOfDirectory(atPath: folder.path).first { $0.hasPrefix(".") })
+        #expect(try Data(contentsOf: folder.appendingPathComponent(name)) == theirs)
+        #expect(error == .otherVersionHidden("Agreed", filename: name, folder: folder.path))
+        #expect(try fixture.titles()["sunday.lampdeck"] == "Last")
+    }
+
+    /// A volume with neither an exclusive rename nor links, and a removal
+    /// that fails: the deck goes back to its place either way.
+    @Test(arguments: [true, false]) func aDeckThatCannotGoIsPutBack(hasExclusiveMoves: Bool) throws {
+        final class Refusing: FileManager {
+            override func removeItem(at url: URL) throws { throw CocoaError(.fileWriteNoPermission) }
+        }
+        let fixture = Fixture()
+        defer { fixture.remove() }
+        try fixture.store.save(deck("Agreed"))
+        let words = try Data(contentsOf: fixture.home), found = try LampFileIdentity(regularFileAt: fixture.home)
+        var moves = LampExclusivePlacement.Moves.system
+        if !hasExclusiveMoves {
+            moves.rename = { _, _ in ENOTSUP }
+            moves.link = { _, _ in ENOTSUP }
+        }
+        #expect(throws: CocoaError.self) {
+            try fixture.store.remove(found, saying: words, at: fixture.home, moves: moves, fileManager: Refusing())
+        }
+        #expect(try FileManager.default.contentsOfDirectory(atPath: fixture.store.decksDirectoryURL.path) == ["sunday.lampdeck"])
+        #expect(try Data(contentsOf: fixture.home) == words)
+    }
+
     @Test func whatIsSaidNamesTheFile() {
         #expect(LampPresentationDeckStore.keptNotice(of: deck("Easter"), was: "changed elsewhere.", keptAs: []) == nil)
         #expect(LampPresentationDeckStore.keptNotice(of: deck("Easter"), was: "changed elsewhere.", keptAs: ["sunday.lampdeck.kept"])

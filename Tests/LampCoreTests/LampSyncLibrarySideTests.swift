@@ -97,6 +97,35 @@ struct LampSyncLibrarySideTests {
         }
     }
 
+    /// The plan weighed the version it gathered. One saved since waits for
+    /// the next pass to weigh it.
+    @Test(arguments: [false, true]) func aDeckSavedSinceItsDeletionWasWeighedStays(saved: Bool) async throws {
+        let (library, root, workspace) = try makeLibrary()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let store = LampPresentationDeckStore(rootURL: library.rootURL)
+        var deck = LampPresentationDeck(
+            id: "talk", title: "Talk", slides: [.init(layout: .title, blocks: [.init(kind: .title, text: "Talk")])]
+        )
+        let file = try store.save(deck), gathered = try LampSyncContentRevision.digest(forFileAt: file)
+        try LampPresentationDeckSync.recordDeletion(of: "talk", in: library.rootURL)
+        if saved {
+            deck.title = "Edited"
+            try store.save(deck)
+        }
+        func delete() async throws {
+            try await passLibrary(library, workspace: workspace).deleteLocally(
+                "Workspaces/Presentations/talk.lampdeck", agreedDigest: nil, gatheredDigest: gathered,
+                attachment: nil, moduleExportAgreed: false
+            )
+        }
+        if saved {
+            await #expect(throws: LampSyncBundlePass.ChangedDuringPass.self) { try await delete() }
+        } else {
+            try await delete()
+        }
+        #expect(try store.decks().map(\.title) == (saved ? ["Edited"] : []))
+    }
+
     /// A highlight set is *not* one of those: there is one file per set, so
     /// deleting it removes that set and nothing else, which is exactly what
     /// deleting a set on another device means. Refusing it instead left the

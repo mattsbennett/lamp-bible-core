@@ -264,7 +264,7 @@ public enum LampPresentationDeckSync {
         var heard = incoming
 
         let store = LampPresentationDeckStore(rootURL: libraryRoot)
-        var localFiles: [String: URL] = [:]
+        var localFiles: [String: Weighed] = [:]
         var sweptWritings: [String: String] = [:]
         var local: [LampPresentationDeckRevision] = []
         for file in try deckFiles(in: directory, fileManager: fileManager) {
@@ -284,7 +284,7 @@ public enum LampPresentationDeckSync {
                     deletedAt: deletions.deletedAt[deck.id], fileManager: fileManager, log: log
                 )
             }
-            localFiles[deck.id] = file.url
+            localFiles[deck.id] = file.identity.map { Weighed(url: file.url, identity: $0, data: data) }
             if let id = deck.writingID, sweep?.sweeps(id) == true { sweptWritings[deck.id] = id }
             local.append(.init(deck: deck, data: data, modifiedAt: modified))
         }
@@ -295,20 +295,22 @@ public enum LampPresentationDeckSync {
         var removed: [String] = []
         let database = sweptWritings.isEmpty ? nil : try LampDocumentSaveFate.connection(inLibraryAt: libraryRoot)
         for id in plan.deckIDsToDelete {
-            guard let url = localFiles[id] else { continue }
+            guard let file = localFiles[id] else { continue }
+            var isGone = false
             if let writing = sweptWritings[id] {
-                guard try LampAbsentWritings.removing(writing, at: url, sharingFiles: true, in: database, {
-                    try fileManager.removeItem(at: url)
-                }) == nil else {
-                    // A deletion this sweep added isn't one anybody made. Saved,
-                    // it would be published and take the deck from every other
-                    // device. One another device published stands: the deck is
-                    // kept here, and dated past it once its writing is back.
-                    if fromSweep { heard.deletedAt[id] = nil }
-                    continue
-                }
+                if try LampAbsentWritings.removing(writing, at: file.url, sharingFiles: true, in: database, {
+                    isGone = try file.remove(from: store, fileManager: fileManager)
+                }) != nil { isGone = false }
             } else {
-                try fileManager.removeItem(at: url)
+                isGone = try file.remove(from: store, fileManager: fileManager)
+            }
+            guard isGone else {
+                // A deletion this sweep added isn't one anybody made. Saved,
+                // it would be published and take the deck from every other
+                // device. One another device published stands: the deck is
+                // kept here, and dated past it once its writing is back.
+                if fromSweep { heard.deletedAt[id] = nil }
+                continue
             }
             removed.append(id)
         }
@@ -316,6 +318,16 @@ public enum LampPresentationDeckSync {
         // here while the others were read.
         try updateDeletions(in: directory, fileManager: fileManager) { $0.merge(heard) }
         return removed.sorted()
+    }
+
+    /// A deck's file as it was when a deletion was weighed against it.
+    private struct Weighed {
+        let url: URL, identity: LampFileIdentity, data: Data
+
+        /// False where another version was saved there since, which stays.
+        func remove(from store: LampPresentationDeckStore, fileManager: FileManager) throws -> Bool {
+            try store.remove(identity, saying: data, at: url, fileManager: fileManager)
+        }
     }
 
     // A deck's deletion ledger persists even after the upload. Record
@@ -459,6 +471,8 @@ public enum LampPresentationDeckSync {
     public struct DeckFile {
         public let url: URL
         public let modified: Date
+        /// Read before the date, so a file saved in between is another one.
+        var identity: LampFileIdentity?
     }
 
     public static func decksDirectory(in libraryRoot: URL) -> URL {
@@ -475,10 +489,14 @@ public enum LampPresentationDeckSync {
             options: [.skipsHiddenFiles]
         )
         .filter { $0.pathExtension.lowercased() == deckExtension }
-        .compactMap { url in
+        .compactMap { listed in
+            var url = listed
+            let identity = try? LampFileIdentity(regularFileAt: url)
+            // The listing's own can be older than the identity.
+            url.removeAllCachedResourceValues()
             let values = try url.resourceValues(forKeys: Set(keys))
             guard values.isRegularFile == true, values.isSymbolicLink != true else { return nil }
-            return DeckFile(url: url, modified: values.contentModificationDate ?? .distantPast)
+            return DeckFile(url: url, modified: values.contentModificationDate ?? .distantPast, identity: identity)
         }
     }
 
@@ -598,11 +616,12 @@ public extension LampPresentationDeckSync {
 
         // Only decks in their own files: a copy made or renamed by hand is
         // the person's, and neither holds off a newer deck nor goes with one.
-        var local: [LampPresentationDeckRevision] = []
+        var local: [LampPresentationDeckRevision] = [], localFiles: [String: Weighed] = [:]
         for file in try deckFiles(in: destination, fileManager: fileManager) {
             guard let data = try? Data(contentsOf: file.url),
                   let deck = try? LampPresentationDeckStore.decode(data), store.isOwn(file.url, stating: deck.id)
             else { continue }
+            localFiles[deck.id] = file.identity.map { Weighed(url: file.url, identity: $0, data: data) }
             local.append(.init(deck: deck, data: data, modifiedAt: file.modified))
         }
 
@@ -640,7 +659,7 @@ public extension LampPresentationDeckSync {
         // Deleted elsewhere since this copy was last saved.
         for id in plan.deckIDsToDelete {
             do {
-                try store.delete(id: id)
+                _ = try localFiles[id]?.remove(from: store, fileManager: fileManager)
             } catch let refusal as LampPresentationDeckStoreError {
                 leftOut.append(refusal)
             }

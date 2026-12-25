@@ -74,6 +74,12 @@ public struct LampFileIdentity: Codable, Equatable, Sendable {
             && modifiedSeconds == other.modifiedSeconds && modifiedNanoseconds == other.modifiedNanoseconds
     }
 
+    /// As long and as old as `other` was: what a file keeps on a volume that
+    /// numbers it anew when it is renamed.
+    package func isDated(as other: Self) -> Bool {
+        size == other.size && modifiedSeconds == other.modifiedSeconds && modifiedNanoseconds == other.modifiedNanoseconds
+    }
+
     public init(url: URL) throws {
         var info = stat()
         let result = url.withUnsafeFileSystemRepresentation { path in

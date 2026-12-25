@@ -2274,6 +2274,9 @@ public struct LampSyncLibrarySide: LampSyncSourceLibrary {
             )
             return
         }
+        if case .deck(let filename) = LampSyncLocalDeletion.target(of: path) {
+            return try removeDeck(named: filename, expecting: gatheredDigest)
+        }
         guard case .writingDocument = LampSyncLocalDeletion.target(of: path) else {
             return try await deleteLocally(path, moduleExportAgreed: moduleExportAgreed, pictureRecords: pictureRecords)
         }
@@ -2409,18 +2412,25 @@ public struct LampSyncLibrarySide: LampSyncSourceLibrary {
 
     /// Removes a deck's file for a path deleted elsewhere, which names no
     /// deck: only where the ledger, joined before the plan is made, names
-    /// the one the file states. The dates are the file plan's to weigh.
-    private func removeDeck(named filename: String) throws {
+    /// the one the file states. The dates are the file plan's to weigh, for
+    /// the version with this `digest`. Another waits for the next pass.
+    private func removeDeck(named filename: String, expecting digest: String? = nil) throws {
         let url = deckStore.decksDirectoryURL.appendingPathComponent(filename)
         guard fileManager.fileExists(atPath: url.path) else { return }
-        let stated = LampPresentationDeckStore.stated(in: try Data(contentsOf: url))
+        let found = try LampFileIdentity(regularFileAt: url), data = try Data(contentsOf: url)
+        guard digest.map({ LampSyncContentRevision.digest(for: data) == $0 }) ?? true else {
+            throw LampSyncBundlePass.ChangedDuringPass()
+        }
+        let stated = LampPresentationDeckStore.stated(in: data)
         let ledger = try LampPresentationDeckSync.deletions(in: library.rootURL, fileManager: fileManager)
         let own = stated.map { deckStore.isOwn(url, stating: $0.id) } ?? false
         let change = LampPresentationDeckFileChange.pathDeletion(ledgerNames: stated.map { ledger.names($0.id) } ?? false)
         guard change.action(over: own ? .own : .another(stated)) == .remove else {
             throw PassError.anotherDeckIsHere(stated?.name, here: here)
         }
-        try fileManager.removeItem(at: url)
+        guard try deckStore.remove(found, saying: data, at: url, fileManager: fileManager) else {
+            throw LampSyncBundlePass.ChangedDuringPass()
+        }
     }
 
     private func removeFile(named filename: String, from directory: URL) throws {
