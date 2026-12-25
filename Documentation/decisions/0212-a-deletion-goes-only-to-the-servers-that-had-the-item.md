@@ -27,7 +27,10 @@ Each name keeps the time of its own removal, because a server keeps a copy
 written after the time it is told. A file removed for one server and then again
 after another's copy came down has two times. At the later, the first server
 would lose a copy saved there in between, which this device never saw. At the
-earlier, the second would send back what was just removed.
+earlier, the second would send back what was just removed. The first keeps its
+own time only where the file records show that the other had the file. If the app
+was killed after the other's copy came down and before the records were saved,
+nothing shows it, and the first server is told the later time.
 
 Two accounts can share an address, and so its file records. A removal is for an
 address and an account, and the records keep, in the same file, whose they are:
