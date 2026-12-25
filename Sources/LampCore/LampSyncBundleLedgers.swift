@@ -197,7 +197,7 @@ extension LampSyncBundleLedgers {
             // but it is a reason not to pretend a deletion was applied.
             let incoming = try? LampPersonalDeletionLedger.decode(data)
             if let incoming {
-                try await library.mergePersonalDeletionLedger(incoming)
+                try await library.mergePersonalDeletionLedger(incoming, forSync: true)
                 let removed = try await library.applyLedgerReportingRemovals()
                 applied.removedModuleWritings = removed.moduleWritings
                 removals?.note(removed.items)

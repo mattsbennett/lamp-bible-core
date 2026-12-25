@@ -307,32 +307,397 @@ struct OneBadPictureLinkTests {
     }
 
     /// The other way round, the server has the shorter list.
-    @Test func aShorterListOnTheServerIsNoConflict() async throws {
+    @Test(arguments: [true, false]) func aShorterListOnTheServerIsNoConflict(theFileIsHere: Bool) async throws {
         try await pair { a, b in
-            for client in [a, b] { _ = try place("sun.png", on: client) }
+            var files: [URL] = []
+            for client in [a, b] { files.append(try place("sun.png", on: client)) }
             try await save("w", Fault.missingLinked.text, media: "[\(Self.sun)]", at: start + 10, on: a)
             for client in [a, b] { try await pass(client) }
             var row = try #require(try serverRow(in: a.store))
             row.mediaJSON = "[]"
             try await seed([row], in: a.store)
+            if !theFileIsHere {
+                for file in files { try FileManager.default.removeItem(at: file) }
+                for path in a.store.paths where path.contains("sun.png") {
+                    try await a.store.delete(path: path, condition: .ifRevision(#require(try await a.store.revision(path: path))))
+                }
+            }
             for client in [a, b] { try await pass(client) }
             #expect(try await a.library.personalDevotional(id: "w")?.mediaJSON?.contains("sun.png") == true)
+            try await quiet(a, b)
         }
     }
 
-    /// A picture only one copy lists, with no link to it, is still a difference.
-    @Test func aListedPictureNothingLinksToIsStillAConflict() async throws {
+    /// Only the entry a link would be given anyway makes no difference.
+    @Test(arguments: [
+        ("[]", #"[\#(sun),{"id":"extra","type":"image","filename":"sun.png","caption":"Dawn"}]"#),
+        ("[]", sun.replacingOccurrences(of: "{", with: #"[{"caption":"Dawn","#) + "]"),
+        (#"{"pic":"sun.png"}"#, #"{"pic":"moon.png"}"#),
+    ]) func aListThatSaysMoreIsStillAConflict(here: String, there: String) async throws {
         try await pair { a, _ in
             _ = try place("sun.png", on: a)
             try await save("w", Fault.missingLinked.text, media: "[]", at: start + 10, on: a)
             try await pass(a)
             var row = try #require(try serverRow(in: a.store))
-            row.mediaJSON = "[\(Self.sun),{\"id\":\"extra\",\"type\":\"image\",\"filename\":\"sun.png\",\"caption\":\"Dawn\"}]"
+            try await save("w", Fault.missingLinked.text, media: here, at: start + 10, on: a)
+            row.mediaJSON = there
             try await seed([row], in: a.store)
             _ = try await a.pass()
             #expect(try await a.library.pendingSyncConflicts().count == 1)
         }
     }
+
+    // MARK: - A version this device hasn't seen
+
+    /// What this device did between saving the words that can't go out and
+    /// the pass that first meets the other device's version.
+    nonisolated enum Before: CaseIterable, Sendable { case nothing, aPass, aPassAndARelaunch }
+
+    /// The words another device's copy of "w" was set aside with here.
+    private func copyAside(_ client: Client) async throws -> String? {
+        let conflicts = try await client.library.pendingSyncConflicts()
+        #expect(conflicts.count <= 1)
+        guard let conflict = conflicts.first,
+              case .devotional(_, let theirs) = try await client.library.syncConflictCopies(id: conflict.id) else { return nil }
+        return theirs.content
+    }
+
+    /// Later passes find nothing to do and leave the file on the server alone.
+    private func settled(_ client: Client, _ place: Place) async throws {
+        try await client.expectQuietPass()
+        let reads = client.store.reads(of: place.path), downloads = client.store.downloads(of: place.path)
+        for _ in 1...2 { try await client.expectQuietPass() }
+        #expect(client.store.reads(of: place.path) == reads)
+        #expect(client.store.downloads(of: place.path) == downloads)
+    }
+
+    /// The file made here repeats the other device's row. With every other
+    /// writing the same on both, its time included, it is the server's to the
+    /// byte, and that row was never merged.
+    @Test(arguments: [20, 11].flatMap { second in Before.allCases.map { (second, $0) } }, Place.allCases)
+    func aVersionNeverSeenHereIsSetAside(_ history: (second: Int, before: Before), in place: Place) async throws {
+        let (second, before) = history
+        try await pair(place) { a, b in
+            for id in ["w", "x"] { try await save(id, "First", in: place, at: start + 10, on: a) }
+            for client in [a, b] { try await pass(client) }
+            try await save(.missingLinked, in: place, at: start + 11, on: a)
+            if before != .nothing { try await pass(a, held: ["w"]) }
+            // Alone here, so the files are the same, and later beside another
+            // change of theirs.
+            try await save("w", "Theirs", in: place, at: start + second, on: b)
+            try await pass(b)
+            _ = try await a.pass(through: before == .aPassAndARelaunch ? a.library.rootURL : nil)
+            #expect(try await copyAside(a) == "Theirs")
+            try await settled(a, place)
+            for id in ["w", "x"] { try await save(id, "Theirs again", in: place, at: start + 25, on: b) }
+            try await pass(b)
+            _ = try await a.pass(through: before == .aPassAndARelaunch ? a.library.rootURL : nil)
+            #expect(try await copyAside(a) == "Theirs again")
+            #expect(try await words(a, place) == ["w": Fault.missingLinked.text, "x": "Theirs again"])
+            #expect(try serverRow("w", place, in: a.store)?.contentJSON == "Theirs again")
+            try await settled(a, place)
+
+            try await save("w", "Mended", in: place, at: start + 30, on: a)
+            _ = try await a.pass()
+            try await pass(b)
+            #expect(try await words(b, place)["w"] == "Mended")
+            #expect(try await copyAside(a) == "Theirs again")
+            try await quiet(a, b)
+        }
+    }
+
+    /// One pass takes in what they changed at the same time.
+    @Test(arguments: [20, 11], Place.allCases)
+    func whatChangedBesideAVersionNeverSeenComesInWithIt(second: Int, in place: Place) async throws {
+        try await pair(place) { a, b in
+            for id in ["w", "x"] { try await save(id, "First", in: place, at: start + 10, on: a) }
+            for client in [a, b] { try await pass(client) }
+            try await save(.missingLinked, in: place, at: start + 11, on: a)
+            for id in ["w", "x", "y"] { try await save(id, "Theirs", in: place, at: start + second, on: b) }
+            try await pass(b)
+            _ = try await a.pass()
+            #expect(try await words(a, place) == ["w": Fault.missingLinked.text, "x": "Theirs", "y": "Theirs"])
+            #expect(try await copyAside(a) == "Theirs")
+            try await settled(a, place)
+        }
+    }
+
+    /// Another writing's time is enough to make the two files differ.
+    @Test(arguments: [20, 11], Place.allCases)
+    func aVersionNeverSeenIsSetAsideWhereAnotherWritingsTimeDiffers(second: Int, in place: Place) async throws {
+        try await pair(place) { a, b in
+            for id in ["w", "x"] { try await save(id, "First", in: place, at: start + 10, on: a) }
+            for client in [a, b] { try await pass(client) }
+            try await save(.missingLinked, in: place, at: start + 11, on: a)
+            try await save("x", "Same", in: place, at: start + 12, on: a)
+            try await save("w", "Theirs", in: place, at: start + second, on: b)
+            try await save("x", "Same", in: place, at: start + 13, on: b)
+            try await pass(b)
+            _ = try await a.pass()
+            #expect(a.lastOutcome?.alreadyInStep.contains(place.path) == false)
+            #expect(try await words(a, place) == ["w": Fault.missingLinked.text, "x": "Same"])
+            #expect(try await copyAside(a) == "Theirs")
+            #expect(try serverRow("w", place, in: a.store)?.contentJSON == "Theirs")
+            try await settled(a, place)
+        }
+    }
+
+    /// Both devices began a writing under one ID, before or after they had
+    /// a file between them.
+    @Test(arguments: [true, false], Place.allCases)
+    func aWritingNewOnBothSidesIsSetAside(sharesAFile: Bool, in place: Place) async throws {
+        func work(_ a: Client, _ b: Client) async throws {
+            try await save("w", "Theirs", in: place, at: start + 20, on: b)
+            try await pass(b)
+            try await save(.missingLinked, in: place, at: start + 11, on: a)
+            _ = try await a.pass()
+            #expect(try await words(a, place) == ["w": Fault.missingLinked.text])
+            #expect(try await copyAside(a) == "Theirs")
+            #expect(try serverRow("w", place, in: a.store)?.contentJSON == "Theirs")
+            try await settled(a, place)
+        }
+        if sharesAFile { return try await pair(place, work) }
+        let a = try Client(), b = try Client(sharing: a.store)
+        defer { a.remove(); b.remove() }
+        if place == .module {
+            for client in [a, b] {
+                try await client.library.createEditableModule(kind: .devotional, name: "Daily", id: "daily", renamedAt: 1)
+            }
+        }
+        try await work(a, b)
+    }
+
+    /// With the words of every other writing going out as written, those
+    /// under a list that can't be read still wait.
+    @Test(arguments: [20, 11], Place.allCases)
+    func aVersionNeverSeenIsSetAsideOnceWordsGoOutAsWritten(second: Int, in place: Place) async throws {
+        try await asWritten {
+            try await pair(place) { a, b in
+                try await save("w", "First", in: place, at: start + 10, on: a)
+                for client in [a, b] { try await pass(client) }
+                try await save(.unreadableList, in: place, at: start + 11, on: a)
+                try await save("w", "Theirs", in: place, at: start + second, on: b)
+                try await pass(b)
+                _ = try await a.pass()
+                #expect(try await words(a, place) == ["w": Fault.unreadableList.text])
+                #expect(try await copyAside(a) == "Theirs")
+                try await settled(a, place)
+            }
+        }
+    }
+
+    nonisolated enum Stop: CaseIterable, Sendable { case afterTheExport, atTheDownload, afterTheMerge }
+
+    /// Wherever a pass stops, the next one merges the version it met.
+    @Test(arguments: Stop.allCases, Place.allCases)
+    func aStoppedPassLeavesTheVersionToTheNext(_ stop: Stop, in place: Place) async throws {
+        try await pair(place) { a, b in
+            for id in ["w", "x"] { try await save(id, "First", in: place, at: start + 10, on: a) }
+            for client in [a, b] { try await pass(client) }
+            let agreed = a.record(place.path)
+            try await save(.missingLinked, in: place, at: start + 11, on: a)
+            try await save("w", "Theirs", in: place, at: start + 20, on: b)
+            try await pass(b)
+            // In a task of its own, so that the rest of the test isn't cancelled.
+            await Task {
+                func cancel() { withUnsafeCurrentTask { $0?.cancel() } }
+                if stop == .atTheDownload {
+                    a.store.beforeDownload(place.path) { cancel(); throw CancellationError() }
+                }
+                _ = try? await LampSyncLibrarySide.$beforeMergeExport.withValue(stop == .afterTheMerge ? { _ in
+                    cancel()
+                    throw CancellationError()
+                } : nil) {
+                    try await a.pass(whileGathering: stop == .afterTheExport ? { cancel() } : nil)
+                }
+            }.value
+            #expect(a.record(place.path) == agreed)
+            #expect(try await copyAside(a) == (stop == .afterTheMerge ? "Theirs" : nil))
+            _ = try await a.pass()
+            #expect(try await words(a, place) == ["w": Fault.missingLinked.text, "x": "First"])
+            #expect(try await copyAside(a) == "Theirs")
+            try await settled(a, place)
+        }
+    }
+
+    /// The same words saved again elsewhere are nothing to merge.
+    @Test(arguments: Place.allCases) func theSameWordsFromElsewhereNeedNoMerge(in place: Place) async throws {
+        try await pair(place) { a, b in
+            try await save(.anotherWriting, in: place, at: start + 11, on: a)
+            try await save(.anotherWriting, in: place, at: start + 20, on: b)
+            try await asWritten { try await pass(b) }
+            try await pass(a)
+            #expect(a.lastOutcome?.alreadyInStep.contains(place.path) == true)
+            #expect(a.lastOutcome?.reconciled == [])
+            #expect(try await a.library.isWritingWaiting("w", inModule: place.moduleID) == false)
+            try await quiet(a, b)
+        }
+    }
+
+    /// Deleted elsewhere before any pass had met the words here. They were
+    /// saved without the other device seeing them, as after such a pass.
+    @Test(arguments: [true, false], Place.allCases)
+    func aDeletionMadeBeforeTheFirstPassLeavesTheWords(savedThereFirst: Bool, in place: Place) async throws {
+        try await pair(place) { a, b in
+            // As the person saves them, which the deletion ledger records.
+            func save(_ id: String, _ text: String, at second: Int, on client: Client) async throws {
+                try await client.library.savePersonalDevotional(writing(id, text, in: place, at: start + second))
+            }
+            try await at(10) {
+                for id in ["w", "x"] { try await save(id, "First", at: 10, on: a) }
+                for client in [a, b, a] { try await pass(client) }
+            }
+            try await at(11) {
+                try await save("w", Fault.missingLinked.text, at: 11, on: a)
+                try await save("x", "Offline", at: 11, on: a)
+            }
+            if savedThereFirst {
+                try await at(20) {
+                    try await save("w", "Theirs", at: 20, on: b)
+                    try await pass(b)
+                }
+            }
+            try await at(100_000) {
+                for id in ["w", "x"] { try await delete(id, place, on: b) }
+                try await pass(b)
+                for _ in 1...2 {
+                    try await pass(a, held: ["w"])
+                    #expect(a.lastResult?.heldWritings.map(\.onServer) == [LampWritingPictureFault.ServerCopy.none])
+                }
+                // What could have gone out gives way to the later deletion.
+                #expect(try await words(a, place) == ["w": Fault.missingLinked.text])
+                try await pass(b)
+                #expect(try await words(b, place) == [:])
+                #expect(try serverRow("w", place, in: a.store) == nil)
+                try await quiet(a, b)
+            }
+        }
+    }
+
+    /// The same where the whole module was deleted. The words are rescued.
+    @Test func aModuleDeletedBeforeTheFirstPassLeavesTheWords() async throws {
+        try await pair(.module) { a, b in
+            func save(_ id: String, _ text: String, at second: Int) async throws {
+                try await a.library.savePersonalDevotional(writing(id, text, in: .module, at: start + second))
+            }
+            try await at(10) {
+                for id in ["w", "x"] { try await save(id, "First", at: 10) }
+                for client in [a, b, a] { try await pass(client) }
+            }
+            try await at(11) {
+                try await save("w", Fault.anotherWriting.text, at: 11)
+                try await save("x", "Offline", at: 11)
+            }
+            try await at(100_000) {
+                try await b.library.deleteEditableModule(id: "daily")
+                _ = try await b.pass()
+                _ = try await a.pass()
+                #expect(try await a.library.editableModule(id: "daily") == nil)
+                let left = try await words(a).values.sorted()
+                #expect(left == [Fault.anotherWriting.text])
+                try await pass(a, held: ["w"])
+                try await quiet(a, b)
+            }
+        }
+    }
+
+    /// Where the picture turns up: here once both versions have met, or on
+    /// the server with theirs.
+    nonisolated enum Arrival: CaseIterable, Sendable { case here, onTheServer }
+
+    /// Words held for want of a file are whole again when it arrives, with no
+    /// save to say so. They don't go over a later version they have met. One
+    /// of the same second is an even disagreement: both devices keep their
+    /// own words and have the other's aside.
+    @Test(arguments: [(20, true), (20, false), (11, true), (11, false)], Arrival.allCases)
+    func aPictureArrivingSendsNothingOverTheirVersion(
+        _ history: (second: Int, passedFirst: Bool), at arrival: Arrival
+    ) async throws {
+        try await arrivesAfterTheirs(history, arrival, in: .collection)
+        try await arrivesAfterTheirs(history, arrival, in: .module)
+    }
+
+    private func arrivesAfterTheirs(
+        _ history: (second: Int, passedFirst: Bool), _ arrival: Arrival, in place: Place
+    ) async throws {
+        try await pair(place) { a, b in
+            let theirs = "Theirs ![Sun](lamp-media://w/sun.png)"
+            try await save("w", "First", in: place, at: start + 10, on: a)
+            for client in [a, b] { try await pass(client) }
+            try await save(.missingLinked, in: place, at: start + 11, on: a)
+            if history.passedFirst { try await pass(a, held: ["w"]) }
+            try await save("w", arrival == .here ? "Theirs" : theirs, in: place, at: start + history.second, on: b)
+            if arrival == .onTheServer {
+                // Theirs goes out with its picture, which comes down with it.
+                _ = try self.place("sun.png", on: b)
+            }
+            try await pass(b)
+            _ = try await a.pass()
+            let aside = arrival == .here ? "Theirs" : theirs
+            #expect(try await copyAside(a) == aside)
+            if arrival == .here { _ = try self.place("sun.png", on: a) }
+            for _ in 1...2 { for client in [a, b] { _ = try await client.pass() } }
+
+            #expect(try await copyAside(a) == aside)
+            #expect(try await words(a, place)["w"] == Fault.missingLinked.text)
+            #expect(try await words(b, place)["w"] == aside)
+            #expect(try Data(contentsOf: a.library.rootURL.appendingPathComponent("Media/Devotionals/w/sun.png")) == Data("sun".utf8))
+            let sent = try serverRow("w", place, in: a.store)?.contentJSON
+            if history.second == 20 {
+                #expect(sent == aside)
+                #expect(try await copyAside(b) == nil)
+            } else {
+                #expect(sent == Fault.missingLinked.text)
+                #expect(try await copyAside(b) == Fault.missingLinked.text)
+            }
+            try await quiet(a, b)
+        }
+    }
+
+    /// What isn't an entry can't be sent on or left out, so the writing waits
+    /// with its list as it is.
+    @Test(arguments: [#"["sun.png",\#(sun)]"#, "[null]", "[1]"], Place.allCases)
+    func aListHoldingWhatIsNoEntryIsKeptWhole(list: String, in place: Place) async throws {
+        try await pair(place) { a, b in
+            _ = try self.place("sun.png", on: a)
+            try await save("w", Fault.missingLinked.text, media: list, in: place, at: start + 10, on: a)
+            try await pass(a, held: ["w"])
+            #expect(a.lastResult?.heldWritings.first?.reason == .unreadableList)
+            #expect(try serverRow("w", place, in: a.store) == nil)
+            #expect(try await a.library.storedWriting(moduleID: place.moduleID, id: "w")?.mediaJSON == list)
+
+            // One like it on the server is taken in and goes back as it came.
+            var row = Row(id: "x", moduleID: place.publishedID, title: "x", contentJSON: "Theirs", created: start, lastModified: start + 20)
+            row.mediaJSON = list
+            try await seed([row], place, in: a.store)
+            try await save("fine", "Fine", in: place, at: start + 20, on: a)
+            _ = try await a.pass()
+            #expect(try serverRow("x", place, in: a.store)?.mediaJSON == list)
+            #expect(try serverRow("fine", place, in: a.store)?.contentJSON == "Fine")
+        }
+    }
+
+    #if canImport(Darwin)
+    /// Foundation reads this number here as an infinity, and stops the app if
+    /// asked to write it.
+    @Test func aListWithANumberOutOfRangeIsNeverWrittenBack() throws {
+        let client = try Client()
+        defer { client.remove() }
+        let list = #"[{"id":"pic","type":"image","filename":"sun.png","mimeType":"image/png","size":-1e999}]"#
+        let own = writing("w", Fault.missingLinked.text, media: list, at: start)
+        #expect(LampMediaReference.list(fromJSON: list).isEmpty)
+        #expect(throws: LampWebDAVCompatibilityError.self) { try LampPersonalWritingFile.rowAsWritten(for: own) }
+        #expect(throws: LampPortableDevotionalMedia.MetadataError.self) {
+            try LampPortableDevotionalMedia.appending(
+                .init(type: .image, filename: "moon.png", mimeType: "image/png"), to: list
+            )
+        }
+        _ = try place("sun.png", on: client)
+        let files = LampRescueFiles(root: client.library.rootURL, staging: client.root, beforeMoving: nil)
+        defer { files.discardUncommittedCopies() }
+        #expect(try LampModuleRescue.copyWriting(own, using: files).droppedPictures)
+    }
+    #endif
 
     /// The person still has a later copy to choose about, so finding the
     /// picture doesn't undo the deletion made after it.

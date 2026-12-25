@@ -2,7 +2,8 @@ import GRDB
 import LampModuleKit
 
 /// Writings whose words here aren't on the server: the last file sync made
-/// held them back for a picture link or list (`LampLibrary.writingsForSync`).
+/// held them back for a picture link or list (`LampLibrary.writingsForSync`),
+/// or would have, had a deletion made elsewhere not come first.
 ///
 /// Such words can wait for weeks, and meanwhile every other device shows an
 /// earlier version, or none. A save or a deletion made there was made without

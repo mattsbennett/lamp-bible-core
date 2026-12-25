@@ -94,13 +94,16 @@ public extension LampMediaReference {
     /// One entry this Lamp cannot read — a media type a later one knows —
     /// costs its own picture and no others. Decoding the array in one go
     /// made a single bad entry blank the lot, which is a fault we have
-    /// already shipped once.
+    /// already shipped once. One that isn't an entry at all, a bare string or
+    /// a null, is skipped before it is written, which `try?` can't stop from
+    /// raising. So is one with an infinity in it.
     static func list(fromJSON json: String?) -> [LampMediaReference] {
         guard let json, let data = json.data(using: .utf8),
               let entries = (try? JSONSerialization.jsonObject(with: data)) as? [Any]
         else { return [] }
         return entries.compactMap { entry in
-            guard let body = try? JSONSerialization.data(withJSONObject: entry) else { return nil }
+            guard let entry = entry as? [String: Any], JSONSerialization.isValidJSONObject(entry),
+                  let body = try? JSONSerialization.data(withJSONObject: entry) else { return nil }
             return try? JSONDecoder().decode(LampMediaReference.self, from: body)
         }
     }

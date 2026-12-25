@@ -692,6 +692,7 @@ public struct LampSyncLibraryPass {
                     }
                 }
                 files.fetchedMedia = learned.fetchedMedia
+                files.repeatsUnmergedRows = passLibrary.gathered.repeatsUnmergedRows
                 files.installedWithoutAgreement = { installedWithoutAgreement.insert(LampExactID($0)) }
                 return files
             },

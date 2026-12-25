@@ -1419,10 +1419,10 @@ struct LampModuleRescueTests {
         }
     }
 
-    private func myDraft() -> LampDevotional {
+    private func myDraft(_ content: String? = nil) -> LampDevotional {
         let mine = LampPersonalModule.writing
         return LampDevotional(id: "original", moduleID: mine.id, moduleName: mine.name,
-                              title: "Dawn", content: dawn().content)
+                              title: "Dawn", content: content ?? dawn().content)
     }
 
     private func draftDeck(_ a: Client) throws -> LampPresentationDeck {
@@ -1758,7 +1758,8 @@ struct LampModuleRescueTests {
             let deck = try draftDeck(a)
             let path = try LampSyncFolderLayout.deckPath(deckID: deck.id)
             let store = LampPresentationDeckStore(rootURL: a.library.rootURL)
-            try await a.library.savePersonalDevotional(myDraft())
+            // Words with a missing picture would stay through the deletion.
+            try await a.library.savePersonalDevotional(myDraft("Dawn"))
             var decks = LampPresentationDeckDeletionLedger()
             decks.record(deck.id, at: Date(timeIntervalSince1970: Double(deletion) / 1_000))
             // A deck uploaded after the deletion is swept just past that write.

@@ -2291,9 +2291,10 @@ struct SyncModelConformanceTests {
         try conform("fetchedForMerge") { f in
             func digest(_ field: String) -> String? { field == "-" ? nil : "digest-\(field)" }
             let found = LampSyncBundlePass.fetchedForMerge(
-                fetched: digest(f[0]), held: digest(f[1]), lastUpload: digest(f[2])
+                fetched: digest(f[0]), held: digest(f[1]), lastUpload: digest(f[2]),
+                repeatsUnmerged: f[3] == "true"
             )
-            return "\(found)" == f[3]
+            return "\(found)" == f[4]
         }
         try conform("formatFourMoveStep") { f in
             let outcome: LampSyncConditionalWrite.Outcome = switch f[1] {

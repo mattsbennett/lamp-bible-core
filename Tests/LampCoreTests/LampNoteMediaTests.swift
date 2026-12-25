@@ -552,6 +552,9 @@ struct LampNoteMediaTests {
         #expect(list.map(\.id) == ["A", "C"])
         #expect(LampMediaReference.list(fromJSON: nil).isEmpty)
         #expect(LampMediaReference.list(fromJSON: "not json").isEmpty)
+        let good = #"{"id":"A","type":"image","filename":"a.png","mimeType":"image/png"}"#
+        #expect(LampMediaReference.list(fromJSON: #"["sun.png",\#(good)]"#).map(\.id) == ["A"])
+        for none in ["[null]", "[1]", "[[]]", "[true]"] { #expect(LampMediaReference.list(fromJSON: none).isEmpty) }
     }
 
     /// Where a notes module's picture travels, and that the two shapes under

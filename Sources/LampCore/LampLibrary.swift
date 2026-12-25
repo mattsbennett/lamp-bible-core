@@ -12235,9 +12235,16 @@ public actor LampLibrary {
     /// Takes in another device's record; for each item, the later save and the
     /// later deletion are kept.
     public func mergePersonalDeletionLedger(_ incoming: LampPersonalDeletionLedger) throws {
+        try mergePersonalDeletionLedger(incoming, forSync: false)
+    }
+
+    /// `forSync` where `incoming` is the server's, whose deletions are about
+    /// to be applied (`noteWordsNeverSent`).
+    func mergePersonalDeletionLedger(_ incoming: LampPersonalDeletionLedger, forSync: Bool) throws {
         let queue = try openUserDatabase()
         let renamed = try highlightSetRenamings()
         try queue.write { db in
+            if forSync { try noteWordsNeverSent(db, before: incoming) }
             for (kind, entries) in incoming.entries {
                 for (key, entry) in entries {
                     let key = Self.renamingSet(in: key, kind: kind, by: renamed)
@@ -12252,6 +12259,34 @@ public actor LampLibrary {
             // phone, for the same reason.
             try Self.moveRenamedSetKeys(db, by: renamed)
         }
+    }
+
+    /// Records as waiting the words `incoming` would delete that can't go out
+    /// and that no pass has met yet, since only a pass's export records them.
+    /// Whoever deleted the writing could have seen them only if the record
+    /// here, before the two are joined, names the save theirs does.
+    private func noteWordsNeverSent(_ db: Database, before incoming: LampPersonalDeletionLedger) throws {
+        let deleted = incoming.entries(of: .devotional).filter { $0.value.deletedAt != nil }
+        guard !deleted.isEmpty else { return }
+        for row in try Row.fetchAll(db, sql: """
+            SELECT id, module_id, last_modified FROM personal_devotionals
+            WHERE id NOT IN (SELECT id FROM waiting_writings)
+            """) {
+            let id: String = row["id"]
+            guard let theirs = deleted[id] else { continue }
+            let ours = try LampPersonalLedgerStore.entry(db, .devotional, id) ?? .init()
+            guard ours.presentSince != theirs.presentSince,
+                  ours.merged(with: theirs).isDeleted(itemModified: row["last_modified"]),
+                  let writing = try storedWriting(db, moduleID: row["module_id"], id: id),
+                  !goesOut(writing) else { continue }
+            try LampWaitingWritings.add(db, [LampExactID(id)])
+        }
+    }
+
+    /// Whether the next file for sync can hold this writing as it is here.
+    private func goesOut(_ writing: LampDevotional) -> Bool {
+        if (try? LampPersonalWritingFile.row(for: writing, normalizingMediaIn: rootURL)) != nil { return true }
+        return LampSyncLibrarySide.publishesWritingsAsWritten && (try? LampPersonalWritingFile.rowAsWritten(for: writing)) != nil
     }
 
     private static func joinLedgerEntry(
@@ -13736,6 +13771,7 @@ public actor LampLibrary {
         let held: [LampWritingPictureFault]
         let passedOn: [LampWritingPictureFault]
         let unsent: Set<LampExactID>
+        let waits: Bool
     }
 
     private struct ServerWritingRows {
@@ -13767,6 +13803,8 @@ public actor LampLibrary {
         /// Any not in the file as saved here: `held`, those another device
         /// deleted or saved later, and any saved again with the same words.
         var unsent: Set<LampExactID> = []
+        /// Whether any of those has other words here than the server has.
+        var waits = false
     }
 
     /// A writings file for sync, `editableID` nil for My Writing.
@@ -13817,7 +13855,7 @@ public actor LampLibrary {
             let rows = mixed.asked.isEmpty ? [:] : try await serverRows(mixed.asked)
             if rows == mixed.rows {
                 personalArchives[key]?.editable?.pending.formUnion(pending)
-                return SyncWritings(bytes: known.bytes, held: mixed.held, passedOn: mixed.passedOn, unsent: mixed.unsent)
+                return SyncWritings(bytes: known.bytes, held: mixed.held, passedOn: mixed.passedOn, unsent: mixed.unsent, waits: mixed.waits)
             }
         } else if waited.apart.isEmpty {
             do {
@@ -13907,12 +13945,12 @@ public actor LampLibrary {
                 editable: editableID == nil ? nil : EditableExport(digest: digest, versions: sent, pending: waiting),
                 mixed: MixedWritings(
                     asWritten: asWritten, digest: digest, apart: waited.apart, asked: asked, rows: server,
-                    held: held, passedOn: passedOn, unsent: unsent
+                    held: held, passedOn: passedOn, unsent: unsent, waits: !waits.isEmpty
                 ),
                 sending: waited.ids.subtracting(waits)
             )
         }
-        return SyncWritings(bytes: bytes, held: held, passedOn: passedOn, unsent: unsent)
+        return SyncWritings(bytes: bytes, held: held, passedOn: passedOn, unsent: unsent, waits: !waits.isEmpty)
     }
 
     private func waitingWritings(inModule moduleID: String) throws -> LampWaitingWritings.Held {

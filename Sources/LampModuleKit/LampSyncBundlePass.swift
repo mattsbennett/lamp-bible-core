@@ -295,6 +295,10 @@ public struct LampSyncBundlePass {
         /// A module can need an attachment to re-export before its planned
         /// download. Accept the same response once the library has placed it.
         package var fetchedMedia: ((String) -> (url: URL, revision: String?, digest: String)?)?
+        /// Whether the file held at this path repeats rows of the server's
+        /// that this device hasn't merged and that differ from its own. Such
+        /// a file can be the server's to the byte with nothing agreed.
+        package var repeatsUnmergedRows: ((String) -> Bool)?
         /// Report an install whose local digest stops repeat offers even
         /// though the server may never have taken them. Records can be
         /// saved even when the bundle update throws and returns no outcome.
@@ -1507,7 +1511,8 @@ public struct LampSyncBundlePass {
             }
             switch Self.fetchedForMerge(
                 fetched: fetched, held: local[path]?.digest,
-                lastUpload: records.record(path, in: source)?.uploadedDigest
+                lastUpload: records.record(path, in: source)?.uploadedDigest,
+                repeatsUnmerged: gathered.repeatsUnmergedRows?(path) == true
             ) {
             case .inStep:
                 guard let held = local[path] else { continue }
@@ -1672,10 +1677,14 @@ public struct LampSyncBundlePass {
     /// a revision this client recorded can be lost, as when a path is
     /// renamed, and then a change here would otherwise be merged with its
     /// own past, which for a file kept by its date can lose it.
+    /// A copy that is the one held here is agreed only if it holds nothing
+    /// new to this client (`repeatsUnmerged`).
     /// (`Verification/SyncMerge.lean`: `fetchedForMerge`.)
-    static func fetchedForMerge(fetched: String?, held: String?, lastUpload: String?) -> FetchedForMerge {
+    static func fetchedForMerge(
+        fetched: String?, held: String?, lastUpload: String?, repeatsUnmerged: Bool
+    ) -> FetchedForMerge {
         guard let fetched else { return .merge }
-        if fetched == held { return .inStep }
+        if fetched == held { return repeatsUnmerged ? .merge : .inStep }
         if fetched == lastUpload { return .ours }
         return .merge
     }

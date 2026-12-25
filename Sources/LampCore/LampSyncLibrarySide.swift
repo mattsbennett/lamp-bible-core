@@ -184,6 +184,13 @@ public struct LampSyncLibrarySide: LampSyncSourceLibrary {
             lock.withLock { exports[LampExactID(path)]?.unsent.isEmpty == false }
         }
 
+        /// Whether the latest export repeats rows, or leaves them out, over
+        /// other words here, from a copy this device hasn't merged. Agreeing
+        /// that copy would then count another device's version as seen.
+        func repeatsUnmergedRows(at path: String) -> Bool {
+            lock.withLock { unverified.contains(LampExactID(path)) && exports[LampExactID(path)]?.waits == true }
+        }
+
         /// Whether what an export repeats of the server's file was read at the
         /// revision this device last agreed.
         func serverRows(at path: String, areVerified: Bool) {
@@ -560,7 +567,7 @@ public struct LampSyncLibrarySide: LampSyncSourceLibrary {
     /// runs first, this side loses the IDs of the writings already removed
     /// and a later module deletion leaves their media folders behind.
     public func applyPersonalDeletionLedger(_ incoming: LampPersonalDeletionLedger) async throws {
-        try await library.mergePersonalDeletionLedger(incoming)
+        try await library.mergePersonalDeletionLedger(incoming, forSync: true)
         gathered.appliedLedger(removing: try await library.applyLedgerReportingRemovals().moduleWritings)
     }
 

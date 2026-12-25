@@ -32,8 +32,15 @@ on and the words go out as they are.
   writing stays on this device alone until it is mended or saved again. Its
   pictures, documents, marks and presentations stay out of sync with it, but
   its sources and chats still sync. A deletion made here is final.
-- Only words sync has kept back are treated so. An edit that simply hasn't
-  been sent yet gives way to a later save or deletion, as over any writing.
+- Only words that can't go out are treated so, even if no pass has met them
+  yet. An edit that simply hasn't been sent gives way to a later save or
+  deletion, as over any writing. A deletion that arrives before the first
+  pass is known not to have seen the words where the two deletion ledgers
+  name different last saves of the writing.
+- The file sent can be the server's to the byte because it repeats a row
+  another device has just saved. That alone is no agreement: the server's
+  copy is merged first, so the other device's version is set aside and not
+  written over by the next save here.
 - The server's row has to be read to be repeated. An answer that is neither
   the revision nor the bytes last agreed holds the upload back, or an out of
   date copy could undo a newer row. The pass then asks for another.

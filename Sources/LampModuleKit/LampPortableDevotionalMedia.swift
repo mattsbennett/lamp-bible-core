@@ -87,9 +87,10 @@ public enum LampPortableDevotionalMedia {
         guard let encoded = try JSONSerialization.jsonObject(
             with: JSONEncoder().encode(reference)
         ) as? [String: Any] else { throw MetadataError.invalidJSON }
-        let data = try JSONSerialization.data(
-            withJSONObject: existing + [encoded], options: [.sortedKeys]
-        )
+        let combined = existing + [encoded]
+        // Writing an infinity raises, which no `try` catches.
+        guard JSONSerialization.isValidJSONObject(combined) else { throw MetadataError.invalidJSON }
+        let data = try JSONSerialization.data(withJSONObject: combined, options: [.sortedKeys])
         return String(decoding: data, as: UTF8.self)
     }
 

@@ -510,6 +510,10 @@ public enum LampPersonalWritingFile {
         }
         let known = Set(existing.compactMap { $0["id"] as? String })
         let combined = existing + generated.filter { !known.contains($0["id"] as? String ?? "") }
+        // Writing an infinity raises, which no `try` catches.
+        guard JSONSerialization.isValidJSONObject(combined) else {
+            throw LampWebDAVCompatibilityError.archiveConversionFailed
+        }
         let data = try JSONSerialization.data(withJSONObject: combined, options: [.sortedKeys])
         return String(decoding: data, as: UTF8.self)
     }

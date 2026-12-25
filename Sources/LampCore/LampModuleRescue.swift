@@ -232,8 +232,9 @@ struct LampModuleRescue {
 
         static func entries(_ json: String?) throws -> [[String: Any]] {
             guard let json else { return [] }
-            guard let rows = try JSONSerialization.jsonObject(with: Data(json.utf8)) as? [[String: Any]]
-            else { throw LampPortableDevotionalMedia.MetadataError.invalidJSON }
+            // Written back as they are, and writing an infinity raises.
+            guard let rows = try JSONSerialization.jsonObject(with: Data(json.utf8)) as? [[String: Any]],
+                  JSONSerialization.isValidJSONObject(rows) else { throw LampPortableDevotionalMedia.MetadataError.invalidJSON }
             return rows
         }
 

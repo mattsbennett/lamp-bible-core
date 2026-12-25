@@ -1521,6 +1521,24 @@ theorem aDeletionElsewhereLeavesWordsHeldBack (deleted : Bool) :
 
 theorem aDeletionTakesWordsTheServerHas : ledgerTakesWriting true false = true := rfl
 
+-- Words that can't go out are told so by a pass's export (`recorded`), and a
+-- deletion can arrive before any export has met them. Each side's ledger
+-- names the writing's last save there, read before the two are joined.
+def wordsNeverSent (recorded goesOut : Bool) (savedHere savedThere : Option Nat) : Bool :=
+  recorded || (!goesOut && savedHere != savedThere)
+
+theorem aDeletionLeavesWordsItNeverSaw (deleted : Bool) (here there : Option Nat) (different : here ≠ there) :
+    ledgerTakesWriting deleted (wordsNeverSent false false here there) = false := by
+  simp [ledgerTakesWriting, wordsNeverSent, different]
+
+theorem aDeletionTakesARowPassedOn (saved : Option Nat) :
+    ledgerTakesWriting true (wordsNeverSent false false saved saved) = true := by
+  simp [ledgerTakesWriting, wordsNeverSent]
+
+theorem aDeletionTakesAnEditThatCouldHaveGoneOut (here there : Option Nat) :
+    ledgerTakesWriting true (wordsNeverSent false true here there) = true := by
+  simp [ledgerTakesWriting, wordsNeverSent]
+
 -- Rows are repeated only from the revision the upload is to replace, or
 -- from the very bytes last agreed.
 def repeatsServerRows (read agreed : Option Nat) (sameBytes : Bool) : Bool :=
@@ -1529,6 +1547,11 @@ def repeatsServerRows (read agreed : Option Nat) (sameBytes : Bool) : Bool :=
 theorem anOutOfDateReadIsNeverRepeated (read agreed : Option Nat) (different : read ≠ agreed) :
     repeatsServerRows read agreed false = false := by
   simp [repeatsServerRows, different]
+
+-- Whether an export repeats rows not merged here, or leaves them out, over
+-- other words here (`waits`).
+def repeatsUnmergedRows (waits : Bool) (read agreed : Option Nat) (sameBytes : Bool) : Bool :=
+  waits && !repeatsServerRows read agreed sameBytes
 
 theorem syncImportNeverStops (current incoming : Int) (same : Bool) :
     portableImportOutcome true current incoming same ≠ .stop := by
@@ -6738,14 +6761,23 @@ theorem anUnmovedEntryIsUntouched (e : ManifestEntry) (putBack : Bool) (copied :
 -- A file both sides were planned to have changed, once the server's copy is
 -- fetched: the copy held here, what this client last uploaded, or something
 -- else. Only the last is merged.
+--
+-- `repeatsUnmerged` (`repeatsUnmergedRows`): the copy held here repeats the
+-- server's own rows for writings that wait here (`publishedWritingRow`), read
+-- from a version never merged. It can then be the server's to the byte while
+-- another device's save in it is still unseen, so being the same is no
+-- agreement.
 inductive FetchedForMerge where
   | inStep | ours | merge
   deriving DecidableEq, Repr
 
-def fetchedForMerge (fetched : Option Nat) (held lastUpload : Option Nat) : FetchedForMerge :=
+def fetchedForMerge (fetched : Option Nat) (held lastUpload : Option Nat)
+    (repeatsUnmerged : Bool := false) : FetchedForMerge :=
   match fetched with
   | none => .merge
-  | some f => if held = some f then .inStep else if lastUpload = some f then .ours else .merge
+  | some f =>
+    if held = some f then (if repeatsUnmerged then .merge else .inStep)
+    else if lastUpload = some f then .ours else .merge
 
 -- The server's copy being what this client last uploaded means nothing changed
 -- there, so a change here is never merged with its own past.
@@ -6757,6 +6789,11 @@ theorem aServerCopyThisClientUploadedIsNeverMergedOver (f : Nat) (held : Option 
 theorem aCopyChangedElsewhereIsMerged (f : Nat) (held lastUpload : Option Nat)
     (h1 : held ≠ some f) (h2 : lastUpload ≠ some f) : fetchedForMerge (some f) held lastUpload = .merge := by
   simp [fetchedForMerge, h1, h2]
+
+-- Nor is a version agreed because this client repeated it.
+theorem aRepeatedVersionIsMergedNotAgreed (f : Nat) (lastUpload read agreed : Option Nat) (different : read ≠ agreed) :
+    fetchedForMerge (some f) (some f) lastUpload (repeatsUnmergedRows true read agreed false) = .merge := by
+  simp [fetchedForMerge, repeatsUnmergedRows, repeatsServerRows, different]
 
 inductive FormatFourCopy where
   | write | keep | replace
@@ -9098,10 +9135,11 @@ def bundleCopies : List BundleCopy :=
   for fetched in [none, some 1, some 2] do
     for held in [none, some 1, some 3] do
       for lastUpload in [none, some 1, some 2] do
-        IO.println <| conformanceLine "fetchedForMerge"
-          [optNat fetched, optNat held, optNat lastUpload,
-           match fetchedForMerge fetched held lastUpload with
-           | .inStep => "inStep" | .ours => "ours" | .merge => "merge"]
+        for repeatsUnmerged in [true, false] do
+          IO.println <| conformanceLine "fetchedForMerge"
+            [optNat fetched, optNat held, optNat lastUpload, toString repeatsUnmerged,
+             match fetchedForMerge fetched held lastUpload repeatsUnmerged with
+             | .inStep => "inStep" | .ours => "ours" | .merge => "merge"]
   for versions in [true, false] do
     for outcome in [WriteOutcome.written 4, .writtenUnconfirmed, .refused] do
       IO.println <| conformanceLine "formatFourMoveStep"
