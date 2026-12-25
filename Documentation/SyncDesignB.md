@@ -718,9 +718,10 @@ Then the phone's requirements went into the engine, each with a test:
   another device deleted it survives instead of being deleted;
 - R10: `receiving` gets the whole snapshot, versions included;
 - R11: uploads go through `LampSyncConditionalWrite.write(fileAt:…)`. A file
-  is confirmed by reading it back where `confirmByReading` says, and by its
-  revision otherwise, never by a HEAD the server answers stale. One never
-  shown back is reported, not recorded.
+  the server names no revision for is confirmed by reading it back if it is a
+  deck or `confirmByReading` says, and by its revision otherwise, never by a
+  HEAD the server answers stale. One never shown back is reported, not
+  recorded.
 
 The pass order is in the model (`passTrace`). Eleven steps, always in one
 order, a subset per pass. The table runs the engine for all 64 combinations

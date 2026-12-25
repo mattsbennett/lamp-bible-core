@@ -487,9 +487,9 @@ public struct LampSyncBundlePass {
     /// reaped is kept whoever plans what.
     ///
     /// `confirmByReading` says which uploads that come back without a
-    /// revision are confirmed by reading the body back; the rest are asked
-    /// for their revision only, so a translation is not downloaded again to
-    /// see it arrived. Either way the server is waited for within `patience`,
+    /// revision are confirmed by reading the body back, as a deck always is;
+    /// the rest are asked for their revision only, so a translation is not
+    /// downloaded again to see it arrived. Either way the server is waited for within `patience`,
     /// and an upload it has not shown back is reported, never recorded with
     /// a guessed revision.
     public func run(
@@ -1086,9 +1086,14 @@ public struct LampSyncBundlePass {
             // So a write that names no revision is confirmed, waiting out a
             // server still showing what it held before, or a tag Apache marks
             // weak for the second after a change. By reading the body back
-            // where the caller asks, by revision alone otherwise. One it has
-            // not shown back is reported and left unrecorded, never recorded
-            // under a guess; the next pass compares it.
+            // for a deck and where the caller asks, by revision alone
+            // otherwise. One it has not shown back is reported and left
+            // unrecorded, never recorded under a guess; the next pass
+            // compares it.
+            //
+            // A deck is one file both devices write whole. By revision alone,
+            // another's version written since the PUT would be recorded as
+            // this one, never seen here, and replaced by the next edit.
             let kind = LampSyncFolderLayout.kind(of: path)
             do {
                 // The server can take it and the answer be lost. Only a deck
@@ -1100,7 +1105,7 @@ public struct LampSyncBundlePass {
                 }
                 switch try await LampSyncConditionalWrite.write(
                     fileAt: sending, to: path, in: store, condition: condition, patience: patience,
-                    confirm: kind.map(confirmByReading) == true ? .reading : .revision
+                    confirm: kind == .deck || kind.map(confirmByReading) == true ? .reading : .revision
                 ) {
                 case .written(let revision):
                     records.recordUpload(path, in: source, digest: digest, revision: revision)

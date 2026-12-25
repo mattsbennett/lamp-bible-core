@@ -349,6 +349,59 @@ struct LampSyncDeckRaceTests {
         for client in macs { try await client.expectQuietPass() }
     }
 
+    /// On a server that names no revision for a write, another Mac takes this
+    /// one's version, edits it and sends that before this one has asked what
+    /// became of its own. `editsNext` is this Mac's next edit, made before it
+    /// has seen the other's.
+    @Test(arguments: [true, false])
+    func anotherMacsWriteBeforeTheAnswerIsNotTakenForThisOnes(editsNext: Bool) async throws {
+        let store = HookedStore()
+        let macs = try await clients(2, of: store)
+        defer { macs.forEach { $0.remove() } }
+        store.namesDecks = false
+        try save("A", in: macs[0], at: earlier)
+        store.hook = { @MainActor @Sendable op, path in
+            guard op == "putted", path == Self.sunday else { return }
+            store.hook = nil
+            _ = try await macs[1].pass()
+            try self.save("B", in: macs[1], at: self.later)
+            _ = try await macs[1].pass()
+        }
+        _ = try await macs[0].pass(patience: .immediate)
+        #expect(store.hook == nil)
+        #expect(onDisk(macs[0]) == "A" && onServer(store) == "B")
+        #expect(macs[0].lastOutcome?.uploaded.contains(sunday) == false)
+        #expect(mentions(macs[0], "sent, but the server has not shown it back yet"))
+        let theirs = try await store.revision(path: sunday)
+        #expect(theirs != nil && macs[0].record(sunday)?.effectiveRevision != theirs)
+
+        if editsNext { try save("A, edited", in: macs[0], at: later + 1) }
+        for _ in 0..<3 { for client in macs { _ = try await client.pass() } }
+        #expect(Set(macs.map(onDisk) + [onServer(store)]).count == 1)
+        let held = Set(macs.flatMap { Array(kept($0).values) } + [onServer(store) ?? ""])
+        #expect(held.isSuperset(of: editsNext ? ["B", "A, edited"] : ["B"]))
+        for client in macs { try await client.expectQuietPass() }
+    }
+
+    /// One small download confirms a deck, and only where the server's
+    /// answer to the write named no revision.
+    @Test(arguments: [true, false])
+    func aDeckIsReadBackOnlyWhereItsWriteNamesNoRevision(namesDecks: Bool) async throws {
+        let store = HookedStore()
+        let mac = try await clients(1, of: store)[0]
+        defer { mac.remove() }
+        store.namesDecks = namesDecks
+        try save("Mine", in: mac, at: later)
+        let before = store.downloads(of: sunday)
+        _ = try await mac.pass()
+        #expect(onServer(store) == "Mine")
+        #expect(mac.lastOutcome?.uploaded == [sunday] && mac.lastOutcome?.failures == [])
+        #expect(store.downloads(of: sunday) - before == (namesDecks ? 0 : 1))
+        #expect(mac.record(sunday)?.unanswered == nil)
+        try await mac.expectQuietPass()
+        #expect(store.downloads(of: sunday) - before == (namesDecks ? 0 : 1))
+    }
+
     private func mentions(_ client: Client, _ words: String) -> Bool {
         client.lastOutcome?.failures.contains { $0.contains(words) } == true
     }
@@ -447,16 +500,20 @@ struct LampSyncDeckRaceTests {
                     try? FileManager.default.removeItem(at: recordsFile(macs[mac]))
                     world.log.append("records of \(mac) lost")
                 default:
-                    let request = world.roll(5), what = world.roll(fails ? 4 : 3)
+                    // By number, or between a deck's write and its answer.
+                    let request = world.roll(6), what = world.roll(fails ? 4 : 3)
                     let other = (mac + 1 + world.roll(macs.count - 1)) % macs.count
-                    var asked = 0
+                    var asked = 0, taken = false
                     store.hook = { @MainActor @Sendable op, path in
                         guard !world.nested, path == Self.sunday else { return }
                         asked += 1
-                        guard asked == request + 1 else { return }
+                        guard request == 5 ? op == "putted" && !taken : asked == request + 1 else { return }
+                        taken = true
                         world.nested = true
                         defer { world.nested = false }
                         world.log.append("at its \(op):")
+                        // Only one that has the deck just sent can send another over it.
+                        if op == "putted", what == 2 { try await run(other) }
                         switch what {
                         case 0: try edit(mac, from: current(mac))
                         case 1: try await run(other)

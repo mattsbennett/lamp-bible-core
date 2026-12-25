@@ -363,7 +363,10 @@ kept beside it first (`deckSave`,
 A server can take a deck and the answer be lost. What was sent is recorded before
 it goes, so that copy is never taken for another device's
 (`anUnansweredUploadIsNeverMergedOver`), and a deck put back to what was agreed
-before it still goes up (`aCopyPutBackGoesUp`).
+before it still goes up (`aCopyPutBackGoesUp`). A server that answers a write
+without a revision is asked for the deck itself, and only the bytes sent name one
+(`aWriteIsNamedOnlyByItsOwnBytes`), so a version another device wrote in between
+is not recorded as this one's.
 
 The `deleteTarget` table checks concrete document, source and skill paths,
 including parts beginning with marks, against the same abstract kinds.
