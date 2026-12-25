@@ -2039,6 +2039,17 @@ public struct LampSyncLibraryPass {
             removals[path] = nil
             result.repicked[path] = time
         }
+        // A client can also queue the file of a highlight set it deletes. A set
+        // made since holds that path: the removal was of the one before it,
+        // and carried out now would keep the new one back a pass.
+        for set in sets {
+            guard let made = personalLedger.entry(.highlightSet, set.id)?.presentSince,
+                  let id = moduleIDs[LampExactID(set.id)],
+                  let path = try? LampSyncFolderLayout.modulePath(kind: .highlights, moduleID: id),
+                  let removed = removals[path], removed <= made else { continue }
+            removals[path] = nil
+            result.repicked[path] = made
+        }
         // A module removed during the gather can leave its export behind, and
         // published now it would come back. Where this server hears of the
         // removal, the plan sees to it. Elsewhere it is dropped here, unless
@@ -2248,7 +2259,9 @@ public struct LampSyncLibraryPass {
                 sets.map { ($0.id, Int($0.lastModified.timeIntervalSince1970)) }
             ) { a, _ in a }
         )
-        result.gathered.deletedLocally.merge(setDeletions) { _, set in set }
+        // The client queues the set's file a moment after the ledger dates the
+        // deletion. At the ledger's time the queued removal is never settled.
+        result.gathered.deletedLocally.merge(setDeletions, uniquingKeysWith: max)
 
         // When this device last saved each thing it publishes, so that content
         // edited here after another device deleted it survives rather than

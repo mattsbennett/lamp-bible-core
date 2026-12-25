@@ -17,10 +17,9 @@ in Files and leaves it out of the library.
   Inventing a revision to force that download loses the evidence of which
   copy the phone held. A separate request to fetch it again would have
   to survive an interrupted install.
-- Moving every queued deletion at once risks deleting a different file
-  at the same path on another server. Core has one removal queue for the
-  library. The phone hands over each source’s deletions when it uses that
-  source.
+- Handing over each server’s queued deletions only when the phone next uses
+  that server depends on the old store still being there. A deletion for a
+  server the phone hasn’t returned to would go with it.
 
 ## Consequences
 
@@ -94,13 +93,11 @@ A paused kind stays readable in the old store. Other kinds can move,
 but sync waits for all nine. The phone can then claim sync under the
 same gate, or at the next launch. This tenth claim moves only what the
 phone already has, so it needs no server. Each attempt replaces the
-removal queue from the active source, or empties it with sync off or at
-launch. The first pass at any other source, or at the active one after a
-claim at launch, merges that source’s frozen deletions, keeping the later
-time. The phone skips modules it holds again and those it left out. Core
-decides what happens to a document made again. Once the old store has gone
-there are none left to merge: a module deleted before the move comes back
-once from a server the phone hadn’t returned to.
+removal queue with the deletions the old store still held for every server,
+with sync off or at launch too. The first pass at a server merges any the move
+left out, as an earlier build’s left all but the active one’s. The phone skips
+modules it holds again and those it left out. Core decides what happens to a
+document made again.
 
 The old store drops the file record when it queues a deletion. The move
 keeps any newer record. Otherwise it restores the queued revision only
@@ -109,7 +106,9 @@ writing module. Without one core treats the removal as local to this
 device. Only a matching revision can date that removal past a write of
 the same copy.
 
-The phone hands a removal over without a server's name. Core names every
-server whose file records hold the path (0212), and the move leaves the
-active source a record of each. So a removal waits through a change of
-provider for the servers that had the file, and goes to no other.
+The phone hands each removal over by the name of the server it was waiting
+for, at the time it had there (0212). So it waits through a change of provider
+and goes to no other server. The old store queued a document or its marks for
+the server in use whether or not that server had them from this phone. One with
+neither a revision nor a record there is skipped, or another device’s document
+would go.

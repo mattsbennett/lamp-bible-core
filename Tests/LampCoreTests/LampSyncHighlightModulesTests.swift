@@ -61,6 +61,21 @@ struct LampSyncHighlightModulesTests {
         #expect(unheld.isEmpty)
     }
 
+    /// Two sets deleted one after the other at one path: the file there was the
+    /// second's. Many pairs, since a dictionary's order can hide the wrong one.
+    @Test func theLastOfTheSetsDeletedAtAPathDatesItsRemoval() {
+        for index in 0..<50 {
+            var ledger = LampPersonalDeletionLedger()
+            ledger.set(.init(presentSince: 100, deletedAt: 500), kind: .highlightSet, key: "first-\(index)")
+            ledger.set(.init(presentSince: 600, deletedAt: 900), kind: .highlightSet, key: "second-\(index)")
+            let queued = LampSyncHighlightModules.queuedDeletions(
+                in: ledger, moduleIDs: ["first-\(index)": "esvs-highlights", "second-\(index)": "esvs-highlights"],
+                held: [], lastModified: [:]
+            )
+            #expect(queued == ["Highlights/esvs-highlights.lamp": 900])
+        }
+    }
+
     @Test func aMintedIdentityIsDerivedFromTheSetAndSafeForAPath() {
         #expect(LampSyncHighlightModules.mintedModuleID(forSet: "ESVs") == "esvs-highlights")
         #expect(

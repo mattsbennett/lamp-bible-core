@@ -110,7 +110,9 @@ public enum LampSyncHighlightModules {
                   ),
                   !held.contains(path) || entry.isDeleted(itemModified: lastModified[setID])
             else { continue }
-            deletions[path] = deletedAt
+            // Sets deleted one after another can have shared the path. The
+            // last deletion is of the file there now.
+            deletions[path] = max(deletions[path] ?? .min, deletedAt)
         }
         return deletions
     }

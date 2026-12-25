@@ -33,9 +33,16 @@ was killed after the other's copy came down and before the records were saved,
 nothing shows it, and the first server is told the later time.
 
 Only a whole file has a time for each server. A note, anything else in the
-ledger and a presentation have a single one. Deleted for one server and then again after
-another's copy came down, such an item is deleted at the first by the later
-time, so a version saved there in between goes with it.
+ledger and a presentation have a single one. Deleted for one server and then
+again after another's copy came down, such an item is deleted at the first by
+the later time, so a version saved there in between goes with it.
+
+A file deleted for one server can come down from another before the first is
+told. What happens at the first then depends on what the file is. An installed
+one, such as a book, is deleted there. A document and its marks stay, because a
+document held here could be that server's own. So does a notes or writing module
+once it is editable here, which counts as making it, and a highlight set saved
+after the removal.
 
 Two accounts can share an address, and so its file records. A removal is for an
 address and an account, and the records keep, in the same file, whose they are:
@@ -89,6 +96,13 @@ A whole file here, other than a presentation, isn't asked whether it was ever
 that server's. One deleted there, such as a book or a source, takes the file
 here at the same path, though the two never shared it, unless that is dated
 later.
+
+An iPhone's old store doesn't say where it heard of a deletion. Those of notes,
+writings and highlights are named for the server it last finished a sync with,
+and only while that server is still the one in use. After a switch, a deletion
+it had yet to send there names none, and the item comes back from that server
+once. By then the store may hold deletions heard from the next server, which
+must not count as the first one's.
 
 An older build that saves the list of removals drops the names. The next pass
 asks the file records again. If another server's own file of the same name came
