@@ -27,7 +27,14 @@ for the removals still to be handed to core, the date of the claim and,
 in a wipe, whose an item set aside is. If the marker is lost, the next
 open writes it again from the claim. A finished wipe removes the old
 database too, unless something the wipe should have taken is still
-there. The next wipe then needs that date and those owners. If both
-proofs are lost, the phone has to convert again before it can sync. It
+there. The next wipe then needs that date and those owners.
+
+Without a wipe the old database and its folders go by themselves, at a
+launch after fifty good passes with nothing amiss. Those passes show that
+the new sync works, not that every word reached the library, so every
+personal row is first copied to Set Aside and read back. From then on the
+marker is the only proof of the claims.
+
+With neither proof, the phone has to convert again before it can sync. It
 can take back personal data already in the library if the old store
 holds none. A read-only module it can’t prove it moved pauses that kind.

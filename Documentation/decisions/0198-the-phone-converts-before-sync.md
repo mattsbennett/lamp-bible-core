@@ -98,7 +98,9 @@ removal queue from the active source, or empties it with sync off or at
 launch. The first pass at any other source, or at the active one after a
 claim at launch, merges that source’s frozen deletions, keeping the later
 time. The phone skips modules it holds again and those it left out. Core
-decides what happens to a document made again.
+decides what happens to a document made again. Once the old store has gone
+there are none left to merge: a module deleted before the move comes back
+once from a server the phone hadn’t returned to.
 
 The old store drops the file record when it queues a deletion. The move
 keeps any newer record. Otherwise it restores the queued revision only
