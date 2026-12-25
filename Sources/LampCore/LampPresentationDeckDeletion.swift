@@ -14,7 +14,8 @@ public extension LampPresentationDeckStore {
     /// would leave no file and no record, and another device's copy would
     /// bring the deck back. A deck whose file has gone already is recorded,
     /// since the copies elsewhere are still to go. A deck that stays after
-    /// all has its record put back as it was.
+    /// all has its record put back as it was, and nobody who takes the
+    /// record's lock sees it before then.
     ///
     /// The deck's pictures are the caller's to prune afterwards.
     @discardableResult
@@ -28,10 +29,19 @@ public extension LampPresentationDeckStore {
         id: String, expecting expected: LampPresentationDeck?, at now: Date,
         moves: LampExclusivePlacement.Moves, beforeMoving: () throws -> Void = {}
     ) throws -> Bool {
+        try LampPresentationDeckDeletionRecord.withLock {
+            try recordAndRemove(id: id, expecting: expected, at: now, moves: moves, beforeMoving: beforeMoving)
+        }
+    }
+
+    private func recordAndRemove(
+        id: String, expecting expected: LampPresentationDeck?, at now: Date,
+        moves: LampExclusivePlacement.Moves, beforeMoving: () throws -> Void
+    ) throws -> Bool {
         let home = deckFileURL(for: id)
-        // The file and what it says, read before it is asked whose it is.
-        let found = try? LampFileIdentity(regularFileAt: home)
-        let words = found == nil ? nil : try? Data(contentsOf: home)
+        // The file and what it says, read before it is asked whose it is. A
+        // link to a deck has no identity here, and is known by its words.
+        let found = try? LampFileIdentity(regularFileAt: home), words = try? Data(contentsOf: home)
         if let expected {
             guard let words, let held = try? decode(words), LampExactID.same(held.id, id), held == expected else { return false }
         }
@@ -95,8 +105,12 @@ public extension LampPresentationDeckStore {
             try? FileManager.default.removeItem(at: aside)
             return .removed
         }
+        // A volume can have neither way of moving a file only to where
+        // nothing is. The place is looked at instead.
+        var back = moves.moveExclusively(aside, to: home)
+        if back != 0, LampExclusivePlacement.FileIdentity(of: home) == nil { back = moves.plainRename(aside.path, home.path) }
         // A link leaves both names, so the hidden one still goes.
-        if moves.moveExclusively(aside, to: home) == 0 {
+        if back == 0 {
             try? FileManager.default.removeItem(at: aside)
             return .anotherVersion
         }

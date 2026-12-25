@@ -40,7 +40,7 @@ struct LampPresentationAssetDeliveryTests {
         ) throws -> (imported: [String], missing: [String], deck: LampPresentationDeck) {
             let delivery = try store.stageAssets(from: folder, referencedBy: deck)
             defer { delivery.discard() }
-            return (delivery.imported, delivery.missing, try delivery.place(for: deck))
+            return (delivery.imported, delivery.missing, try delivery.place(for: deck, holding: { _ in }))
         }
 
         func staging() throws -> [String] {
@@ -189,6 +189,29 @@ struct LampPresentationAssetDeliveryTests {
         #expect(result.missing == ["Assets/photo.jpg"])
     }
 
+    /// A prune before the deck is saved would take them, so each name is
+    /// given before a file has it.
+    @Test func eachNameIsHeldBeforeItsFileGoesIn() throws {
+        let fixture = try Fixture()
+        defer { fixture.remove() }
+        let subject = deck(referencing: ["Assets/cover.png", "Assets/map.png"])
+        try fixture.write("cover.png", "first")
+        try fixture.bringIn(from: fixture.delivery, referencedBy: deck(referencing: ["Assets/cover.png"]))
+        try fixture.write("cover.png", "second")
+        try fixture.write("map.png", "map")
+        let delivery = try fixture.store.stageAssets(from: fixture.delivery, referencedBy: subject)
+        defer { delivery.discard() }
+        let own = "cover-\(LampSyncContentRevision.digest(for: Data("second".utf8)).prefix(12)).png"
+        var held: [Set<String>] = [], stored: [Set<String>?] = []
+        _ = try delivery.place(for: subject) {
+            held.append($0)
+            stored.append((try? fixture.stored()).map { Set($0.keys) })
+        }
+        #expect(held == [["cover.png", "map.png"], ["cover.png", "map.png", own]])
+        #expect(stored == [["cover.png"], ["cover.png"]])
+        #expect(try Set(fixture.stored().keys) == ["cover.png", "map.png", own])
+    }
+
     /// Every kind of file a slide names follows a new name.
     @Test func eachFileASlideNamesIsRenamed() {
         var subject = deck(referencing: ["Assets/still.jpg"])
@@ -214,7 +237,7 @@ struct LampPresentationAssetDeliveryTests {
             let delivery = try fixture.store.stageAssets(from: fixture.delivery, referencedBy: subject)
             // What is checked before the save is what was delivered.
             #expect(try delivery.url(forAssetPath: "Assets/cover.png").map { try Data(contentsOf: $0) } == Data("second".utf8))
-            #expect(throws: LampPresentationDeckStoreError.self) { try delivery.place(for: subject) }
+            #expect(throws: LampPresentationDeckStoreError.self) { try delivery.place(for: subject, holding: { _ in }) }
             delivery.discard()
             #expect(try fixture.stored() == ["cover.png": "first"])
             #expect(try fixture.staging() == [])
@@ -259,7 +282,10 @@ struct LampPresentationAssetDeliveryTests {
         #endif
         fixture.store.removeLeftDeliveries()
         #expect(try Set(fixture.staging()) == Set(mine + ["another"]))
-        _ = try delivery.place(for: subject)
+        // Nor is a copy on its way in left where nothing would look for it.
+        nonisolated(unsafe) var staging: [[String]?] = []
+        _ = try delivery.place(for: subject, holding: { _ in }, beforeMoving: { _ in staging.append(try? fixture.staging().sorted()) })
+        #expect(staging == [(mine + ["another"]).sorted()])
         #expect(try fixture.stored() == ["cover.png": "cover"])
         delivery.discard()
         #expect(try fixture.staging() == ["another"])

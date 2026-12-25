@@ -161,6 +161,51 @@ struct LampPresentationDeckDeletionTests {
         #expect(try LampPresentationDeckStore.decode(kept) == newer)
     }
 
+    /// As ExFAT is, where a move fails whether or not the place is empty.
+    @Test func aVersionGoesBackOnAVolumeWithNoExclusiveMove() throws {
+        let fixture = try Fixture()
+        defer { fixture.remove() }
+        let newer = deck("sunday", title: "Newer")
+        try fixture.store.save(deck("sunday", title: "Sunday"))
+        let moves = LampExclusivePlacement.Moves(rename: { _, _ in ENOTSUP }, link: { _, _ in ENOTSUP })
+        #expect(try !fixture.store.deleteEverywhere(id: "sunday", expecting: nil, at: now, moves: moves) {
+            try fixture.store.save(newer)
+        })
+        #expect(try fixture.recorded() == [:])
+        #expect(try fixture.files() == ["sunday.lampdeck"])
+        #expect(try fixture.store.deck(id: "sunday") == newer)
+    }
+
+    /// The link goes, and the file it leads to is somebody's own.
+    @Test func aDeckThatIsALinkCanBeDeleted() throws {
+        let fixture = try Fixture()
+        defer { fixture.remove() }
+        let sunday = deck("sunday", title: "Sunday"), url = try fixture.store.save(sunday)
+        let elsewhere = fixture.root.appendingPathComponent("elsewhere.lampdeck")
+        try FileManager.default.moveItem(at: url, to: elsewhere)
+        for expected in [nil, sunday] {
+            try FileManager.default.createSymbolicLink(at: url, withDestinationURL: elsewhere)
+            #expect(try fixture.store.deleteEverywhere(id: "sunday", expecting: expected, at: now))
+            #expect(try fixture.recorded() == ["sunday": now] && fixture.files() == [])
+        }
+        #expect(FileManager.default.fileExists(atPath: elsewhere.path))
+    }
+
+    /// Or a sync could send the record on just before it is put back.
+    @Test func nobodyReadsTheRecordInTheMiddleOfADeletion() throws {
+        let fixture = try Fixture()
+        defer { fixture.remove() }
+        try fixture.store.save(deck("sunday", title: "Sunday"))
+        var isHeld: Bool?
+        #expect(throws: POSIXError.self) {
+            try fixture.store.deleteEverywhere(id: "sunday", expecting: nil, at: now, moves: stuck) {
+                isHeld = LampPresentationDeckDeletionRecord.isHeldHere
+            }
+        }
+        #expect(isHeld == true && !LampPresentationDeckDeletionRecord.isHeldHere)
+        #expect(try fixture.recorded() == [:])
+    }
+
     /// Each reads the whole record and writes it back.
     @Test func deletionsMadeAtOnceAreAllRecorded() throws {
         let fixture = try Fixture()

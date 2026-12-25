@@ -18,6 +18,9 @@ public extension LampPresentationDeckStore {
         /// Puts the files in the library and answers the deck naming them as
         /// they went in, to be saved next. Nothing shows them before that, so
         /// where the save is refused after all, the next prune takes them.
+        /// One before the save would too, so `holding` is given every name
+        /// the caller is to keep a prune from until then, each before its
+        /// file goes in.
         /// A deck the save is sure to refuse throws here, with none put in.
         ///
         /// No file already there is replaced. Sync takes a picture as never
@@ -25,14 +28,29 @@ public extension LampPresentationDeckStore {
         /// be showing the old one. A file with other bytes than the one of
         /// its name has a name of its own, made from its bytes, so
         /// delivering it again changes nothing.
-        public func place(for deck: LampPresentationDeck) throws -> LampPresentationDeck {
+        public func place(
+            for deck: LampPresentationDeck, holding: (_ names: Set<String>) -> Void
+        ) throws -> LampPresentationDeck {
+            try place(for: deck, holding: holding, beforeMoving: nil)
+        }
+
+        /// `beforeMoving` runs with each file staged and about to go in, for
+        /// a test to look then.
+        internal func place(
+            for deck: LampPresentationDeck, holding: (_ names: Set<String>) -> Void, beforeMoving: (@Sendable (URL) -> Void)?
+        ) throws -> LampPresentationDeck {
             let errors = LampPresentationDeckValidator.errors(in: deck)
             guard errors.isEmpty else { throw LampPresentationDeckStoreError.invalidDeck(errors) }
             try store.refusingAnothersFile(for: deck)
+            // In the delivery's own folder, so what a stop leaves goes with it
+            // at the next launch. By this name, since one put beside its place
+            // on another volume is named after it, and has to be hidden there.
             let placement = LampExclusivePlacement(
-                stagingFolder: store.rootURL.appendingPathComponent(LampSyncLibrarySide.stagingFolderName, isDirectory: true)
+                stagingFolder: folder.appendingPathComponent(LampSyncLibrarySide.stagingFolderName, isDirectory: true),
+                beforeMoving: beforeMoving
             )
-            var renamed: [String: String] = [:]
+            var renamed: [String: String] = [:], names = deck.referencedAssetNames
+            holding(names)
             for (path, file) in staged.sorted(by: { $0.key < $1.key }) {
                 func goesIn(as path: String) throws -> Bool {
                     guard let place = store.assetURL(forAssetPath: path) else { return false }
@@ -43,6 +61,8 @@ public extension LampPresentationDeckStore {
                 let digest = try LampSyncContentRevision.digest(forFileAt: file).prefix(12)
                 let whole = path as NSString, ending = whole.pathExtension
                 let own = "\(whole.deletingPathExtension)-\(digest)" + (ending.isEmpty ? "" : ".\(ending)")
+                names.insert((own as NSString).lastPathComponent)
+                holding(names)
                 guard try goesIn(as: own) else {
                     throw CocoaError(.fileWriteFileExists, userInfo: [NSFilePathErrorKey: own])
                 }
@@ -59,7 +79,7 @@ public extension LampPresentationDeckStore {
 
     /// Copies the files a deck names from the folder it was delivered in, and
     /// says which weren't there. Nothing in the library changes before
-    /// `Delivery.place(for:)`.
+    /// `Delivery.place(for:holding:)`.
     ///
     /// An agent writing a deck cannot put files in the library — it is told not
     /// to, and the path is not its to know — so it leaves them in an `Assets`
