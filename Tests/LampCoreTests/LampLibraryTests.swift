@@ -1743,13 +1743,14 @@ struct LampLibraryTests {
         let (library, url) = try planLibrary()
         defer { try? FileManager.default.removeItem(at: url) }
 
-        #expect(try await library.personalChangeStamp() == 0, "nothing has happened yet")
+        let first = try await library.personalChangeStamp()
+        #expect(try await library.personalChangeStamp() == first, "nothing has happened yet")
 
         try await library.setReadingCompleted(
             planID: "PLAN", day: 1, readingIndex: 0, year: 2026, completed: true
         )
         let afterTick = try await library.personalChangeStamp()
-        #expect(afterTick > 0)
+        #expect(afterTick != first)
 
         // An untick deletes the row. Were the stamp read from the rows rather
         // than the ledger, taking something back would look like nothing.
@@ -1757,12 +1758,12 @@ struct LampLibraryTests {
             planID: "PLAN", day: 1, readingIndex: 0, year: 2026, completed: false
         )
         let afterUntick = try await library.personalChangeStamp()
-        #expect(afterUntick >= afterTick)
+        #expect(afterUntick != afterTick)
 
         try await library.setPersonalVerseNote(
             reference: 43_003_016, title: "John", content: "A note", footnotes: nil
         )
-        #expect(try await library.personalChangeStamp() >= afterUntick)
+        #expect(try await library.personalChangeStamp() != afterUntick)
     }
 
     /// A plan's day and year are counted in a fixed calendar, not the device's.

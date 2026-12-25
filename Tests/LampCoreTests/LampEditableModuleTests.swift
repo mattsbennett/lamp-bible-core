@@ -215,7 +215,7 @@ struct LampEditableModuleTests {
         #expect(try await library.personalChangeStamp() != before)
     }
 
-    @Test func sameSecondUndatedReplacementAdvancesTheStamp() async throws {
+    @Test func sameSecondUndatedReplacementChangesTheStamp() async throws {
         defer { try? FileManager.default.removeItem(at: root) }
         let library = self.library
         let old = try await library.createEditableModule(kind: .notes, name: "Old", renamedAt: nil)
@@ -228,10 +228,10 @@ struct LampEditableModuleTests {
                 try db.execute(sql: "UPDATE editable_modules SET created = ?", arguments: [old.created])
             }
         }
-        #expect(try await library.personalChangeStamp() > before)
+        #expect(try await library.personalChangeStamp() != before)
     }
 
-    @Test func rewritingAnUnchangedNoteDoesNotAdvanceTheStamp() async throws {
+    @Test func rewritingAnUnchangedNoteDoesNotChangeTheStamp() async throws {
         defer { try? FileManager.default.removeItem(at: root) }
         let library = self.library
         try await library.setPersonalVerseNote(reference: verse, content: "Mine")
@@ -283,9 +283,9 @@ struct LampEditableModuleTests {
         let before = try await library.personalChangeStamp()
         try await library.createEditableModule(kind: .notes, name: "Study", renamedAt: nil)
         let created = try await library.personalChangeStamp()
-        #expect(created > before)
+        #expect(created != before)
         try await library.deleteEditableModule(id: "study")
-        #expect(try await library.personalChangeStamp() > created)
+        #expect(try await library.personalChangeStamp() != created)
     }
 
     @Test func recreatedModuleDoesNotInheritPictures() async throws {
@@ -592,7 +592,7 @@ struct LampEditableModuleTests {
         #expect(stored.renamedAt == ahead + 1)
     }
 
-    @Test func createAndRenameAdvanceTheChangeStamp() async throws {
+    @Test func createAndRenameChangeTheStamp() async throws {
         defer { try? FileManager.default.removeItem(at: root) }
         let library = self.library
         for (kind, item) in [(LampModuleKind.notes, LampPersonalItemKind.note), (.devotional, .devotional)] {
@@ -600,10 +600,10 @@ struct LampEditableModuleTests {
             let revision = try await library.personalTableRevision(item)
             let module = try await library.createEditableModule(kind: kind, name: "Study")
             let created = try await library.personalChangeStamp()
-            #expect(created > before)
+            #expect(created != before)
             #expect(try await library.personalTableRevision(item) == revision + 1)
             try await library.renameEditableModule(id: module.id, name: "Reading")
-            #expect(try await library.personalChangeStamp() > created)
+            #expect(try await library.personalChangeStamp() != created)
             #expect(try await library.personalTableRevision(item) == revision + 2)
             try await library.deleteEditableModule(id: module.id)
             #expect(try await library.personalTableRevision(item) == revision + 3)

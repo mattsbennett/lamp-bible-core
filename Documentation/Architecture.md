@@ -94,6 +94,10 @@ a `LampSyncRemoteStore` (WebDAV or a folder) and a `LampSyncPassLibrary`.
 - Every pass gathers and plans writing documents. The client's workspace
   setting controls the other files. `LampWorkspaceSync` exports their
   published paths and imports staged trees on `LampWritingWorkspaceFiles`.
+- `LampLibrary.personalChangeStamp()` changes with every change to personal
+  content on this device. A client compares it with the one read before its
+  last good pass. What a pass takes in changes it too, so one quiet pass
+  follows an arrival. A pass that finds nothing new leaves it alone.
 - `LampSyncLocalWork` gives the marks a client compares to start a pass when
   something no ledger records has changed.
 - `LampSyncEditableInstallChecks` hold what a pass promises about an

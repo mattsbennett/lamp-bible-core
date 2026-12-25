@@ -1530,7 +1530,12 @@ public actor LampLibrary {
                 arguments: [moduleID]
             )
             try db.execute(sql: "DELETE FROM selected_plans WHERE plan_id = ?", arguments: [moduleID])
+            let wasFollowed = db.changesCount > 0
             try db.execute(sql: "DELETE FROM completed_readings WHERE plan_id = ?", arguments: [moduleID])
+            // Removed on another device, whose record of it a pass takes in
+            // first. Dating it again here would be news to every device, and
+            // could outrank following the plan again since.
+            if case .sync = reason, !wasFollowed, completed.isEmpty { return }
             // The same reason unticking one reading records the time it
             // happened: a row deleted with nothing said about when says
             // nothing at all, so another device's older tick wins and brings
@@ -4359,6 +4364,7 @@ public actor LampLibrary {
         let unmet = try forSync && !adopting ? LampSyncUnmetCollections(db, at: Self.syncingAt) : nil
         var answered = refusedIDs
         var heldItems: [HeldItem] = []
+        var broughtIn = false
         let imported: [LampDevotional] = try devotionals.compactMap { devotional in
             let key = LampExactID(devotional.id)
             if forSync { answered.insert(key) }
@@ -4381,6 +4387,7 @@ public actor LampLibrary {
                     }
                     return nil
                 }
+                broughtIn = true
                 if forSync && writing.id.isEmpty { answered.insert(LampExactID(saved.id)) }
                 return saved
             }
@@ -4450,6 +4457,7 @@ public actor LampLibrary {
             if let saved { try unmet?.takeIn(db, .devotional, saved.id, writingModule: destination) }
             return saved
         }
+        if broughtIn { try LampLocalChanges.broughtIn(db) }
         var beyond = RowOffers()
         if forSync {
             let rows = try Row.fetchCursor(db, sql: """
@@ -5821,26 +5829,19 @@ public actor LampLibrary {
         }
     }
 
-    /// Compare the personal and plan ledgers plus the editable module revision.
-    /// A same-second replacement can leave every module timestamp unchanged.
-    /// The per-kind export counters also count incoming note and writing rows,
-    /// which would make a sync pass look like new local work.
+    /// A mark that every change to personal content on this device changes: a
+    /// note, a writing, a highlight, a plan followed, a reading ticked, an
+    /// editable module's details, saved or deleted by any process and whatever
+    /// the clocks say.
+    ///
+    /// It says only that something changed. Keep the one read before a pass
+    /// starts, and once that pass has gone well another is wanted when this
+    /// differs from it. What a pass takes in changes it too, so one more
+    /// follows, which changes nothing unless it had something left to do.
+    /// Never order two of them (`LampLocalChanges`).
     public func personalChangeStamp() throws -> Int64 {
         let queue = try openUserDatabase()
-        return try queue.read { db in
-            var stamp = try Int64.fetchOne(db, sql: """
-                SELECT COALESCE(MAX(MAX(COALESCE(present_since, 0), COALESCE(deleted_at, 0))), 0)
-                FROM personal_sync_ledger
-                """) ?? 0
-            let plans = try Self.readPlanProgressLedger(db)
-            for mark in Array(plans.selections.values) + Array(plans.readings.values) {
-                stamp = max(stamp, max(mark.presentSince ?? 0, mark.deletedAt ?? 0))
-            }
-            let revision = try Int64.fetchOne(
-                db, sql: "SELECT revision FROM personal_revisions WHERE kind = 'editable_module'"
-            )
-            return stamp &+ (revision ?? 0)
-        }
+        return try queue.read { try LampLocalChanges.mark($0) } ?? 0
     }
 
     // MARK: - Plan progress, as it travels
@@ -5868,7 +5869,11 @@ public actor LampLibrary {
     public func mergePlanProgressLedger(_ incoming: LampSyncPlanProgress) throws {
         let queue = try openUserDatabase()
         try queue.write { db in
-            try Self.updatePlanProgressLedger(db) { $0.merge(incoming) }
+            let held = try Self.readPlanProgressLedger(db)
+            var joined = held
+            joined.merge(incoming)
+            guard joined != held else { return }
+            try Self.updatePlanProgressLedger(db) { $0 = joined }
         }
     }
 
@@ -11648,6 +11653,7 @@ public actor LampLibrary {
             }
             importedCount += 1
         }
+        if importedCount > 0 { try LampLocalChanges.broughtIn(db) }
         var beyond = RowOffers()
         if forSync {
             // My Notes exports legacy IDs too. A module exports only its own verse keys.
@@ -11761,6 +11767,7 @@ public actor LampLibrary {
                         modified ?? now,
                         forSync ? publishedModuleID : nil,
                     ])
+                var broughtIn = db.changesCount > 0
                 if !forSync || setDeleted { try Self.recordPresence(db, .highlightSet, setID) }
                 // One here already stays this device's, whatever joins it.
                 if !wasHeld { try unmet?.takeIn(db, .highlightSet, setID) }
@@ -11805,6 +11812,7 @@ public actor LampLibrary {
                         ])
                     if !forSync || deleted { try Self.recordPresence(db, .highlight, key) }
                     importedCount += 1
+                    broughtIn = true
                 }
                 for theme in themesBySet[setID] ?? [] {
                     let themeKey = Self.highlightThemeKey(
@@ -11830,7 +11838,9 @@ public actor LampLibrary {
                             theme.name,
                             theme.description,
                         ])
+                    if db.changesCount > 0 { broughtIn = true }
                 }
+                if broughtIn { try LampLocalChanges.broughtIn(db) }
                 if forSync {
                     let held = try Int.fetchOne(db, sql: "SELECT last_modified FROM highlight_sets WHERE id = ?",
                                                 arguments: [setID])
@@ -12510,6 +12520,8 @@ public actor LampLibrary {
         return LampSyncLibrarySide.publishesWritingsAsWritten && (try? LampPersonalWritingFile.rowAsWritten(for: writing)) != nil
     }
 
+    /// Writes nothing where the entry adds nothing, so that being told the
+    /// same again is no change (`LampLocalChanges`).
     private static func joinLedgerEntry(
         _ db: Database, _ kind: LampPersonalItemKind, _ key: String, _ entry: LampPersonalDeletionLedger.Entry
     ) throws {
@@ -12525,6 +12537,9 @@ public actor LampLibrary {
                     WHEN deleted_at IS NULL THEN excluded.deleted_at
                     WHEN excluded.deleted_at IS NULL THEN deleted_at
                     ELSE MAX(deleted_at, excluded.deleted_at) END
+            WHERE excluded.present_since > present_since OR excluded.deleted_at > deleted_at
+                OR (present_since IS NULL AND excluded.present_since IS NOT NULL)
+                OR (deleted_at IS NULL AND excluded.deleted_at IS NOT NULL)
             """, arguments: [kind.rawValue, key, entry.presentSince, entry.deletedAt])
     }
 
@@ -13116,6 +13131,7 @@ public actor LampLibrary {
         try db.execute(sql: LampSyncLedgerTurn.schema)
         try db.execute(sql: LampSyncTakenIn.schema)
         try db.execute(sql: Self.personalRevisionsSchema)
+        try db.execute(sql: LampLocalChanges.schema)
         let personalNoteColumns = try Row.fetchAll(db, sql: "PRAGMA table_info(personal_notes)")
             .compactMap { $0["name"] as String? }
         if !personalNoteColumns.contains("footnotes_json") {

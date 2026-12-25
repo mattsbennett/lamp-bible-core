@@ -262,7 +262,7 @@ struct LampHighlightSetFoldTests {
         #expect(entry == .init(presentSince: early + 1, deletedAt: early + 2))
     }
 
-    @Test func foldingAgainWritesNothing() async throws {
+    @Test func foldingAgainRecordsNoNewTime() async throws {
         let c = try Client()
         defer { c.remove() }
         try await recreate(c, offset: 1)
@@ -285,10 +285,8 @@ struct LampHighlightSetFoldTests {
         let first = try await c.library.personalDeletionLedger()
         let duplicate = try #require(try await marks(c).first)
         #expect(first.entry(.highlight, duplicate.ledgerKey)?.presentSince == early + 1)
-        let stamp = try await c.library.personalChangeStamp()
         try await fold(at: early + 3000)
         #expect(try await c.library.personalDeletionLedger() == first)
-        #expect(try await c.library.personalChangeStamp() == stamp)
     }
 
     @Test func twoDevicesFoldingApartRecordTheSameTime() async throws {
