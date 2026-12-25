@@ -1052,8 +1052,6 @@ struct LampHighlightSetFoldTests {
         #expect(try await c.library.highlightFoldClaims().isEmpty)
     }
 
-    // The publisher still has only the phone set at its second gather.
-    // Its edit goes up before it sees the reader's file for the first time.
     private func database(_ c: Client) throws -> DatabaseQueue {
         try DatabaseQueue(path: LampLibrary.userDatabaseURL(inLibraryAt: c.library.rootURL).path)
     }
@@ -1064,6 +1062,8 @@ struct LampHighlightSetFoldTests {
         for c in clients { try await c.library.meetServer(source: "another", account: nil) }
     }
 
+    // The publisher still has only the phone set at its second gather.
+    // Its edit goes up before it sees the reader's file for the first time.
     private func firstFold(_ phone: Client, _ mac: Client) async throws {
         try await phoneSet(phone)
         _ = try await phone.pass()

@@ -4,6 +4,10 @@ import LampModuleKit
 
 /// Counts days of independent evidence. Nothing in this result authorizes
 /// a later action because an owner can return as soon as the lock is released.
+///
+/// The days are one server's, and the folder here is the same for all of them.
+/// It may go only when every server listed (`LampSyncServersMet`) says it is
+/// due, and one result can't tell: it has only its own server's folders.
 public struct LampSyncWorkspaceGate {
     public enum Gap: Equatable, Sendable {
         case account, lock, userDatabase, deletions, holds, clock, records

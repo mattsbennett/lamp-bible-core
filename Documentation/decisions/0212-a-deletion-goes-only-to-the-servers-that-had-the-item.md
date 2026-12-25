@@ -16,6 +16,11 @@ stored. A deletion heard there takes only those, and one made here is sent there
 only of those. An item kept from a deletion there is written down apart: it is
 kept once, and still didn't come from there.
 
+A deleted writing's folder on this device is the same one for every server, but
+its 30 days are counted for each. That they are over at one says nothing of
+another, where the writing may still be. So the folder may go only once every
+server listed says so.
+
 Where the record can't say, an item comes back once rather than a deletion
 going where it doesn't belong: a note deleted before the first pass at a server
 returns from it, and can be deleted again. The same happens to something of this

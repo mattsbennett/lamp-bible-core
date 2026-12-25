@@ -4396,7 +4396,7 @@ public actor LampLibrary {
                 if forSync && !LampSyncMerge.fileAnswers(
                     outcome, localModified: localTime, incomingModified: remoteTime, sameContent: sameContent
                 ) { answered.remove(key) }
-                if waits && sameContent { try LampWaitingWritings.end(db, [LampExactID(local.id)]) }
+                if waits && sameContent { try endWaiting(db, [LampExactID(local.id)]) }
                 switch outcome {
                 case .stop:
                     throw LampLibraryError.importConflict("Your writing “\(local.title)”")
@@ -14196,8 +14196,25 @@ public actor LampLibrary {
         guard !ids.isEmpty || !others.isEmpty else { return }
         try openUserDatabase().write { db in
             try LampWaitingWritings.add(db, ids)
-            try LampWaitingWritings.end(db, others)
+            try endWaiting(db, others)
         }
+    }
+
+    /// Ends the wait of words the server the pass is at now has.
+    ///
+    /// Another server still hasn't, and can hold a deletion made after they
+    /// were saved, by someone who never saw them. Nothing here would say so
+    /// once the wait is over, and that deletion would take them from every
+    /// device. So where more servers than one are listed, they count as saved
+    /// now. A writing deleted here meanwhile waits for nothing, and stays
+    /// deleted.
+    private func endWaiting(_ db: Database, _ ids: some Sequence<LampExactID>) throws {
+        let ids = try ids.filter { try LampWaitingWritings.holds(db, $0.string) }
+        guard !ids.isEmpty else { return }
+        if try LampSyncServersMet(db).servers.count > 1 {
+            for id in ids { try Self.recordPresence(db, .devotional, id.string) }
+        }
+        try LampWaitingWritings.end(db, ids)
     }
 
     /// Whether the server's row has these words.
@@ -14220,7 +14237,7 @@ public actor LampLibrary {
         }
         guard allSent, !archive.sending.isEmpty else { return }
         let sent = archive.sending
-        try openUserDatabase().write { try LampWaitingWritings.end($0, sent) }
+        try openUserDatabase().write { try endWaiting($0, sent) }
         personalArchives[key]?.sending = []
     }
 

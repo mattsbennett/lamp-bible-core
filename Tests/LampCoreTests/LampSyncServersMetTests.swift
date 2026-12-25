@@ -20,12 +20,15 @@ struct LampSyncServersMetTests {
         private var kinds: Set<LampSyncFileKind> = []
         private var refusesReads = true
         private var isStopping = false
+        private var isLosingAnswers = false
         private var beforeBundle: (@Sendable () async throws -> Void)?
         struct Refused: Error {}
 
         func refuse(_ kinds: Set<LampSyncFileKind>, readsToo: Bool = true) {
             refusals.withLock { (self.kinds, refusesReads) = (kinds, readsToo) }
         }
+        /// Takes the files it is sent, and the device never hears that it did.
+        func loseAnswers(_ lose: Bool) { refusals.withLock { isLosingAnswers = lose } }
         func stopPasses(_ stop: Bool) { refusals.withLock { isStopping = stop } }
 
         /// Runs once, as a pass is about to name what it sent.
@@ -50,7 +53,9 @@ struct LampSyncServersMetTests {
 
         override func write(fileAt url: URL, to path: String, condition: LampSyncWriteCondition) async throws -> String? {
             try check(path)
-            return try await super.write(fileAt: url, to: path, condition: condition)
+            let revision = try await super.write(fileAt: url, to: path, condition: condition)
+            if refusals.withLock({ isLosingAnswers }) { throw Refused() }
+            return revision
         }
 
         override func read(path: String, into url: URL) async throws -> LampSyncDownloadedFile? {

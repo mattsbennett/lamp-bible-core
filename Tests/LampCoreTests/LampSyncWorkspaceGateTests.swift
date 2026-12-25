@@ -1041,6 +1041,47 @@ struct LampSyncWorkspaceGateTests {
         }
     }
 
+    /// A folder is named by its writing's ID, shortened, and a hash. Those of
+    /// these two are the same, and the wait was for one.
+    @Test func anotherServersWaitEndsWhereItsFolderHasTwoWritings() async throws {
+        let shared = "two-writings-whose-ids-make-one-folder-name-here"
+        let id = shared + "gBrLKFf_YeG", twin = shared + "FUZNsJS_9LC"
+        try #require(name(id) == name(twin))
+        try await fixture([id]) { c in
+            try await turn(c, to: c.source)
+            #expect(try await count(c, 0).days == [name(id): 0])
+            let own = try await c.library.personalDeletionLedger()
+            try #require(own.entries(of: .devotional).count == 1)
+            // The wait's own entry is the later read, and still matches it.
+            let db = try database(c)
+            try await db.write { try $0.execute(sql: "DELETE FROM personal_sync_ledger") }
+            var other = LampPersonalDeletionLedger()
+            other.recordDeletion(.devotional, twin, at: 90_000)
+            for ledger in [other, own] { try await c.library.mergePersonalDeletionLedger(ledger) }
+            let read = try await db.read { try String.fetchAll($0, sql: "SELECT item_key FROM personal_sync_ledger") }
+            try #require(read == [twin, id])
+            try await count(c, 1, source: "second")
+            let waits = try await db.read { try String.fetchAll($0, sql: "SELECT source FROM workspace_waits") }
+            #expect(!waits.contains(c.source))
+        }
+    }
+
+    /// What can't be read says nothing against a wait.
+    @Test func anotherServersWaitStaysWhereItsDeletionsCannotBeRead() async throws {
+        try await fixture { c in
+            try await turn(c, to: c.source)
+            #expect(try await count(c, 0).days == [name("gone"): 0])
+            try await turn(c, to: "second")
+            let queue = try database(c)
+            try await Gate.$beforeReading.withValue({
+                do { try queue.write { try $0.execute(sql: "DROP TABLE sync_deletions_set_aside") } }
+                catch { Issue.record(error) }
+            }) { _ = try await count(c, 1, source: "second") }
+            let waits = try await queue.read { try String.fetchAll($0, sql: "SELECT source FROM workspace_waits") }
+            #expect(waits == [c.source])
+        }
+    }
+
     /// The document was saved after one deletion and before the next. Away
     /// from the server that has the next, only the save is known.
     @Test func aSaveOutrankedByTheDeletionThereLeavesTheWait() async throws {

@@ -927,4 +927,184 @@ struct LampSyncLedgerTurnTests {
         try await devices.settle()
         for client in [traveller, home, native] { #expect(try await words(client) == bad) }
     }
+
+    private static let unmended = "Words ![Sun](lamp-media://w/sun.png) after"
+
+    private func write(_ text: String, on client: Client) async throws {
+        _ = try await client.library.savePersonalDevotional(LampDevotional(
+            id: "w", moduleID: LampPersonalModule.writing.id, moduleName: "My Writing", title: "w", content: text,
+            isEditable: true
+        ))
+    }
+
+    private func writing(_ client: Client) async throws -> String? {
+        try await client.library.storedWritings(moduleID: LampPersonalModule.writing.id).first { $0.id == "w" }?.content
+    }
+
+    private func mend(_ client: Client, _ name: String = "sun") throws {
+        let picture = client.library.rootURL.appendingPathComponent("Media/Devotionals/w/\(name).png")
+        try FileManager.default.createDirectory(at: picture.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try Data(name.utf8).write(to: picture)
+    }
+
+    /// Both servers and everyone at them have a writing, and the traveller's
+    /// later words wait for a picture.
+    private func waitingWords(at store: Refusing? = nil, in devices: Devices) async throws {
+        try await devices.later { try await write("First", on: devices.traveller) }
+        try await devices.settle()
+        for client in [devices.home, devices.native] { try #require(try await writing(client) == "First") }
+        try await devices.later { try await write(Self.unmended, on: devices.traveller) }
+        try await devices.later { _ = try await devices.traveller.pass(secondStore: store) }
+        try #require(try await devices.traveller.library.isWritingWaiting("w", inModule: LampPersonalModule.writing.id))
+    }
+
+    private enum Sent: CaseIterable {
+        case whole, cutOff, unanswered
+        /// And then the file changes there, so the words are met in a merge.
+        case unansweredThenChanged
+    }
+
+    /// The words reach one server, and the other still holds a deletion made
+    /// before they did, by someone who never saw them.
+    @Test(arguments: Sent.allCases, [false, true])
+    private func wordsSentToOneServerOutliveTheOthersEarlierDeletion(sent: Sent, secondIsFirst: Bool) async throws {
+        let devices = try Devices()
+        defer { devices.remove() }
+        let traveller = devices.traveller
+        let (near, far) = secondIsFirst ? (devices.second, devices.first) : (devices.first, devices.second)
+        let (deleter, neighbour) = secondIsFirst ? (devices.home, devices.native) : (devices.native, devices.home)
+        func visit(_ store: Refusing) async throws {
+            try await devices.later { _ = try await traveller.pass(secondStore: store) }
+        }
+        try await waitingWords(at: near, in: devices)
+        try await devices.later { _ = try await deleter.library.deletePersonalDevotional(id: "w") }
+        try await devices.atFirst(deleter)
+        try mend(traveller)
+        switch sent {
+        case .whole: try await visit(near)
+        case .cutOff:
+            near.stopPasses(true)
+            await #expect(throws: Refusing.Refused.self) { try await visit(near) }
+            near.stopPasses(false)
+        case .unanswered, .unansweredThenChanged:
+            near.loseAnswers(true)
+            _ = try? await visit(near)
+            near.loseAnswers(false)
+            // The server has them, and they are still down as waiting.
+            try #require(try await traveller.library.isWritingWaiting("w", inModule: LampPersonalModule.writing.id))
+            if sent == .unansweredThenChanged {
+                try await devices.atFirst(neighbour)
+                try #require(try await writing(neighbour) == Self.unmended)
+                try await devices.later {
+                    _ = try await neighbour.library.savePersonalDevotional(LampDevotional(
+                        id: "x", moduleID: LampPersonalModule.writing.id, moduleName: "My Writing", title: "x",
+                        content: "Another", isEditable: true
+                    ))
+                }
+                try await devices.atFirst(neighbour)
+            }
+            try await visit(near)
+        }
+        #expect(try await !traveller.library.isWritingWaiting("w", inModule: LampPersonalModule.writing.id))
+        try await visit(far)
+        #expect(try await writing(traveller) == Self.unmended)
+        try await devices.settle()
+        for client in [traveller, devices.home, devices.native] {
+            #expect(try await writing(client) == Self.unmended)
+        }
+    }
+
+    /// The person deletes the writing as its words go up. A deletion made here is final.
+    @Test func aDeletionMadeHereAsWaitingWordsGoUpStands() async throws {
+        let devices = try Devices()
+        defer { devices.remove() }
+        let traveller = devices.traveller, library = traveller.library
+        try await waitingWords(in: devices)
+        try mend(traveller)
+        devices.first.beforeTheBundleGoes { _ = try await library.deletePersonalDevotional(id: "w") }
+        try await devices.atFirst()
+        try #require(!devices.first.isBeforeTheBundleGoes)
+        #expect(try await library.personalDeletionLedger().isDeleted(.devotional, "w", itemModified: nil))
+        try await devices.settle()
+        for client in [traveller, devices.home, devices.native] { #expect(try await writing(client) == nil) }
+    }
+
+    /// Words saved as the earlier ones go up are the ones that stay, and
+    /// those that can't go out themselves wait in their turn.
+    @Test(arguments: [false, true])
+    func wordsSavedAsWaitingOnesGoUpAreKept(waitThemselves: Bool) async throws {
+        let devices = try Devices()
+        defer { devices.remove() }
+        let traveller = devices.traveller, library = traveller.library, native = devices.native
+        let later = waitThemselves ? "Later ![Moon](lamp-media://w/moon.png)" : "Later"
+        try await waitingWords(in: devices)
+        try await devices.later { _ = try await native.library.deletePersonalDevotional(id: "w") }
+        try await devices.atFirst(native)
+        try mend(traveller)
+        devices.first.beforeTheBundleGoes {
+            _ = try await library.savePersonalDevotional(LampDevotional(
+                id: "w", moduleID: LampPersonalModule.writing.id, moduleName: "My Writing", title: "w", content: later,
+                isEditable: true
+            ))
+        }
+        try await devices.atFirst()
+        try #require(!devices.first.isBeforeTheBundleGoes)
+        try await devices.settle()
+        #expect(try await writing(traveller) == later)
+        if waitThemselves {
+            #expect(try await library.isWritingWaiting("w", inModule: LampPersonalModule.writing.id))
+            #expect(try await writing(devices.home) == Self.unmended)
+            try mend(traveller, "moon")
+            try await devices.settle()
+        }
+        for client in [traveller, devices.home, native] { #expect(try await writing(client) == later) }
+    }
+
+    /// A device's own deletion comes back at the first server and finds the
+    /// writing taken in again at the second, so it is dated present. That is
+    /// no save of words the server lacks, though they can't go out from here.
+    @Test func aWritingDatedAsADeletionComesBackIsNotWaiting() async throws {
+        let devices = try Devices()
+        defer { devices.remove() }
+        let (traveller, home, native) = (devices.traveller, devices.home, devices.native)
+        func saved() async throws -> Int64? {
+            try await database(traveller).read { try LampPersonalLedgerStore.entry($0, .devotional, "w")?.presentSince }
+        }
+        try await LampSyncLibrarySide.$publishesWritingsAsWritten.withValue(true) {
+            try await devices.later { for client in [home, native] { try await write(Self.unmended, on: client) } }
+            for client in [home, native, traveller] { try await devices.atFirst(client) }
+            try await devices.later { _ = try await traveller.library.deletePersonalDevotional(id: "w") }
+            try await devices.atSecond()
+        }
+        try #require(try await writing(traveller) == Self.unmended)
+        let there = try ledger(of: devices.first), before = try await saved()
+        try #require(before != nil && there.entries(of: .devotional)["w"]?.presentSince == before)
+        try await devices.later {
+            try await LampLibrary.$syncingAt.withValue(.init(source: traveller.source)) {
+                try await traveller.library.takeDeletionLedger(there)
+            }
+        }
+        try #require(try await saved() == devices.now)
+        #expect(try await !traveller.library.isWritingWaiting("w", inModule: LampPersonalModule.writing.id))
+    }
+
+    /// With one server its deletions are heard before the words go out.
+    @Test func withOneServerWaitingWordsAreNotSavedAgain() async throws {
+        let client = try Client()
+        defer { client.remove() }
+        func at(_ time: Int64, _ work: () async throws -> Void) async throws {
+            try await LampLibrary.$fixedMilliseconds.withValue(1_800_000_000_000 + time) { try await work() }
+        }
+        func saved() async throws -> Int64? {
+            try await client.library.personalDeletionLedger().entries(of: .devotional)["w"]?.presentSince
+        }
+        try await at(0) { try await write(Self.unmended, on: client) }
+        try await at(10_000) { _ = try await client.pass() }
+        try #require(try await client.library.isWritingWaiting("w", inModule: LampPersonalModule.writing.id))
+        let before = try await saved()
+        try mend(client)
+        try await at(20_000) { _ = try await client.pass() }
+        #expect(try await !client.library.isWritingWaiting("w", inModule: LampPersonalModule.writing.id))
+        #expect(try await saved() == before)
+    }
 }

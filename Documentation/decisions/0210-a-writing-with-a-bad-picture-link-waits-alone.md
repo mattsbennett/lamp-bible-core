@@ -34,7 +34,12 @@ on and the words go out as they are.
   its sources and chats still sync. A deletion made here is final.
 - Which words wait is one record for every server, and it ends when any of them
   has the words. So a deletion they outlived is remembered as its server's, and
-  the writing goes back there too.
+  the writing goes back there too. Another server can hold one this device
+  hasn't heard of, made by someone who never saw the words. So with more than one
+  server listed, they count as saved again when the first has them. Two
+  deletions can still take them everywhere: one made at another server after the
+  words first went out and before they got there, and one dated by a clock that
+  is ahead.
 - Only words that can't go out are treated so, even if no pass has met them
   yet. An edit that simply hasn't been sent gives way to a later save or
   deletion, as over any writing. Words here can't have been seen elsewhere
