@@ -23,6 +23,12 @@ removal, and once more at the next pass, before it fetches anything. Whether the
 server has been met isn't asked, because a record is made as each file goes and
 not at the end of a pass.
 
+Each name keeps the time of its own removal, because a server keeps a copy
+written after the time it is told. A file removed for one server and then again
+after another's copy came down has two times. At the later, the first server
+would lose a copy saved there in between, which this device never saw. At the
+earlier, the second would send back what was just removed.
+
 Two accounts can share an address, and so its file records. A removal is for an
 address and an account, and the records keep, in the same file, whose they are:
 the account whose pass last finished there. From the start of a pass for another

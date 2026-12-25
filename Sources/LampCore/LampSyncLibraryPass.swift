@@ -779,6 +779,9 @@ public struct LampSyncLibraryPass {
                 for path in gathered.swept { carriedDeletions[path] = gathered.alsoQueued[path] }
                 let swept = gathered.swept.subtracting(gathered.alsoQueued.keys)
                 if !queued.isEmpty || !swept.isEmpty {
+                    let serverHere = LampSyncRemovedModules.Here(
+                        source, account: workspaceAccount, accounts: try await library.syncServersMet().accounts(at: source)
+                    )
                     files.cancelledRemovals = {
                         // Read as the removals are published: a document can
                         // be saved any time until then. With no answer they
@@ -793,9 +796,8 @@ public struct LampSyncLibraryPass {
                         // Thrown inside the bundle update, which then
                         // publishes no deletion and so deletes no file.
                         let current = try LampSyncRemovedModules.read(fromLibraryAt: library.rootURL, fileManager: fileManager)
-                        return cancelled.union(queued.compactMap {
-                            current.removedAt[$0.key] == $0.value ? nil : $0.key
-                        })
+                            .stillAsked(at: serverHere)
+                        return cancelled.union(queued.compactMap { current[$0.key] == $0.value ? nil : $0.key })
                     }
                 }
                 files.fetchedMedia = learned.fetchedMedia

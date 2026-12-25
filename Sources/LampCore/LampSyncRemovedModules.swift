@@ -31,13 +31,18 @@ import LampModuleKit
 /// file at that path is another file, and stays. The records forget a removed
 /// file as the first server hears of it, so the names are written here.
 ///
+/// Each name has the time its own removal was made. A server keeps a copy
+/// written after the time it is told, so given a later removal's time it would
+/// lose one that this device has never seen, and given an earlier one's it
+/// would send back what was just removed.
+///
 /// A server is an address and an account there, as the records say whose they
 /// are. Where they can't, it isn't named, and the file can come back once.
 public struct LampSyncRemovedModules: Codable, Equatable, Sendable {
     public static let filename = ".lamp-sync-removed-modules.json"
 
-    /// Remote path to when it was removed here, in milliseconds since 1970.
-    /// Every one still waiting, for whichever server.
+    /// Remote path to when it was last removed here, in milliseconds since
+    /// 1970. Every one still waiting, for whichever server.
     public private(set) var removedAt: [String: Int64] = [:]
 
     /// Beside `removedAt`, which older builds read and write alone. One of
@@ -45,20 +50,50 @@ public struct LampSyncRemovedModules: Codable, Equatable, Sendable {
     private var servers: [String: Servers] = [:]
 
     private struct Servers: Codable, Equatable, Sendable {
-        /// The removal these are for. For one of any other time they are void.
-        var removedAt: Int64
-        /// In order.
-        var names: [Server]
-        /// Whether a pass has asked its records. Nothing is added after that:
-        /// a file the next server sends to the same path is no reason to
-        /// remove it there.
-        var judged: Bool
+        struct Name: Codable, Equatable, Sendable {
+            let server: Server
+            var removedAt: Int64
+        }
 
-        init(removedAt: Int64, names: [Server], judged: Bool) {
-            self.removedAt = removedAt
-            self.names = names.reduce(into: []) { found, name in if !found.contains(name) { found.append(name) } }
-                .sorted()
-            self.judged = judged
+        /// The latest below. Beside any other time these are void.
+        private(set) var removedAt: Int64
+        /// In order, and each server once, at its latest.
+        private(set) var names: [Name] = []
+        /// When the last removal made here was, until a pass has asked its
+        /// records whose the file was. Nothing is added after that: a file the
+        /// next server sends to the same path is no reason to remove it there.
+        private(set) var unasked: Int64?
+
+        init?(names: [Name], unasked: Int64?) {
+            for name in names {
+                if let index = self.names.firstIndex(where: { $0.server == name.server }) {
+                    self.names[index].removedAt = max(self.names[index].removedAt, name.removedAt)
+                } else {
+                    self.names.append(name)
+                }
+            }
+            self.names.sort { $0.server < $1.server }
+            guard let latest = (self.names.map(\.removedAt) + [unasked].compactMap { $0 }).max() else { return nil }
+            (self.unasked, removedAt) = (unasked, latest)
+        }
+
+        /// With the servers that had the file as it was removed at `time`.
+        func adding(_ holders: [Server], at time: Int64) -> [Name] {
+            names + holders.filter { holder in !names.contains { $0.server == holder } }
+                .map { Name(server: $0, removedAt: time) }
+        }
+
+        /// With a pass's records asked. A server already waiting has not been
+        /// visited since, so where another had the file by the last removal,
+        /// that one was of the other's copy, and it keeps its own time. Where
+        /// none is known to have had it, as one put back and never sent, it is
+        /// for those waiting again.
+        func asked(_ holders: [Server]) -> [Name] {
+            guard let unasked else { return names }
+            let found = adding(holders, at: unasked)
+            func isHeld(_ name: Name) -> Bool { holders.isEmpty || holders.contains(name.server) }
+            guard !found.contains(where: { isHeld($0) && $0.removedAt >= unasked }) else { return found }
+            return found.map { isHeld($0) ? Name(server: $0.server, removedAt: unasked) : $0 }
         }
     }
 
@@ -135,6 +170,18 @@ public struct LampSyncRemovedModules: Codable, Equatable, Sendable {
         guard let removal = removedAt.index(forKey: path), let index = servers.index(forKey: path) else { return nil }
         let (key, found) = servers[index]
         return found.removedAt == removedAt[removal].value && LampExactID.same(key, removedAt[removal].key) ? found : nil
+    }
+
+    /// When the last removal made here was, where no pass has asked about it.
+    private func unasked(_ path: String) -> Int64? {
+        servers(of: path).map(\.unasked) ?? removedAt[path]
+    }
+
+    /// Under the exact path already there, with the latest of their times.
+    private mutating func set(_ found: Servers, of path: String) {
+        let key = removedAt.index(forKey: path).map { removedAt[$0].key } ?? path
+        removedAt[key] = found.removedAt
+        setServers(found, of: key)
     }
 
     private mutating func setServers(_ found: Servers?, of path: String) {
@@ -264,16 +311,18 @@ public struct LampSyncRemovedModules: Codable, Equatable, Sendable {
         for (path, time) in removedAt {
             let renamed = LampSyncFolderLayout.formatFourPath(ofFormatThree: path)
             let target = renamed.flatMap { $0 == path ? nil : $0 } ?? path
-            // Removed at both paths: for the servers of either, and asked
-            // about again unless both have been.
-            let other = moved.removedAt[target].map { _ in moved.servers(of: target) }
-            let mine = servers(of: path)
-            moved.removedAt[target] = max(moved.removedAt[target] ?? .min, time)
-            guard let latest = moved.removedAt[target], mine != nil || other != nil else { continue }
-            moved.setServers(.init(
-                removedAt: latest, names: (mine?.names ?? []) + (other??.names ?? []),
-                judged: mine?.judged == true && (other.map { $0?.judged == true } ?? true)
-            ), of: target)
+            // Removed at both paths: for the servers of either, each at its
+            // own time, and asked about where either still is to be.
+            let mine = servers(of: path), other = moved.servers(of: target)
+            let both = Servers(
+                names: (mine?.names ?? []) + (other?.names ?? []),
+                unasked: [unasked(path), moved.unasked(target)].compactMap { $0 }.max()
+            )
+            if let both, mine != nil || other != nil {
+                moved.set(both, of: target)
+            } else {
+                moved.removedAt[target] = max(moved.removedAt[target] ?? .min, time)
+            }
         }
         return moved
     }
@@ -292,7 +341,7 @@ public struct LampSyncRemovedModules: Codable, Equatable, Sendable {
     /// Throws, changing nothing, where the queue is there and can't be read,
     /// and sets a damaged one aside (`read`).
     ///
-    /// Each removal added, or made again later, is written down with the
+    /// Each removal made here (`record(_:at:)`) is written down with the
     /// servers the saved file records name for it. The next pass adds any it
     /// knows of besides (`judge`): these can't be read, or the pass that will
     /// save one is still running.
@@ -322,11 +371,15 @@ public struct LampSyncRemovedModules: Codable, Equatable, Sendable {
     }
 
     private mutating func nameServers(since before: Self, files: () -> LampSyncFileRecords?) {
-        let made = removedAt.filter { path, time in before.removedAt[path].map { time > $0 } ?? true }
+        let made = removedAt.keys.compactMap { path in
+            unasked(path).flatMap { time in before.unasked(path).map { time > $0 } ?? true ? (path, time) : nil }
+        }
         guard !made.isEmpty, let files = files() else { return }
         for (path, time) in made {
-            let names = (servers(of: path)?.names ?? []) + Self.servers(holding: path, in: files)
-            if !names.isEmpty { setServers(.init(removedAt: time, names: names, judged: false), of: path) }
+            let known = servers(of: path) ?? Servers(names: [], unasked: time)
+            guard let names = known?.adding(Self.servers(holding: path, in: files), at: time), !names.isEmpty,
+                  let named = Servers(names: names, unasked: time) else { continue }
+            set(named, of: path)
         }
     }
 
@@ -353,7 +406,7 @@ public struct LampSyncRemovedModules: Codable, Equatable, Sendable {
         let result = try change(&records)
         if records != before {
             let url = url(inLibraryAt: libraryRoot)
-            let date = isTheirPass && records.removedAt == before.removedAt ? LampFileModification.date(of: url) : nil
+            let date = isTheirPass && records.removedAt.count == before.removedAt.count ? LampFileModification.date(of: url) : nil
             try records.save(toLibraryAt: libraryRoot, fileManager: fileManager)
             // Refused, it costs one more pass.
             if let date { try? fileManager.setAttributes([.modificationDate: date], ofItemAtPath: url.path) }
@@ -373,16 +426,17 @@ public struct LampSyncRemovedModules: Codable, Equatable, Sendable {
         try encoder.encode(self).write(to: Self.url(inLibraryAt: libraryRoot), options: .atomic)
     }
 
-    /// Made again later, it is for the same servers and any the records name now.
+    /// A removal made here, for the servers the file records name. Made again
+    /// later, it leaves those of the earlier one waiting at their own time.
     public mutating func record(_ path: String, at time: Int64) {
-        guard let earlier = removedAt[path] else {
-            removedAt[path] = time
+        guard let known = servers(of: path) else {
+            removedAt[path] = max(removedAt[path] ?? .min, time)
             return
         }
-        guard time > earlier else { return }
-        let known = servers(of: path)
-        removedAt[path] = time
-        setServers(known.map { .init(removedAt: time, names: $0.names, judged: false) }, of: path)
+        // The same one again, or one from before it.
+        guard known.unasked.map({ time > $0 }) ?? !known.names.contains(where: { $0.removedAt == time }),
+              let again = Servers(names: known.names, unasked: time) else { return }
+        set(again, of: path)
     }
 
     /// A removal for the server at `source`, as `account` there. Name one
@@ -391,33 +445,42 @@ public struct LampSyncRemovedModules: Codable, Equatable, Sendable {
     /// for what it finds there, and a client for what an older store of its
     /// own had agreed with that server.
     ///
-    /// One already waiting for another server then waits for both, at the
-    /// later of the two times.
+    /// Call it once for each server. One waiting for another keeps its time,
+    /// and the later of two for the same server stands.
     public mutating func record(_ path: String, at time: Int64, for source: String, account: String? = nil) {
-        let known = servers(of: path)
-        let isNew = removedAt[path] == nil
-        let latest = max(removedAt[path] ?? .min, time)
-        removedAt[path] = latest
-        setServers(.init(
-            removedAt: latest, names: (known?.names ?? []) + [Server(source: source, account: account)],
-            judged: known?.judged ?? isNew
-        ), of: path)
+        let name = Servers.Name(server: Server(source: source, account: account), removedAt: time)
+        guard let found = Servers(names: (servers(of: path)?.names ?? []) + [name], unasked: unasked(path)) else { return }
+        set(found, of: path)
+    }
+
+    /// When the removal the server `here` is named for was made.
+    private func time(of path: String, at here: Here) -> Int64? {
+        servers(of: path)?.names.filter { here.isNamed(by: $0.server) }.map(\.removedAt).max()
+    }
+
+    /// The removals this pass was given, for the server `here` and as they
+    /// were given. One made again since isn't among them.
+    func stillAsked(at here: Here) -> [String: Int64] {
+        removedAt.reduce(into: [:]) { found, removal in
+            guard servers(of: removal.key)?.unasked == nil else { return }
+            found[removal.key] = time(of: removal.key, at: here)
+        }
     }
 
     /// The removals `here` may still hear of (`LampLibrary.removalsWaiting`).
     func waiting(at here: Here) -> [String: Int64] {
-        removedAt.filter { path, _ in
-            guard let known = servers(of: path), known.judged else { return true }
-            return known.names.contains { name in
-                here.isNamed(by: name) || here.server.account == nil && name.account != nil
-                    && LampExactID.same(name.source, here.server.source)
+        removedAt.keys.reduce(into: [:]) { found, path in
+            let named = (servers(of: path)?.names ?? []).filter { name in
+                here.isNamed(by: name.server) || here.server.account == nil && name.server.account != nil
+                    && LampExactID.same(name.server.source, here.server.source)
             }
+            found[path] = named.map(\.removedAt).max() ?? unasked(path)
         }
     }
 
     /// Whether it is written down as just this server's.
     func isNamed(_ path: String, for source: String, account: String? = nil) -> Bool {
-        servers(of: path)?.names.contains(Server(source: source, account: account)) == true
+        servers(of: path)?.names.contains { $0.server == Server(source: source, account: account) } == true
     }
 
     /// What a pass does with a removal (`Verification/SyncMerge.lean`:
@@ -430,11 +493,10 @@ public struct LampSyncRemovedModules: Codable, Equatable, Sendable {
     }
 
     private func fate(of path: String, at here: Here) -> Fate {
-        let known = servers(of: path)
-        return Self.fate(
-            namedHere: known?.names.contains(where: here.isNamed) == true,
-            namedElsewhere: known?.names.contains { !here.isNamed(by: $0) } == true,
-            judged: known?.judged == true
+        Self.fate(
+            namedHere: time(of: path, at: here) != nil,
+            namedElsewhere: servers(of: path)?.names.contains { !here.isNamed(by: $0.server) } == true,
+            judged: unasked(path) == nil
         )
     }
 
@@ -443,22 +505,28 @@ public struct LampSyncRemovedModules: Codable, Equatable, Sendable {
     /// what is for none. An upload under way when the file was removed is
     /// recorded only as its pass ends, too late for `update`.
     ///
-    /// Answers with the removals the server `here` is to hear of. Those
+    /// Answers with the removals the server `here` is to hear of, each at its
+    /// time there. Those
     /// a writing's unfinished move still needs are `kept` for a later pass:
     /// dropped, the move would queue them again at every try.
     mutating func judge(
         by files: LampSyncFileRecords, at here: Here, kept: (String) -> Bool = { _ in false }
     ) -> [String: Int64] {
-        for (path, time) in removedAt where !kept(path) {
-            let known = servers(of: path)
-            if known?.judged != true {
-                setServers(.init(
-                    removedAt: time, names: (known?.names ?? []) + Self.servers(holding: path, in: files), judged: true
-                ), of: path)
+        for path in Array(removedAt.keys) where !kept(path) {
+            if let time = unasked(path), let known = servers(of: path) ?? Servers(names: [], unasked: time) {
+                let names = known.asked(Self.servers(holding: path, in: files))
+                guard let asked = Servers(names: names, unasked: nil) else {
+                    // For no server.
+                    forget([path])
+                    continue
+                }
+                set(asked, of: path)
             }
             if fate(of: path, at: here) == .dropped { forget([path]) }
         }
-        return removedAt.filter { fate(of: $0.key, at: here) == .acts }
+        return removedAt.keys.reduce(into: [:]) { found, path in
+            if fate(of: path, at: here) == .acts { found[path] = time(of: path, at: here) }
+        }
     }
 
     /// The server `here` has heard of these, so they no longer wait for
@@ -466,13 +534,13 @@ public struct LampSyncRemovedModules: Codable, Equatable, Sendable {
     /// wait for any others named. `carried` as for `forget`.
     mutating func settle(_ paths: some Sequence<String>, carried: [String: Int64], at here: Here) {
         for path in paths {
-            guard let at = carried[path], let removed = removedAt[path], removed <= at,
-                  let known = servers(of: path), known.names.contains(where: here.isNamed) else { continue }
-            let left = known.names.filter { !here.isNamed(by: $0) }
-            if left.isEmpty {
-                forget([path])
+            guard let at = carried[path], let removed = time(of: path, at: here), removed <= at,
+                  let known = servers(of: path), known.unasked.map({ $0 <= at }) ?? true else { continue }
+            let left = known.names.filter { !here.isNamed(by: $0.server) }
+            if !left.isEmpty, let rest = Servers(names: left, unasked: known.unasked) {
+                set(rest, of: path)
             } else {
-                setServers(.init(removedAt: removed, names: left, judged: known.judged), of: path)
+                forget([path])
             }
         }
     }

@@ -751,7 +751,7 @@ struct LampSyncRemovalServersTests {
         try rewriteAsAnOlderBuild(traveller)
         if stale {
             var file = try queueFile(traveller)
-            file["servers"] = [book: ["removedAt": 1, "names": [["source": secondSource]], "judged": true] as [String: Any]]
+            file["servers"] = [book: ["removedAt": 1, "names": [["server": ["source": secondSource], "removedAt": 1]]] as [String: Any]]
             try JSONSerialization.data(withJSONObject: file).write(to: Queue.url(inLibraryAt: traveller.library.rootURL))
         }
         #expect(try named(book, traveller) == [false, false])
@@ -785,6 +785,75 @@ struct LampSyncRemovalServersTests {
         try await devices.atFirst(home)
         #expect(!devices.first.paths.contains(module))
         #expect(try await modules(home).isEmpty)
+    }
+
+    /// A wipe forgets what was agreed for the modules it erases. One deleted
+    /// before it isn't among them, so its records can still name an older
+    /// build's removal: for the server that had it, and no other.
+    @Test func aRemovalWithoutNamesFromBeforeAWipeIsForItsServerAlone() async throws {
+        let devices = try Devices()
+        defer { devices.remove() }
+        let (phone, home, native) = (devices.traveller, devices.home, devices.native)
+        for client in [phone, native] {
+            try await client.library.createEditableModule(kind: .notes, name: "Study", id: "study", renamedAt: 1)
+            try await devices.atFirst(client)
+        }
+        try await devices.atFirst(home)
+        try await devices.later { _ = try await phone.library.deleteEditableModule(id: "study") }
+        try rewriteAsAnOlderBuild(phone)
+        try await phone.library.erasePersonalData(kinds: [.notes])
+        try #require(phone.record(module) != nil)
+        try await devices.atSecond()
+        #expect(phone.lastOutcome?.tombstoned == [])
+        #expect(try named(module, phone) == [true, false])
+        try await devices.atFirst()
+        #expect(phone.lastOutcome?.tombstoned == [module])
+        #expect(!devices.first.paths.contains(module) && devices.second.paths.contains(module))
+        try await devices.atFirst(native)
+        #expect(try await modules(native) == ["study"])
+    }
+
+    /// Nothing says whose an older build's removal of a module the wipe erased
+    /// is, even where a pass that was running saves the records again.
+    @Test(arguments: [false, true]) func aRemovalWithoutNamesIsForNobodyAfterAWipe(asAPassRuns: Bool) async throws {
+        let devices = try Devices()
+        defer { devices.remove() }
+        let (phone, home, native) = (devices.traveller, devices.home, devices.native)
+        for client in [phone, native] {
+            try await client.library.createEditableModule(kind: .notes, name: "Study", id: "study", renamedAt: 1)
+            try await devices.atFirst(client)
+        }
+        try await devices.atFirst(home)
+        let root = phone.library.rootURL, url = Queue.url(inLibraryAt: root)
+        let removed = try JSONSerialization.data(withJSONObject: ["removedAt": [module: devices.now + 5_000]])
+        let wipe: @Sendable () async throws -> Void = { [module, library = phone.library] in
+            try await library.erasePersonalData(kinds: [.notes])
+            try await DatabaseQueue(path: LampLibrary.userDatabaseURL(inLibraryAt: root).path).write {
+                try $0.execute(sql: "INSERT OR IGNORE INTO pending_erasure (path) VALUES (?)", arguments: [module])
+            }
+            try removed.write(to: url)
+        }
+        if asAPassRuns {
+            try await devices.note(phone, 1_001_001)
+            devices.first.beforeTheBundleGoes(wipe)
+            try await devices.atFirst()
+            try #require(phone.record(module) != nil, "saved again")
+        } else {
+            try await wipe()
+        }
+        try #require(try queue(phone).removedAt[module] != nil)
+        for _ in 1...2 {
+            try await devices.atSecond()
+            #expect(phone.lastOutcome?.tombstoned == [])
+            try await devices.atFirst()
+            #expect(phone.lastOutcome?.tombstoned == [])
+        }
+        #expect(try queue(phone).removedAt.isEmpty)
+        for store in [devices.first, devices.second] { #expect(store.paths.contains(module)) }
+        for client in [home, native] {
+            try await devices.atFirst(client)
+            #expect(try await modules(client) == ["study"])
+        }
     }
 
     /// What this device agreed with the server went with the wipe, so one
@@ -877,6 +946,113 @@ struct LampSyncRemovalServersTests {
         }
     }
 
+    /// Saves another version of the book on the server's other device.
+    private func rewriteBook(_ devices: Devices, _ client: Client, _ title: String) async throws {
+        try await devices.later { try await installBook(client, title: title) }
+        try await devices.atFirst(client)
+        try #require(client.lastOutcome?.uploaded.contains(book) == true)
+    }
+
+    /// The version of the book a device holds.
+    private func title(_ client: Client) async throws -> String? {
+        try await client.library.installedModules().first { $0.id == "study" }?.name
+    }
+
+    /// Removed for the first server, whose other device then saves it again.
+    /// The second server's own comes down here and is removed too. The first
+    /// server's was written after the removal it is told of, and stays. The
+    /// second's was written after the first removal and before its own, and goes.
+    @Test(arguments: [false, true]) func eachServerIsToldWhenItsOwnWasRemoved(secondFirst: Bool) async throws {
+        let devices = try Devices()
+        defer { devices.remove() }
+        let (mac, home, native) = (devices.traveller, devices.home, devices.native)
+        try await installBook(home)
+        for client in [home, mac] { try await devices.atFirst(client) }
+        try await removeBook(devices, mac)
+        try await rewriteBook(devices, home, "Saved since")
+        try await rewriteBook(devices, native, "Another study")
+        try await devices.atSecond()
+        try #require(try await title(mac) == "Another study")
+        try await removeBook(devices, mac)
+        #expect(try named(book, mac) == [true, true])
+        for isSecond in secondFirst ? [true, false, true, false] : [false, true, false, true, false] {
+            if isSecond {
+                try await devices.atSecond()
+                #expect(!bookIsOn(devices.second))
+            } else {
+                try await devices.atFirst()
+                #expect(mac.lastOutcome?.tombstoned == [])
+                #expect(try await title(mac) == "Saved since")
+            }
+            #expect(bookIsOn(devices.first))
+        }
+        #expect(try queue(mac).removedAt.isEmpty)
+        for client in [home, native] { try await devices.atFirst(client) }
+        #expect(try await title(home) == "Saved since")
+        #expect(try await title(native) == nil)
+    }
+
+    /// The phone's first pass over this library, with what its old store still
+    /// had to tell each server handed over at once.
+    @Test(arguments: [false, true]) func everyServersRemovalsAreHandedOverAtOnce(inOrder: Bool) async throws {
+        let devices = try Devices()
+        defer { devices.remove() }
+        let (phone, home, native) = (devices.traveller, devices.home, devices.native)
+        try await devices.later {}
+        let atFirst = devices.now
+        for client in [home, native] { try await rewriteBook(devices, client, "Saved since") }
+        try await devices.later {}
+        let atSecond = devices.now, root = phone.library.rootURL
+        var removals = Queue()
+        let handed = [(atFirst, firstSource), (atSecond, secondSource)]
+        for (time, source) in inOrder ? handed : handed.reversed() { removals.record(book, at: time, for: source) }
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        try Queue.update(inLibraryAt: root) { $0 = removals }
+        #expect(try queue(phone).removedAt == [book: atSecond])
+        #expect(try await phone.library.removalsWaiting(at: firstSource) == [book: atFirst])
+        #expect(try await phone.library.removalsWaiting(at: secondSource) == [book: atSecond])
+
+        try await devices.atSecond()
+        #expect(!bookIsOn(devices.second))
+        #expect(try queue(phone).removedAt == [book: atFirst])
+        try await devices.atFirst()
+        #expect(bookIsOn(devices.first))
+        #expect(try await title(phone) == "Saved since")
+        #expect(try queue(phone).removedAt.isEmpty)
+        for client in [home, native] { try await devices.atFirst(client) }
+        #expect(try await title(home) == "Saved since")
+        #expect(try await title(native) == nil)
+    }
+
+    /// A module's removal is looked at again as the server is told. The time
+    /// another server is told of doesn't call it off.
+    @Test func aModuleHandedOverForTwoServersGoesFromBoth() async throws {
+        let devices = try Devices()
+        defer { devices.remove() }
+        let (phone, home, native) = (devices.traveller, devices.home, devices.native)
+        for client in [home, native] {
+            try await client.library.createEditableModule(kind: .notes, name: "Study", id: "study", renamedAt: 1)
+            try await devices.atFirst(client)
+        }
+        try await devices.later {}
+        let now = devices.now, root = phone.library.rootURL
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        try Queue.update(inLibraryAt: root) {
+            $0.record(module, at: now, for: firstSource)
+            $0.record(module, at: now + 1, for: secondSource)
+        }
+        try await devices.atFirst()
+        #expect(phone.lastOutcome?.tombstoned == [module])
+        #expect(try named(module, phone) == [false, true])
+        try await devices.atSecond()
+        #expect(phone.lastOutcome?.tombstoned == [module])
+        #expect(try queue(phone).removedAt.isEmpty)
+        for client in [home, native] {
+            try await devices.atFirst(client)
+            #expect(try await modules(client).isEmpty)
+        }
+    }
+
     /// What a client is told a server is still to hear of. Where that can't
     /// be known, the removal is among it.
     @Test func aRemovalWaitsAtTheServersItNames() async throws {
@@ -900,6 +1076,7 @@ struct LampSyncRemovalServersTests {
         try change { $0.record(module, at: 7) }
         #expect(try await waiting("c") == [module: 7])
         try change { _ = $0.judge(by: records, at: .init("c")) }
+        // No record says whose that one was, so it is the earlier one's again.
         #expect(try await waiting("c").isEmpty)
         #expect(try await waiting("b") == [module: 7])
         // Once there have been two accounts, one without can act for neither.
@@ -1009,14 +1186,71 @@ struct LampSyncRemovalServersTests {
         let old = "Devotionals/sermons.lamp", new = "Writing/sermons.lamp"
         try JSONSerialization.data(withJSONObject: [
             "removedAt": [old: 5, new: 6],
-            "servers": [old: ["removedAt": 5, "names": [["source": "a"]], "judged": true] as [String: Any],
-                        new: ["removedAt": 6, "names": [["source": "b"]], "judged": true] as [String: Any]],
+            "servers": [
+                old: ["removedAt": 5, "names": [
+                    ["server": ["source": "a"], "removedAt": 5], ["server": ["source": "c"], "removedAt": 4],
+                ]] as [String: Any],
+                new: ["removedAt": 6, "names": [
+                    ["server": ["source": "b"], "removedAt": 6], ["server": ["source": "c"], "removedAt": 2],
+                ]] as [String: Any],
+            ],
         ]).write(to: Queue.url(inLibraryAt: root))
         var queue = try Queue.read(fromLibraryAt: root)
         #expect(queue.removedAt == [new: 6])
-        for source in ["a", "b"] {
-            #expect(queue.judge(by: .init(), at: .init(source)) == [new: 6])
+        // Each at its own time.
+        for (source, time) in [("a", 5), ("b", 6), ("c", 4)] as [(String, Int64)] {
+            #expect(queue.judge(by: .init(), at: .init(source)) == [new: time])
         }
+    }
+
+    /// The servers a removal is for, and the time each is told.
+    private func times(_ queue: Queue, _ path: String, _ sources: [String]) -> [Int64?] {
+        sources.map { queue.waiting(at: .init($0))[path] }
+    }
+
+    /// Made again here, a removal is of the copy that came since from a server
+    /// that isn't waiting. Where none did, it is the same servers' again.
+    @Test func aRemovalMadeAgainIsForWhoeverHadTheFile() {
+        func files(_ sources: String...) -> LampSyncFileRecords {
+            var files = LampSyncFileRecords()
+            for source in sources { files.recordInstall(book, in: source, revision: "1") }
+            return files
+        }
+        for (holders, wanted) in [
+            (["a"], [3, nil]), (["a", "b"], [1, 3]), (["b"], [1, 3]), ([], [3, nil]),
+        ] as [([String], [Int64?])] {
+            var queue = Queue()
+            queue.record(book, at: 1, for: "a")
+            queue.record(book, at: 3)
+            #expect(queue.removedAt == [book: 3])
+            let files = holders.reduce(into: files()) { $0.recordInstall(book, in: $1, revision: "1") }
+            _ = queue.judge(by: files, at: .init("c"))
+            #expect(times(queue, book, ["a", "b"]) == wanted)
+            #expect(queue.removedAt == [book: wanted.compactMap { $0 }.max() ?? 0])
+            // The same removal, told again.
+            let before = queue
+            for (index, time) in wanted.enumerated() where time != nil { queue.record(book, at: wanted[index] ?? 0) }
+            #expect(queue == before)
+        }
+    }
+
+    /// One hears, and the other still waits at its own time.
+    @Test func aServerThatHearsLeavesTheOthersTheirTimes() {
+        var queue = Queue()
+        for (source, time) in [("a", 1), ("b", 3)] as [(String, Int64)] { queue.record(book, at: time, for: source) }
+        queue.settle([book], carried: [book: 0], at: .init("a"))
+        #expect(times(queue, book, ["a", "b"]) == [1, 3])
+        // Its own time, not the latest.
+        queue.settle([book], carried: [book: 1], at: .init("a"))
+        #expect(times(queue, book, ["a", "b"]) == [nil, 3])
+        queue.record(book, at: 1, for: "a")
+        queue.settle([book], carried: [book: 3], at: .init("b"))
+        #expect(queue.removedAt == [book: 1])
+        #expect(times(queue, book, ["a", "b"]) == [1, nil])
+        // Removed again as the pass that told it ran.
+        queue.record(book, at: 5)
+        queue.settle([book], carried: [book: 1], at: .init("a"))
+        #expect(queue.removedAt == [book: 5])
     }
 
     @Test func serversThatCannotBeReadLoseNoRemoval() throws {
