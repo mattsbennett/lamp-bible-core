@@ -25,12 +25,17 @@ stayed on the server.
 relativePath:)` in Swift, allowed by `deleteAllowed`, so a removal is
 tombstoned, published and reaped like a deck or a document.
 
-- **Only `Workspaces/Writing/<folder>/Context/…`.** Every other workspace
-  file is still never deleted as a file — a conversation, a skill, the ledger
-  — which is what `anyOtherWorkspaceFileIsNotDeletedAsAFile` still says. A
-  custom skill is published by copying its whole tree, so a skill that keeps
-  its own `Context` folder is *not* a reader's source; the parse requires the
-  writing folder.
+- **Only `Workspaces/Writing/<folder>/Context/…`.** A custom skill is
+  published by copying its whole tree, so a skill that keeps its own `Context`
+  folder is *not* a reader's source; the parse requires the writing folder. A
+  skill's own files are deleted by a rule of their own (`0049`).
+- **What Lamp keeps beside a writing goes from the server alone.** A chat, a
+  saved version, the choice of skills and the list of removed sources can be
+  tombstoned and reaped too, but such a deletion never takes another device's
+  copy (`aServerOnlyDeletionTakesNothingHere`): these are Lamp's own files
+  and not something a reader removed. A device that still holds the writing
+  sends its copy up again. Any other workspace file is never deleted as a file
+  (`anyOtherWorkspaceFileIsNotDeletedAsAFile`).
 - **Per file, never per folder.** Removing a folder queues one deletion for
   each file under it. A folder is not a member, so a folder's path would
   tombstone nothing and leave every file inside it on the other devices.

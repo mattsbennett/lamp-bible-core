@@ -1807,11 +1807,9 @@ public struct LampSyncLibraryPass {
                 in: workspaces.frozen, under: documentStore.rootURL
             )
         }
-        // A person's removal of a source from one stays queued: the writing
-        // can come back, and the removal still stands then.
-        let frozen = workspaces.frozenPaths()
-        result.gathered.withheld.formUnion(frozen.left)
-        result.gathered.reapedOnly = frozen.reaped
+        // Withheld once the queue is read: a source the person removed from
+        // one of them still goes.
+        var frozen = workspaces.frozenPaths()
         // A revision this device compacted away leaves no file at its path, and
         // a member with no local copy is downloaded — then written back by
         // the merge and deleted again by the compaction that follows it, on
@@ -1868,7 +1866,8 @@ public struct LampSyncLibraryPass {
         // adding them to `gaps` as well put each unreadable file in the
         // status line twice, and two of them crowded out whatever else had
         // gone wrong in the pass.
-        for gap in described.unreadable where !sweep.withholds(gap.path) && !result.gathered.isWithheld(gap.path) {
+        for gap in described.unreadable
+            where !sweep.withholds(gap.path) && !frozen.left.contains(gap.path) && !result.gathered.isWithheld(gap.path) {
             result.gathered.refused[gap.path] = gap.reason
         }
         result.gaps += LampSyncLocalFiles.unresolved(
@@ -2155,6 +2154,13 @@ public struct LampSyncLibraryPass {
         for (path, removedAt) in removals where heldDocuments[path] == nil && !restoredNow.contains(path) {
             result.gathered.deletedLocally[path] = removedAt
         }
+        // Until this server has heard of a source's removal, Lamp won't let
+        // the person sync with any other, and a deleted writing's folder can
+        // be here for a month or more.
+        let removedHere = workspaces.removedHere(result.gathered.deletedLocally.keys, amongLeft: frozen.left)
+        frozen.left.subtract(removedHere)
+        result.gathered.withheld.formUnion(frozen.left)
+        result.gathered.reapedOnly = frozen.reaped.union(removedHere)
         // What becomes of each document's review record, decided by
         // core (`LampWritingDocumentReview.fate`) and by nothing here.
         // The Mac answered this three times and was wrong three times,

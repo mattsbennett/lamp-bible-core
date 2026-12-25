@@ -741,7 +741,9 @@ again, dated as one attached again (`aSourceSentAgainOutlivesItsTombstone`).
 The workspace of a writing recorded deleted, with nobody using it, is frozen:
 a pass leaves its files as they are, on this device and the server, and only
 reaps a file under a tombstone of which it has no copy
-(`aFrozenFolderIsOnlyReaped`). In a folder that has no row here for any other
+(`aFrozenFolderIsOnlyReaped`). A source the person removed on this device
+still goes from the server, and brings nothing down
+(`aRemovalLeavesAFrozenFolder`). In a folder that has no row here for any other
 reason a tombstone takes no file (`aTombstoneTakesNoFileWithoutARow`).
 
 A writing or a note saved or deleted on a device is dated by one stamp in milliseconds:

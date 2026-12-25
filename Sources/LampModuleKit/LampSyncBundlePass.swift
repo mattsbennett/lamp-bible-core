@@ -362,9 +362,10 @@ public struct LampSyncBundlePass {
         /// never downloads an evicted member. Check the body again because
         /// a listing can go stale before the download.
         package var withheldRevisions: [LampExactID: Set<String>] = [:]
-        /// Tombstoned files of a deleted writing's workspace with no copy
-        /// here. They are planned only to be reaped: another copy put back at
-        /// the path is withheld (`LampSyncFilePlan.leavesWorkspaceFile`).
+        /// Files of a deleted writing's workspace with no copy here, under a
+        /// tombstone or removed here by the person. They are planned only to
+        /// go from the server: another copy put at the path isn't fetched
+        /// (`LampSyncFilePlan.leavesWorkspaceFile`).
         package var reapedOnly: Set<String> = []
 
         package var revisionMismatch: ((String, String, String) -> Void)?
@@ -590,7 +591,7 @@ public struct LampSyncBundlePass {
         for path in gathered.reapedOnly {
             guard let entry = manifest.entry(at: path), let revision = listing[path], LampSyncFilePlan.leavesWorkspaceFile(
                 frozen: true, hasRow: false, tombstoned: true, here: false, savedSince: false,
-                putBack: !entry.deletes(revision: revision)
+                putBack: !entry.deletes(revision: revision), removedHere: gathered.deletedLocally[path] != nil
             ) else { continue }
             gathered.withheld.insert(path)
         }
@@ -687,6 +688,7 @@ public struct LampSyncBundlePass {
                 revisions[path] = records.record(path, in: source)?.effectiveRevision
             }
         ).only(isPlanned)
+        plan.leaveOut(copiesAt: gathered.reapedOnly)
 
         // Two paths that differ only in case are two files on the server and
         // one file on a receiver whose volume folds case — so taking both

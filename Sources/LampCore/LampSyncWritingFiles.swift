@@ -217,6 +217,15 @@ public struct LampSyncWritingFiles: Sendable {
             return (left, paths.subtracting(left))
         }
 
+        /// Those of the paths left alone that are sources the person removed
+        /// here, from the `queued` removals this server is to hear of. Not one
+        /// that is here again.
+        func removedHere(_ queued: some Sequence<String>, amongLeft left: Set<String>) -> Set<String> {
+            Set(queued.filter {
+                left.contains($0) && !here.contains($0) && LampWritingWorkspaceLayout.contextFile(ofPath: $0) != nil
+            })
+        }
+
         /// Sources with no row here that only a tombstone would take.
         func sourcesWithoutARow(savedAt: [String: Int64]) -> Set<String> {
             here.filter { path in
@@ -253,7 +262,7 @@ public struct LampSyncWritingFiles: Sendable {
             let entry = manifest.entry(at: path)
             return LampSyncFilePlan.leavesWorkspaceFile(
                 frozen: frozen, hasRow: false, tombstoned: entry.map { !$0.isMember && $0.deletedAt != nil } == true,
-                here: here.contains(path), savedSince: savedSince, putBack: false
+                here: here.contains(path), savedSince: savedSince, putBack: false, removedHere: false
             )
         }
     }

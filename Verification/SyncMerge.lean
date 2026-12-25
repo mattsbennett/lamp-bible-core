@@ -5635,17 +5635,21 @@ theorem aSourceSentAgainOutlivesItsTombstone (changed : Bool) (last present writ
 
 A folder is frozen while its writing is recorded deleted and nobody uses it.
 A pass sends, fetches and deletes nothing there but the server's copy of a
-file under a tombstone, and only where this device holds none. A folder with
+file under a tombstone, and only where this device holds none. A source the
+person removed here still goes from the server. A folder with
 no row and no such record may be that of a writing still on its way, so a
 tombstone takes nothing from it either. -/
 
-def workspaceFileLeft (frozen hasRow tombstoned here savedSince putBack : Bool) : Bool :=
-  if !tombstoned then frozen
+def workspaceFileLeft (frozen hasRow tombstoned here savedSince putBack removedHere : Bool) : Bool :=
+  if removedHere then false
+  else if !tombstoned then frozen
   else if frozen then here || putBack
   else here && !hasRow && !savedSince
 
+-- `removed` is a removal queued here, which a file that is here again cancels.
+-- Another's copy in a frozen folder is neither fetched nor adopted.
 def workspaceFilePlan (frozen hasRow : Bool) (entry : Option ManifestEntry) (held : Option HeldFile)
-    (listed : Option Nat) : PlanAction :=
+    (removed listed deletedRecord : Option Nat) : PlanAction :=
   let tombstoned := entry.any fun e => !entryIsMember e && e.deletedAt.isSome
   let savedSince := match held, entry.bind (·.deletedAt) with
     | some h, some d => savedAfter h d
@@ -5653,13 +5657,15 @@ def workspaceFilePlan (frozen hasRow : Bool) (entry : Option ManifestEntry) (hel
   let putBack := match entry, listed with
     | some e, some r => !deletesRevision e r
     | _, _ => false
-  if workspaceFileLeft frozen hasRow tombstoned held.isSome savedSince putBack then {}
-  else filePlanAction .unlisted entry held none listed
+  if workspaceFileLeft frozen hasRow tombstoned held.isSome savedSince putBack removed.isSome then {}
+  else
+    let action := filePlanAction .unlisted entry held removed listed (deletedRecord := deletedRecord)
+    if frozen then { action with download := false, adopt := none } else action
 
 theorem aFrozenFolderIsOnlyReaped (hasRow : Bool) (entry : Option ManifestEntry)
-    (held : Option HeldFile) (listed : Option Nat) :
-    workspaceFilePlan true hasRow entry held listed = {} ∨
-      (held = none ∧ workspaceFilePlan true hasRow entry held listed = { reap := listed }) := by
+    (held : Option HeldFile) (listed deletedRecord : Option Nat) :
+    workspaceFilePlan true hasRow entry held none listed deletedRecord = {} ∨
+      (held = none ∧ workspaceFilePlan true hasRow entry held none listed deletedRecord = { reap := listed }) := by
   cases entry with
   | none => simp [workspaceFilePlan, workspaceFileLeft]
   | some e =>
@@ -5678,12 +5684,23 @@ theorem aFrozenFolderIsOnlyReaped (hasRow : Bool) (entry : Option ManifestEntry)
             cases hr : deletesRevision e r <;>
               simp [workspaceFilePlan, workspaceFileLeft, filePlanAction, hd, hm, hr]
 
+-- The removal goes out, or a copy written since has settled it. Either way
+-- nothing comes down and nothing goes up.
+theorem aRemovalLeavesAFrozenFolder (hasRow : Bool) (entry : Option ManifestEntry)
+    (listed deletedRecord : Option Nat) (d : Nat) :
+    let action := workspaceFilePlan true hasRow entry none (some d) listed deletedRecord
+    (action.tombstone = some d ∨ action.settled = true) ∧ action.download = false ∧ action.adopt = none ∧
+      action.upload = none ∧ action.merge = none ∧ action.deleteLocally = false := by
+  simp only [workspaceFilePlan, workspaceFileLeft, filePlanAction, changeAction, Option.isSome, ite_true]
+  repeat' split
+  all_goals simp_all
+
 theorem aTombstoneTakesNoFileWithoutARow (frozen : Bool) (entry : Option ManifestEntry)
-    (held : Option HeldFile) (listed : Option Nat) :
-    (workspaceFilePlan frozen false entry held listed).deleteLocally = false := by
+    (held : Option HeldFile) (listed deletedRecord : Option Nat) :
+    (workspaceFilePlan frozen false entry held none listed deletedRecord).deleteLocally = false := by
   cases frozen with
   | true =>
-    rcases aFrozenFolderIsOnlyReaped false entry held listed with h | ⟨_, h⟩ <;> rw [h]
+    rcases aFrozenFolderIsOnlyReaped false entry held listed deletedRecord with h | ⟨_, h⟩ <;> rw [h]
   | false =>
     have keeps := (changeActionNeverDeletes .unlisted held listed).1
     cases entry with
@@ -10003,9 +10020,11 @@ def documentDecisionName : DocumentDecision → String
         for here in [false, true] do
           for saved in [false, true] do
             for putBack in [false, true] do
-              IO.println <| conformanceLine "workspaceFileLeft"
-                [toString frozen, toString hasRow, toString tombstoned, toString here, toString saved,
-                 toString putBack, toString (workspaceFileLeft frozen hasRow tombstoned here saved putBack)]
+              for removed in [false, true] do
+                IO.println <| conformanceLine "workspaceFileLeft"
+                  [toString frozen, toString hasRow, toString tombstoned, toString here, toString saved,
+                   toString putBack, toString removed,
+                   toString (workspaceFileLeft frozen hasRow tombstoned here saved putBack removed)]
   for held in [false, true] do
     for here in [none, some false, some true] do
       for deleted in [none, some 4999, some 5000, some 5001] do

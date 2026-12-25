@@ -82,6 +82,15 @@ public enum LampSyncFilePlan {
         public var settled: [String] = []
 
         public init() {}
+
+        /// For files of a deleted writing's workspace: another device's copy
+        /// at one of these paths is neither fetched nor named by this client.
+        /// A deletion queued here for it is still `settled`.
+        mutating func leaveOut(copiesAt paths: Set<String>) {
+            guard !paths.isEmpty else { return }
+            downloads.removeAll(where: paths.contains)
+            adopt = adopt.filter { !paths.contains($0.key) }
+        }
     }
 
     /// `listing` maps paths to revisions for the files found on the server:
@@ -267,15 +276,19 @@ public enum LampSyncFilePlan {
     /// using it. All that is still done there is reaping: a file the server
     /// has a tombstone for, with no copy here, is planned so that a deletion
     /// the server refused is tried again. Not if someone has `putBack` another
-    /// copy at its path, which would come down.
+    /// copy at its path, which would come down. And a source the person
+    /// `removedHere`, before the writing was deleted or since: that is their
+    /// own act and still goes to the server.
     ///
     /// Without a row here a tombstone takes nothing, whatever the folder: it
     /// can't be told from one made in clearing up after a writing whose row
     /// is still on its way. Only a copy saved since goes on, back up.
     /// (`workspaceFileLeft`.)
     package static func leavesWorkspaceFile(
-        frozen: Bool, hasRow: Bool, tombstoned: Bool, here: Bool, savedSince: Bool, putBack: Bool
+        frozen: Bool, hasRow: Bool, tombstoned: Bool, here: Bool, savedSince: Bool, putBack: Bool,
+        removedHere: Bool
     ) -> Bool {
+        if removedHere { return false }
         guard tombstoned else { return frozen }
         if frozen { return here || putBack }
         return here && !hasRow && !savedSince
