@@ -240,6 +240,37 @@ struct LampSyncDeckDeletionsByServerTests {
         #expect(title(devices.home) == nil)
     }
 
+    /// And whatever else that Mac deleted: a deck of its own under the same
+    /// ID, which was another server's, before the deletion there or after.
+    @Test(arguments: [false, true])
+    func aServersDeletionIsCarriedOutThereBesideOneThatIsNotIts(laterHere: Bool) async throws {
+        let devices = try Devices()
+        defer { devices.remove() }
+        let (mac, native) = (devices.traveller, devices.native)
+        try await save("Native", in: native, devices)
+        try await devices.atFirst(native)
+        try await save("Talk", in: mac, devices)
+        try await devices.atFirst()
+        if !laterHere { try await delete(in: mac, devices) }
+        try await devices.later {
+            try await LampSyncSettingsStore.update(in: devices.second) { bundle in
+                try bundle.mergeDeckDeletions(.init(deletedAt: ["talk": date(devices)]))
+            }
+        }
+        if laterHere { try await delete(in: mac, devices) }
+        try #require(title(devices.second) == "Native")
+        for _ in 1...2 {
+            try await devices.atSecond()
+            #expect(title(devices.second) == nil && title(mac) == nil)
+            #expect(mac.lastOutcome?.failures == [])
+        }
+        try await devices.atFirst(native)
+        #expect(title(native) == nil)
+        // The other server still hears of this Mac's own.
+        try await devices.atFirst()
+        #expect(title(devices.first) == nil)
+    }
+
     /// A writing deleted on the phone takes its deck here, and then on the
     /// server, which said so itself. No record is needed of the deck.
     @Test(arguments: [true, false]) func aDeckGoesFromTheServerWithItsWriting(hasRecords: Bool) async throws {

@@ -32,6 +32,11 @@ own time only where the file records show that the other had the file. If the ap
 was killed after the other's copy came down and before the records were saved,
 nothing shows it, and the first server is told the later time.
 
+Only a whole file has a time for each server. A note, anything else in the
+ledger and a presentation have a single one. Deleted for one server and then again after
+another's copy came down, such an item is deleted at the first by the later
+time, so a version saved there in between goes with it.
+
 Two accounts can share an address, and so its file records. A removal is for an
 address and an account, and the records keep, in the same file, whose they are:
 the account whose pass last finished there. From the start of a pass for another
@@ -74,7 +79,16 @@ save.
 An upload the server took without its answer arriving is remembered only for a
 presentation. Any other file sent that way and removed before the next pass has
 no record of that server. A book or module comes back once. A source, document
-or skill doesn't, as no list names it, and its copy stays on the server.
+or skill doesn't, as no list names it, and its copy stays on the server. A
+presentation sent that way and then changed by another device is no longer the
+version sent, so one deleted here comes back once. One deleted there goes up
+again once from here, and so does the deck of a writing deleted there, which
+then stays with no writing.
+
+A whole file here, other than a presentation, isn't asked whether it was ever
+that server's. One deleted there, such as a book or a source, takes the file
+here at the same path, though the two never shared it, unless that is dated
+later.
 
 An older build that saves the list of removals drops the names. The next pass
 asks the file records again. If another server's own file of the same name came
