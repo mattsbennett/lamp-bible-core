@@ -629,19 +629,26 @@ public extension LampPresentationDeckSync {
         let store = LampPresentationDeckStore(rootURL: libraryRoot)
 
         let theirs = try loadDeletions(in: source, fileManager: fileManager)
-        var deletions = try loadDeletions(in: destination, fileManager: fileManager)
-        deletions.merge(theirs)
 
         // Only decks in their own files: a copy made or renamed by hand is
         // the person's, and neither holds off a newer deck nor goes with one.
-        var local: [LampPresentationDeckRevision] = [], localFiles: [String: Weighed] = [:]
-        for file in try deckFiles(in: destination, fileManager: fileManager) {
-            guard let data = try? Data(contentsOf: file.url),
-                  let deck = try? LampPresentationDeckStore.decode(data), store.isOwn(file.url, stating: deck.id)
-            else { continue }
-            localFiles[deck.id] = file.identity.map { Weighed(url: file.url, identity: $0, data: data) }
-            local.append(.init(deck: deck, data: data, modifiedAt: file.modified))
+        var local: [String: (file: Weighed?, revision: LampPresentationDeckRevision)] = [:]
+        var deletions = LampPresentationDeckDeletionLedger()
+        func lookAtWhatIsHere() throws {
+            deletions = try loadDeletions(in: destination, fileManager: fileManager)
+            deletions.merge(theirs)
+            local = [:]
+            for file in try deckFiles(in: destination, fileManager: fileManager) {
+                guard let data = try? Data(contentsOf: file.url),
+                      let deck = try? LampPresentationDeckStore.decode(data), store.isOwn(file.url, stating: deck.id)
+                else { continue }
+                local[deck.id] = (
+                    file.identity.map { Weighed(url: file.url, identity: $0, data: data) },
+                    .init(deck: deck, data: data, modifiedAt: file.modified)
+                )
+            }
         }
+        try lookAtWhatIsHere()
 
         // Read by the ID inside. A backup's filename is no more than where
         // the deck was when it was made.
@@ -656,19 +663,29 @@ public extension LampPresentationDeckSync {
         let plan = LampPresentationDeckPortablePull.plan(
             incoming: incoming,
             deletions: deletions,
-            local: local
+            local: local.values.map(\.revision)
         )
+        let files = local.mapValues(\.file)
 
         var leftOut: [LampPresentationDeckStoreError] = []
         for revision in plan.decksToSave {
             do {
-                let target = store.deckFileURL(for: revision.id)
                 try fileManager.createDirectory(at: destination, withIntermediateDirectories: true)
-                try store.write(revision.data, of: revision.deck, to: target)
-                try fileManager.setAttributes(
-                    [.modificationDate: revision.modifiedAt],
-                    ofItemAtPath: target.path
-                )
+                var weighed = files[revision.id] ?? nil
+                // Saved or deleted here since it was weighed, it is weighed
+                // again. What is still being saved after that is the newest.
+                for _ in 0..<5 {
+                    if try store.put(
+                        revision.data, of: revision.deck, dated: revision.modifiedAt,
+                        over: weighed.map { ($0.url, $0.identity) }, fileManager: fileManager
+                    ) { break }
+                    try lookAtWhatIsHere()
+                    let held = local[revision.id]
+                    guard LampPresentationDeckPortablePull.plan(
+                        incoming: [revision], deletions: deletions, local: held.map { [$0.revision] } ?? []
+                    ).decksToSave.isEmpty == false else { break }
+                    weighed = held?.file
+                }
             } catch let refusal as LampPresentationDeckStoreError {
                 leftOut.append(refusal)
             }
@@ -677,7 +694,7 @@ public extension LampPresentationDeckSync {
         // Deleted elsewhere since this copy was last saved.
         for id in plan.deckIDsToDelete {
             do {
-                _ = try localFiles[id]?.remove(from: store, fileManager: fileManager)
+                _ = try files[id]??.remove(from: store, fileManager: fileManager)
             } catch let refusal as LampPresentationDeckStoreError {
                 leftOut.append(refusal)
             }

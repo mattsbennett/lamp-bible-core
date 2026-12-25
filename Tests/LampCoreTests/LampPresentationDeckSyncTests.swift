@@ -302,6 +302,48 @@ struct LampPresentationDeckSyncTests {
         ).sorted() == (byABackup ? ["advent.lampdeck"] : []) + ["deleted-decks.json", "easter.lampdeck"])
     }
 
+    enum Since: CaseIterable { case savedLater, savedEarlier, deleted, new }
+
+    /// The backup's copy was weighed against what was here before, so it is
+    /// weighed again: the later save has the file, and a deletion stands.
+    @Test(arguments: Since.allCases) func aRestoredDeckIsWeighedAgainstWhatWasSavedSince(_ since: Since) throws {
+        let root = try makeRoot()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let library = try library("mac", in: root), other = try self.library("other", in: root)
+        let backup = root.appendingPathComponent("backup")
+        if since != .new { _ = try save(starter(id: "easter"), in: library, at: 0) }
+        var theirs = starter(id: "easter"), mine = theirs
+        (theirs.title, mine.title) = ("Restored", "Saved since")
+        _ = try save(starter(id: "advent"), in: other, at: 5)
+        let restored = try save(theirs, in: other, at: 10)
+        try LampPresentationDeckSync.exportDecks(from: other, to: backup)
+        let files = Meanwhile()
+        // As the first of the two goes in.
+        files.during = {
+            if since == .deleted {
+                try LampPresentationDeckSync.recordDeletion(of: "easter", in: library, at: self.base.addingTimeInterval(20))
+                try LampPresentationDeckStore(rootURL: library).delete(id: "easter")
+            } else {
+                _ = try self.save(mine, in: library, at: since == .savedEarlier ? 5 : 20)
+            }
+        }
+        #expect(try LampPresentationDeckSync.importDecks(from: backup, into: library, fileManager: files).isEmpty)
+        #expect(files.during == nil)
+        let expected: LampPresentationDeck? = switch since {
+        case .savedLater, .new: mine
+        case .savedEarlier: theirs
+        case .deleted: nil
+        }
+        let store = LampPresentationDeckStore(rootURL: library)
+        #expect(try store.deck(id: "easter") == expected && store.deck(id: "advent") != nil)
+        if since == .savedEarlier {
+            #expect(try LampFileModification.date(of: store.deckFileURL(for: "easter")) == LampFileModification.date(of: restored))
+        }
+        #expect(try FileManager.default.contentsOfDirectory(atPath: store.decksDirectoryURL.path).allSatisfy {
+            ["advent.lampdeck", "easter.lampdeck", "deleted-decks.json"].contains($0)
+        })
+    }
+
     // MARK: - Deleting a deck from a mirror
 
     private final class Refusing: FileManager {

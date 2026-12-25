@@ -130,6 +130,43 @@ public extension LampPresentationDeckStore {
         } == .removed
     }
 
+    /// Puts a deck that was weighed against `weighed`, or against no deck, in
+    /// its own file with the date given, and says whether it did. A version
+    /// saved there since stays, for this one to be weighed against that. One
+    /// that can't go back to its place is kept beside the deck.
+    internal func put(
+        _ data: Data, of deck: LampPresentationDeck, dated date: Date, over weighed: (url: URL, identity: LampFileIdentity)?,
+        moves: LampExclusivePlacement.Moves = .system, fileManager: FileManager = .default
+    ) throws -> Bool {
+        func staged() throws -> URL {
+            let staged = try stage(data)
+            do {
+                try fileManager.setAttributes([.modificationDate: date], ofItemAtPath: staged.path)
+            } catch {
+                try? FileManager.default.removeItem(at: staged)
+                throw error
+            }
+            return staged
+        }
+        let home = weighed?.url ?? deckFileURL(for: deck.id)
+        defer { LampPresentationDeckCache.shared.forget(at: home) }
+        guard try refusingAnothersFile(for: deck) != .place else {
+            guard weighed == nil else { return false }
+            let placement = LampExclusivePlacement(stagingFolder: decksDirectoryURL, moves: moves)
+            if case .leftAlone = try placement.place(staged: staged(), at: home) { return false }
+            return true
+        }
+        guard let found = weighed?.identity ?? (try? LampFileIdentity(regularFileAt: home)) else { return false }
+        // Only a file no deck can be read from was left out of the weighing.
+        if weighed == nil, (try? Self.decode(Data(contentsOf: home))) != nil { return false }
+        return try Self.replace(
+            found, at: home, with: staged(), named: Self.name(ofDeck: deck.id, titled: deck.title), moves: moves
+        ) {
+            let kept = try keepOther($0, saying: Data(contentsOf: $0), of: deck, moves: moves)
+            Self.logKeptVersion("Kept a deck saved as a backup was restored as \(kept)")
+        } == .replaced
+    }
+
     /// A deck's bytes under a hidden name, and not a deck's, as an ordinary
     /// save's are. What puts it in place takes it away again.
     private func stage(_ data: Data) throws -> URL {

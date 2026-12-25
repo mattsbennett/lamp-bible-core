@@ -352,6 +352,39 @@ struct LampPresentationDeckKeptTests {
         #expect(try Data(contentsOf: fixture.home) == words)
     }
 
+    enum InPlace: CaseIterable { case weighed, nothing, unreadable }
+
+    /// In the instant a backup's deck goes in, over the deck it was weighed
+    /// against, over a file nothing can be read from, or where nothing was.
+    @Test(arguments: InPlace.allCases, [false, true])
+    func aDeckSavedAsABackupsGoesInStays(over place: InPlace, saved: Bool) throws {
+        let fixture = Fixture()
+        defer { fixture.remove() }
+        let home = fixture.home
+        try fixture.store.save(deck("Agreed"))
+        let found = try LampFileIdentity(regularFileAt: home)
+        if place == .nothing { try FileManager.default.removeItem(at: home) }
+        if place == .unreadable { try Data("torn".utf8).write(to: home) }
+        let theirs = try fixture.store.encoded(deck("Theirs")), system = LampExclusivePlacement.Moves.system, first = Once()
+        var moves = system
+        moves.swap = { one, other in
+            if saved, first.take() { try? theirs.write(to: home, options: .atomic) }
+            return system.swap(one, other)
+        }
+        moves.rename = { from, to in
+            if saved, first.take() { try? theirs.write(to: home, options: .atomic) }
+            return system.rename(from, to)
+        }
+        let restored = deck("Restored"), date = Date(timeIntervalSince1970: 1_000)
+        #expect(try fixture.store.put(
+            fixture.store.encoded(restored), of: restored, dated: date,
+            over: place == .weighed ? (home, found) : nil, moves: moves
+        ) == !saved)
+        #expect(try fixture.titles() == ["sunday.lampdeck": saved ? "Theirs" : "Restored"])
+        #expect(try FileManager.default.contentsOfDirectory(atPath: fixture.store.decksDirectoryURL.path) == ["sunday.lampdeck"])
+        if !saved { #expect(LampFileModification.date(of: home) == date) }
+    }
+
     @Test func whatIsSaidNamesTheFile() {
         #expect(LampPresentationDeckStore.keptNotice(of: deck("Easter"), was: "changed elsewhere.", keptAs: []) == nil)
         #expect(LampPresentationDeckStore.keptNotice(of: deck("Easter"), was: "changed elsewhere.", keptAs: ["sunday.lampdeck.kept"])
