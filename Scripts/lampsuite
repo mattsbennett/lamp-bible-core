@@ -26,7 +26,7 @@ no test of its shard goes by fails the run: it is stale.
 
 Every test that encodes video stays in the last shard, together. The
 hardware encoder panicked this Mac once while several encodes ran at once,
-and `LampVideoEncodeGate` takes turns only within one process. The plan
+so they share a process as well as `LampVideoEncodeGate`'s turns. The plan
 below is refused if a named shard names one of `ENCODING`; a suite that
 encodes is added there.
 
