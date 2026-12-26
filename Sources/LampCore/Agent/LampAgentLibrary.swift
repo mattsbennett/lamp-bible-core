@@ -552,6 +552,14 @@ public actor LampAgentLibrary {
         return try await library.isWritingDeleted(id: id)
     }
 
+    /// Whether an installed module that agents may read has the writing. It
+    /// can't be edited there.
+    public func isInstalledWriting(_ id: String) async throws -> Bool {
+        for module in try await permittedInstalledModules(kinds: [.devotional])
+        where try await library.installedWriting(module: module, id: id) != nil { return true }
+        return false
+    }
+
     private static func revision(of devotional: LampDevotional) -> String {
         SHA256.hash(data: Data(devotional.content.precomposedStringWithCanonicalMapping.utf8))
             .map { String(format: "%02x", $0) }

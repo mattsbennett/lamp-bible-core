@@ -427,6 +427,8 @@ public struct LampSyncLibraryPass {
         let removals = LampSyncPassRemovals()
         var returnsResult = false
         defer { if !returnsResult { keepUnreported(removals, for: key) } }
+        // First, so that a pass that fails or is stopped anywhere counts.
+        try await library.beganPass(at: source, account: workspaceAccount)
         let macSettings: LampSyncBundleSettings?
         let libraryOwnsPlans: Bool
         switch settings {

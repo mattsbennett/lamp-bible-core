@@ -123,7 +123,7 @@ struct SyncModelConformanceTests {
         "reviewMerge", "reviewFollow", "documentMerge", "documentDeletion", "openedDocumentSave",
         "mergedRecord", "asksRevision",
         "probeWorkHolds", "probeStartsAPass",
-        "workspaceStatus", "workspaceDue", "workspaceStep", "workspaceWaitsFor", "workspaceMayGo",
+        "workspaceStatus", "workspaceDue", "workspaceStep", "workspaceServerInUse", "workspaceIdleAfter", "workspaceMayGo",
         "writingFilesSwept", "sourceUnderTombstone", "removalIsNamed", "sourceStaysAway", "waitsForItsList", "fetchedSourceSince", "workspaceFileLeft", "documentSaveFate", "joinDocumentSave", "documentDeletionStamp", "queuedDeletionStamp", "defersDeletion",
         "belongsToServer", "collectionNumber", "unknownCollectionNumber", "markWhenNumbered",
         "turnedDeletion", "ownDeletionBelongs", "arrivedDeletionKeeps",
@@ -1789,8 +1789,12 @@ struct SyncModelConformanceTests {
                                    clock: bit(7), unique: bit(8), deleted: bit(9), free: bit(10), readable: bit(11))
             return String(proof.due(days: Int64(f[1])!, matches: bit(12))) == f[2]
         }
-        try conform("workspaceWaitsFor") { f in
-            String(Gate.waits(for: Int64(f[0])!, day: Int64(f[1])!, exchanged: f[2] == "true")) == f[3]
+        try conform("workspaceServerInUse") { f in
+            String(Gate.Idle(days: Int64(f[0])!).isInUse) == f[1]
+        }
+        try conform("workspaceIdleAfter") { f in
+            Gate.Idle(days: Int64(f[0])!, last: Int64(f[1])!).counting(Int64(f[2])!)
+                == Gate.Idle(days: Int64(f[3])!, last: Int64(f[4])!)
         }
         try conform("workspaceMayGo") { f in
             let others = f[2] == "none" ? [] : f[2].split(separator: "+").map { Int64($0)! }

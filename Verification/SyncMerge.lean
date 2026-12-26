@@ -5470,52 +5470,88 @@ theorem workspaceDueNeedsThirtyOne (p : WorkspaceProof) (d : Nat) :
   exact fun h => h.2
 
 /-! A folder is the same one for every server, so its days must be over at each
-other server this device used in the last 30 and exchanged a file of it with. One
-left for longer gets no more passes and can never be waited for. The client's
+other server still in use here that exchanged a file of it with this device. A
+pass beginning at a server sets its idle days to 0, whatever becomes of the pass,
+and each day first counted at another adds one. A server left behind gets no more
+passes and can never be waited for. Of the clock only the order of two days is
+asked, so one that reads far ahead adds a single day. The client's
 answer about who is using what is asked under the lock, and `supplied` is that
 answer's. `fresh` is the one check of a day that read everything and marked the
 day. What it names is what could go: nothing here removes anything. -/
 
+/-- The days counted elsewhere since a pass last began at a server, and the
+last of them. -/
+structure WorkspaceIdle where
+  days : Nat
+  last : Nat
+
+def workspaceIdleAfter (idle : WorkspaceIdle) (day : Nat) : WorkspaceIdle :=
+  ⟨if Nat.blt idle.last day then idle.days + 1 else idle.days, day⟩
+
+/-- The first day can be the one the pass itself ran on, so 31 make 30 whole. -/
+def workspaceServerInUse (idleDays : Nat) : Bool := Nat.ble idleDays 31
+
+/-- A day counted elsewhere adds one at most, whatever the clock read. -/
+theorem workspaceIdleAddsOneAtMost (idle : WorkspaceIdle) (day : Nat) :
+    (workspaceIdleAfter idle day).days ≤ idle.days + 1 := by
+  simp only [workspaceIdleAfter]; split <;> omega
+
+theorem workspaceIdleBound (idle : WorkspaceIdle) (counted : List Nat) :
+    (counted.foldl workspaceIdleAfter idle).days ≤ idle.days + counted.length := by
+  induction counted generalizing idle with
+  | nil => simp
+  | cons day rest more =>
+    have next := more (workspaceIdleAfter idle day)
+    have one := workspaceIdleAddsOneAtMost idle day
+    simp only [List.foldl_cons, List.length_cons]; omega
+
+/-- A server stays in use through 31 days counted elsewhere, on any clock. -/
+theorem workspaceServerStaysInUse (last : Nat) (counted : List Nat) (few : counted.length ≤ 31) :
+    workspaceServerInUse (counted.foldl workspaceIdleAfter ⟨0, last⟩).days = true := by
+  have bound := workspaceIdleBound ⟨0, last⟩ counted
+  simp only [workspaceServerInUse, Nat.ble_eq]; simp only at bound; omega
+
+/-- A second server that counts the same day adds nothing. -/
+theorem workspaceIdleCountsADayOnce (idle : WorkspaceIdle) (day : Nat) :
+    workspaceIdleAfter (workspaceIdleAfter idle day) day = workspaceIdleAfter idle day := by
+  simp [workspaceIdleAfter, Nat.blt_eq]
+
 structure OtherServer where
-  lastDay : Nat
+  idleDays : Nat
   exchanged : Bool
   days : Nat
 
-def workspaceWaitsFor (lastDay today : Nat) (exchanged : Bool) : Bool :=
-  exchanged && Nat.ble today (lastDay + 30)
+def workspaceWaitsFor (s : OtherServer) : Bool := s.exchanged && workspaceServerInUse s.idleDays
 
-def workspaceMayGo (p : WorkspaceProof) (days : Nat) (fresh : Bool) (today : Nat)
-    (others : List OtherServer) : Bool :=
-  workspaceDue p days && fresh &&
-    others.all fun s => !workspaceWaitsFor s.lastDay today s.exchanged || s.days == 31
+def workspaceMayGo (p : WorkspaceProof) (days : Nat) (fresh : Bool) (others : List OtherServer) : Bool :=
+  workspaceDue p days && fresh && others.all fun s => !workspaceWaitsFor s || s.days == 31
 
-theorem workspaceMayGoNeedsDue (p : WorkspaceProof) (d t : Nat) (f : Bool) (o : List OtherServer)
-    (go : workspaceMayGo p d f t o = true) : workspaceDue p d = true := by
+theorem workspaceMayGoNeedsDue (p : WorkspaceProof) (d : Nat) (f : Bool) (o : List OtherServer)
+    (go : workspaceMayGo p d f o = true) : workspaceDue p d = true := by
   simp only [workspaceMayGo, Bool.and_eq_true] at go; exact go.1.1
 
-theorem workspaceMayGoNeedsHolds (p : WorkspaceProof) (d t : Nat) (f : Bool) (o : List OtherServer)
-    (go : workspaceMayGo p d f t o = true) : p.supplied = true ∧ p.free = true :=
-  have due := workspaceMayGoNeedsDue p d t f o go
+theorem workspaceMayGoNeedsHolds (p : WorkspaceProof) (d : Nat) (f : Bool) (o : List OtherServer)
+    (go : workspaceMayGo p d f o = true) : p.supplied = true ∧ p.free = true :=
+  have due := workspaceMayGoNeedsDue p d f o go
   ⟨workspaceDueNeedsSupplied p d due, workspaceDueNeedsFree p d due⟩
 
-theorem workspaceMayGoNeedsAFreshCheck (p : WorkspaceProof) (d t : Nat) (f : Bool) (o : List OtherServer)
-    (go : workspaceMayGo p d f t o = true) : f = true := by
+theorem workspaceMayGoNeedsAFreshCheck (p : WorkspaceProof) (d : Nat) (f : Bool) (o : List OtherServer)
+    (go : workspaceMayGo p d f o = true) : f = true := by
   simp only [workspaceMayGo, Bool.and_eq_true] at go; exact go.1.2
 
-theorem workspaceMayGoNeedsEveryServerInUse (p : WorkspaceProof) (d t : Nat) (f : Bool)
-    (o : List OtherServer) (go : workspaceMayGo p d f t o = true)
-    (s : OtherServer) (listed : s ∈ o) (used : t ≤ s.lastDay + 30) (had : s.exchanged = true) :
-    s.days = 31 := by
+theorem workspaceMayGoNeedsEveryServerInUse (p : WorkspaceProof) (d : Nat) (f : Bool)
+    (o : List OtherServer) (go : workspaceMayGo p d f o = true)
+    (s : OtherServer) (listed : s ∈ o) (used : workspaceServerInUse s.idleDays = true)
+    (had : s.exchanged = true) : s.days = 31 := by
   simp only [workspaceMayGo, Bool.and_eq_true, List.all_eq_true] at go
   have one := go.2 s listed
-  have recent : Nat.ble t (s.lastDay + 30) = true := Nat.ble_eq.mpr used
-  simpa [workspaceWaitsFor, had, recent] using one
+  simpa [workspaceWaitsFor, had, used] using one
 
-theorem aServerLeftBehindHoldsNothing (last today : Nat) (had : Bool) (left : last + 30 < today) :
-    workspaceWaitsFor last today had = false := by
-  have old : Nat.ble today (last + 30) = false := by
+theorem aServerLeftBehindHoldsNothing (s : OtherServer) (left : 31 < s.idleDays) :
+    workspaceWaitsFor s = false := by
+  have old : Nat.ble s.idleDays 31 = false := by
     rw [← Bool.not_eq_true, Nat.ble_eq]; omega
-  simp [workspaceWaitsFor, old]
+  simp [workspaceWaitsFor, workspaceServerInUse, old]
 
 -- The pair is (last UTC day, counted increments). An absent row has no
 -- matching pair. Swift rejects negative stored fields before arithmetic.
@@ -10129,16 +10165,18 @@ def documentDecisionName : DocumentDecision → String
       IO.println <| conformanceLine "workspaceDue"
         [toString mask, toString days, toString (workspaceDue p days)]
   let whole : WorkspaceProof := ⟨true, true, true, true, true, true, true, true, true, true, true, true, true⟩
-  for last in [69, 70, 71, 100, 130] do
-    for exchanged in [false, true] do
-      IO.println <| conformanceLine "workspaceWaitsFor"
-        [toString last, "100", toString exchanged, toString (workspaceWaitsFor last 100 exchanged)]
+  for days in [0, 30, 31, 32] do
+    IO.println <| conformanceLine "workspaceServerInUse" [toString days, toString (workspaceServerInUse days)]
+    for last in [0, 99, 100, 101, 500] do
+      let next := workspaceIdleAfter ⟨days, last⟩ 100
+      IO.println <| conformanceLine "workspaceIdleAfter"
+        [toString days, toString last, "100", toString next.days, toString next.last]
   for due in [30, 31] do
     for fresh in [false, true] do
       for others in [[], [31], [30], [0], [31, 31], [31, 12]] do
         IO.println <| conformanceLine "workspaceMayGo"
           [toString (workspaceDue whole due), toString fresh, if others.isEmpty then "none" else "+".intercalate (others.map toString),
-           toString (workspaceMayGo whole due fresh 100 (others.map (⟨100, true, ·⟩)))]
+           toString (workspaceMayGo whole due fresh (others.map (⟨0, true, ·⟩)))]
   for mask in [:16] do
     for days in [0, 1, 30, 31, 32] do
       for today in [0, 9, 39, 40, 41, 3650] do

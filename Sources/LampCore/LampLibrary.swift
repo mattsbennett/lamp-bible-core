@@ -7603,6 +7603,14 @@ public actor LampLibrary {
         if movesWritingFiles { try LampWorkspaceCopies.record(db, from: old, to: new) }
     }
 
+    /// The folders of deleted writings wait for every server in use
+    /// (`LampSyncWorkspaceGate`). The phone keeps none, and has no such table.
+    func beganPass(at source: String, account: String?) throws {
+        #if !os(iOS)
+        try LampSyncWorkspaceGate.began(at: source, account: account, in: openUserDatabase())
+        #endif
+    }
+
     private var workspaceAttempt: LampSyncWorkspaceGate.Attempt?
 
     /// Installs, adoption and new writing rows all need this lock. Reading
@@ -7684,10 +7692,14 @@ public actor LampLibrary {
                     presentSince: row["present_since"], deletedAt: row["deleted_at"])
             }
             for row in try Row.fetchAll(db, sql: """
-                SELECT item_key, present_since, deleted_at FROM sync_deletions_set_aside WHERE server = 0 AND kind = ?
+                SELECT item_key, present_since, deleted_at FROM sync_deletions_set_aside
+                WHERE kind = ? ORDER BY deleted_at, server
                 """, arguments: [LampPersonalItemKind.devotional.rawValue]) {
-                owners.setAside[LampExactID(row["item_key"])] = .init(
+                // Several servers can each have one. The latest is shown.
+                let entry = LampPersonalDeletionLedger.Entry(
                     presentSince: row["present_since"], deletedAt: row["deleted_at"])
+                guard entry.isDeleted(itemModified: nil) else { continue }
+                owners.setAside[LampExactID(row["item_key"])] = entry
             }
             return owners
         }

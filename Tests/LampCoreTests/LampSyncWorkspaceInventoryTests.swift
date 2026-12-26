@@ -337,6 +337,28 @@ struct LampSyncWorkspaceInventoryTests {
         }
     }
 
+    /// Heard at one server, and not in force at the next.
+    @Test func aDeletionHeardAtAnotherServerIsOnRecord() async throws {
+        try await run { c in
+            try put(c, "stray")
+            try await c.library.meetServer(source: "first", account: "user:a")
+            try await c.library.meetServer(source: "second", account: "user:a")
+            func pass(at source: String, _ ledger: LampPersonalDeletionLedger = .init()) async throws {
+                try await LampLibrary.$syncingAt.withValue(.init(source: source, account: "user:a")) {
+                    try await c.library.takeDeletionLedger(ledger)
+                }
+            }
+            var ledger = LampPersonalDeletionLedger()
+            ledger.recordDeletion(.devotional, "stray", at: 90_000)
+            try await pass(at: "first", ledger)
+            let at = Date(timeIntervalSince1970: 90)
+            #expect(try await report(c).folders.map(\.kind) == [.leftover])
+            try await pass(at: "second")
+            let row = try #require(try await report(c).folders.first)
+            #expect(row.kind == .unrecorded && row.deletedAt == at)
+        }
+    }
+
     private struct Kinds: Equatable {
         var kind: Inventory.Kind?
         var at: Date?

@@ -71,8 +71,8 @@ public enum LampSyncWorkspaceInventory {
         /// Explicit offloads are distinguished from members never fetched here.
         public let offloaded: [String]
         /// When the writing was deleted. An unrecorded folder can have one
-        /// too: this device's own deletion of a writing this server never had
-        /// from here, which counts for nothing at it.
+        /// too, where the deletion counts for nothing at this server: it never
+        /// had the writing from here, or another server gave the deletion.
         public internal(set) var deletedAt: Date? = nil
     }
 
@@ -118,7 +118,8 @@ public enum LampSyncWorkspaceInventory {
         /// No row, but a document saved since: held as an open writing's are.
         var awaiting = Set<LampExactID>()
         var ledger: [LampExactID: LampPersonalDeletionLedger.Entry] = [:]
-        /// This device's own deletions that are set aside at this server.
+        /// Deletions that aren't in force at this server, made here or heard
+        /// from another.
         var setAside: [LampExactID: LampPersonalDeletionLedger.Entry] = [:]
         /// File names, since a module that can't be read has no other name here.
         var unreadableInstalls = Set<String>()

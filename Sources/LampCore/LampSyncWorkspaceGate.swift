@@ -9,9 +9,10 @@ import LampModuleKit
 ///
 /// The days are one server's, and the folder here is the same for all of them.
 /// It could go only once its days are over at this server and at every other
-/// this device used in the last 30 days and exchanged a file of the folder
-/// with. One left for longer gets no more passes, so its days would never be
-/// over. Its own copy stays there.
+/// this device still uses and exchanged a file of the folder with. A server
+/// counts as used until 30 days have been counted elsewhere since a pass last
+/// began there, finished or not. One left behind gets no more passes, so its
+/// days would never be over. Its own copy stays there.
 public struct LampSyncWorkspaceGate {
     public enum Gap: Equatable, Sendable {
         case account, lock, userDatabase, deletions, holds, clock, records
@@ -71,8 +72,13 @@ public struct LampSyncWorkspaceGate {
     }
 
     /// A server as the file records name it, and who it was reached as.
-    public struct Server: Equatable, Sendable {
+    public struct Server: Hashable, Comparable, Sendable {
         public let source, account: String
+
+        private var exact: [LampExactID] { [LampExactID(source), LampExactID(account)] }
+        public static func == (one: Self, other: Self) -> Bool { one.exact == other.exact }
+        public static func < (one: Self, other: Self) -> Bool { one.exact.lexicographicallyPrecedes(other.exact) }
+        public func hash(into hasher: inout Hasher) { hasher.combine(exact) }
     }
 
     let source: String
@@ -127,11 +133,23 @@ public struct LampSyncWorkspaceGate {
         }
     }
 
-    /// Whether a folder waits for another server too: one a day was counted at
-    /// in the last 30, that had a file of it from here or gave one. A day
-    /// marked by a clock that ran ahead still holds.
-    static func waits(for lastDay: Int64, day: Int64, exchanged: Bool) -> Bool {
-        exchanged && lastDay >= day - 30
+    /// The days counted at other servers since a pass last began at this one,
+    /// and the last of them. A day two servers count is one day. Of the clock
+    /// it asks only whether a day is later than the last, so one reading far
+    /// ahead adds a single day, and holds nothing up once it is put right.
+    /// (`Verification/SyncMerge.lean`: `workspaceIdleAfter`.)
+    struct Idle: Equatable {
+        var days: Int64 = 0
+        var last: Int64 = -1
+
+        func counting(_ day: Int64) -> Idle {
+            Idle(days: day > last ? days + 1 : days, last: day)
+        }
+
+        /// The first day can be the one the pass itself ran on, so 31 of them
+        /// make 30 whole days.
+        /// (`Verification/SyncMerge.lean`: `workspaceServerInUse`.)
+        var isInUse: Bool { days <= 31 }
     }
 
     /// Whether a folder could go. `others` are the days shown at the servers it
@@ -155,7 +173,33 @@ public struct LampSyncWorkspaceGate {
             last_day INTEGER NOT NULL, days INTEGER NOT NULL, rule INTEGER NOT NULL,
             PRIMARY KEY (source, account, folder)
         );
+        CREATE TABLE IF NOT EXISTS workspace_servers (
+            source TEXT NOT NULL, account TEXT NOT NULL,
+            idle_days INTEGER NOT NULL, last_day INTEGER NOT NULL,
+            PRIMARY KEY (source, account)
+        );
         """
+
+    private static let useOfServer = """
+        INSERT INTO workspace_servers (source, account, idle_days, last_day) VALUES (?, ?, ?, ?)
+        ON CONFLICT (source, account) DO UPDATE SET idle_days = excluded.idle_days, last_day = excluded.last_day
+        """
+
+    /// A pass is about to begin at this server. Trying counts as using it: a
+    /// pass can fail or be stopped every day and leave neither a day nor a
+    /// wait, while the server still has the writing. Nothing is written where
+    /// no day has been counted since the last pass here.
+    static func began(at source: String, account: String?, in queue: DatabaseQueue) throws {
+        // Who it was reached as can be unknown. No day is ever counted there,
+        // so a folder waits until it is no longer used.
+        let account = account ?? ""
+        func idle(_ db: Database) throws -> Idle? { try used(db)[Server(source: source, account: account)] }
+        guard try queue.read(idle)?.days != 0 else { return }
+        try queue.write { db in
+            let last = try idle(db)?.last ?? Idle().last
+            try db.execute(sql: useOfServer, arguments: [source, account, 0, last])
+        }
+    }
 
     // Darwin may list a decomposed prefix. Normalize only the folder
     // comparison, after hashing the original ID, and probe the generated path.
@@ -274,23 +318,42 @@ public struct LampSyncWorkspaceGate {
 
     private struct Retry: Error {}
 
-    /// Servers this device used in the last 30 days, other than this one.
-    private func recentServers(_ db: Database, day: Int64) throws -> [Server] {
-        let rows = try Row.fetchAll(db, sql: """
-            SELECT source, account, MAX(day) AS day FROM (
-                SELECT source, account, day FROM workspace_gate_runs
-                UNION ALL SELECT source, account, last_day FROM workspace_waits
-            ) GROUP BY source, account ORDER BY source, account
-            """)
-        return rows.compactMap { row -> Server? in
-            let server = Server(source: row["source"], account: row["account"])
-            guard !isHere(server), Self.waits(for: row["day"], day: day, exchanged: true) else { return nil }
-            return server
+    /// Every server with a pass here since the table was made.
+    private static func used(_ db: Database) throws -> [Server: Idle] {
+        var used: [Server: Idle] = [:]
+        for row in try Row.fetchAll(db, sql: "SELECT * FROM workspace_servers") {
+            used[Server(source: row["source"], account: row["account"])]
+                = Idle(days: row["idle_days"], last: row["last_day"])
         }
+        return used
+    }
+
+    /// Every server known here but this one. One from before a pass there was
+    /// noted has only days, waits or the records of its files to show for it,
+    /// and begins as though just used.
+    private func elsewhere(_ db: Database) throws -> [Server: Idle] {
+        var known = try Self.used(db)
+        for row in try Row.fetchAll(db, sql: """
+            SELECT source, account FROM workspace_gate_runs UNION SELECT source, account FROM workspace_waits
+            """) {
+            let server = Server(source: row["source"], account: row["account"])
+            if known[server] == nil { known[server] = Idle() }
+        }
+        let sources = Set((known.keys.map(\.source) + [source]).map(LampExactID.init))
+        for (source, kept) in records?.sources ?? [:]
+        where !kept.files.isEmpty && !sources.contains(LampExactID(source)) {
+            known[Server(source: source, account: kept.account ?? "")] = Idle()
+        }
+        return known.filter { !isHere($0.key) }
+    }
+
+    /// Those a folder here can wait for, with the folders each had files of.
+    private func othersInUse(_ db: Database) throws -> [(server: Server, folders: Set<LampExactID>?)] {
+        try elsewhere(db).filter(\.value.isInUse).keys.sorted().map { ($0, exchanged(with: $0)) }
     }
 
     private func isHere(_ server: Server) -> Bool {
-        LampExactID.same(server.source, source) && LampExactID.same(server.account, account)
+        server == Server(source: source, account: account)
     }
 
     /// The folders each server is known to have had files of. Nil where that
@@ -377,15 +440,14 @@ public struct LampSyncWorkspaceGate {
                     result.show(wait.counter, of: wait.folder, day: day)
                     if wait.days == 31 { result.due.insert(wait.folder) }
                 }
-                for server in try recentServers(db, day: day) {
+                for other in try othersInUse(db) {
                     let done = try String.fetchAll(db, sql: """
                         SELECT folder FROM workspace_waits WHERE source = ? AND account = ? AND rule = ? AND days = 31
-                        """, arguments: [server.source, server.account, Self.version]).map(Self.folderKey)
-                    let had = exchanged(with: server)
+                        """, arguments: [other.server.source, other.server.account, Self.version]).map(Self.folderKey)
                     for folder in result.days.keys {
                         let name = Self.folderKey(folder)
-                        if had?.contains(name) != false, !done.contains(name) {
-                            result.waitingElsewhere[folder, default: []].append(server)
+                        if other.folders?.contains(name) != false, !done.contains(name) {
+                            result.waitingElsewhere[folder, default: []].append(other.server)
                         }
                     }
                 }
@@ -474,18 +536,17 @@ public struct LampSyncWorkspaceGate {
             rowsReadable = false
             result.gaps.append(.writings)
         }
-        var elsewhere: [[LampExactID]: Deletions?] = [:]
+        var deletedElsewhere: [Server: Deletions?] = [:]
         /// Nil where the deletions there can't be read.
         func isKept(_ wait: Wait, of name: LampExactID) throws -> Bool? {
             guard ledgerReadable else { return nil }
-            let server = [LampExactID(wait.source), LampExactID(wait.account)]
-            if elsewhere[server] == nil {
-                elsewhere[server] = .some(try deletions(db, at: .init(source: wait.source, account: wait.account), of: targets))
+            let server = Server(source: wait.source, account: wait.account)
+            if deletedElsewhere[server] == nil {
+                deletedElsewhere[server] = .some(try deletions(db, at: .init(source: wait.source, account: wait.account), of: targets))
             }
-            return elsewhere[server]??.keeps(wait, of: name)
+            return deletedElsewhere[server]??.keeps(wait, of: name)
         }
-        let others = try recentServers(db, day: day).map { (server: $0, folders: exchanged(with: $0)) }
-        var daysElsewhere: [String: [Int64]] = [:]
+        var daysElsewhere: [LampExactID: [Server: Int64]] = [:]
         var absent: [Wait] = []
         for name in targets.sorted() {
             try Task.checkCancellation()
@@ -493,7 +554,6 @@ public struct LampSyncWorkspaceGate {
             let folder = entry.map { LampWritingWorkspaceLayout.directoryName(for: $0.item_key) } ?? name.string
             let unique = entry != nil && here?.ambiguous.contains(name) == false
             var old: Wait?
-            var counted: [(server: Server, days: Int64)] = []
             for wait in waits[name] ?? [] {
                 let server = Server(source: wait.source, account: wait.account)
                 if isHere(server) {
@@ -501,7 +561,7 @@ public struct LampSyncWorkspaceGate {
                 } else if owners.holds(name, of: wait.id) || wait.rule != Self.version {
                     try clear(wait, in: db)
                 } else if let kept = try isKept(wait, of: name) {
-                    if kept { counted.append((server, wait.days)) } else { try clear(wait, in: db) }
+                    if kept { daysElsewhere[name, default: [:]][server] = wait.days } else { try clear(wait, in: db) }
                 }
             }
             // Only this account's manifest can establish remote absence.
@@ -543,11 +603,6 @@ public struct LampSyncWorkspaceGate {
                 }
                 result.show(next, of: folder, day: day)
                 if proof.due(days: next.days, matches: matches) { result.due.insert(folder) }
-                for other in others where other.folders?.contains(name) != false {
-                    let days = counted.first { $0.server == other.server }?.days ?? 0
-                    daysElsewhere[folder, default: []].append(days)
-                    if days != 31 { result.waitingElsewhere[folder, default: []].append(other.server) }
-                }
             } else if let old, next == nil {
                 try clear(old, in: db)
             }
@@ -561,10 +616,22 @@ public struct LampSyncWorkspaceGate {
             try db.execute(sql: """
                 INSERT OR REPLACE INTO workspace_gate_runs (source, account, day, rule) VALUES (?, ?, ?, ?)
                 """, arguments: [source, account, day, Self.version])
+            for (server, idle) in try elsewhere(db) {
+                let next = idle.counting(day)
+                try db.execute(sql: Self.useOfServer, arguments: [server.source, server.account, next.days, next.last])
+            }
         }
         let fresh = previous == nil && !result.incomplete
-        result.ready = result.due.filter {
-            Self.mayGo(due: true, fresh: fresh, others: daysElsewhere[$0] ?? [])
+        let others = try othersInUse(db)
+        for folder in result.days.keys {
+            let name = Self.folderKey(folder)
+            let waited = others.filter { $0.folders?.contains(name) != false }
+                .map { (server: $0.server, days: daysElsewhere[name]?[$0.server] ?? 0) }
+            let left = waited.filter { $0.days != 31 }.map(\.server)
+            if !left.isEmpty { result.waitingElsewhere[folder] = left }
+            if Self.mayGo(due: result.due.contains(folder), fresh: fresh, others: waited.map(\.days)) {
+                result.ready.insert(folder)
+            }
         }
         Self.beforeCommit?()
         try Task.checkCancellation()

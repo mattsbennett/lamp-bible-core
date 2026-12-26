@@ -965,6 +965,7 @@ struct LampSyncWorkspaceGateTests {
             let library = LampLibrary(rootURL: c.library.rootURL)
             let ledger = try await library.personalDeletionLedger()
             let revision = try await c.library.personalRevision(of: .devotional)
+            try await c.library.beganPass(at: c.source, account: marker)
             try await count(c, 0, account: marker)
             #expect(try await c.library.personalRevision(of: .devotional) == revision)
             #expect(try await library.personalDeletionLedger() == ledger)
@@ -1196,12 +1197,12 @@ struct LampSyncWorkspaceGateTests {
     }
 
     enum Elsewhere: CaseIterable {
-        case counting, usedThirtyDaysAgo, markedOnlyByAWait, ownedThere, lostRecords, anotherAccountHere
-        case done, usedLongerAgo, noFileOfTheFolder
+        case counting, thirtyDaysBehind, knownOnlyByAWait, knownOnlyByItsFiles, ownedThere, lostRecords, anotherAccountHere
+        case done, leftBehind, noFileOfTheFolder
 
         var holds: Bool {
             switch self {
-            case .done, .usedLongerAgo, .noFileOfTheFolder: false
+            case .done, .leftBehind, .noFileOfTheFolder: false
             default: true
             }
         }
@@ -1213,7 +1214,8 @@ struct LampSyncWorkspaceGateTests {
         try await deletedAtTwoServers { c in
             func path(_ folder: String) -> String { "Workspaces/Writing/\(folder)/Context/a.pdf" }
             let there = elsewhere == .anotherAccountHere
-                ? Gate.Server(source: c.source, account: "user:b") : .init(source: "second", account: "user:a")
+                ? Gate.Server(source: c.source, account: "user:b")
+                : .init(source: "second", account: elsewhere == .knownOnlyByItsFiles ? "" : "user:a")
             var records = LampSyncFileRecords()
             records.recordUpload(path("other"), in: c.source, digest: "d", revision: "1")
             if elsewhere != .lostRecords, there.source != c.source {
@@ -1221,19 +1223,26 @@ struct LampSyncWorkspaceGateTests {
                                      in: there.source, digest: "d", revision: "1")
             }
             try await count(c, 0)
-            let last: Int64 = switch elsewhere {
-            case .usedThirtyDaysAgo: 70
-            case .usedLongerAgo: 60
-            default: 90
-            }
-            try await count(c, last, account: there.account, source: there.source,
+            try await count(c, 90, account: there.account, source: there.source,
                             inUse: elsewhere == .ownedThere ? ["gone"] : [])
             if elsewhere == .ownedThere { try await count(c, 91) }
-            if elsewhere == .markedOnlyByAWait {
+            if [.thirtyDaysBehind, .leftBehind].contains(elsewhere) {
+                try await c.library.beganPass(at: there.source, account: there.account)
                 try await database(c).write {
-                    try $0.execute(sql: "DELETE FROM workspace_gate_runs WHERE source = 'second'")
+                    // Today's is still to be added.
+                    try $0.execute(sql: "UPDATE workspace_servers SET idle_days = ?, last_day = 99 WHERE source = 'second'",
+                                   arguments: [elsewhere == .leftBehind ? 31 : 30])
                 }
             }
+            // As a build from before servers were noted leaves it.
+            if [.knownOnlyByAWait, .knownOnlyByItsFiles].contains(elsewhere) {
+                try await database(c).write {
+                    try $0.execute(sql: "DELETE FROM workspace_gate_runs WHERE source = 'second'; DROP TABLE workspace_servers")
+                    guard elsewhere == .knownOnlyByItsFiles else { return }
+                    try $0.execute(sql: "DELETE FROM workspace_waits WHERE source = 'second'")
+                }
+            }
+            let library = LampLibrary(rootURL: c.library.rootURL)
             if elsewhere == .done {
                 try await database(c).write { try $0.execute(sql: "UPDATE workspace_waits SET days = 31 WHERE source = 'second'") }
             }
@@ -1241,13 +1250,130 @@ struct LampSyncWorkspaceGateTests {
                 try $0.execute(sql: "UPDATE workspace_waits SET days = 30, last_day = 99 WHERE source = ? AND account = 'user:a'",
                                arguments: [c.source])
             }
-            let result = try await count(c, 100, records: records)
+            let result = try await count(c, 100, records: records, library: library)
             #expect(result.gaps.isEmpty && result.due == [name("gone")])
             #expect(result.ready == (elsewhere.holds ? [] : [name("gone")]))
             #expect(result.waitingElsewhere == (elsewhere.holds ? [name("gone"): [there]] : [:]))
             // Shown as the day's check found it, with nothing to act on.
             let again = try await count(c, 100, records: records)
             #expect(again.alreadyChecked && again.ready.isEmpty && again.waitingElsewhere == result.waitingElsewhere)
+        }
+    }
+
+    private func idleDays(_ c: Client) async throws -> [String: Int64] {
+        try await database(c).read { db in
+            try Row.fetchAll(db, sql: "SELECT * FROM workspace_servers").reduce(into: [:]) { days, row in
+                days["\(row["source"] as String) \(row["account"] as String)"] = row["idle_days"]
+            }
+        }
+    }
+
+    /// Used every day, with a gap in the check each time, so it has neither a
+    /// day nor a wait to show for it.
+    @Test func aServerWhoseCheckNeverFinishesHoldsTheFolder() async throws {
+        try await deletedAtTwoServers { c in
+            var ready: Int64?
+            for t: Int64 in 0...70 {
+                try await c.library.beganPass(at: c.source, account: "user:a")
+                let here = try await count(c, t)
+                if !here.ready.isEmpty, ready == nil { ready = t }
+                // The last pass there is on day 35.
+                guard t <= 35 else { continue }
+                #expect(here.due.isEmpty == (t < 31))
+                if t > 0 { #expect(here.waitingElsewhere == [name("gone"): [.init(source: "second", account: "user:a")]]) }
+                try await c.library.beganPass(at: "second", account: "user:a")
+                #expect(try await count(c, t, source: "second", merged: false).days.isEmpty)
+            }
+            #expect(ready == 67)
+        }
+    }
+
+    /// The clock was wrong for one check, at this server or at the other.
+    @Test(arguments: [false, true]) func aClockFarAheadAddsOneDay(there: Bool) async throws {
+        try await deletedAtTwoServers { c in
+            try await c.library.beganPass(at: "second", account: "user:a")
+            try await count(c, there ? 500 : 100, source: "second")
+            if !there {
+                try await count(c, 100)
+                try await nearlyDue(c, before: 140)
+                let ahead = try await count(c, 140)
+                #expect(ahead.due == [name("gone")] && ahead.ready.isEmpty)
+            }
+            var ready: Int64?
+            for t: Int64 in 100...140 where ready == nil {
+                if try await !count(c, t).ready.isEmpty { ready = t }
+            }
+            // Put right, the clock starts the count here over, from day 100.
+            #expect(ready == 131)
+        }
+    }
+
+    @Test func aDayTwoServersCountIsOneDay() async throws {
+        try await fixture { c in
+            try await c.library.beganPass(at: "left", account: "user:a")
+            let second = LampLibrary(rootURL: c.library.rootURL)
+            for t: Int64 in 1...20 {
+                for source in [c.source, "second"] {
+                    try await count(c, t, source: source)
+                    // Another copy of Lamp, over the same library.
+                    #expect(try await count(c, t, source: source, library: second).alreadyChecked)
+                }
+            }
+            #expect(try await idleDays(c)["left user:a"] == 20)
+        }
+    }
+
+    @Test func accountsAtOneAddressAreUsedApart() async throws {
+        try await fixture { c in
+            for account in ["user:a", "user:b", nil] { try await c.library.beganPass(at: c.source, account: account) }
+            for t: Int64 in 1...3 { try await count(c, t) }
+            #expect(try await idleDays(c) == ["\(c.source) user:a": 0, "\(c.source) user:b": 3, "\(c.source) ": 3])
+            try await c.library.beganPass(at: c.source, account: "user:b")
+            #expect(try await idleDays(c) == ["\(c.source) user:a": 0, "\(c.source) user:b": 0, "\(c.source) ": 3])
+            #expect(try await count(c, 4).waitingElsewhere[name("gone")]?.map(\.account) == ["", "user:b"])
+        }
+    }
+
+    enum Unfinished: CaseIterable { case unreachable, cancelled, stoppedBeforeTheServer }
+
+    /// Trying counts as using it, however the pass ends.
+    @Test(arguments: Unfinished.allCases) func aPassThatNeverFinishesIsAUseOfItsServer(ending: Unfinished) async throws {
+        try await fixture { c in
+            try await c.library.beganPass(at: c.source, account: "user:a")
+            for t: Int64 in 1...5 { try await count(c, t, source: "second") }
+            let place = "\(c.source) user:a"
+            try #require(try await idleDays(c)[place] == 5)
+            c.store.forgetAsked()
+            switch ending {
+            case .unreachable:
+                c.store.beforeRead(LampSyncFolderLayout.bundlePath) { throw CocoaError(.fileReadUnknown) }
+                await #expect(throws: (any Error).self) { try await pass(c) }
+            case .cancelled:
+                c.store.beforeRead(LampSyncFolderLayout.bundlePath) { withUnsafeCurrentTask { $0?.cancel() } }
+                let running = Task { @MainActor in _ = try await pass(c) }
+                await #expect(throws: (any Error).self) { try await running.value }
+            case .stoppedBeforeTheServer:
+                try fm.createDirectory(
+                    at: LampSyncRemovedModules.url(inLibraryAt: c.library.rootURL), withIntermediateDirectories: true)
+                await #expect(throws: (any Error).self) { try await pass(c) }
+                #expect(c.store.asked.isEmpty)
+            }
+            #expect(try await idleDays(c)[place] == 0)
+        }
+    }
+
+    /// Nothing is counted between two passes, so the second has nothing to
+    /// write, and need not wait for another copy of Lamp that is saving.
+    @Test func aServerInDailyUseIsWrittenOnce() async throws {
+        try await fixture { c in
+            try await c.library.beganPass(at: c.source, account: "user:a")
+            var config = Configuration()
+            config.allowsUnsafeTransactions = true
+            let db = try DatabaseQueue(
+                path: c.library.rootURL.appendingPathComponent("UserData.sqlite").path, configuration: config)
+            try await db.writeWithoutTransaction { try $0.execute(sql: "BEGIN IMMEDIATE") }
+            await #expect(throws: Never.self) { try await c.library.beganPass(at: c.source, account: "user:a") }
+            try await db.writeWithoutTransaction { try $0.execute(sql: "ROLLBACK") }
         }
     }
 
