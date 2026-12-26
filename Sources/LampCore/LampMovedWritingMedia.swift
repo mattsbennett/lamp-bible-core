@@ -148,6 +148,15 @@ final class LampMovedWritingMedia {
         }
     }
 
+    /// Reads now whatever a link's answer could still wait for, so that no
+    /// later one does.
+    func settle() {
+        // One that is another file after all is given a spare name, and the
+        // copy under that can need reading too.
+        for _ in 0..<2 { for id in copies.keys.sorted() { prove(id) } }
+        _ = sparesNamed
+    }
+
     /// Call when nothing else keeps the old folder. Reads nothing while a file
     /// has no copy, since the folder stays then.
     func proveCopies() {
@@ -196,8 +205,9 @@ final class LampMovedWritingMedia {
         return Document(data: result, change: TextChange(from: data, to: result, edits: edits, media: self))
     }
 
-    /// Some of a document's words, as kept beside its marks.
-    fileprivate func relinked(_ text: String) -> String {
+    /// Some of a document's words, as an editor holds them or as kept beside
+    /// its marks.
+    func relinked(_ text: String) -> String {
         let data = Data(text.utf8)
         let edits = edits(in: data)
         guard !edits.isEmpty else { return text }

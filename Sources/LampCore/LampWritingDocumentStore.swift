@@ -472,7 +472,7 @@ public struct LampWritingDocumentStore: Sendable {
     /// The file's bytes, nil where there is no file. A file that is there
     /// and cannot be read is an error, never nil: read as absent, a write
     /// would replace a document the writer still has.
-    private static func contents(of url: URL) throws -> Data? {
+    static func contents(of url: URL) throws -> Data? {
         guard try regularFileIsPresent(at: url) else { return nil }
         return try Data(contentsOf: url)
     }

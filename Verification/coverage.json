@@ -1521,6 +1521,18 @@
       ],
       "boundary": "The conditional writer accepts expected editor text, absence or force. The model assumes an encodable submission. Hand opening and conditional saves require strict UTF-8 without NUL. Companion discovery reports unreadable files separately, including NUL. The Trash store can compare UTF-8 containing NUL. The Mac editor requires editable text before moving a document. The editor and review carry consume one signature. The conditional writer decides conflicts before encoding. It preserves an existing signature and writes a literal leading U+FEFF behind one so it survives reopening. LampWorkspaceFileOpeningTests check these boundaries, nested paths, links, exclusive recreation and the exact observed spelling, bytes and date of a no-op. Import undo compares exact bytes separately. Trash returns its publication with the locked preimage so the editor accounts for earlier changes once. Listing, hand opening and conditional comparison return the generation observed with the file. A strict observation distinguishes absence from an unreadable route. A successful save distinguishes that observation from its own publication. Conditional saves use the workspace owner even for nested context files."
     },
+    "Sources/LampCore/LampDocumentTakenAlong.swift": {
+      "rules": [
+        "takesOldDocument",
+        "anOldDocumentStaysUntilItIsPlaced",
+        "anOldDocumentChangedSinceStays",
+        "anOldDocumentGoesOnlyWhileItsMoveWaits"
+      ],
+      "boundary": "The model answers only whether the old file goes once its document stands at the new ID. Swift reads the four answers inside both files\u2019 locks and an immediate library transaction, compares both files\u2019 bytes and identities, and queues the old path\u2019s removal before the file goes. A removal that fails puts the queue back as it was. Whatever fails after the document is placed leaves the old file to the move, which compares and removes files with the same two helpers. The links are the move\u2019s own. Swift tests cover each reason to leave the old file, the turns two calls or a call and a move take, a failed removal, a client that moves nothing yet and the servers the removal goes to.",
+      "conformance": [
+        "takesOldDocument"
+      ]
+    },
     "Sources/LampCore/LampWritingDocumentStore.swift": {
       "rules": [
         "openedDocumentSave",

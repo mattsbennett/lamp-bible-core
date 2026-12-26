@@ -563,6 +563,16 @@ public struct LampSyncRemovedModules: Codable, Equatable, Sendable {
         }
     }
 
+    /// Leaves a path as `earlier` has it, for a removal that then failed.
+    mutating func putBack(_ path: String, asIn earlier: Self) {
+        forget([path])
+        if let named = earlier.servers(of: path) {
+            set(named, of: path)
+        } else {
+            removedAt[path] = earlier.removedAt[path]
+        }
+    }
+
     /// Forgets `paths` in the library's record, writing only if that moved
     /// it. Says whether it wrote.
     ///

@@ -1991,16 +1991,18 @@ struct LampSyncLibraryPassInstallChecksTests {
         let source = LampSyncFileRecords.webDAVSource(URL(string: "https://dav.example.com/sync/")!)
 
         /// `savesSettings` is for a test of the settings a pass saves: too
-        /// many at once are refused (`TemporaryDefaults`).
+        /// many at once are refused (`TemporaryDefaults`). `root` is
+        /// another's, to open its library again.
         init(
-            sharing store: MemoryStore = MemoryStore(), movesWritingFiles: Bool = true, savesSettings: Bool = false
+            sharing store: MemoryStore = MemoryStore(), movesWritingFiles: Bool = true, savesSettings: Bool = false,
+            at root: URL? = nil
         ) throws {
             self.store = store
             temporary = TemporaryDefaults("LampSyncLibraryPassInstallChecksTests.", inMemory: !savesSettings)
-            root = FileManager.default.temporaryDirectory
+            self.root = root ?? FileManager.default.temporaryDirectory
                 .appendingPathComponent("lamp-library-pass-checks-\(UUID().uuidString)", isDirectory: true)
-            try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
-            library = LampLibrary(rootURL: root.appendingPathComponent("Library", isDirectory: true),
+            try FileManager.default.createDirectory(at: self.root, withIntermediateDirectories: true)
+            library = LampLibrary(rootURL: self.root.appendingPathComponent("Library", isDirectory: true),
                                   movesWritingFiles: movesWritingFiles)
         }
 

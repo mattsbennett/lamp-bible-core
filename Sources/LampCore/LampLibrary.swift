@@ -7859,6 +7859,18 @@ public actor LampLibrary {
         if let failure = made.failure { throw failure }
     }
 
+    /// Whether a move of the old ID's files to `new` waits, and could be made
+    /// but for who is using them.
+    static func moveWaits(_ db: Database, from old: String, to new: String, inLibraryAt root: URL) throws -> Bool {
+        let key = LampBookMediaFiles.fileSystemKey(old)
+        guard try Bool.fetchOne(
+            db, sql: "SELECT EXISTS (SELECT 1 FROM writing_file_moves WHERE old_id = ? AND new_id = ?)", arguments: [old, new]
+        ) == true, !LampWritingImportHolds.open(in: root).contains(where: { LampBookMediaFiles.fileSystemKey($0) == key })
+        else { return false }
+        let held = try String.fetchAll(db, sql: "SELECT id FROM personal_devotionals")
+        return held.contains { LampExactID.same($0, new) } && !held.contains { LampBookMediaFiles.fileSystemKey($0) == key }
+    }
+
     /// Moves whose destination has gone, for documents the person saved since.
     private static func writingMovesToNowhere(_ db: Database) throws -> [String] {
         let waiting = Set(try LampAbsentWritings.awaiting(db).map(LampExactID.init))

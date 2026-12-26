@@ -5679,6 +5679,30 @@ theorem aWaitingMoveKeepsItsSourceFiles (deleted held isOpen : Bool) :
     writingFilesSwept deleted held isOpen true = false := by
   simp [writingFilesSwept]
 
+/-! ### A document an editor takes along
+
+An editor that has recovered its writing under a new ID takes a document
+there without waiting for the move. The old file goes only once it stands
+there, is what was read, and a move of it still waits. -/
+
+def takesOldDocument (placed oldUnchanged rootsAreLibrary moveWaits : Bool) : Bool :=
+  placed && oldUnchanged && rootsAreLibrary && moveWaits
+
+theorem anOldDocumentStaysUntilItIsPlaced (oldUnchanged rootsAreLibrary moveWaits : Bool) :
+    takesOldDocument false oldUnchanged rootsAreLibrary moveWaits = false := by
+  simp [takesOldDocument]
+
+theorem anOldDocumentChangedSinceStays (placed rootsAreLibrary moveWaits : Bool) :
+    takesOldDocument placed false rootsAreLibrary moveWaits = false := by
+  simp [takesOldDocument]
+
+-- With the move waiting, no sweep takes the old files either.
+theorem anOldDocumentGoesOnlyWhileItsMoveWaits
+    (placed oldUnchanged rootsAreLibrary moveWaits deleted held isOpen : Bool)
+    (goes : takesOldDocument placed oldUnchanged rootsAreLibrary moveWaits = true) :
+    writingFilesSwept deleted held isOpen moveWaits = false := by
+  simp_all [takesOldDocument, writingFilesSwept]
+
 /-! ### A source of a writing that was once deleted
 
 Clearing up after a deleted writing puts its sources under tombstones, and a
@@ -10132,6 +10156,15 @@ def reviewFateName : ReviewFate → String
 
 def documentDecisionName : DocumentDecision → String
   | .keep => "keep" | .take => "take" | .takeKeepingHeld => "takeKeepingHeld"
+
+#eval show IO Unit from do
+  for placed in [false, true] do
+    for unchanged in [false, true] do
+      for library in [false, true] do
+        for waits in [false, true] do
+          IO.println <| conformanceLine "takesOldDocument"
+            [toString placed, toString unchanged, toString library, toString waits,
+             toString (takesOldDocument placed unchanged library waits)]
 
 #eval show IO Unit from do
   -- Submit body 1. Body 3 can differ from both the held and submitted text.

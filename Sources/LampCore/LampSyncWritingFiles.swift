@@ -937,12 +937,11 @@ public struct LampSyncWritingFiles: Sendable {
                         if placed { try Self.afterCopy?(target) }
                     }
                     if !renamed {
-                        guard try LampWritingDocumentStore.regularFileIsPresent(at: target),
-                              try Data(contentsOf: target) == moved.data else { return false }
-                        guard try Data(contentsOf: source) == data else { throw CocoaError(.fileReadUnknown) }
+                        let there = try LampWritingDocumentStore.placed(source, holding: data, as: moved.data, at: target)
+                        guard there.placed else { return false }
+                        guard there.oldUnchanged else { throw CocoaError(.fileReadUnknown) }
                         if let review { try moveMarks(review, from: old, to: new, document: candidate, change: moved.change) }
-                        LampExclusivePlacement.unlock(source)
-                        try fm.removeItem(at: source)
+                        try LampWritingDocumentStore.removeOld(source)
                     }
                     if placed {
                         LampDocumentPublication.record(at: target, from: empty,

@@ -121,6 +121,7 @@ struct SyncModelConformanceTests {
         "planMark", "planStamp", "planApply", "planVersionMerge", "planContribution",
         "readingPosition", "readingStamp", "readingVersionMerge", "readingContribution",
         "reviewMerge", "reviewFollow", "documentMerge", "documentDeletion", "openedDocumentSave",
+        "takesOldDocument",
         "mergedRecord", "asksRevision",
         "probeWorkHolds", "probeStartsAPass",
         "workspaceStatus", "workspaceDue", "workspaceStep", "workspaceServerInUse", "workspaceIdleAfter", "workspaceMayGo",
@@ -1848,6 +1849,16 @@ struct SyncModelConformanceTests {
                 return after == .init(presentSince: Int64(f[4]), deletedAt: Int64(f[5]))
                     && String(after?.isDeleted(itemModified: Int(f[1])!) == true) == f[6]
             }
+        }
+    }
+
+    /// Whether an editor taking a document along takes the old file too.
+    @Test func takesOldDocument() throws {
+        try conform("takesOldDocument") { f in
+            String(LampWritingDocumentStore.takesOld(
+                placed: f[0] == "true", oldUnchanged: f[1] == "true",
+                rootsAreLibrary: f[2] == "true", moveWaits: f[3] == "true"
+            )) == f[4]
         }
     }
 
