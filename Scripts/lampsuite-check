@@ -26,14 +26,16 @@ those processes still alive:
 - a pass, where every shard leaves its processes running as it ends.
 
 Then, with stand-in shards that write the log and the events of a
-`swift test`, it checks which failures a rerun clears (`RERUNS`): tests
-that pass alone, however alike their names, and never a crash, a stall, a
-failure with no single test to it, more failures than a few, or a rerun
-that ran other tests than it named.
+`swift test`, it checks which runs pass (`RERUNS`). A shard passes by
+exiting 0 with events that show every test run and none failed, not by
+either alone. A rerun clears tests that pass alone, however alike their
+names, and never a crash, a stall, a failure with no single test to it,
+more failures than a few, or a rerun that ran other tests than it named.
 
 It also checks, in lampsuite's own process, that a group already found is
-matched in a listing, and that a build or shard that ends is collected
-only once its session has been stopped. It exits 1 and names each case
+matched in a listing, that a build or shard that ends is collected only
+once its session has been stopped, and that a build never collected fails
+the run. It exits 1 and names each case
 that failed. A hopper in a group of its own that outlives the run is the
 limit lampsuite's header records: it is said, not failed on, and stopped
 by its group. It needs no
@@ -56,6 +58,7 @@ import signal
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import types
 
@@ -84,8 +87,9 @@ def named(pattern):
 
 
 def suite_of_tests(mode):
-    """A `swift test`, as far as its log, its events and its exit go. The
-    rest shard fails as `mode` says; another shard passes."""
+    """A `swift test`, as far as its log, its events and its exit go, of a
+    package with two test targets, Core with every test and LampOther with
+    none. The rest shard fails as `mode` says; another shard passes."""
     given = dict(zip(sys.argv, sys.argv[1:]))
     again, rest = "--no-parallel" in sys.argv, "--filter" not in sys.argv
     if role == "build":
@@ -100,7 +104,9 @@ def suite_of_tests(mode):
     known = "Core.One/known()/a.swift:30:4"
     failing = {"alike": alike[:4], "raw": alike[-1:], "many": many[:6], "a few": many[:5], "suite": ["Core.One"],
                "no test": [None], "nameless": [], "xctest": alike[:1], "known": [],
-               "one stale, known": []}.get(mode, alike[:1])
+               "one stale, known": [], "killed, none failed": [], "exits early": [], "no events": [],
+               "a test unended": [], "a test unrun": [], "a target unrun": [], "XCTest cut short": [],
+               "XCTests beside": [], "one turned off": [], "one stale, failed": []}.get(mode, alike[:1])
     everything = alike + many + [known]
     ran = everything if rest or again else named(given["--filter"])
     failed = failing if rest else []
@@ -108,11 +114,16 @@ def suite_of_tests(mode):
         # Told apart by their whole IDs, or the wrong ones are run again.
         ran = [test for test in everything if re.search(given["--filter"], test)]
         ran = {"fewer": [], "others": ran + many[-1:]}.get(mode, ran)
-        failed = failing if mode == "fails again" else []
+        failed = failing if mode in ("fails again", "fails again, exits 0") else []
     if not rest and not again and mode == "all stale":
         ran = []
     if not rest and not again and "one stale" in mode:
+        if mode == "one stale, failed" and len(ran) > 1:
+            failed = ran[1:2]
         ran = ran[1:] or ran
+    if (rest or again) and mode == "no events":
+        print("Test run with 9 tests passed after 0.001 seconds.")
+        sys.exit(0)
     events = open(given["--event-stream-output-path"], "a")
 
     def write(kind, payload):
@@ -132,9 +143,25 @@ def suite_of_tests(mode):
     write("test", {"id": "Core.One", "kind": "suite", "name": "One"})
     for test in ran:
         write("test", {"id": test, "kind": "function", "name": test})
+    if rest and mode == "XCTests beside":
+        for state in ("started", "passed"):
+            print(f"Test Suite 'All tests' {state} at 2026-01-01 00:00:00.000.")
+        print("\t Executed 2 tests, with 0 failures (0 unexpected) in 0.001 (0.001) seconds")
+    if rest and mode == "XCTest cut short":
+        print("Test Suite 'Selected tests' started at 2026-01-01 00:00:00.000.\nTest Case '-[Core.X test1]' started.")
+    if not (rest and mode == "a target unrun"):  # LampOther's, with nothing to run
+        event("runStarted")
+        event("runEnded")
+    # Those that never start: one turned off, and one that no event accounts for.
+    unrun = ran[-1:] if rest and mode in ("one turned off", "a test unrun") else []
+    ran = [test for test in ran if test not in unrun]
     event("runStarted")
+    for test in unrun if mode == "one turned off" else []:
+        event("testSkipped", test)
     for test in ran:
         event("testStarted", test)
+    if again and mode == "called off":
+        event("testCancelled", ran[0])
     for test in failed:
         issue(test, False)
     if known in ran:
@@ -144,15 +171,29 @@ def suite_of_tests(mode):
         os.kill(os.getpid(), signal.SIGKILL)
     if rest and mode == "stalled" or again and mode == "stalls again":
         time.sleep(600)
+    # A run cut short: by a crash, or by a test's `exit(0)`, which no exit
+    # status shows, while another target's tests went on to pass.
+    unended = rest and mode in ("crashed", "a test unended") or again and mode == "a test unended again"
+    if again and mode == "a test unended again":
+        write("test", {"id": known, "kind": "function", "name": known})
+        event("testStarted", known)
     for test in ran:
-        if not (rest and mode == "crashed" and test == ran[-1]):
+        if not (unended and rest and test == ran[-1]):
             event("testEnded", test)
-    if not (rest and mode == "crashed"):
+    cut = rest and mode in ("crashed", "exits early") or again and mode == "exits early again"
+    if not cut:
         event("runEnded")
+    if not (rest and mode == "crashed" or again and mode == "says nothing"):
         print(f"Test run with {len(ran)} tests passed or failed after 0.001 seconds.")
     if rest and mode == "cut short":
         events.write('{"kind":"event","payl')
-    targets = ["Core (Swift Testing)"] if failed or rest and mode in ("nameless", "crashed") else []
+    killed = rest and mode in ("killed late", "killed, none failed")
+    if killed:
+        print("error: Process '/usr/libexec/swift/pm/swiftpm-testing-helper --test-bundle-path Core'"
+              " exited with unexpected signal code 13")
+    if rest and mode == "exits 0" or again and mode == "fails again, exits 0":
+        sys.exit(0)
+    targets = ["Core (Swift Testing)"] if failed or killed or rest and mode in ("nameless", "crashed") else []
     if rest and mode == "another target":
         targets.append("LampOther (Swift Testing)")
     if rest and mode == "xctest":
@@ -247,21 +288,47 @@ RERUNS = [
     Rerun("a rerun that runs others too", "others", False, "the rerun ran 1 test of the 1 it named, and 1 it didn't"),
     Rerun("a rerun that stalls", "stalls again", False, "the rerun stalled", options=("--stall", "0.1")),
     Rerun("reruns turned off", "one", False, "not run again (--no-rerun)", reruns=False, options=("--no-rerun",)),
-    Rerun("a crash beside a failed test", "crashed", False, "no rerun: rest: it crashed", reruns=False),
-    Rerun("a shard killed after a failed test", "killed", False, "no rerun: rest: it exited", reruns=False),
-    Rerun("a stall after a failed test", "stalled", False, "no rerun: rest: it stalled", reruns=False,
+    Rerun("a rerun whose run never ends, exiting 0", "exits early again", False, "the rerun crashed"),
+    Rerun("a rerun with another test begun and never ended", "a test unended again", False, "the rerun crashed"),
+    Rerun("a rerun that says nothing of what it ran", "says nothing", False, "the rerun ran no tests"),
+    Rerun("a rerun that fails and exits 0", "fails again, exits 0", False, "failed again alone: Core.One/same()"),
+    Rerun("a rerun whose test calls itself off", "called off", False, "the rerun ran 0 tests of the 1 it named"),
+    Rerun("a crash beside a failed test", "crashed", False, "no rerun: rest crashed", reruns=False),
+    Rerun("a shard killed after a failed test", "killed", False, "no rerun: rest exited", reruns=False),
+    Rerun("a test process killed after its run, a test failed", "killed late", False,
+          "no rerun: rest lost a test process to signal 13", reruns=False),
+    Rerun("a test process killed after its run, none failed", "killed, none failed", False,
+          "no rerun: rest lost a test process to signal 13", reruns=False),
+    Rerun("a stall after a failed test", "stalled", False, "no rerun: rest stalled", reruns=False,
           options=("--stall", "0.1")),
-    Rerun("events cut short", "cut short", False, "its events could not be read", reruns=False),
-    Rerun("a failure that names no test", "nameless", False, "it failed with no test named", reruns=False),
+    Rerun("a shard that exits 0 with a run unended", "exits early", False, "FAILED: crashed", reruns=False),
+    Rerun("a shard that exits 0 with a test unended", "a test unended", False, "FAILED: crashed", reruns=False),
+    Rerun("a shard that exits 0 with a test never run", "a test unrun", False,
+          "FAILED: never ran 1 test it listed, Core.One/known() the first", reruns=False),
+    Rerun("a shard that exits 0 with a target never run", "a target unrun", False,
+          "FAILED: ran 1 of the package's 2 test targets", reruns=False),
+    Rerun("a shard that exits 0 with a failed test", "exits 0", False,
+          "FAILED: exited 0, though it recorded issues for Core.One/same()", reruns=False),
+    Rerun("a shard that exits 0 with no events", "no events", False, "FAILED: wrote events that could not be read",
+          reruns=False),
+    Rerun("a shard that exits 0 with XCTests unended", "XCTest cut short", False,
+          "FAILED: crashed: a run of XCTests", reruns=False),
+    Rerun("a target whose XCTests all pass", "XCTests beside", True, "(XCTest: 2 tests)", reruns=False),
+    Rerun("a test that is turned off", "one turned off", True, "every shard passed", reruns=False),
+    Rerun("events cut short", "cut short", False, "wrote events that could not be read", reruns=False),
+    Rerun("a failure that names no test", "nameless", False, "rest failed with no test named", reruns=False),
     Rerun("an issue of a whole suite's", "suite", False, "Core.One, which is no single test", reruns=False),
     Rerun("an issue of no test's", "no test", False, "no test, which is no single test", reruns=False),
-    Rerun("another target failed, naming no test", "another target", False, "LampOther failed with no test named",
+    Rerun("another target failed, naming no test", "another target", False, "rest failed in LampOther with no test named",
           reruns=False),
-    Rerun("an XCTest failed too", "xctest", False, "not only Swift Testing's tests failed: Core (XCTest)", reruns=False),
+    Rerun("an XCTest failed too", "xctest", False, "failed in more than Swift Testing's tests: Core (XCTest)",
+          reruns=False),
     Rerun("a shard that ran no tests", "all stale", False, "ran no tests", reruns=False),
     Rerun("a name in a shard that no test goes by", "one stale, known", False,
           r"no test goes by LampPresentationUITests\.LampPresentationBackdropSurveyCanvasTests/: stale", reruns=False),
     Rerun("a stale name beside a failed test", "one stale", False, "no rerun: stale names in backdrops", reruns=False),
+    Rerun("a stale name in a shard with a failed test", "one stale, failed", False,
+          r"no test goes by LampPresentationUITests\.LampPresentationBackdropSurveyCanvasTests/: stale", reruns=False),
     Rerun("a build that fails", "no build", False, "the build failed", reruns=False),
 ]
 
@@ -388,6 +455,50 @@ def a_group_is_found_in_the_listing(runner: str) -> str | None:
     return None if found == {hopper} else f"found {sorted(found)}, not the process in the group"
 
 
+# A `swift test` of one test target, told where its events go last.
+PASSING_SHARD = r"""
+import json, sys
+with open(sys.argv[-1], "w") as events:
+    def write(kind, payload):
+        events.write(json.dumps({"kind": kind, "payload": payload}) + "\n")
+    write("test", {"id": "Core.fine()", "kind": "function"})
+    for kind, test in (("runStarted", None), ("testStarted", "Core.fine()"), ("testEnded", "Core.fine()"),
+                       ("runEnded", None)):
+        write("event", {"kind": kind, "testID": test})
+print("Test run with 1 test passed after 0.001 seconds.")
+"""
+
+
+def run_in_process(module, name: str, bin_dir: str, root: str, processes) -> int | None:
+    """What `module`'s run gives for a build that passes at once and one
+    shard that does, its output dropped."""
+    module.test_targets = lambda _directory: 1
+    plan = [module.Shard("rest")]
+    commands = [(plan[0], [sys.executable, "-c", PASSING_SHARD])]
+    args = argparse.Namespace(logs=os.path.join(root, f"logs-{name}"), skip_build=False, jobs=None, stall=5,
+                              rerun=False)
+    before = dict(os.environ)
+    os.environ.update(PATH=bin_dir + os.pathsep + before.get("PATH", ""), LAMPSUITE_CHECK_MODE=name)
+    try:
+        with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+            return module.run(args, "lamp-bible-core", plan, commands, processes, [])
+    finally:
+        with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+            processes.close()
+        os.environ.clear()
+        os.environ.update(before)
+
+
+def a_build_never_collected_fails_the_run(runner: str, bin_dir: str, root: str) -> str | None:
+    """A build whose stopping ends before it could be collected has no exit
+    status, and so isn't known to have passed."""
+    module = load(runner)
+    processes = module.Processes()
+    processes.stop = lambda _process: (0, [])
+    code = run_in_process(module, "uncollected", bin_dir, root, processes)
+    return None if isinstance(code, int) and code != 0 else f"the run gave {code}, which exits 0"
+
+
 def a_session_is_stopped_before_its_leader_is_collected(runner: str, bin_dir: str, root: str) -> str | None:
     """lampsuite's run, with a build and a shard that each end at once:
     whenever it stops what a session holds, the process that led it has
@@ -407,21 +518,7 @@ def a_session_is_stopped_before_its_leader_is_collected(runner: str, bin_dir: st
         return reap(sessions, *rest, **options)
 
     module.reap = watched
-    plan = [module.Shard("rest")]
-    commands = [(plan[0], [sys.executable, "-c", "print('Test run with 1 test passed after 0.001 seconds.')"])]
-    args = argparse.Namespace(logs=os.path.join(root, "logs-collected"), skip_build=False, jobs=None, stall=5,
-                              rerun=False)
-    before = dict(os.environ)
-    os.environ.update(PATH=bin_dir + os.pathsep + before.get("PATH", ""), LAMPSUITE_CHECK_MODE="collected")
-    processes = module.Processes()
-    handles: list = []
-    try:
-        with contextlib.redirect_stdout(io.StringIO()):
-            code = module.run(args, "lamp-bible-core", plan, commands, processes, handles)
-    finally:
-        processes.close()
-        os.environ.clear()
-        os.environ.update(before)
+    code = run_in_process(module, "collected", bin_dir, root, module.Processes())
     if code != 0:
         return f"the run failed ({code})"
     if len(seen) != 2:
@@ -473,24 +570,10 @@ def a_build_whose_listing_fails_ends_the_run(runner: str, bin_dir: str, root: st
 
     module.processes = unlisted
     module.time = types.SimpleNamespace(sleep=wait, monotonic=time.monotonic)
-    plan = [module.Shard("rest")]
-    commands = [(plan[0], [sys.executable, "-c", "print('Test run with 1 test passed after 0.001 seconds.')"])]
-    args = argparse.Namespace(logs=os.path.join(root, "logs-unlisted"), skip_build=False, jobs=None, stall=5,
-                              rerun=False)
-    before = dict(os.environ)
-    os.environ.update(PATH=bin_dir + os.pathsep + before.get("PATH", ""), LAMPSUITE_CHECK_MODE="unlisted")
-    processes = module.Processes()
-    handles: list = []
     try:
-        with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
-            code = module.run(args, "lamp-bible-core", plan, commands, processes, handles)
+        code = run_in_process(module, "unlisted", bin_dir, root, module.Processes())
     except RuntimeError as error:
         return f"{error} after {len(waits)} waits"
-    finally:
-        with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
-            processes.close()
-        os.environ.clear()
-        os.environ.update(before)
     return None if code != 0 else "the run passed with nothing watched"
 
 
@@ -514,7 +597,21 @@ def main() -> int:
 
     for caught in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
         signal.signal(caught, cancelled)
-    active: list[subprocess.Popen] = []  # the runner of the case running
+    active: list[subprocess.Popen] = []  # every runner started
+    starting = threading.Lock()
+    over = False
+    pool = concurrent.futures.ThreadPoolExecutor(4)
+
+    def start(command: list[str], **options) -> subprocess.Popen | None:
+        """Starts a runner, listed before the cleanup can look, or none once
+        the cleanup has begun. Called on one of `pool`'s threads, where a
+        cancel, raised on the main one, can't come between the two."""
+        with starting:
+            if over:
+                return None
+            run = subprocess.Popen(command, stdin=subprocess.DEVNULL, stderr=subprocess.STDOUT, **options)
+            active.append(run)
+            return run
 
     root = tempfile.mkdtemp(prefix="lampsuite-check-")
     bin_dir = os.path.join(root, "bin")
@@ -522,7 +619,8 @@ def main() -> int:
     os.makedirs(bin_dir)
     os.makedirs(package)
     with open(os.path.join(package, "Package.swift"), "w") as handle:
-        handle.write('let package = Package(\n    name: "lamp-bible-core"\n)\n')
+        handle.write('let package = Package(\n    name: "lamp-bible-core",\n    targets: [\n'
+                     '        .testTarget(name: "Core"),\n        .testTarget(name: "LampOther"),\n    ]\n)\n')
     with open(os.path.join(bin_dir, "swift"), "w") as handle:
         handle.write(STAND_IN.replace("PYTHON", sys.executable, 1))
     os.chmod(os.path.join(bin_dir, "swift"), 0o755)
@@ -546,9 +644,7 @@ def main() -> int:
         # pipe open, and the check would wait on it.
         printed = os.path.join(root, f"output-{len(cases)}")
         with open(printed, "w") as handle:
-            run = subprocess.Popen(command, cwd=package, env=env, stdin=subprocess.DEVNULL,
-                                   stdout=handle, stderr=subprocess.STDOUT)
-            active.append(run)
+            run = pool.submit(start, command, cwd=package, env=env, stdout=handle).result()
         # Three numbers a run, the last said once all its processes are up:
         # the private hopper's group, the session started apart, and its own.
         expected = 3 * (1 if build else shards)
@@ -589,7 +685,6 @@ def main() -> int:
             failures.append(name)
             for line in output.splitlines()[-15:]:
                 print(f"     | {line}")
-        active.remove(run)
         clear(record)
         if os.path.exists(record) and not alive(record):
             # Done with: its numbers may be given to others now. None was
@@ -600,15 +695,14 @@ def main() -> int:
         command = [sys.executable, runner, "--logs", os.path.join(root, f"logs-rerun-{index}"), *wanted.options]
         env = dict(os.environ, PATH=bin_dir + os.pathsep + os.environ.get("PATH", ""),
                    LAMPSUITE_CHECK_MODE=f"tests: {wanted.mode}")
-        run = subprocess.Popen(command, cwd=package, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
-                               stderr=subprocess.STDOUT, encoding="utf-8")
-        active.append(run)
+        run = start(command, cwd=package, env=env, stdout=subprocess.PIPE, encoding="utf-8")
+        if run is None:
+            return -1, "not run: the check was ending"
         try:
             output, _ = run.communicate(timeout=120)
         except subprocess.TimeoutExpired:
             run.kill()
             output, _ = run.communicate()
-        active.remove(run)
         return run.returncode, output
 
     def signalled(number):
@@ -656,6 +750,8 @@ def main() -> int:
              lambda: a_leader_left_uncollected_stays_so(runner)),
             ("a build whose listing keeps failing ends the run",
              lambda: a_build_whose_listing_fails_ends_the_run(runner, bin_dir, root)),
+            ("a build never collected fails the run",
+             lambda: a_build_never_collected_fails_the_run(runner, bin_dir, root)),
         ):
             try:
                 wrong = check()
@@ -675,29 +771,30 @@ def main() -> int:
         case("a stall", "hold", lambda run, logs: None, stalled, stall="0.1")
         case("a pass that leaves processes running", "pass", lambda run, logs: None, passed)
         # A few at once: each is mostly lampsuite's own waiting.
-        pool = concurrent.futures.ThreadPoolExecutor(4)
-        try:
-            runs = [pool.submit(rerun_case, index, wanted) for index, wanted in enumerate(RERUNS)]
-            for wanted, ran in zip(RERUNS, runs):
-                code, output = ran.result()
-                wrong = wanted.wrong(code, output)
-                print(f"{'ok  ' if not wrong else 'FAIL'} {wanted.name} (exit {code})", flush=True)
-                if wrong:
-                    failures.append(wanted.name)
-                    print(f"     {wrong}")
-                    for line in output.splitlines()[-15:]:
-                        print(f"     | {line}")
-        finally:  # a cancel starts no more of them
-            pool.shutdown(wait=False, cancel_futures=True)
+        runs = [pool.submit(rerun_case, index, wanted) for index, wanted in enumerate(RERUNS)]
+        for wanted, ran in zip(RERUNS, runs):
+            code, output = ran.result()
+            wrong = wanted.wrong(code, output)
+            print(f"{'ok  ' if not wrong else 'FAIL'} {wanted.name} (exit {code})", flush=True)
+            if wrong:
+                failures.append(wanted.name)
+                print(f"     {wrong}")
+                for line in output.splitlines()[-15:]:
+                    print(f"     | {line}")
     finally:
         stopping.append(0)
-        for run in list(active):  # a cancel came while it ran: it stops its own on SIGTERM
-            if run.poll() is None:
-                run.terminate()
-                try:
-                    run.wait(timeout=60)
-                except subprocess.TimeoutExpired:
-                    run.kill()
+        with starting:
+            over = True
+        cancelled_runs = [run for run in active if run.poll() is None]
+        for run in cancelled_runs:  # each stops its own on SIGTERM
+            run.terminate()
+        for run in cancelled_runs:
+            try:
+                run.wait(timeout=60)
+            except subprocess.TimeoutExpired:
+                run.kill()
+        # Before the folder they write in is taken away.
+        pool.shutdown(wait=True, cancel_futures=True)
         for number in range(1, len(cases) + 1):
             if os.path.exists(os.path.join(root, f"sessions-{number}")):
                 clear(os.path.join(root, f"sessions-{number}"))
