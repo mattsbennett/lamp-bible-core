@@ -11,17 +11,24 @@ rows, all of them laid out, in one hosting view inside an AppKit scroll view,
 and builds more as the reader nears the top. `ChatEndFollower` keeps what the
 reader is doing: following the chat, keeping to a long reply's end, or holding
 a row. Only the scroll view's own layout pass moves the view, from that state
-and the measured rows.
+and the measured rows. Rows that come or go above what is on screen move the
+list inside the view instead: an animated Page Up or a trackpad's momentum goes
+on writing the places it set out with, and would undo a move of the view.
 
 Following means the chat's end or the top of the newest reply, whichever comes
 first going down. A reply longer than the pane is read from its first line, so
 it stays there while the rest fills in and as the turn ends (the owner's
 choice, 2026-12-25).
 
-A message the person sends brings them to the end from anywhere. A turn they
-didn't just send, whether its message waited or came from the phone, takes
-along only a reader who had the end in view. Someone stopped at a long reply's
-first line is following too, but is still reading it, and stays there.
+A move up from the end, however small, leaves it at once, or the next words to
+arrive would undo a wheel's notch. A trackpad's scroll counts by where it comes
+to rest, and within 24 points of the end is at it.
+
+A message the person sends brings them to the end from anywhere, whatever is
+left of a scroll. A turn they didn't just send, whether its message waited or
+came from the phone, takes along only a reader who had the end in view. Someone
+stopped at a long reply's first line is following too, but is still reading it,
+and stays there.
 
 ## Considered options
 
