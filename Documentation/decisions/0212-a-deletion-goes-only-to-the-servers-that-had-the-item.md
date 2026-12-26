@@ -71,7 +71,11 @@ it, and so is that of a deck whose writing the server deleted.
 A deleted writing's folder on this device is the same one for every server, but
 its 30 days are counted for each. That they are over at one says nothing of
 another, where the writing may still be. So the folder may go only once every
-server listed says so.
+server this device used in the last 30 days, and exchanged a file of the folder
+with, says so. A device syncs with one server at a time, and one it has left
+gets no more passes. Its count would never end, and after any change of server
+no folder synced with both would ever go. The copy on the server that was left
+stays there.
 
 Where the record can't say, an item comes back once rather than a deletion
 going where it doesn't belong: a note deleted before the first pass at a server
@@ -130,6 +134,10 @@ going back to an older build with a removal still waiting.
 - **Keep a time per server for each deletion.** Clocks differ between devices,
   and a deletion made during a pass has no order against it. The order in which
   servers were met needs no clock.
+- **Wait for every server listed before a deleted writing's folder goes.** One
+  that was left never finishes its count. The cost of not waiting: if the
+  writing is still alive there, what this device never sent there is only in the
+  Trash.
 - **Judge a presentation by when its server was met,** as an item is. A server
   is met by a pass with presentations off, and would then have been told to
   delete one it never had from here.

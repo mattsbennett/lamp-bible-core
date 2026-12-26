@@ -1412,11 +1412,8 @@ public struct LampSyncLibraryPass {
         }.map(\.path))
         let recordedPictures = tombstones.filter { agreed.record($0, in: source) != nil }
         if syncsWorkspaceFiles {
-            // Counting asks before waiting for the lock. Removal would need
-            // to ask again under the lock before acting.
-            let now = openWritings()
             var gate = try await library.countWorkspaceDays(
-                source: source, account: workspaceAccount, inUse: now.flatMap { now in inUse.map(now.union) },
+                source: source, account: workspaceAccount, inUse: inUse, asking: openWritings,
                 ledgerMerged: ledgerMerged, manifest: manifest, records: recordsReadable ? agreed : nil)
             // Both absence and a failed read close the proof. Only the pass
             // knows which happened, from the same reads that fed the gate.

@@ -39,13 +39,13 @@ struct LampSyncWorkspaceGateTests {
     @discardableResult
     private func count(
         _ c: Client, _ t: Int64, account: String? = "user:a", source: String? = nil,
-        inUse: Set<String>? = [], merged: Bool = true,
+        inUse: Set<String>? = [], asking: LampSyncWritingFiles.InUse? = nil, merged: Bool = true,
         manifest: LampSyncLibraryManifest = .init(), records: LampSyncFileRecords? = .init(),
         library: LampLibrary? = nil
     ) async throws -> Gate.Result {
         try await LampLibrary.$fixedMilliseconds.withValue(t * day) {
             try await (library ?? c.library).countWorkspaceDays(
-                source: source ?? c.source, account: account, inUse: inUse,
+                source: source ?? c.source, account: account, inUse: inUse, asking: asking ?? { inUse },
                 ledgerMerged: merged, manifest: manifest, records: records)
         }
     }
@@ -1107,6 +1107,180 @@ struct LampSyncWorkspaceGateTests {
             #expect(try await waitCount(c) == 1)
             try await count(c, 2, source: "second")
             #expect(try await waitCount(c) == 0)
+        }
+    }
+
+    // MARK: - Which folders could go
+
+    /// One more counted day ends every wait at the server.
+    private func nearlyDue(_ c: Client, at source: String? = nil, before t: Int64) async throws {
+        try await database(c).write {
+            try $0.execute(sql: "UPDATE workspace_waits SET days = 30, last_day = ? WHERE source = ?",
+                           arguments: [t - 1, source ?? c.source])
+        }
+    }
+
+    private final class Began: @unchecked Sendable {
+        private let lock = NSLock()
+        private var value = false
+        var yet: Bool { lock.withLock { value } }
+        func now() { lock.withLock { value = true } }
+    }
+
+    /// An editor can open on the writing while the check waits for the lock,
+    /// or while it reads the modules.
+    @Test(arguments: [false, true]) func aFolderPutToUseBeforeTheCheckReadsTheRowsIsNotReady(duringTheWalk: Bool) async throws {
+        try await fixture { c in
+            _ = try await pass(c)
+            _ = try await pass(c)
+            try await nearlyDue(c, before: 131)
+            let opened = Began()
+            let uses: LampSyncWritingFiles.InUse = { opened.yet ? ["gone"] : [] }
+            let result = try await LampLibrary.$fixedMilliseconds.withValue(131 * day) {
+                if duringTheWalk {
+                    return try await Gate.$afterModules.withValue({ opened.now() }) { try await self.pass(c, inUse: uses) }
+                }
+                return try await Gate.$didLock.withValue({ _ in opened.now() }) { try await self.pass(c, inUse: uses) }
+            }
+            let gate = try #require(result.workspaceGate)
+            #expect(opened.yet && gate.gaps.isEmpty && !gate.alreadyChecked)
+            #expect(gate.ready.isEmpty && gate.due.isEmpty)
+            #expect(gate.owned == [name("gone")])
+        }
+    }
+
+    @Test func onlyTheCheckThatMarksTheDayNamesAReadyFolder() async throws {
+        try await fixture { c in
+            try await count(c, 0)
+            try await nearlyDue(c, before: 40)
+            let bad = c.library.rootURL.appendingPathComponent("Databases/bad.sqlite")
+            try fm.createDirectory(at: bad.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try Data("bad".utf8).write(to: bad)
+            // The second goes by the modules as the first read them.
+            for _ in 1...2 {
+                let closed = try await count(c, 40)
+                #expect(closed.gaps == [.database("bad.sqlite")] && closed.ready.isEmpty)
+            }
+            try fm.removeItem(at: bad)
+            let counted = try await count(c, 40)
+            #expect(counted.ready == [name("gone")] && counted.days == [name("gone"): 31])
+            let again = try await count(c, 40)
+            #expect(again.alreadyChecked && again.due == [name("gone")] && again.ready.isEmpty)
+            #expect(try await count(c, 41).ready == [name("gone")])
+        }
+    }
+
+    @Test func oneUnreadableFolderLeavesNoFolderReady() async throws {
+        try await fixture(["gone", "bad"]) { c in
+            try await count(c, 0)
+            try await nearlyDue(c, before: 40)
+            let ledger = c.documentsRoot.appendingPathComponent(name("bad") + "/.lamp/sync-files.json")
+            try Data("bad".utf8).write(to: ledger)
+            let closed = try await count(c, 40)
+            #expect(closed.gaps == [.folder(name("bad"))])
+            #expect(closed.due == [name("gone")] && closed.ready.isEmpty)
+            try Data("{}".utf8).write(to: ledger)
+            #expect(try await count(c, 40).ready == [name("gone"), name("bad")])
+        }
+    }
+
+    /// Both servers had the writing when it was deleted.
+    private func deletedAtTwoServers(body: (Client) async throws -> Void) async throws {
+        try await fixture([]) { c in
+            try await c.library.meetServer(source: "second", account: "user:a", apart: [])
+            try await c.library.savePersonalDevotional(writing("gone"))
+            _ = try await c.library.deletePersonalDevotional(id: "gone")
+            try fm.createDirectory(at: c.documentsRoot.appendingPathComponent(name("gone")), withIntermediateDirectories: true)
+            try await body(c)
+        }
+    }
+
+    enum Elsewhere: CaseIterable {
+        case counting, usedThirtyDaysAgo, markedOnlyByAWait, ownedThere, lostRecords, anotherAccountHere
+        case done, usedLongerAgo, noFileOfTheFolder
+
+        var holds: Bool {
+            switch self {
+            case .done, .usedLongerAgo, .noFileOfTheFolder: false
+            default: true
+            }
+        }
+    }
+
+    /// A server left behind gets no more passes, so its days would never be over.
+    @Test(arguments: Elsewhere.allCases)
+    func aFolderWaitsForTheOtherServersInUse(elsewhere: Elsewhere) async throws {
+        try await deletedAtTwoServers { c in
+            func path(_ folder: String) -> String { "Workspaces/Writing/\(folder)/Context/a.pdf" }
+            let there = elsewhere == .anotherAccountHere
+                ? Gate.Server(source: c.source, account: "user:b") : .init(source: "second", account: "user:a")
+            var records = LampSyncFileRecords()
+            records.recordUpload(path("other"), in: c.source, digest: "d", revision: "1")
+            if elsewhere != .lostRecords, there.source != c.source {
+                records.recordUpload(path(elsewhere == .noFileOfTheFolder ? "other" : name("gone")),
+                                     in: there.source, digest: "d", revision: "1")
+            }
+            try await count(c, 0)
+            let last: Int64 = switch elsewhere {
+            case .usedThirtyDaysAgo: 70
+            case .usedLongerAgo: 60
+            default: 90
+            }
+            try await count(c, last, account: there.account, source: there.source,
+                            inUse: elsewhere == .ownedThere ? ["gone"] : [])
+            if elsewhere == .ownedThere { try await count(c, 91) }
+            if elsewhere == .markedOnlyByAWait {
+                try await database(c).write {
+                    try $0.execute(sql: "DELETE FROM workspace_gate_runs WHERE source = 'second'")
+                }
+            }
+            if elsewhere == .done {
+                try await database(c).write { try $0.execute(sql: "UPDATE workspace_waits SET days = 31 WHERE source = 'second'") }
+            }
+            try await database(c).write {
+                try $0.execute(sql: "UPDATE workspace_waits SET days = 30, last_day = 99 WHERE source = ? AND account = 'user:a'",
+                               arguments: [c.source])
+            }
+            let result = try await count(c, 100, records: records)
+            #expect(result.gaps.isEmpty && result.due == [name("gone")])
+            #expect(result.ready == (elsewhere.holds ? [] : [name("gone")]))
+            #expect(result.waitingElsewhere == (elsewhere.holds ? [name("gone"): [there]] : [:]))
+            // Shown as the day's check found it, with nothing to act on.
+            let again = try await count(c, 100, records: records)
+            #expect(again.alreadyChecked && again.ready.isEmpty && again.waitingElsewhere == result.waitingElsewhere)
+        }
+    }
+
+    /// Its days there are over, but not known to be for this deletion.
+    @Test func aServerWhoseDeletionsCannotBeReadHoldsTheFolder() async throws {
+        try await deletedAtTwoServers { c in
+            try await count(c, 90, source: "second")
+            try await count(c, 90)
+            let queue = try database(c)
+            try await queue.write { try $0.execute(sql: "UPDATE workspace_waits SET days = 31, last_day = 99") }
+            try #require(try await count(c, 100).ready == [name("gone")])
+            let result = try await Gate.$beforeReading.withValue({
+                do { try queue.write { try $0.execute(sql: "DROP TABLE sync_deletions_set_aside") } }
+                catch { Issue.record(error) }
+            }) { try await count(c, 101) }
+            #expect(result.due == [name("gone")] && result.ready.isEmpty)
+            #expect(result.waitingElsewhere == [name("gone"): [.init(source: "second", account: "user:a")]])
+        }
+    }
+
+    @Test func theLastDayIsShownAsItCanFirstBe() async throws {
+        try await fixture { c in
+            let (folder, day) = (name("gone"), day)
+            func date(_ t: Int64) -> [String: Date] { [folder: Date(timeIntervalSince1970: Double(t * day) / 1_000)] }
+            #expect(try await count(c, 5).earliest == date(36))
+            #expect(try await count(c, 6).earliest == date(36))
+            // Two days without a check.
+            #expect(try await count(c, 9).earliest == date(38))
+            #expect(try await count(c, 9).earliest == date(38))
+            // Not counted yet today.
+            #expect(try await count(c, 10, merged: false).earliest == date(38))
+            try await nearlyDue(c, before: 50)
+            #expect(try await count(c, 50).earliest.isEmpty)
         }
     }
 

@@ -7591,29 +7591,54 @@ public actor LampLibrary {
     /// Installs, adoption and new writing rows all need this lock. Reading
     /// modules first lets existing rows be saved during the walk. The write
     /// transaction then sees those saves and keeps the rows stable to commit.
+    /// `asking` is asked in between, under the lock, for the writings in use.
+    /// `inUse` is what the caller had been told already.
     func countWorkspaceDays(
-        source: String, account: String?, inUse: Set<String>?,
+        source: String, account: String?, inUse: Set<String>?, asking: LampSyncWritingFiles.InUse?,
         ledgerMerged: Bool, manifest: LampSyncLibraryManifest, records: LampSyncFileRecords?
-    ) throws -> LampSyncWorkspaceGate.Result {
+    ) async throws -> LampSyncWorkspaceGate.Result {
         typealias Gate = LampSyncWorkspaceGate
         guard let account else { return .init(gaps: [.account]) }
         guard let lock = try? lockModuleIDs() else { return .init(gaps: [.lock]) }
         Gate.didLock?(lock)
         guard lock.acquired else { return .init(gaps: [.lock]) }
+        let queue: DatabaseQueue
+        do {
+            queue = try openUserDatabase()
+        } catch {
+            lock.unlock()
+            return .init(gaps: [.userDatabase])
+        }
+        Gate.beforeReading?()
+        let gate = Gate(source: source, account: account,
+                        ledgerMerged: ledgerMerged, manifest: manifest, records: records,
+                        root: rootURL, files: fileManager, storageKey: storageKey(for:),
+                        turnLedger: { try self.turnLedger($0, to: $1) })
+        let (result, attempt) = try await countWorkspaceDays(
+            gate, in: queue, now: Self.nowMilliseconds(), attempt: workspaceAttempt,
+            inUse: inUse, asking: asking, lock: lock)
+        workspaceAttempt = attempt
+        return result
+    }
+
+    // A writer may already be blocking the library actor on this lock, so
+    // nothing here may need that actor until the lock is let go.
+    private nonisolated func countWorkspaceDays(
+        _ gate: LampSyncWorkspaceGate, in queue: DatabaseQueue, now: Int64, attempt: LampSyncWorkspaceGate.Attempt?,
+        inUse: Set<String>?, asking: LampSyncWritingFiles.InUse?, lock: sending LampFileLock
+    ) async throws -> (LampSyncWorkspaceGate.Result, LampSyncWorkspaceGate.Attempt?) {
         defer { lock.unlock() }
         try Task.checkCancellation()
+        var attempt = attempt
         do {
-            let queue = try openUserDatabase()
-            Gate.beforeReading?()
-            let gate = Gate(source: source, account: account, inUse: inUse,
-                            ledgerMerged: ledgerMerged, manifest: manifest, records: records,
-                            root: rootURL, files: fileManager, storageKey: storageKey(for:),
-                            turnLedger: { try self.turnLedger($0, to: $1) })
-            return try gate.count(queue, now: Self.nowMilliseconds(), attempt: &workspaceAttempt)
+            let result = try await gate.count(queue, now: now, attempt: &attempt) {
+                await Self.writingsInUse(inLibraryAt: rootURL, sampled: inUse, asking: asking)
+            }
+            return (result, attempt)
         } catch is CancellationError {
             throw CancellationError()
         } catch {
-            return .init(gaps: [.userDatabase])
+            return (.init(gaps: [.userDatabase]), attempt)
         }
     }
 
@@ -9832,7 +9857,7 @@ public actor LampLibrary {
         return try queue.read { db in try highlightSets(in: db, translationID: translationID) }
     }
 
-    private func highlightSets(in db: Database, translationID: String?) throws -> [LampHighlightSet] {
+    private nonisolated func highlightSets(in db: Database, translationID: String?) throws -> [LampHighlightSet] {
         var sql = "SELECT * FROM highlight_sets"
         var arguments = StatementArguments()
         if let translationID {
@@ -9844,7 +9869,7 @@ public actor LampLibrary {
         return try Row.fetchAll(db, sql: sql, arguments: arguments).map(makeHighlightSet)
     }
 
-    private func makeHighlightSet(_ row: Row) -> LampHighlightSet {
+    private nonisolated func makeHighlightSet(_ row: Row) -> LampHighlightSet {
         let created: Int = row["created"]
         let lastModified: Int = row["last_modified"]
         return LampHighlightSet(
@@ -12373,7 +12398,7 @@ public actor LampLibrary {
         if let place = Self.syncingAt { try turnLedger(db, to: place) }
     }
 
-    private func turnLedger(_ db: Database, to place: LampSyncServersMet.Place) throws {
+    private nonisolated func turnLedger(_ db: Database, to place: LampSyncServersMet.Place) throws {
         guard try LampSyncLedgerTurn.isNeeded(db, at: place) else { return }
         let renamed = try highlightSetRenamings(in: db)
         try LampSyncLedgerTurn.turn(
@@ -12779,7 +12804,7 @@ public actor LampLibrary {
     /// to the set named by its first ID, exactly as
     /// `canonicalHighlightSetID` sends a file's contents there: a deletion
     /// must land in the set its highlight did.
-    private func highlightSetRenamings(in db: Database) throws -> [LampExactID: String] {
+    private nonisolated func highlightSetRenamings(in db: Database) throws -> [LampExactID: String] {
         let sets = try highlightSets(in: db, translationID: nil)
         let present = Set(sets.map { LampExactID($0.id) })
         var renamings: [LampExactID: String] = [:]
