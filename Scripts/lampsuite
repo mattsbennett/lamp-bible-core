@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Run a repo's whole `swift test` suite as shards, side by side, after one build.
 
-    Scripts/lampsuite [--jobs N] [--stall MINUTES] [--logs DIR] [--skip-build] [--plan]
+    Scripts/lampsuite [--jobs N] [--stall MINUTES] [--logs DIR] [--skip-build] [--no-rerun] [--plan]
 
 Run it in lamp-bible-core or lamp-bible-macos (the package in the current
 folder says which), inside the build lock, as the full gate's `swift test`:
@@ -31,10 +31,35 @@ below is refused if a named shard names one of `ENCODING`; a suite that
 encodes is added there.
 
 The exit status is nonzero if the build fails or any shard fails, crashes
-or stalls; every shard's `Test run with` lines are printed, and a failed
-shard's issues, from its log. A shard whose log has not grown for
-`--stall` minutes (20) is stopped and fails the run: a time limit cannot
-interrupt a test blocked in a system call.
+or stalls, but for the tests below; every shard's `Test run with` lines are
+printed, and a failed shard's issues, from its log. A shard whose log has
+not grown for `--stall` minutes (20) is stopped and fails the run: a time
+limit cannot interrupt a test blocked in a system call.
+
+Shards side by side keep a Mac busy, and a test that waits on a clock can
+fail there and pass alone. So once every shard has ended, the tests that
+failed are run once more, by themselves: one process, one test at a time,
+nothing beside it. If all of them pass, so does the run, and it says which
+they were, with what each first failed on, in lines that start
+`lampsuite: FLAKY:`. A flaky test is one to mend, not one to leave. If one
+fails again the run fails. `--no-rerun` fails the run at the first failure.
+
+A rerun may only clear a failure it is sure of, so there is none, and the
+run fails, when:
+
+- a shard crashed, stalled, exited other than as a failed test makes it,
+  ran no tests, or left a process that could not be stopped;
+- a failure isn't one test's: an issue recorded for a whole suite or for no
+  test, a failed XCTest, or a target that failed with no test named;
+- more than `RERUN_MOST` tests failed.
+
+Nor does it clear one when the rerun ran other tests than those it named.
+Which tests failed is read from the events Swift Testing writes to a file
+beside each shard's log, where a test has its whole ID: its target, its
+suites, its function with its argument labels, and its place in the source.
+So tests that share a name, or go by a display name, are told apart, and a
+test with arguments is run again with all of them. A known issue is not a
+failure, nor is a warning.
 
 Nothing it starts outlives it. Every process of the build and of each
 shard, and every process one of them starts, is stopped when the run ends,
@@ -70,6 +95,7 @@ from __future__ import annotations
 
 import argparse
 import contextlib
+import json
 import os
 import re
 import signal
@@ -142,11 +168,21 @@ ENCODING: dict[str, list[str]] = {
     ],
 }
 
+# The most failed tests that are run again. Tests that fail only for the load
+# come one or two to a run; more at once is more likely a break, or a Mac in
+# trouble, than that many flakes, and is for someone to look at.
+RERUN_MOST = 5
+
 SUMMARY = re.compile(r"Test run with (\d+) tests?\b.*")
 # XCTest's total for a bundle, under the summary of all its tests.
 XCTEST_SUMMARY = re.compile(r"Test Suite 'All tests' (?:passed|failed) at [^\n]*\n\s*Executed (\d+) tests?")
 ISSUE = re.compile(r"recorded an issue|failed after|error:|Fatal error|signal code|crashed")
 DETAIL = "\U00100135"  # the mark Swift Testing puts before an issue's details
+
+
+# What SwiftPM prints under a failed run: a line for each target that failed,
+# crashed ones too, with the library whose tests did.
+FAILED_TARGETS = re.compile(r"^Note: Some test targets reported failures:\n((?:  - .+(?:\n|\Z))+)", re.MULTILINE)
 
 
 def package_name(directory: str) -> str | None:
@@ -471,6 +507,140 @@ def issues(text: str, limit: int = 160) -> list[str]:
     return out
 
 
+@dataclass
+class Outcome:
+    """What became of a shard."""
+    code: int  # -1 if its session could not be stopped, and so it was not collected
+    seconds: float
+    stalled: bool
+    log: str
+    # What it left running when it ended, stopped then: how many, and which
+    # could not be stopped, None if not listed to check.
+    left: tuple[int, list[int] | None] = (0, [])
+
+    @property
+    def events(self) -> str:
+        return events_path(self.log)
+
+
+def events_path(log: str) -> str:
+    return os.path.splitext(log)[0] + ".events"
+
+
+@dataclass
+class Events:
+    """What the events of a `swift test` say, all its targets' runs."""
+    runs_started: int = 0
+    runs_ended: int = 0
+    kinds: dict[str, str] = field(default_factory=dict)  # by ID: "function" or "suite"
+    started: set[str] = field(default_factory=set)  # test functions
+    ended: set[str] = field(default_factory=set)
+    failures: dict[str | None, list[str]] = field(default_factory=dict)  # by ID, the first's lines
+
+
+def read_events(path: str) -> Events:
+    """Raises ValueError or OSError for events that can't be read whole, as
+    one cut short by a crash."""
+    out = Events()
+    with open(path, encoding="utf-8") as handle:
+        for line in handle:
+            record = json.loads(line)
+            payload = record["payload"]
+            if record["kind"] == "test":
+                out.kinds[payload["id"]] = payload["kind"]
+                continue
+            kind, test = payload["kind"], payload.get("testID")
+            if kind == "runStarted":
+                out.runs_started += 1
+            elif kind == "runEnded":
+                out.runs_ended += 1
+            elif kind == "testStarted" and out.kinds.get(test) == "function":
+                out.started.add(test)
+            elif kind == "testEnded" and out.kinds.get(test) == "function":
+                out.ended.add(test)
+            elif kind == "issueRecorded":
+                issue = payload["issue"]
+                if issue["isKnown"] or not issue.get("isFailure", True):
+                    continue
+                place = issue.get("sourceLocation")
+                at = f"{place['fileID']}:{place['line']}:{place['column']}: " if place else ""
+                said = [line for message in payload["messages"] for line in message["text"].splitlines()]
+                out.failures.setdefault(test, [(at + (said[0] if said else "an issue"))[:300]]
+                                        + ["  " + line[:300] for line in said[1:13]])
+    return out
+
+
+def failed_tests(outcome: Outcome) -> tuple[dict[str, list[str]], str | None]:
+    """The tests that failed a shard, by ID, each with its first failure's
+    lines, or why its failure can't be laid to single tests."""
+    if outcome.stalled:
+        return {}, "it stalled"
+    if outcome.left[1] != []:
+        return {}, "it left processes that could not be stopped"
+    if outcome.code != 1:  # what `swift test` exits with for a failed test
+        return {}, f"it exited {outcome.code}, where a failed test exits 1"
+    try:
+        events = read_events(outcome.events)
+        with open(outcome.log, encoding="utf-8", errors="replace") as handle:
+            text = handle.read()
+    except (OSError, ValueError, KeyError, TypeError, AttributeError) as error:
+        return {}, f"its events could not be read ({type(error).__name__}: {error})"
+    if not events.ended:
+        return {}, "it ran no tests"
+    if events.runs_ended != events.runs_started or events.ended != events.started:
+        return {}, "it crashed: a run or a test began and never ended"
+    if not events.failures:
+        return {}, "it failed with no test named"
+    for test in events.failures:
+        if events.kinds.get(test) != "function":
+            return {}, f"an issue was recorded for {test or 'no test'}, which is no single test"
+    # Every target that failed is there for a test of its own: one that
+    # crashed before its run began wrote no event.
+    note = FAILED_TARGETS.findall(text)
+    if not note:
+        return {}, "it did not say which targets failed"
+    for line in note[-1].splitlines():
+        target = re.fullmatch(r"  - (.+) \(Swift Testing\)", line)
+        if not target:
+            return {}, f"not only Swift Testing's tests failed: {line.strip(' -')}"
+        module = re.sub(r"\W", "_", target.group(1)) + "."
+        if not any(test.startswith(module) for test in events.failures):
+            return {}, f"{target.group(1)} failed with no test named"
+    return events.failures, None
+
+
+def rerun_command(tests: list[str]) -> list[str]:
+    """Runs `tests`, by ID, and no other, one at a time."""
+    return ["swift", "test", "--skip-build", "--ignore-lock", "--no-parallel",
+            "--filter", "|".join(f"^{re.escape(test)}$" for test in tests)]
+
+
+def why_not_cleared(outcome: Outcome, tests: list[str]) -> str | None:
+    """Why a rerun of `tests` doesn't clear them, or None if it does."""
+    if outcome.stalled:
+        return "the rerun stalled"
+    if outcome.left[1] != []:
+        return "the rerun left processes that could not be stopped"
+    try:
+        events = read_events(outcome.events)
+    except (OSError, ValueError, KeyError, TypeError, AttributeError) as error:
+        return f"the rerun's events could not be read ({type(error).__name__}: {error})"
+    again = [short(test) for test in tests if test in events.failures]
+    if again:
+        return f"failed again alone: {', '.join(again)}"
+    if outcome.code != 0:
+        return f"the rerun exited {outcome.code}"
+    if events.ended != set(tests):
+        return f"the rerun ran {plural(len(events.ended & set(tests)), 'test')} of the {len(tests)} it named" \
+            + (f", and {len(events.ended - set(tests))} it didn't" if events.ended - set(tests) else "")
+    return None if not events.failures else "the rerun recorded an issue for no test it named"
+
+
+def short(test: str) -> str:
+    """A test's ID without its place in the source."""
+    return re.sub(r"/[^/]+:\d+:\d+$", "", test)
+
+
 def say(text: str, stream=None) -> None:
     """Prints, but never fails the stopping of the run over a closed output."""
     try:
@@ -487,6 +657,8 @@ def main() -> int:
     parser.add_argument("--stall", type=float, default=20, help="minutes a shard's log may stand still (20)")
     parser.add_argument("--logs", help="where each shard's log goes (default .build/lampsuite)")
     parser.add_argument("--skip-build", action="store_true", help="the tests are already built")
+    parser.add_argument("--no-rerun", dest="rerun", action="store_false",
+                        help="don't run failed tests again alone; fail at once")
     parser.add_argument("--plan", action="store_true", help="print each shard's swift test command, run nothing")
     args = parser.parse_args()
 
@@ -543,7 +715,6 @@ def run(args: argparse.Namespace, package: str, plan: list[Shard], commands: lis
     here = os.getcwd()
     logs = os.path.abspath(args.logs or os.path.join(here, ".build", "lampsuite"))
     os.makedirs(logs, exist_ok=True)
-    running: dict[str, tuple[Shard, subprocess.Popen, str, float]] = {}
 
     started = time.monotonic()
     if not args.skip_build:
@@ -575,94 +746,150 @@ def run(args: argparse.Namespace, package: str, plan: list[Shard], commands: lis
 
     tests_started = time.monotonic()
     print(f"lampsuite: {len(plan)} shards side by side; logs in {logs}", flush=True)
-    for shard, command in commands:
-        path = os.path.join(logs, f"{shard.name}.log")
+    outcomes = watched([(shard.name, command) for shard, command in commands], logs, args.stall, processes, handles)
+
+    failed: list[str] = []
+    print(f"\nlampsuite: {package}: tests took {time.monotonic() - tests_started:.0f}s")
+    for shard, _ in commands:
+        why = report(shard.name, outcomes[shard.name], shard.is_rest)
+        if why:
+            failed.append(shard.name)
+    flaky: dict[str, list[str]] = {}
+    if failed:
+        flaky, why = rerun(args, {name: outcomes[name] for name in failed}, logs, processes, handles)
+        if why:
+            print(f"\nlampsuite: {why}\nlampsuite: FAILED: {', '.join(failed)}")
+            return 1
+    took = f"({time.monotonic() - started:.0f}s in all)"
+    if not flaky:
+        print(f"\nlampsuite: every shard passed {took}")
+        return 0
+    print()
+    for test, lines in flaky.items():
+        print(f"lampsuite: FLAKY: {short(test)}")
+        for line in lines:
+            print(f"lampsuite: FLAKY:     {line}")
+    print(f"\nlampsuite: passed, but {plural(len(flaky), 'flaky test')} failed beside the others"
+          f" and passed alone {took}")
+    return 0
+
+
+def rerun(args: argparse.Namespace, outcomes: dict[str, Outcome], logs: str,
+          processes: Processes, handles: list) -> tuple[dict[str, list[str]], str | None]:
+    """Runs the tests that failed `outcomes`, the failed shards, again by
+    themselves. Gives them by ID, each with its first failure's lines, and
+    why they still fail the run, or None if they passed."""
+    if not args.rerun:
+        return {}, "failed tests were not run again (--no-rerun)"
+    tests: dict[str, list[str]] = {}
+    for name, outcome in outcomes.items():
+        found, why = failed_tests(outcome)
+        if why:
+            return {}, f"no rerun: {name}: {why}"
+        tests.update(found)
+    if len(tests) > RERUN_MOST:
+        return {}, f"no rerun: {len(tests)} tests failed, more than the {RERUN_MOST} that are run again"
+    names = sorted(tests)
+    print(f"\nlampsuite: running {plural(len(names), 'failed test')} again alone:"
+          f" {', '.join(short(test) for test in names)}", flush=True)
+    outcome = watched([("rerun", rerun_command(names))], logs, args.stall, processes, handles)["rerun"]
+    why = why_not_cleared(outcome, names)
+    report("rerun", outcome, True, why)
+    return tests, why
+
+
+def watched(commands: list[tuple[str, list[str]]], logs: str, stall: float,
+            processes: Processes, handles: list) -> dict[str, Outcome]:
+    """Runs `commands`, each a name and a `swift test`, side by side, until
+    the last has ended, or been stopped for writing nothing for `stall`
+    minutes."""
+    began_all = time.monotonic()
+    running: dict[str, tuple[subprocess.Popen, str, float]] = {}
+    for name, command in commands:
+        path = os.path.join(logs, f"{name}.log")
         handle = open(path, "w", encoding="utf-8")
         handles.append(handle)
-        process = processes.start(command, stdout=handle, stderr=subprocess.STDOUT)
-        running[shard.name] = (shard, process, path, time.monotonic())
+        # An earlier run's, which would be added to.
+        with contextlib.suppress(FileNotFoundError):
+            os.remove(events_path(path))
+        process = processes.start([*command, "--event-stream-output-path", events_path(path)],
+                                  stdout=handle, stderr=subprocess.STDOUT)
+        running[name] = (process, path, time.monotonic())
 
-    results: dict[str, tuple[int, float, bool]] = {}  # code, seconds, stalled
-    # What each shard left running when it ended, stopped then; None for
-    # processes that could not be stopped, or not listed to check.
-    leftovers: dict[str, tuple[int, list[int] | None]] = {}
+    outcomes: dict[str, Outcome] = {}
     grown: dict[str, tuple[int, float]] = {name: (0, time.monotonic()) for name in running}
     said = time.monotonic()
-    while len(results) < len(running):
+    while len(outcomes) < len(running):
         time.sleep(2)
         now = time.monotonic()
         # Ended, not collected: a shard is collected once its session is stopped.
         # A listing that fails is tried again next time; a shard that is never
         # seen to end stalls, and is stopped then.
-        finished = ended({process.pid for name, (_, process, _, _) in running.items() if name not in results}) or set()
-        for name, (shard, process, path, began) in running.items():
-            if name in results:
+        finished = ended({process.pid for name, (process, _, _) in running.items() if name not in outcomes}) or set()
+        for name, (process, path, began) in running.items():
+            if name in outcomes:
                 continue
             if process.pid in finished:
-                leftovers[name] = processes.stop(process)
-                # Unknown if its session could not be stopped, and so it was not collected.
+                left = processes.stop(process)
                 code = process.returncode if process.returncode is not None else -1
-                results[name] = (code, now - began, False)
+                outcomes[name] = Outcome(code, now - began, False, path, left)
                 print(f"lampsuite: {name} {'passed' if code == 0 else f'FAILED ({code})'} in {now - began:.0f}s",
                       flush=True)
                 continue
             size = os.path.getsize(path)
             if size != grown[name][0]:
                 grown[name] = (size, now)
-            elif now - grown[name][1] > args.stall * 60:
-                print(f"lampsuite: {name} wrote nothing for {args.stall:g} minutes; stopping it", flush=True)
+            elif now - grown[name][1] > stall * 60:
+                print(f"lampsuite: {name} wrote nothing for {stall:g} minutes; stopping it", flush=True)
                 processes.stop(process)
-                results[name] = (process.returncode if process.returncode is not None else -9, now - began, True)
-        if now - said >= 60 and len(results) < len(running):
+                outcomes[name] = Outcome(process.returncode if process.returncode is not None else -9,
+                                         now - began, True, path)
+        if now - said >= 60 and len(outcomes) < len(running):
             said = now
-            left = [n for n in running if n not in results]
-            print(f"lampsuite: {now - tests_started:.0f}s, still running: {', '.join(left)}", flush=True)
+            left_running = [n for n in running if n not in outcomes]
+            print(f"lampsuite: {now - began_all:.0f}s, still running: {', '.join(left_running)}", flush=True)
     for handle in handles:
         handle.close()
+    return outcomes
 
-    failed = []
-    print(f"\nlampsuite: {package}: tests took {time.monotonic() - tests_started:.0f}s")
-    for shard, _ in commands:
-        code, seconds, stalled = results[shard.name]
-        path = running[shard.name][2]
-        with open(path, encoding="utf-8", errors="replace") as handle:
-            text = handle.read()
-        lines = summaries(text)
-        ran = sum(int(SUMMARY.match(l).group(1)) for l in lines)
-        xctests = sum(int(m.group(1)) for m in XCTEST_SUMMARY.finditer(text))
-        state = "stalled" if stalled else ("passed" if code == 0 else f"failed ({code})")
-        print(f"== {shard.name}: {state} in {seconds:.0f}s, {path}")
-        for line in lines:
-            print(f"   {line}")
-        if xctests:
-            print(f"   (XCTest: {xctests} tests)")
-        found, unstopped = leftovers.get(shard.name, (0, []))
-        if found:
-            # A test that leaves a process running, which holds the
-            # shard open until it ends.
-            print(f"   left {plural(found, 'process')} running when it ended; stopped")
-        why = None
-        if stalled:
-            why = "stalled"
-        elif unstopped != []:  # first: its exit is then unknown
-            why = "left processes running that could not be stopped, or not listed to check"
-        elif code != 0:
-            why = f"exit {code}"
-        elif not lines:
-            why = "no Test run with line"
-        elif not shard.is_rest and ran == 0:
-            why = "ran no tests: its names in Scripts/lampsuite are stale"
-        if why:
-            failed.append(shard.name)
-            print(f"   FAILED: {why}")
-            shown = issues(text)
-            for line in shown or text.splitlines()[-40:]:
-                print(f"   | {line}")
-    if failed:
-        print(f"\nlampsuite: FAILED: {', '.join(failed)}")
-        return 1
-    print(f"\nlampsuite: every shard passed ({time.monotonic() - started:.0f}s in all)")
-    return 0
+
+def report(name: str, outcome: Outcome, may_be_empty: bool, why: str | None = None) -> str | None:
+    """Prints what became of a shard, and gives why it failed: `why`, or
+    what its exit and its log say. One that `may_be_empty` can run no
+    test."""
+    with open(outcome.log, encoding="utf-8", errors="replace") as handle:
+        text = handle.read()
+    lines = summaries(text)
+    ran = sum(int(SUMMARY.match(l).group(1)) for l in lines)
+    xctests = sum(int(m.group(1)) for m in XCTEST_SUMMARY.finditer(text))
+    state = "stalled" if outcome.stalled else ("passed" if outcome.code == 0 else f"failed ({outcome.code})")
+    print(f"== {name}: {state} in {outcome.seconds:.0f}s, {outcome.log}")
+    for line in lines:
+        print(f"   {line}")
+    if xctests:
+        print(f"   (XCTest: {xctests} tests)")
+    found, unstopped = outcome.left
+    if found:
+        # A test that leaves a process running, which holds the
+        # shard open until it ends.
+        print(f"   left {plural(found, 'process')} running when it ended; stopped")
+    if why:
+        pass
+    elif outcome.stalled:
+        why = "stalled"
+    elif unstopped != []:  # first: its exit is then unknown
+        why = "left processes running that could not be stopped, or not listed to check"
+    elif outcome.code != 0:
+        why = f"exit {outcome.code}"
+    elif not lines:
+        why = "no Test run with line"
+    elif not may_be_empty and ran == 0:
+        why = "ran no tests: its names in Scripts/lampsuite are stale"
+    if why:
+        print(f"   FAILED: {why}")
+        for line in issues(text) or text.splitlines()[-40:]:
+            print(f"   | {line}")
+    return why
 
 
 if __name__ == "__main__":

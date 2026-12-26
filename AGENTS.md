@@ -41,7 +41,9 @@ it, while you work.
   by side, keeping every test that encodes video in one shard. It fails if
   any shard fails, crashes or stalls for 20 minutes, and prints every
   shard's `Test run with` lines and a failed shard's issues. Read its exit
-  status and all of those lines, not a tail.
+  status and all of those lines, not a tail. A few tests that fail beside
+  the others are run again alone, and a run they then pass says so in lines
+  that start `lampsuite: FLAKY:`. Report those: a flaky test needs mending.
 - `swift test` also checks the Lean proofs in `Verification/`, which need elan
   (see [Verification/README.md](Verification/README.md)). The Lean model and
   the boundaries written in `Verification/coverage.json` must stay true to the
