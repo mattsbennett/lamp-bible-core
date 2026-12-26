@@ -50,8 +50,13 @@ public enum LampWorkspaceContextFileStore {
         // From a ledger that read: one that would not cannot say which names
         // are taken, and guessing none could put a new file over an
         // offloaded source's only copy.
-        guard let ledger = LampWorkspaceFileLedger.loadIfReadable(in: workspaceURL) else {
+        guard var ledger = LampWorkspaceFileLedger.loadIfReadable(in: workspaceURL) else {
             throw LampWorkspaceFileLedger.UnreadableLedger()
+        }
+        func noteAttached(_ keys: [String]) throws {
+            guard !keys.isEmpty else { return }
+            ledger.noteAttached(keys, now: Date(timeIntervalSince1970: Double(LampLibrary.nowMilliseconds()) / 1_000))
+            try ledger.save(in: workspaceURL)
         }
         let reserved = Set(
             ledger.contextActs()
@@ -79,6 +84,9 @@ public enum LampWorkspaceContextFileStore {
                     libraryRootURL: libraryRootURL,
                     fileManager: fileManager
                 )
+                // Attached again over a removal the list still names.
+                try noteAttached(publishedKeys(under: existing, below: contextDirectory, fileManager: fileManager)
+                    .filter { ledger.isDeleted($0, modified: .min) })
                 return existing
             }
             let destination = availableDestination(
@@ -94,6 +102,12 @@ public enum LampWorkspaceContextFileStore {
                 libraryRootURL: libraryRootURL,
                 fileManager: fileManager
             )
+            do {
+                try noteAttached(publishedKeys(under: destination, below: contextDirectory, fileManager: fileManager))
+            } catch {
+                try? fileManager.removeItem(at: destination)
+                throw error
+            }
             return destination
         }
 
@@ -117,6 +131,7 @@ public enum LampWorkspaceContextFileStore {
                 fileManager: fileManager,
                 reportingSkipped: reportingSkipped
             )
+            try noteAttached(publishedKeys(under: destination, below: contextDirectory, fileManager: fileManager))
         } catch {
             try? fileManager.removeItem(at: destination)
             throw error

@@ -282,16 +282,17 @@ public enum LampSyncFilePlan {
     ///
     /// Without a row here a tombstone takes nothing, whatever the folder: it
     /// can't be told from one made in clearing up after a writing whose row
-    /// is still on its way. Only a copy saved since goes on, back up.
+    /// is still on its way. Only a copy saved since goes on, back up, and one
+    /// a person removed (`namedRemoved` in the folder's list) goes.
     /// (`workspaceFileLeft`.)
     package static func leavesWorkspaceFile(
         frozen: Bool, hasRow: Bool, tombstoned: Bool, here: Bool, savedSince: Bool, putBack: Bool,
-        removedHere: Bool
+        removedHere: Bool, namedRemoved: Bool
     ) -> Bool {
         if removedHere { return false }
         guard tombstoned else { return frozen }
         if frozen { return here || putBack }
-        return here && !hasRow && !savedSince
+        return here && !hasRow && !savedSince && !namedRemoved
     }
 
     /// A member, or a file being adopted: compare this client's copy with

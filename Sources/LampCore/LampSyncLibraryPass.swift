@@ -1835,9 +1835,13 @@ public struct LampSyncLibraryPass {
         // one. Absence is not a fact about intent, and this is the fourth
         // place tonight that has had to be said
         // (`lamp-bible-core/Documentation/decisions/0016`, `0017`, `0018`).
-        let sourceTimes: [String: Int64]
+        var sourceTimes: [String: Int64]
+        var removedByHand: Set<String> = []
         if syncsWorkspaceFiles {
             let root = documentStore.rootURL
+            // Whether a folder is frozen isn't known without the deletions.
+            let deletedSources = keeps.unreadable ? [:] : workspaces.deletedSources(withheld: sweep.withholds)
+            learned.serverSources = .init(deletedAt: deletedSources, queued: inspected)
             let offloaded = await LampWorkspaceSources.offloadedSources(under: root, fileManager: fileManager)
             if !offloaded.isEmpty {
                 let members = Set(manifest.members.lazy.map(\.path))
@@ -1852,6 +1856,12 @@ public struct LampSyncLibraryPass {
             )
             let inventory = await LampWorkspaceSources.sourceInventory(under: root, fileManager: fileManager)
             sourceTimes = inventory.times
+            // One with no date is taken for a new one, and would go up again
+            // over the removal.
+            let removed = await writingFiles.sourcesRemovedByHand(
+                deletedSources, here: Set(described.files.lazy.map(\.path)))
+            removedByHand = removed.all
+            for path in removed.undated { sourceTimes[path] = nil }
             result.gathered.sourceAttachments = inventory.attachments
         } else {
             sourceTimes = [:]
@@ -2367,13 +2377,18 @@ public struct LampSyncLibraryPass {
         keeps.raise(in: &result.gathered, manifest: manifest)
         if syncsWorkspaceFiles {
             result.gathered.savedAt.merge(workspaces.recordsSentAgain(), uniquingKeysWith: max)
-            let left = frozen.left.union(workspaces.sourcesWithoutARow(savedAt: result.gathered.savedAt))
+            let left = frozen.left.union(workspaces.sourcesWithoutARow(
+                savedAt: result.gathered.savedAt, removedByHand: removedByHand))
             if !left.isEmpty {
                 result.gathered.withheld.formUnion(left)
                 result.gathered.isDraftPath = { [isDraftPath = result.gathered.isDraftPath] path in
                     left.contains(path) || isDraftPath?(path) == true
                 }
             }
+            result.gathered.withheld.formUnion(await writingFiles.sourcesStayingAway(
+                manifest: manifest, records: recordsReadable ? agreed : nil, source: source,
+                here: Set(described.files.lazy.map(\.path)).union(described.unreadable.lazy.map(\.path)),
+                queued: result.gathered.deletedLocally))
         }
 
         // The paths no folder listing reaches: the manifest names them, and

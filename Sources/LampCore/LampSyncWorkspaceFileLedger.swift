@@ -221,6 +221,13 @@ public struct LampWorkspaceFileLedger: Codable, Equatable {
         presentSince[key] = stamp
     }
 
+    /// Dates sources as they are attached. Left to the next listing, one in a
+    /// folder never listed gets no date, and its file's own can be years old:
+    /// an earlier removal of another source of its name would then take it.
+    mutating func noteAttached(_ keys: some Sequence<String>, now: Date) {
+        for key in keys where Self.isContextKey(key) { recordAttachment(key, at: Self.milliseconds(now)) }
+    }
+
     /// Dates a source kept here past a tombstone the server has for it, as
     /// one attached again. False where no date could be later.
     mutating func keepSource(_ key: String, past deletion: Int64) -> Bool {
@@ -681,6 +688,22 @@ public struct LampWorkspaceFileLedger: Codable, Equatable {
     public func isDeleted(_ key: String, modified: Int64) -> Bool {
         guard let deleted = deletedAt[key] else { return false }
         return deleted >= max(modified, presentSince[key] ?? .min)
+    }
+
+    /// Whether a person removed the source that a server has a tombstone for.
+    ///
+    /// The list alone doesn't say it was deleted there: one list goes to every
+    /// server this device uses, and it goes up before the tombstone does. Nor
+    /// is every tombstone a person's. A removal is dated alike in both, so a
+    /// tombstone later than the list's was made in clearing up. A source here
+    /// `since` after the tombstone is another one. (`removalIsNamed`.)
+    static func namesRemoval(listed: Int64?, tombstone: Int64?, since: Int64) -> Bool {
+        guard let listed, let tombstone else { return false }
+        return since <= tombstone && tombstone <= listed
+    }
+
+    func namesRemoval(of key: String, tombstone: Int64?, since: Int64) -> Bool {
+        Self.namesRemoval(listed: deletedAt[key], tombstone: tombstone, since: since)
     }
 
     /// Whether this workspace held the document at the last sync. Read on

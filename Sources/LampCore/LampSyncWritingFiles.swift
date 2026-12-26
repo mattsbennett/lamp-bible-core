@@ -226,14 +226,17 @@ public struct LampSyncWritingFiles: Sendable {
             })
         }
 
-        /// Sources with no row here that only a tombstone would take.
-        func sourcesWithoutARow(savedAt: [String: Int64]) -> Set<String> {
+        /// Sources with no row here that only a tombstone would take. Those a
+        /// person removed, `removedByHand`, aren't among them.
+        func sourcesWithoutARow(savedAt: [String: Int64], removedByHand: Set<String>) -> Set<String> {
             here.filter { path in
                 guard let entry = manifest.entry(at: path), !entry.isMember, let deletedAt = entry.deletedAt,
                       LampSyncFolderLayout.kind(of: path) == .workspaceFile,
                       let folder = LampWritingWorkspaceLayout.contextFile(ofPath: path)?.folder,
                       !held.contains(folder) else { return false }
-                return leaves(path, frozen: false, savedSince: savedAt[path].map { $0 > deletedAt } == true)
+                return leaves(
+                    path, frozen: false, savedSince: savedAt[path].map { $0 > deletedAt } == true,
+                    namedRemoved: removedByHand.contains(path))
             }
         }
 
@@ -258,11 +261,24 @@ public struct LampSyncWritingFiles: Sendable {
             return frozen.contains(folder) && !askedBack.contains(path)
         }
 
-        private func leaves(_ path: String, frozen: Bool, savedSince: Bool) -> Bool {
+        /// When this server deleted each source, but for those in a frozen
+        /// folder.
+        func deletedSources(withheld: (String) -> Bool) -> [String: Int64] {
+            var times: [String: Int64] = [:]
+            for entry in manifest.tombstones {
+                guard let deletedAt = entry.deletedAt, let file = LampWritingWorkspaceLayout.contextFile(ofPath: entry.path),
+                      !frozen.contains(file.folder), !withheld(entry.path) else { continue }
+                times[entry.path] = deletedAt
+            }
+            return times
+        }
+
+        private func leaves(_ path: String, frozen: Bool, savedSince: Bool, namedRemoved: Bool = false) -> Bool {
             let entry = manifest.entry(at: path)
             return LampSyncFilePlan.leavesWorkspaceFile(
                 frozen: frozen, hasRow: false, tombstoned: entry.map { !$0.isMember && $0.deletedAt != nil } == true,
-                here: here.contains(path), savedSince: savedSince, putBack: false, removedHere: false
+                here: here.contains(path), savedSince: savedSince, putBack: false, removedHere: false,
+                namedRemoved: namedRemoved
             )
         }
     }
@@ -622,7 +638,9 @@ public struct LampSyncWritingFiles: Sendable {
                 // By the list's own dates, not the file's: a source is a link
                 // to a shared object, and its date is that object's.
                 switch Self.sourceUnderTombstone(
-                    held: true, recordedDeleted: true, namedRemoved: ledger.isDeleted(key, modified: .min),
+                    held: true, recordedDeleted: true,
+                    namedRemoved: ledger.namesRemoval(
+                        of: key, tombstone: file.deletedAt, since: ledger.presentSince[key] ?? .min),
                     listIsLatest: isLatest
                 ) {
                 case .carriedOut: break
@@ -634,6 +652,72 @@ public struct LampSyncWritingFiles: Sendable {
             do { try dated?.save(in: workspace) } catch { left.formUnion(again) }
         }
         return left
+    }
+
+    /// Those of the sources here that a person removed, by the folder's list
+    /// and the server's own deletion together, and which of them the folder
+    /// has no date for. The list can come a pass before the deletion, and then
+    /// no import is left to take them.
+    @LampWritingWorkspaceFiles
+    func sourcesRemovedByHand(
+        _ deletedAt: [String: Int64], here: Set<String>
+    ) -> (all: Set<String>, undated: Set<String>) {
+        var all: Set<String> = [], undated: Set<String> = []
+        var ledgers: [String: LampWorkspaceFileLedger?] = [:]
+        for (path, tombstone) in deletedAt where here.contains(path) {
+            guard let file = LampWritingWorkspaceLayout.contextFile(ofPath: path) else { continue }
+            let workspace = documents.rootURL.appendingPathComponent(file.folder, isDirectory: true)
+            if ledgers[file.folder] == nil {
+                ledgers[file.folder] = .some(
+                    LampWorkspaceSources.isSafeDirectory(workspace) ? LampWorkspaceFileLedger.loadIfReadable(in: workspace) : nil)
+            }
+            guard case .some(.some(let ledger)) = ledgers[file.folder] else { continue }
+            let key = LampWorkspaceFileLedger.contextKey(file.relativePath)
+            // Without a date of its own a source has only its file's.
+            let since = ledger.presentSince[key] ?? LampWorkspaceSources.modificationTime(
+                of: workspace.appendingPathComponent("context", isDirectory: true).appendingPathComponent(file.relativePath))
+            guard ledger.namesRemoval(of: key, tombstone: tombstone, since: since) else { continue }
+            all.insert(path)
+            if ledger.presentSince[key] == nil { undated.insert(path) }
+        }
+        return (all, undated)
+    }
+
+    /// Whether a source the server counts and this device doesn't hold is not
+    /// fetched again: the folder's list says a person removed it, and this
+    /// device `had` the very copy that is there. The removal was heard from
+    /// another server. Fetched here it would be taken there, at every turn. A
+    /// device that never had it can't know that, and fetches it.
+    /// (`sourceStaysAway`.)
+    static func staysAway(here: Bool, listedRemoved: Bool, had: Bool, removedHere: Bool, askedFor: Bool) -> Bool {
+        !here && listedRemoved && had && !removedHere && !askedFor
+    }
+
+    /// The sources that stay away (`staysAway`). One `queued` for removal is
+    /// the plan's, which tells the server.
+    @LampWritingWorkspaceFiles
+    func sourcesStayingAway(
+        manifest: LampSyncLibraryManifest, records: LampSyncFileRecords?, source: String, here: Set<String>,
+        queued: [String: Int64]
+    ) -> Set<String> {
+        guard let records else { return [] }
+        var ledgers: [String: LampWorkspaceFileLedger?] = [:]
+        return Set(manifest.members.lazy.filter { $0.kind == .workspaceFile && !here.contains($0.path) }.compactMap { entry in
+            guard let revision = entry.revision, let file = LampWritingWorkspaceLayout.contextFile(ofPath: entry.path),
+                  let agreed = records.record(entry.path, in: source)?.effectiveRevision else { return nil }
+            if ledgers[file.folder] == nil {
+                let workspace = documents.rootURL.appendingPathComponent(file.folder, isDirectory: true)
+                ledgers[file.folder] = .some(
+                    LampWorkspaceSources.isSafeDirectory(workspace) ? LampWorkspaceFileLedger.loadIfReadable(in: workspace) : nil)
+            }
+            guard case .some(.some(let ledger)) = ledgers[file.folder] else { return nil }
+            let key = LampWorkspaceFileLedger.contextKey(file.relativePath)
+            return Self.staysAway(
+                here: false, listedRemoved: ledger.isDeleted(key, modified: .min),
+                had: LampSyncConditionalWrite.namesSameRevision(agreed, revision),
+                removedHere: queued[entry.path] != nil, askedFor: ledger.acts[key] != nil
+            ) ? entry.path : nil
+        })
     }
 
     /// Whether the server's list of a folder's removed files names nothing

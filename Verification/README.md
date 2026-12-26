@@ -738,13 +738,23 @@ list of removed files names it (`aSourceAPersonRemovedIsTaken`,
 server's the source waits a pass (`sourceUnderTombstone`). Otherwise it goes up
 again, dated as one attached again (`aSourceSentAgainOutlivesItsTombstone`).
 
+The list goes to every server its device uses, so in a sync it removes nothing
+alone (`aListAloneRemovesNoSource`). A person's removal is one that the server's
+own tombstone is of too, with a date the list reaches (`removalIsNamed`,
+`aRemovalMadeByHandIsNamed`, `clearingUpIsNotNamed`), and a source attached
+since is another one (`aSourceAttachedSinceIsNotNamed`). A device that carried
+out a removal heard at one server doesn't fetch the source from another that
+still has it (`aSourceTakenElsewhereStaysAway`). One that never had it does
+(`aSourceNeverHadIsFetched`).
+
 The workspace of a writing recorded deleted, with nobody using it, is frozen:
 a pass leaves its files as they are, on this device and the server, and only
 reaps a file under a tombstone of which it has no copy
 (`aFrozenFolderIsOnlyReaped`). A source the person removed on this device
 still goes from the server, and brings nothing down
 (`aRemovalLeavesAFrozenFolder`). In a folder that has no row here for any other
-reason a tombstone takes no file (`aTombstoneTakesNoFileWithoutARow`).
+reason a tombstone takes no file (`aTombstoneTakesNoFileWithoutARow`), but for a
+source a person removed (`aSourceAPersonRemovedGoesWithoutARow`).
 
 A writing or a note saved or deleted on a device is dated by one stamp in milliseconds:
 stored as its second, recorded in the ledger as itself. A save is stamped in a

@@ -256,6 +256,32 @@ public enum LampWorkspaceSync {
         writingFolder: WritingFolder = .backup,
         fileManager: FileManager = .default
     ) throws -> [LampPresentationDeckStoreError] {
+        try importPortableWorkspaces(
+            from: backupRoot, into: libraryRoot, writingFolder: writingFolder, sources: .init(), fileManager: fileManager
+        )
+    }
+
+    /// What a pass knows of sources at the server it is syncing with. A folder's
+    /// list of removed files speaks for every server its device used, so in a
+    /// sync it takes a source only along with this server's own deletion. A
+    /// backup has no server, and its list is all there is.
+    struct ServerSources: Sendable {
+        /// When each was deleted there, by its path. None of a folder the pass
+        /// leaves alone.
+        var deletedAt: [String: Int64] = [:]
+        /// The removals queued here when the pass planned what to fetch.
+        var queued: [String: Int64] = [:]
+    }
+
+    @discardableResult
+    @LampWritingWorkspaceFiles
+    static func importPortableWorkspaces(
+        from backupRoot: URL,
+        into libraryRoot: URL,
+        writingFolder: WritingFolder,
+        sources: ServerSources,
+        fileManager: FileManager = .default
+    ) throws -> [LampPresentationDeckStoreError] {
         // Preserve and catalog any pre-centralization local skills before
         // applying an incoming workspace selection.
         try prepareLibraryForSync(at: libraryRoot, fileManager: fileManager)
@@ -279,6 +305,12 @@ public enum LampWorkspaceSync {
         let sourceRoot = appending([portableDirectoryName, writingFolder.rawValue], to: backupRoot)
         guard fileManager.fileExists(atPath: sourceRoot.path) else { return leftOut }
 
+        // A source fetched in this pass is one the server still has, whatever
+        // the list says. Only a removal made here since is not to be undone.
+        let removedSince: Set<String> = writingFolder == .backup ? [] : Set(
+            try LampSyncRemovedModules.read(fromLibraryAt: libraryRoot, fileManager: fileManager).removedAt
+                .filter { sources.queued[$0.key] != $0.value }.keys
+        )
         let destinationRoot = LampWritingWorkspace.root(libraryRootURL: libraryRoot, fileManager: fileManager)
         for portableWorkspace in try childDirectories(of: sourceRoot, fileManager: fileManager) {
             let workspace = destinationRoot
@@ -295,6 +327,24 @@ public enum LampWorkspaceSync {
             fileLedger.merge(LampWorkspaceFileLedger.portable(
                 in: portableWorkspace.appendingPathComponent(LampWorkspaceFileLedger.portableFilename)
             ))
+
+            func member(_ key: String) -> String? {
+                LampWorkspaceContextFileStore.contextMember(forKey: key, folder: workspace.lastPathComponent)
+            }
+            var fetched: Set<String> = []
+            func skipsSource(_ path: String, modified: Int64) -> Bool {
+                let key = LampWorkspaceFileLedger.contextKey(path)
+                guard writingFolder == .perFile else { return fileLedger.isDeleted(key, modified: modified) }
+                fetched.insert(key)
+                return member(key).map(removedSince.contains) == true
+            }
+            func removes(_ key: String, modified: Int64) -> Bool {
+                guard writingFolder == .perFile else { return fileLedger.isDeleted(key, modified: modified) }
+                // A document's deletion is the manifest's: see below.
+                guard LampWorkspaceFileLedger.isContextKey(key), !fetched.contains(key), let path = member(key) else { return false }
+                return fileLedger.namesRemoval(
+                    of: key, tombstone: sources.deletedAt[path], since: max(modified, fileLedger.presentSince[key] ?? .min))
+            }
 
             // A later editor save must not supply the installation date.
             var landed: [String: Int64] = [:]
@@ -319,9 +369,7 @@ public enum LampWorkspaceSync {
                 contextInstalled: { path, date in
                     landed[LampWorkspaceFileLedger.contextKey(path)] = LampWorkspaceFileLedger.milliseconds(date)
                 },
-                skipping: { path, modified in
-                    fileLedger.isDeleted(LampWorkspaceFileLedger.contextKey(path), modified: modified)
-                },
+                skipping: skipsSource,
                 fileManager: fileManager
             )
             try LampWorkspaceContextFileStore.consolidate(
@@ -335,13 +383,12 @@ public enum LampWorkspaceSync {
             // ledger judges by dates, and a slow clock dates a later edit
             // before the deletion it would then lose to.
             for (key, file) in try LampWorkspaceSources.workspaceFiles(in: workspace, fileManager: fileManager)
-            where fileLedger.isDeleted(key, modified: file.modified) {
-                if writingFolder == .perFile, !LampWorkspaceFileLedger.isContextKey(key) { continue }
+            where removes(key, modified: file.modified) {
                 if LampWorkspaceFileLedger.isContextKey(key) {
                     try LampWorkspaceContextFileStore.removeSyncedContextFile(
                         at: file.url, libraryRootURL: libraryRoot, fileManager: fileManager
                     ) {
-                        fileLedger.isDeleted(key, modified: $0)
+                        removes(key, modified: $0)
                     }
                 } else {
                     try LampWritingDocumentStore.removeDownloaded(at: file.url, fileManager: fileManager) {

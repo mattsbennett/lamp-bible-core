@@ -36,6 +36,11 @@ tombstoned, published and reaped like a deck or a document.
   and not something a reader removed. A device that still holds the writing
   sends its copy up again. Any other workspace file is never deleted as a file
   (`anyOtherWorkspaceFileIsNotDeletedAsAFile`).
+- **The folder's list of removed files takes nothing by itself.** One list goes
+  to every server its device uses, and a server that never deleted the source
+  still has it. The list says that a person made the removal, and the server's
+  tombstone says that it was made there. A backup has no server, so there the
+  list is enough.
 - **Per file, never per folder.** Removing a folder queues one deletion for
   each file under it. A folder is not a member, so a folder's path would
   tombstone nothing and leave every file inside it on the other devices.

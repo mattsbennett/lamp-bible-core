@@ -591,7 +591,8 @@ public struct LampSyncBundlePass {
         for path in gathered.reapedOnly {
             guard let entry = manifest.entry(at: path), let revision = listing[path], LampSyncFilePlan.leavesWorkspaceFile(
                 frozen: true, hasRow: false, tombstoned: true, here: false, savedSince: false,
-                putBack: !entry.deletes(revision: revision), removedHere: gathered.deletedLocally[path] != nil
+                putBack: !entry.deletes(revision: revision), removedHere: gathered.deletedLocally[path] != nil,
+                namedRemoved: false
             ) else { continue }
             gathered.withheld.insert(path)
         }

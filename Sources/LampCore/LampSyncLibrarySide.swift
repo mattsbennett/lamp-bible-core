@@ -396,6 +396,14 @@ public struct LampSyncLibrarySide: LampSyncSourceLibrary {
             lock.withLock { fetched[LampExactID(path)] }
         }
 
+        private var sourcesThere = LampWorkspaceSync.ServerSources()
+
+        /// What the gather learned of sources, for the import after it.
+        var serverSources: LampWorkspaceSync.ServerSources {
+            get { lock.withLock { sourcesThere } }
+            set { lock.withLock { sourcesThere = newValue } }
+        }
+
         private var highlights: [LampExactID: String] = [:]
         private var folds: [LampLibrary.HighlightSetFold] = []
         private var afterInstallFold: LampPersonalDeletionLedger?
@@ -1428,7 +1436,8 @@ public struct LampSyncLibrarySide: LampSyncSourceLibrary {
     public func finishInstalling() async throws {
         guard syncsWorkspaceFiles, fileManager.fileExists(atPath: workspaceStaging.path) else { return }
         try await LampWorkspaceSync.importPortableWorkspaces(
-            from: workspaceStaging, into: library.rootURL, writingFolder: .perFile, fileManager: fileManager
+            from: workspaceStaging, into: library.rootURL, writingFolder: .perFile, sources: learned.serverSources,
+            fileManager: fileManager
         )
     }
 

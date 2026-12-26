@@ -124,7 +124,7 @@ struct SyncModelConformanceTests {
         "mergedRecord", "asksRevision",
         "probeWorkHolds", "probeStartsAPass",
         "workspaceStatus", "workspaceDue", "workspaceStep",
-        "writingFilesSwept", "sourceUnderTombstone", "workspaceFileLeft", "documentSaveFate", "joinDocumentSave", "documentDeletionStamp", "queuedDeletionStamp", "defersDeletion",
+        "writingFilesSwept", "sourceUnderTombstone", "removalIsNamed", "sourceStaysAway", "workspaceFileLeft", "documentSaveFate", "joinDocumentSave", "documentDeletionStamp", "queuedDeletionStamp", "defersDeletion",
         "belongsToServer", "collectionNumber", "unknownCollectionNumber", "markWhenNumbered",
         "turnedDeletion", "ownDeletionBelongs", "arrivedDeletionKeeps",
         "setForModule", "foldSurvivor", "foldKeeps", "foldsIntoDefault", "pathDeletion",
@@ -1856,12 +1856,23 @@ struct SyncModelConformanceTests {
             )
             return "\(fate)" == f[4]
         }
+        try conform("removalIsNamed") { f in
+            String(LampWorkspaceFileLedger.namesRemoval(
+                listed: Int64(f[0]), tombstone: Int64(f[1]), since: Int64(f[2])!
+            )) == f[3]
+        }
+        try conform("sourceStaysAway") { f in
+            String(LampSyncWritingFiles.staysAway(
+                here: f[0] == "true", listedRemoved: f[1] == "true", had: f[2] == "true",
+                removedHere: f[3] == "true", askedFor: f[4] == "true"
+            )) == f[5]
+        }
         try conform("workspaceFileLeft") { f in
             String(LampSyncFilePlan.leavesWorkspaceFile(
                 frozen: f[0] == "true", hasRow: f[1] == "true", tombstoned: f[2] == "true",
                 here: f[3] == "true", savedSince: f[4] == "true", putBack: f[5] == "true",
-                removedHere: f[6] == "true"
-            )) == f[7]
+                removedHere: f[6] == "true", namedRemoved: f[7] == "true"
+            )) == f[8]
         }
         try conform("documentDeletionStamp") { f in
             let path = "Workspaces/Writing/w/Documents/a.md"

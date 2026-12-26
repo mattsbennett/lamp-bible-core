@@ -325,7 +325,11 @@ struct LampWorkspaceFileDeletionSyncTests {
             try LampWorkspaceTextFileStore.writeOpened("Later", to: url, in: folder, expecting: .text("Old"))
             try FileManager.default.setAttributes([.modificationDate: later], ofItemAtPath: url.path)
         }) {
-            try await LampWorkspaceSync.importPortableWorkspaces(from: incoming, into: macs.a, writingFolder: .perFile)
+            // The server deleted it as well, which a sync asks for too.
+            try await LampWorkspaceSync.importPortableWorkspaces(
+                from: incoming, into: macs.a, writingFolder: .perFile, sources: .init(deletedAt: ledger.deletedAt.reduce(into: [:]) {
+                    $0[LampWorkspaceContextFileStore.contextMember(forKey: $1.key, folder: folder.lastPathComponent) ?? ""] = $1.value
+                }))
         }
         #expect(watch.latest?.source == .localSave)
         #expect(try Data(contentsOf: file) == Data("Later".utf8))

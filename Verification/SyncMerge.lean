@@ -5618,6 +5618,59 @@ theorem aSourceAPersonRemovedIsTaken (held recordedDeleted listIsLatest : Bool) 
     sourceUnderTombstone held recordedDeleted true listIsLatest = .carriedOut := by
   simp [sourceUnderTombstone]
 
+/-! The list goes to every server a device uses, and to each of them before the
+tombstone. So it says a source was removed only along with that server's own
+tombstone. A person's removal has one date in both. A later tombstone was made
+in clearing up, and a source here `since` after the tombstone is another one. -/
+
+def removalIsNamed (listed tombstone : Option Nat) (since : Nat) : Bool :=
+  match listed, tombstone with
+  | some l, some t => Nat.ble since t && Nat.ble t l
+  | _, _ => false
+
+theorem aListAloneRemovesNoSource (listed : Option Nat) (since : Nat) :
+    removalIsNamed listed none since = false := by
+  cases listed <;> rfl
+
+theorem aRemovalMadeByHandIsNamed (d since : Nat) (before : since ≤ d) :
+    removalIsNamed (some d) (some d) since = true := by
+  simp [removalIsNamed, before]
+
+-- Another server's list can only be merged in, which moves its date later.
+theorem anotherServersListTakesNoRemovalBack (d other since : Nat) (before : since ≤ d) :
+    removalIsNamed (some (max d other)) (some d) since = true := by
+  simp only [removalIsNamed, Bool.and_eq_true, Nat.ble_eq]
+  omega
+
+theorem clearingUpIsNotNamed (l t since : Nat) (later : l < t) :
+    removalIsNamed (some l) (some t) since = false := by
+  have after : Nat.ble t l = false := by rw [← Bool.not_eq_true, Nat.ble_eq]; omega
+  simp [removalIsNamed, after]
+
+theorem aSourceAttachedSinceIsNotNamed (listed : Option Nat) (now d : Nat) (p : Option Nat) :
+    removalIsNamed listed (some d) ((sourceAttachment .discovered now ⟨p, some d⟩).presentSince.getD 0) = false := by
+  cases listed with
+  | none => rfl
+  | some l => simp [removalIsNamed, sourceAttachment]; omega
+
+/-! A device that uses two servers can hear of a removal at one and find the
+source still counted at the other. It had that copy, so it doesn't fetch it
+again, and the one server's removal doesn't meet it again. A device that never
+had it, or that a person asks for it, does fetch it. -/
+
+def sourceStaysAway (here listedRemoved had removedHere askedFor : Bool) : Bool :=
+  !here && listedRemoved && had && !removedHere && !askedFor
+
+theorem aSourceNeverHadIsFetched (here listedRemoved removedHere askedFor : Bool) :
+    sourceStaysAway here listedRemoved false removedHere askedFor = false := by
+  simp [sourceStaysAway]
+
+theorem aRemovalMadeHereIsStillTold (here listedRemoved had askedFor : Bool) :
+    sourceStaysAway here listedRemoved had true askedFor = false := by
+  simp [sourceStaysAway]
+
+theorem aSourceTakenElsewhereStaysAway : sourceStaysAway false true true false false = true := by decide
+
 -- Sent again as one attached again is, so the date goes out in the list.
 theorem aSourceSentAgainOutlivesItsTombstone (changed : Bool) (last present written : Option Nat)
     (now r d : Nat) (tombstone : entryIsMember ⟨written, some r, some d, some r⟩ = false) :
@@ -5638,18 +5691,19 @@ A pass sends, fetches and deletes nothing there but the server's copy of a
 file under a tombstone, and only where this device holds none. A source the
 person removed here still goes from the server. A folder with
 no row and no such record may be that of a writing still on its way, so a
-tombstone takes nothing from it either. -/
+tombstone takes nothing from it either, but for a source a person removed
+(`removalIsNamed`). -/
 
-def workspaceFileLeft (frozen hasRow tombstoned here savedSince putBack removedHere : Bool) : Bool :=
+def workspaceFileLeft (frozen hasRow tombstoned here savedSince putBack removedHere named : Bool) : Bool :=
   if removedHere then false
   else if !tombstoned then frozen
   else if frozen then here || putBack
-  else here && !hasRow && !savedSince
+  else here && !hasRow && !savedSince && !named
 
 -- `removed` is a removal queued here, which a file that is here again cancels.
 -- Another's copy in a frozen folder is neither fetched nor adopted.
 def workspaceFilePlan (frozen hasRow : Bool) (entry : Option ManifestEntry) (held : Option HeldFile)
-    (removed listed deletedRecord : Option Nat) : PlanAction :=
+    (removed listed deletedRecord : Option Nat) (named : Bool := false) : PlanAction :=
   let tombstoned := entry.any fun e => !entryIsMember e && e.deletedAt.isSome
   let savedSince := match held, entry.bind (·.deletedAt) with
     | some h, some d => savedAfter h d
@@ -5657,15 +5711,15 @@ def workspaceFilePlan (frozen hasRow : Bool) (entry : Option ManifestEntry) (hel
   let putBack := match entry, listed with
     | some e, some r => !deletesRevision e r
     | _, _ => false
-  if workspaceFileLeft frozen hasRow tombstoned held.isSome savedSince putBack removed.isSome then {}
+  if workspaceFileLeft frozen hasRow tombstoned held.isSome savedSince putBack removed.isSome named then {}
   else
     let action := filePlanAction .unlisted entry held removed listed (deletedRecord := deletedRecord)
     if frozen then { action with download := false, adopt := none } else action
 
-theorem aFrozenFolderIsOnlyReaped (hasRow : Bool) (entry : Option ManifestEntry)
+theorem aFrozenFolderIsOnlyReaped (hasRow named : Bool) (entry : Option ManifestEntry)
     (held : Option HeldFile) (listed deletedRecord : Option Nat) :
-    workspaceFilePlan true hasRow entry held none listed deletedRecord = {} ∨
-      (held = none ∧ workspaceFilePlan true hasRow entry held none listed deletedRecord = { reap := listed }) := by
+    workspaceFilePlan true hasRow entry held none listed deletedRecord named = {} ∨
+      (held = none ∧ workspaceFilePlan true hasRow entry held none listed deletedRecord named = { reap := listed }) := by
   cases entry with
   | none => simp [workspaceFilePlan, workspaceFileLeft]
   | some e =>
@@ -5700,7 +5754,7 @@ theorem aTombstoneTakesNoFileWithoutARow (frozen : Bool) (entry : Option Manifes
     (workspaceFilePlan frozen false entry held none listed deletedRecord).deleteLocally = false := by
   cases frozen with
   | true =>
-    rcases aFrozenFolderIsOnlyReaped false entry held listed deletedRecord with h | ⟨_, h⟩ <;> rw [h]
+    rcases aFrozenFolderIsOnlyReaped false false entry held listed deletedRecord with h | ⟨_, h⟩ <;> rw [h]
   | false =>
     have keeps := (changeActionNeverDeletes .unlisted held listed).1
     cases entry with
@@ -5732,6 +5786,14 @@ theorem aTombstoneTakesNoFileWithoutARow (frozen : Bool) (entry : Option Manifes
               | some r =>
                 cases hr : deletesRevision e r <;>
                   simp_all [workspaceFilePlan, workspaceFileLeft, filePlanAction, uploadAction]
+
+theorem aSourceAPersonRemovedGoesWithoutARow (written r listed : Option Nat) (d : Nat) (h : HeldFile)
+    (tombstone : entryIsMember ⟨written, r, some d, r⟩ = false) (before : savedAfter h d = false)
+    (covered : listed.all (deletesRevision ⟨written, r, some d, r⟩) = true) :
+    (workspaceFilePlan false false (some ⟨written, r, some d, r⟩) (some h) none listed none true).deleteLocally = true := by
+  cases listed with
+  | none => simp [workspaceFilePlan, workspaceFileLeft, filePlanAction, tombstone, before]
+  | some l => simp_all [workspaceFilePlan, workspaceFileLeft, filePlanAction]
 
 /-! ### A document saved after its writing was deleted elsewhere
 
@@ -10021,10 +10083,24 @@ def documentDecisionName : DocumentDecision → String
           for saved in [false, true] do
             for putBack in [false, true] do
               for removed in [false, true] do
-                IO.println <| conformanceLine "workspaceFileLeft"
-                  [toString frozen, toString hasRow, toString tombstoned, toString here, toString saved,
-                   toString putBack, toString removed,
-                   toString (workspaceFileLeft frozen hasRow tombstoned here saved putBack removed)]
+                for named in [false, true] do
+                  IO.println <| conformanceLine "workspaceFileLeft"
+                    [toString frozen, toString hasRow, toString tombstoned, toString here, toString saved,
+                     toString putBack, toString removed, toString named,
+                     toString (workspaceFileLeft frozen hasRow tombstoned here saved putBack removed named)]
+  for here in [false, true] do
+    for listed in [false, true] do
+      for had in [false, true] do
+        for removed in [false, true] do
+          for asked in [false, true] do
+            IO.println <| conformanceLine "sourceStaysAway"
+              [toString here, toString listed, toString had, toString removed, toString asked,
+               toString (sourceStaysAway here listed had removed asked)]
+  for listed in [none, some 4, some 5, some 6] do
+    for tombstone in [none, some 4, some 5, some 6] do
+      for since in [3, 4, 5, 6, 7] do
+        IO.println <| conformanceLine "removalIsNamed"
+          [optNat listed, optNat tombstone, toString since, toString (removalIsNamed listed tombstone since)]
   for held in [false, true] do
     for here in [none, some false, some true] do
       for deleted in [none, some 4999, some 5000, some 5001] do
