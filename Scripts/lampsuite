@@ -669,6 +669,8 @@ def not_passed(outcome: Outcome, targets: int, may_be_empty: bool) -> str | None
         return why
     if events.failures:
         return f"exited 0, though it recorded issues for {', '.join(short(t or 'no test') for t in events.failures)}"
+    if "failed" in XCTEST_RUN.findall(text):
+        return "exited 0, though a run of XCTests failed"
     lines = summaries(text)
     ran = sum(int(SUMMARY.match(line).group(1)) for line in lines) + xctests(text)
     if ran == 0 and not (lines and may_be_empty):
@@ -709,6 +711,9 @@ def failed_tests(outcome: Outcome, targets: int) -> tuple[dict[str, list[str]], 
         module = re.sub(r"\W", "_", target.group(1)) + "."
         if not any(test.startswith(module) for test in events.failures):
             return {}, f"failed in {target.group(1)} with no test named"
+    # A run of XCTests that failed and then exited 0 isn't in that note.
+    if "failed" in XCTEST_RUN.findall(text):
+        return {}, "failed in more than Swift Testing's tests: a run of XCTests"
     return events.failures, None
 
 
@@ -745,10 +750,11 @@ def why_not_cleared(outcome: Outcome, tests: list[str], targets: int) -> str | N
     if why:
         return f"the rerun {why}"
     # One that called itself off passed nothing.
-    ran = events.ended - events.cancelled
-    if ran != set(tests):
-        return f"the rerun ran {plural(len(ran & set(tests)), 'test')} of the {len(tests)} it named" \
-            + (f", and {len(ran - set(tests))} it didn't" if ran - set(tests) else "")
+    ran = (events.ended - events.cancelled) & set(tests)
+    others = events.ended - set(tests)
+    if others or ran != set(tests):
+        return f"the rerun ran {plural(len(ran), 'test')} of the {len(tests)} it named" \
+            + (f", and {len(others)} it didn't" if others else "")
     return None
 
 
@@ -831,6 +837,11 @@ def run(args: argparse.Namespace, package: str, plan: list[Shard], commands: lis
     here = os.getcwd()
     logs = os.path.abspath(args.logs or os.path.join(here, ".build", "lampsuite"))
     os.makedirs(logs, exist_ok=True)
+    # Of the package as it is built, whoever edits it meanwhile.
+    targets = test_targets(here)
+    if targets < 1:
+        print("lampsuite: found no test target in Package.swift, so no run could be shown whole", file=sys.stderr)
+        return 1
 
     started = time.monotonic()
     if not args.skip_build:
@@ -866,7 +877,6 @@ def run(args: argparse.Namespace, package: str, plan: list[Shard], commands: lis
 
     failed: list[str] = []
     print(f"\nlampsuite: {package}: tests took {time.monotonic() - tests_started:.0f}s")
-    targets = test_targets(here)
     stale: list[str] = []
     for shard, _ in commands:
         outcome = outcomes[shard.name]

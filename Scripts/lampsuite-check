@@ -106,14 +106,14 @@ def suite_of_tests(mode):
                "no test": [None], "nameless": [], "xctest": alike[:1], "known": [],
                "one stale, known": [], "killed, none failed": [], "exits early": [], "no events": [],
                "a test unended": [], "a test unrun": [], "a target unrun": [], "XCTest cut short": [],
-               "XCTests beside": [], "one turned off": [], "one stale, failed": []}.get(mode, alike[:1])
+               "XCTests beside": [], "XCTests fail, exits 0": [], "one turned off": [], "one stale, failed": []}.get(mode, alike[:1])
     everything = alike + many + [known]
     ran = everything if rest or again else named(given["--filter"])
     failed = failing if rest else []
     if again:
         # Told apart by their whole IDs, or the wrong ones are run again.
         ran = [test for test in everything if re.search(given["--filter"], test)]
-        ran = {"fewer": [], "others": ran + many[-1:]}.get(mode, ran)
+        ran = {"fewer": [], "others": ran + many[-1:], "others, called off": ran + many[-1:]}.get(mode, ran)
         failed = failing if mode in ("fails again", "fails again, exits 0") else []
     if not rest and not again and mode == "all stale":
         ran = []
@@ -143,8 +143,8 @@ def suite_of_tests(mode):
     write("test", {"id": "Core.One", "kind": "suite", "name": "One"})
     for test in ran:
         write("test", {"id": test, "kind": "function", "name": test})
-    if rest and mode == "XCTests beside":
-        for state in ("started", "passed"):
+    if rest and mode in ("XCTests beside", "XCTests fail, exits 0", "XCTests fail too, exit 0"):
+        for state in ("started", "passed" if mode == "XCTests beside" else "failed"):
             print(f"Test Suite 'All tests' {state} at 2026-01-01 00:00:00.000.")
         print("\t Executed 2 tests, with 0 failures (0 unexpected) in 0.001 (0.001) seconds")
     if rest and mode == "XCTest cut short":
@@ -162,6 +162,8 @@ def suite_of_tests(mode):
         event("testStarted", test)
     if again and mode == "called off":
         event("testCancelled", ran[0])
+    if again and mode == "others, called off":
+        event("testCancelled", ran[-1])
     for test in failed:
         issue(test, False)
     if known in ran:
@@ -286,6 +288,8 @@ RERUNS = [
     Rerun("a test that fails again", "fails again", False, "failed again alone: Core.One/same()"),
     Rerun("a rerun that runs fewer tests", "fewer", False, "the rerun ran 0 tests of the 1 it named"),
     Rerun("a rerun that runs others too", "others", False, "the rerun ran 1 test of the 1 it named, and 1 it didn't"),
+    Rerun("a rerun that runs another, which calls itself off", "others, called off", False,
+          "the rerun ran 1 test of the 1 it named, and 1 it didn't"),
     Rerun("a rerun that stalls", "stalls again", False, "the rerun stalled", options=("--stall", "0.1")),
     Rerun("reruns turned off", "one", False, "not run again (--no-rerun)", reruns=False, options=("--no-rerun",)),
     Rerun("a rerun whose run never ends, exiting 0", "exits early again", False, "the rerun crashed"),
@@ -313,6 +317,10 @@ RERUNS = [
           reruns=False),
     Rerun("a shard that exits 0 with XCTests unended", "XCTest cut short", False,
           "FAILED: crashed: a run of XCTests", reruns=False),
+    Rerun("a shard that exits 0 with XCTests failed", "XCTests fail, exits 0", False,
+          "FAILED: exited 0, though a run of XCTests failed", reruns=False),
+    Rerun("XCTests failed and exited 0 beside a failed test", "XCTests fail too, exit 0", False,
+          "failed in more than Swift Testing's tests: a run of XCTests", reruns=False),
     Rerun("a target whose XCTests all pass", "XCTests beside", True, "(XCTest: 2 tests)", reruns=False),
     Rerun("a test that is turned off", "one turned off", True, "every shard passed", reruns=False),
     Rerun("events cut short", "cut short", False, "wrote events that could not be read", reruns=False),
@@ -787,12 +795,15 @@ def main() -> int:
             over = True
         cancelled_runs = [run for run in active if run.poll() is None]
         for run in cancelled_runs:  # each stops its own on SIGTERM
-            run.terminate()
+            with contextlib.suppress(ProcessLookupError):  # reaped by its worker just now
+                run.terminate()
         for run in cancelled_runs:
             try:
                 run.wait(timeout=60)
             except subprocess.TimeoutExpired:
-                run.kill()
+                with contextlib.suppress(ProcessLookupError):
+                    run.kill()
+                run.wait()
         # Before the folder they write in is taken away.
         pool.shutdown(wait=True, cancel_futures=True)
         for number in range(1, len(cases) + 1):
