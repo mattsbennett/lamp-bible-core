@@ -70,6 +70,10 @@ public enum LampSyncWorkspaceInventory {
         public let serverOnly: [String]
         /// Explicit offloads are distinguished from members never fetched here.
         public let offloaded: [String]
+        /// When the writing was deleted. An unrecorded folder can have one
+        /// too: this device's own deletion of a writing this server never had
+        /// from here, which counts for nothing at it.
+        public internal(set) var deletedAt: Date? = nil
     }
 
     public struct Report: Equatable, Sendable {
@@ -114,6 +118,8 @@ public enum LampSyncWorkspaceInventory {
         /// No row, but a document saved since: held as an open writing's are.
         var awaiting = Set<LampExactID>()
         var ledger: [LampExactID: LampPersonalDeletionLedger.Entry] = [:]
+        /// This device's own deletions that are set aside at this server.
+        var setAside: [LampExactID: LampPersonalDeletionLedger.Entry] = [:]
         /// File names, since a module that can't be read has no other name here.
         var unreadableInstalls = Set<String>()
         var unreadableModuleList = false
@@ -128,7 +134,7 @@ public enum LampSyncWorkspaceInventory {
             let openKeys = Set(open.map { LampBookMediaFiles.fileSystemKey($0.string) })
             let movingKeys = Set(moving.map { LampBookMediaFiles.fileSystemKey($0.string) })
             var index = OwnerIndex(unreadableInstalls: unreadableInstalls.sorted(), unreadableModuleList: unreadableModuleList)
-            for id in held.union(open).union(moving).union(ledger.keys) {
+            for id in held.union(open).union(moving).union(ledger.keys).union(setAside.keys) {
                 let name = directoryName(id.string)
                 if index.byName[name] != nil {
                     index.byName[name] = Owner(ambiguous: true)
@@ -136,7 +142,8 @@ public enum LampSyncWorkspaceInventory {
                 }
                 let key = LampBookMediaFiles.fileSystemKey(id.string)
                 index.byName[name] = Owner(held: heldKeys.contains(key), open: openKeys.contains(key),
-                                           moving: movingKeys.contains(key), entry: ledger[id])
+                                           moving: movingKeys.contains(key), entry: ledger[id],
+                                           setAside: setAside[id])
             }
             return index
         }
@@ -155,9 +162,15 @@ public enum LampSyncWorkspaceInventory {
         var open = false
         var moving = false
         var entry: LampPersonalDeletionLedger.Entry?
+        var setAside: LampPersonalDeletionLedger.Entry?
 
         var protected: Bool { held || open || moving }
         var deleted: Bool { entry?.isDeleted(itemModified: nil) == true }
+
+        var deletedAt: Date? {
+            [entry, setAside].lazy.compactMap { $0 }.first { $0.isDeleted(itemModified: nil) }?.deletedAt
+                .map { Date(timeIntervalSince1970: Double($0) / 1_000) }
+        }
 
         func kind(readable: Bool, unreadableInstall: Bool) -> Kind {
             // The module that can't be read may hold any writing not seen elsewhere.
@@ -273,7 +286,8 @@ public enum LampSyncWorkspaceInventory {
                 folders.append(Folder(
                     name: name, kind: kind, title: local.title, disk: local.contents, manifest: members.contents,
                     serverOnly: members.sources.subtracting(local.sources).sorted(),
-                    offloaded: local.offloaded.subtracting(local.sources).sorted()))
+                    offloaded: local.offloaded.subtracting(local.sources).sorted(),
+                    deletedAt: owner.deletedAt))
             }
             try Task.checkCancellation()
             cache = fresh

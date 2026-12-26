@@ -303,6 +303,45 @@ struct LampSyncWorkspaceInventoryTests {
         }
     }
 
+    /// Each folder says when its writing went, one set aside at this server too.
+    @Test func aFolderSaysWhenItsWritingWasDeleted() async throws {
+        try await run { c in
+            for id in ["gone", "kept", "stray"] { try put(c, id) }
+            try await c.library.savePersonalDevotional(.init(
+                id: "kept", moduleID: LampPersonalModule.writing.id, moduleName: "Writing", title: "Live", content: "Body"))
+            var ledger = LampPersonalDeletionLedger()
+            ledger.recordDeletion(.devotional, "gone", at: 90_000)
+            try await c.library.mergePersonalDeletionLedger(ledger)
+            func dates() async throws -> [Kinds] {
+                let found = try await report(c).folders
+                return ["gone", "kept", "stray"].map { id in
+                    let name = LampWritingWorkspaceLayout.directoryName(for: id)
+                    let row = found.first { $0.name == name }
+                    return .init(kind: row?.kind, at: row?.deletedAt)
+                }
+            }
+            let at = Date(timeIntervalSince1970: 90)
+            #expect(try await dates() == [.init(kind: .leftover, at: at), .init(kind: .owned), .init(kind: .unrecorded)])
+            #expect(try await c.library.isWritingDeleted(id: "gone"))
+            // At a server that never had the writing from here.
+            try await c.library.startServersMet(records: nil, recordsAbsent: true, settled: [])
+            try await LampLibrary.$syncingAt.withValue(.init(source: "second", account: "user:a")) {
+                try await c.library.takeDeletionLedger(.init())
+            }
+            #expect(try await dates() == [.init(kind: .unrecorded, at: at), .init(kind: .owned), .init(kind: .unrecorded)])
+            #expect(try await c.library.isWritingDeleted(id: "gone"))
+            for id in ["kept", "stray", "never"] { #expect(try await !c.library.isWritingDeleted(id: id)) }
+            try await c.library.savePersonalDevotional(.init(
+                id: "gone", moduleID: LampPersonalModule.writing.id, moduleName: "Writing", title: "Back", content: "Body"))
+            #expect(try await !c.library.isWritingDeleted(id: "gone"))
+        }
+    }
+
+    private struct Kinds: Equatable {
+        var kind: Inventory.Kind?
+        var at: Date?
+    }
+
     @Test func noDeletionIsUnrecorded() async throws {
         try await run { c in
             try put(c, "orphan")

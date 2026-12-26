@@ -3566,6 +3566,23 @@ public actor LampLibrary {
         }
     }
 
+    /// Whether a writing was deleted and nothing here holds it: no row, and a
+    /// deletion on record, in force or set aside for another server. Its
+    /// workspace can still be here, waiting to be cleared up.
+    public func isWritingDeleted(id: String) throws -> Bool {
+        try openUserDatabase().read { db in
+            if try Bool.fetchOne(db, sql: "SELECT EXISTS (SELECT 1 FROM personal_devotionals WHERE id = ?)",
+                                 arguments: [id]) == true { return false }
+            return try Row.fetchAll(db, sql: """
+                SELECT present_since, deleted_at FROM personal_sync_ledger WHERE kind = :kind AND item_key = :id
+                UNION ALL SELECT present_since, deleted_at FROM sync_deletions_set_aside WHERE kind = :kind AND item_key = :id
+                """, arguments: ["kind": LampPersonalItemKind.devotional.rawValue, "id": id]).contains { row in
+                LampPersonalDeletionLedger.Entry(presentSince: row["present_since"], deletedAt: row["deleted_at"])
+                    .isDeleted(itemModified: nil)
+            }
+        }
+    }
+
     /// Titles across editable collections, including IDs that share a Unicode spelling.
     public func heldWritingTitles() throws -> [(id: String, title: String)] {
         try openUserDatabase().read { db in
@@ -7664,6 +7681,12 @@ public actor LampLibrary {
                 """, arguments: [LampPersonalItemKind.devotional.rawValue])
             while let row = try rows.next() {
                 owners.ledger[LampExactID(row["item_key"])] = .init(
+                    presentSince: row["present_since"], deletedAt: row["deleted_at"])
+            }
+            for row in try Row.fetchAll(db, sql: """
+                SELECT item_key, present_since, deleted_at FROM sync_deletions_set_aside WHERE server = 0 AND kind = ?
+                """, arguments: [LampPersonalItemKind.devotional.rawValue]) {
+                owners.setAside[LampExactID(row["item_key"])] = .init(
                     presentSince: row["present_since"], deletedAt: row["deleted_at"])
             }
             return owners

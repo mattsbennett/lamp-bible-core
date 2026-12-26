@@ -545,6 +545,13 @@ public actor LampAgentLibrary {
         return Self.revision(of: writing)
     }
 
+    /// Whether the writing was deleted, so that a draft for it has nowhere to
+    /// go (`LampLibrary.isWritingDeleted`).
+    public func isWritingDeleted(_ id: String) async throws -> Bool {
+        try requireEnabled()
+        return try await library.isWritingDeleted(id: id)
+    }
+
     private static func revision(of devotional: LampDevotional) -> String {
         SHA256.hash(data: Data(devotional.content.precomposedStringWithCanonicalMapping.utf8))
             .map { String(format: "%02x", $0) }
