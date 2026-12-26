@@ -5,10 +5,10 @@ name here doesn't prove that a new failure is the same one. Add a test with
 what it does and why, and take it out once it is mended.
 
 ## Mac and core
-- The rest shard ending with signal 13
-- `anOpenCodeRunIsInterruptedFromItsStart`
+- The rest shard losing its test process to signal 13. It always fails the
+  run: `lampsuite` runs tests again, but never clears a process that died. Run
+  the suite again
 - `aBurstOfSavesSplitsTheWritingOnce` (a 400 ms sleep)
-- `aRunAlreadyStoppingIsNotStoppedAgain`
 - `LampSlideMovingCanvasTests`: starts counting before the slide has finished
   appearing, on a very busy machine
 - `proseRunsIndependentlyAndDocumentWritesPrecedeRenameEvenAfterRelease`
@@ -17,13 +17,18 @@ what it does and why, and take it out once it is mended.
 - `LampVisuallyLosslessVideo.encode` can stall
 - Under load: the WebGPU page tests, `aPageCannotOpenAPeerConnection`
 - Under load (490 on minitail): `AgentChatSteeringTests`,
-  `AgentChatAccessModelTests`, `AgentRunnerStopsOnceTests` and their
-  neighbours, where they wait a set time for the stand-in agent's first sign
-  of life. The cure is to wait for the signal without a time limit
+  `AgentChatAccessModelTests` and their neighbours, where they wait a set time
+  for the stand-in agent's first sign of life. The cure is to wait for the
+  signal without a time limit
 - `TipTapReviewMarksPageTests` fails 30 times at line 378 on minitail, on
   unchanged main too. The page's height drops by 17 points as the editor's
   parts mount, the width of a scroll bar that is always shown. Judge it by a
   `--here` run until the tests set the scroll bar style themselves
+- Under load, once each, on 2026-12-26: `theMessageAndItsDotsAreInViewOnceSent`;
+  `theNoteThatKeepsATabIsBroughtIntoView` for "a shut column", which checks
+  without waiting; `aSaveStillToBeRecordedFollowsTheRescuedWriting`, cause
+  unknown. `lampsuite` runs such a failure again alone and names it in a
+  `FLAKY` line
 - Watch: `NotesAtCloseTests/theMeasuredNoteKeepsItsTab`, line 477
 
 ## iPhone and iPad
