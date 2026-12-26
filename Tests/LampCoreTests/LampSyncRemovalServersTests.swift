@@ -623,6 +623,9 @@ struct LampSyncRemovalServersTests {
         for _ in 1...2 {
             for client in [mac, home] {
                 try await pass(client)
+                // An app tries again where a pass held something back.
+                if client.lastOutcome?.deferred.isEmpty == false { try await pass(client) }
+                #expect(client.lastOutcome?.deferred == [])
                 #expect(try await holdings(client) == [])
             }
             #expect(paths.filter(devices.first.paths.contains) == [])

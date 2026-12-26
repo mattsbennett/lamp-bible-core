@@ -109,6 +109,7 @@ struct LampWritingWorkspaceOwnershipTests {
                 "isNewHere": "compares timestamps in memory",
                 "contextActs": "reads source acts in memory",
                 "recordDeletion": "changes only the in-memory ledger",
+                "noteAttached": "changes only the in-memory ledger",
                 "noteOffloaded": "changes only the in-memory ledger",
                 "noteWanted": "changes only the in-memory ledger",
                 "noteLeaving": "changes only the in-memory ledger",

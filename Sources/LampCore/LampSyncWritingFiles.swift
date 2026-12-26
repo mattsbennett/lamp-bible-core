@@ -273,6 +273,15 @@ public struct LampSyncWritingFiles: Sendable {
             return times
         }
 
+        /// When each source this server counts was last written there.
+        func writtenSources() -> [String: Int64] {
+            manifest.members.reduce(into: [:]) { times, entry in
+                guard entry.kind == .workspaceFile, let written = entry.presentSince,
+                      LampWritingWorkspaceLayout.contextFile(ofPath: entry.path) != nil else { return }
+                times[entry.path] = written
+            }
+        }
+
         private func leaves(_ path: String, frozen: Bool, savedSince: Bool, namedRemoved: Bool = false) -> Bool {
             let entry = manifest.entry(at: path)
             return LampSyncFilePlan.leavesWorkspaceFile(
@@ -725,8 +734,7 @@ public struct LampSyncWritingFiles: Sendable {
     private static func listIsLatest(
         folder: String, manifest: LampSyncLibraryManifest, records: LampSyncFileRecords?, source: String
     ) -> Bool {
-        let path = [LampSyncFolderLayout.writingWorkspacesDirectory, folder, LampWorkspaceFileLedger.portableFilename]
-            .joined(separator: "/")
+        let path = LampWritingWorkspaceLayout.removedFilesPath(folder: folder)
         guard let entry = manifest.entry(at: path), entry.isMember else { return true }
         guard let revision = entry.revision, let agreed = records?.record(path, in: source)?.effectiveRevision
         else { return false }

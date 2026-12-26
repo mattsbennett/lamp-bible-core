@@ -269,6 +269,8 @@ public enum LampWorkspaceSync {
         /// When each was deleted there, by its path. None of a folder the pass
         /// leaves alone.
         var deletedAt: [String: Int64] = [:]
+        /// When each it counts was last written there.
+        var writtenAt: [String: Int64] = [:]
         /// The removals queued here when the pass planned what to fetch.
         var queued: [String: Int64] = [:]
     }
@@ -372,6 +374,10 @@ public enum LampWorkspaceSync {
                 skipping: skipsSource,
                 fileManager: fileManager
             )
+            for key in landed.keys {
+                guard let path = member(key), let written = sources.writtenAt[path] else { continue }
+                fileLedger.noteWritten(key, at: written)
+            }
             try LampWorkspaceContextFileStore.consolidate(
                 in: workspace,
                 libraryRootURL: libraryRoot,
@@ -473,8 +479,8 @@ public enum LampWorkspaceSync {
             // merged set recognises those against the revisions that replaced them.
             //
             // The server is such a holder too, and the one that never lets go:
-            // nothing compacts it and no tombstone covers a revision, so every
-            // revision ever uploaded is still listed there. That is why the
+            // nothing compacts it, so every revision ever uploaded stays listed
+            // there for as long as the writing is kept. That is why the
             // gather claims the ones it has compacted away — otherwise each of
             // them arrives here, is written, and is deleted again on the line
             // below, on every pass, for ever.

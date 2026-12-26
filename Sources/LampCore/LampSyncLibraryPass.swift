@@ -1841,7 +1841,8 @@ public struct LampSyncLibraryPass {
             let root = documentStore.rootURL
             // Whether a folder is frozen isn't known without the deletions.
             let deletedSources = keeps.unreadable ? [:] : workspaces.deletedSources(withheld: sweep.withholds)
-            learned.serverSources = .init(deletedAt: deletedSources, queued: inspected)
+            learned.serverSources = .init(
+                deletedAt: deletedSources, writtenAt: workspaces.writtenSources(), queued: inspected)
             let offloaded = await LampWorkspaceSources.offloadedSources(under: root, fileManager: fileManager)
             if !offloaded.isEmpty {
                 let members = Set(manifest.members.lazy.map(\.path))

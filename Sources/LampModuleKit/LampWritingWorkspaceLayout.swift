@@ -288,6 +288,11 @@ public enum LampWritingWorkspaceLayout {
     public static let enabledSkillsFilename = "EnabledSkills.json"
     public static let removedFilesFilename = "DeletedFiles.json"
 
+    /// Where the list of `folder`'s removed sources is published.
+    package static func removedFilesPath(folder: String) -> String {
+        [LampSyncFolderLayout.writingWorkspacesDirectory, folder, removedFilesFilename].joined(separator: "/")
+    }
+
     /// The workspace folder of a chat, a saved version, a choice of skills or
     /// a list of removed sources, or nil for a path that is none of them.
     static func recordFolder(ofPath path: String) -> String? {

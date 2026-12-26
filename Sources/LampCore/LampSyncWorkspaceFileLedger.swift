@@ -224,8 +224,21 @@ public struct LampWorkspaceFileLedger: Codable, Equatable {
     /// Dates sources as they are attached. Left to the next listing, one in a
     /// folder never listed gets no date, and its file's own can be years old:
     /// an earlier removal of another source of its name would then take it.
-    mutating func noteAttached(_ keys: some Sequence<String>, now: Date) {
-        for key in keys where Self.isContextKey(key) { recordAttachment(key, at: Self.milliseconds(now)) }
+    mutating func noteAttached(_ keys: some Sequence<String>) {
+        let now = LampLibrary.nowMilliseconds()
+        for key in keys where Self.isContextKey(key) { recordAttachment(key, at: now) }
+    }
+
+    /// The same of a source placed at `relativePath` by other means than
+    /// `LampWorkspaceContextFileStore.addContextItem`.
+    public mutating func noteAttached(at relativePath: String) { noteAttached([Self.contextKey(relativePath)]) }
+
+    /// Dates a fetched source by when the server's copy was `written`, where
+    /// that was after the removal the list names. It is another one put at the
+    /// same path since, and an earlier removal at another server isn't of it.
+    mutating func noteWritten(_ key: String, at written: Int64) {
+        guard isDeleted(key, modified: .min), let deletion = deletedAt[key], written > deletion else { return }
+        presentSince[key] = written
     }
 
     /// Dates a source kept here past a tombstone the server has for it, as
@@ -693,8 +706,8 @@ public struct LampWorkspaceFileLedger: Codable, Equatable {
     /// Whether a person removed the source that a server has a tombstone for.
     ///
     /// The list alone doesn't say it was deleted there: one list goes to every
-    /// server this device uses, and it goes up before the tombstone does. Nor
-    /// is every tombstone a person's. A removal is dated alike in both, so a
+    /// server this device uses, and it can be there before the tombstone is.
+    /// Nor is every tombstone a person's. A removal is dated alike in both, so a
     /// tombstone later than the list's was made in clearing up. A source here
     /// `since` after the tombstone is another one. (`removalIsNamed`.)
     static func namesRemoval(listed: Int64?, tombstone: Int64?, since: Int64) -> Bool {

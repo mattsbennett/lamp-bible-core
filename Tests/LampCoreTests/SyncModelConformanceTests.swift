@@ -124,7 +124,7 @@ struct SyncModelConformanceTests {
         "mergedRecord", "asksRevision",
         "probeWorkHolds", "probeStartsAPass",
         "workspaceStatus", "workspaceDue", "workspaceStep",
-        "writingFilesSwept", "sourceUnderTombstone", "removalIsNamed", "sourceStaysAway", "workspaceFileLeft", "documentSaveFate", "joinDocumentSave", "documentDeletionStamp", "queuedDeletionStamp", "defersDeletion",
+        "writingFilesSwept", "sourceUnderTombstone", "removalIsNamed", "sourceStaysAway", "waitsForItsList", "fetchedSourceSince", "workspaceFileLeft", "documentSaveFate", "joinDocumentSave", "documentDeletionStamp", "queuedDeletionStamp", "defersDeletion",
         "belongsToServer", "collectionNumber", "unknownCollectionNumber", "markWhenNumbered",
         "turnedDeletion", "ownDeletionBelongs", "arrivedDeletionKeeps",
         "setForModule", "foldSurvivor", "foldKeeps", "foldsIntoDefault", "pathDeletion",
@@ -1860,6 +1860,18 @@ struct SyncModelConformanceTests {
             String(LampWorkspaceFileLedger.namesRemoval(
                 listed: Int64(f[0]), tombstone: Int64(f[1]), since: Int64(f[2])!
             )) == f[3]
+        }
+        try conform("waitsForItsList") { f in
+            String(LampSyncBundlePass.waitsForItsList(
+                listBehind: f[0] == "true", merged: f[1] == "true", deletedAt: Int64(f[2])!, now: Int64(f[3])!
+            )) == f[4]
+        }
+        try conform("fetchedSourceSince") { f in
+            var ledger = LampWorkspaceFileLedger()
+            ledger.presentSince["Context/a"] = Int64(f[0])
+            ledger.deletedAt["Context/a"] = Int64(f[1])
+            if let written = Int64(f[2]) { ledger.noteWritten("Context/a", at: written) }
+            return ledger.presentSince["Context/a"].map(String.init) ?? "-" == f[3]
         }
         try conform("sourceStaysAway") { f in
             String(LampSyncWritingFiles.staysAway(

@@ -900,8 +900,10 @@ public struct LampSyncBundlePass {
 
         // 3. Let whatever arrived as part of a tree be taken in together,
         //    and only then record it.
+        var tookTreesIn = false
         do {
             try await library.finishInstalling()
+            tookTreesIn = true
             for file in staged {
                 records.recordInstall(file.path, in: source, revision: file.revision, digest: file.digest)
                 // A merged one is reported as merged, not twice.
@@ -1207,6 +1209,18 @@ public struct LampSyncBundlePass {
         let time = now()
         let adopt = plan.adopt
         var cancelled: Set<String> = []
+        // The list of a folder both sides changed goes up a pass after it is
+        // merged, and one refused goes up whenever the server takes it.
+        let waiting = Set(plan.tombstone.filter { path, deletedAt in
+            guard let folder = LampWritingWorkspaceLayout.contextFile(ofPath: path)?.folder else { return false }
+            let list = LampWritingWorkspaceLayout.removedFilesPath(folder: folder)
+            let isMerged = plan.merge[list] != nil
+            return Self.waitsForItsList(
+                listBehind: (isMerged || toPublish[list] != nil) && written[list] == nil,
+                merged: isMerged && tookTreesIn && outcome.reconciled.contains(list), deletedAt: deletedAt, now: time
+            )
+        }.keys)
+        outcome.deferred += waiting.sorted()
         // A listed file with no revision still keeps its tombstone, even
         // when this client skips the fallback read.
         let present = listed.found.union(listing.keys)
@@ -1223,7 +1237,7 @@ public struct LampSyncBundlePass {
             do {
                 snapshot = try await update(
                     adopt: adopt, tombstones: {
-                        cancelled = try gathered.cancelledRemovals?() ?? []
+                        cancelled = try (gathered.cancelledRemovals?() ?? []).union(waiting)
                         return plan.tombstone.filter { !cancelled.contains($0.key) }
                     }, written: written, recovered: recovered, listing: listing,
                     present: present, supersede: plan.supersede,
@@ -1675,6 +1689,26 @@ public struct LampSyncBundlePass {
     static func defersDeletion(asked: Bool, threw: Bool, hasRevision: Bool, recordCovered: Bool) -> Bool {
         asked && (threw || (!hasRevision && !recordCovered))
     }
+
+    /// Whether a removed source's deletion waits a pass for its folder's list
+    /// of removed files (`listBehind`: this client's has still to go up).
+    /// The list is what says that a person removed the source. Told without
+    /// it, another device takes the deletion for one made in clearing up and
+    /// sends the source again.
+    ///
+    /// One just `merged` goes up next. One the server won't take is waited
+    /// for a day from the removal, and then the deletion goes without it: the
+    /// source may come back once, where it would otherwise never go. Nor does
+    /// one wait that a fast clock dated further ahead than that.
+    /// (`Verification/SyncMerge.lean`: `waitsForItsList`.)
+    static func waitsForItsList(listBehind: Bool, merged: Bool, deletedAt: Int64, now: Int64) -> Bool {
+        guard listBehind else { return false }
+        return merged || deletedAt.distance(to: now).magnitude < UInt(Self.listWait)
+    }
+
+    /// How long a removal waits for a list the server won't take: a day, in
+    /// milliseconds.
+    static let listWait: Int64 = 24 * 60 * 60 * 1_000
 
     /// What the manifest says of a path, as `asksForRevision` reads it.
     enum ProbeEntry: Equatable { case none, member, deletion }

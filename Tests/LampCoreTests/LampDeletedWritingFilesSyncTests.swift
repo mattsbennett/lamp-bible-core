@@ -286,7 +286,8 @@ struct LampDeletedWritingFilesSyncTests {
         }
     }
 
-    /// The removal reached the server, and the list that names it didn't.
+    /// The list that names the removal didn't reach the server, so the
+    /// removal waits and goes with it.
     @Test func aRemovalWhoseListWasRefusedSettles() async throws {
         let store = ListRefusingStore()
         try await returnedWriting(store: store) { kept, other in
@@ -295,9 +296,10 @@ struct LampDeletedWritingFilesSyncTests {
                 store.refuseLists(true)
                 _ = try? await other.pass(syncsWorkspaceFiles: true)
                 store.refuseLists(false)
-                try #require(try manifest(store).entry(at: member("Context/Maps.txt"))?.isMember == false)
+                #expect(try manifest(store).entry(at: member("Context/Maps.txt"))?.isMember == true)
                 for client in [kept, other, kept, other, kept, other] { try await pass(client) }
-                #expect(sources(kept) == sources(other))
+                for client in [kept, other] { #expect(sources(client) == ["Notes.txt"]) }
+                #expect(try !members(store).contains("Context/Maps.txt"))
                 try await idle(kept, other, kept, other)
             }
         }

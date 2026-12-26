@@ -317,4 +317,123 @@ extension LampDeletedWritingFilesSyncTests {
             sources: .init(deletedAt: [path: removal], queued: removedSince ? [:] : [path: removal]))
         #expect(sources(a, "n") == (removedSince ? [] : ["Maps.txt"]))
     }
+
+    /// The other Mac attached something since, so both lists have changed.
+    /// The removal waits for the list that names it, which goes up only once
+    /// the two are merged, however long this Mac was offline since.
+    @Test(arguments: [0, 3])
+    func aRemovalStandsThoughTheOtherMacChangedTheListToo(daysOffline: Int) async throws {
+        try await returnedWriting { kept, other in
+            try await at(day * 2) {
+                try await attach("New.txt", on: kept)
+                try await pass(kept)
+                try await remove("Maps.txt", on: other)
+            }
+            try await at(day * (2 + daysOffline)) {
+                try await pass(other)
+                #expect(other.lastOutcome?.deferred == [member("Context/Maps.txt")])
+                for client in [kept, other, kept, other] { try await pass(client) }
+                for client in [kept, other] { #expect(sources(client) == ["Notes.txt", "New.txt"]) }
+                #expect(try !members(kept.store).contains("Context/Maps.txt"))
+                try await idle(kept, other, kept)
+            }
+        }
+    }
+
+    /// The same of a source that was never dated, in a writing nobody ever
+    /// deleted: a pass takes such a source for a new one.
+    @Test func anUndatedSourcesRemovalStandsThoughBothListsChanged() async throws {
+        let store = MemoryStore()
+        let a = try Client(sharing: store), b = try Client(sharing: store)
+        defer { a.remove(); b.remove() }
+        // Before today: a pass takes a source with no date for one of now.
+        let past = -200_000_000
+        let old = workspace(a, "n").appendingPathComponent("context/Old.txt")
+        try FileManager.default.createDirectory(at: old.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try Data("Old".utf8).write(to: old)
+        try FileManager.default.setAttributes(
+            [.modificationDate: Date(timeIntervalSince1970: TimeInterval(Self.start + past))], ofItemAtPath: old.path)
+        try await at(past) {
+            try await save("Words", id: "n", at: past, on: a)
+            try await settle(a, b)
+            try #require(sources(b, "n") == ["Old.txt"])
+            for client in [a, b] { try #require(ledger(client, "n").presentSince["Context/Old.txt"] == nil) }
+        }
+        try await at(past + day) {
+            try await attach("New.txt", to: "n", on: a)
+            try await pass(a)
+            try await remove("Old.txt", of: "n", on: b)
+            for client in [b, a, b, a, b, a] { try await pass(client) }
+            for client in [a, b] { #expect(sources(client, "n") == ["New.txt"]) }
+            #expect(try !members(store, of: "n").contains("Context/Old.txt"))
+            try await idle(a, b, a)
+        }
+    }
+
+    /// A server that never takes the list holds a removal back for a day.
+    @Test func aRemovalDoesNotWaitForeverForItsList() async throws {
+        let store = ListRefusingStore()
+        try await twoMacs(store: store) { kept, other in
+            store.refuseLists(true)
+            try await at(day) {
+                try await remove("Maps.txt", on: kept)
+                for _ in 1...2 {
+                    _ = try await kept.pass(syncsWorkspaceFiles: true)
+                    #expect(kept.lastOutcome?.deferred == [member("Context/Maps.txt")])
+                    #expect(try members(store).contains("Context/Maps.txt"))
+                }
+            }
+            try await at(day + 86_400) {
+                _ = try await kept.pass(syncsWorkspaceFiles: true)
+                #expect(kept.lastOutcome?.deferred == [])
+                #expect(try !members(store).contains("Context/Maps.txt"))
+                #expect(try await removalsWaiting(kept).isEmpty)
+            }
+            store.refuseLists(false)
+            try await at(day * 2) {
+                try await settle(kept, other)
+                for client in [kept, other] { #expect(sources(client) == ["Notes.txt"]) }
+                try await settle(kept, other)
+                try await idle(kept, other, kept)
+            }
+        }
+    }
+
+    /// A source replaced where its removal was never told is a new one. A Mac
+    /// that heard the removal at its other server fetches it and keeps it.
+    @Test func aSourceReplacedAfterItsRemovalElsewhereStays() async throws {
+        let one = MemoryStore(), two = MemoryStore()
+        let a = try Client(sharing: one), b = try Client(sharing: one), c = try Client(sharing: two)
+        defer { for client in [a, b, c] { client.remove() } }
+        try await twoSources(hasRow: true, on: a, then: [b])
+        try await at(30) {
+            try await pass(a, second: two)
+            try await settle(c)
+            try #require(sources(c, "n") == ["Maps.txt", "Keep.txt"])
+        }
+        try await at(day) {
+            try await remove("Maps.txt", of: "n", on: b)
+            for client in [b, a] { try await pass(client) }
+            try await pass(a, second: two)
+            try #require(sources(a, "n") == ["Keep.txt"])
+        }
+        try await at(day * 2) {
+            let file = workspace(c, "n").appendingPathComponent("context/Maps.txt")
+            try FileManager.default.removeItem(at: file)
+            try Data("Replaced".utf8).write(to: file)
+            try await pass(c)
+            try await pass(a, second: two)
+            #expect(body("Maps.txt", of: "n", on: a) == "Replaced")
+            try await pass(a)
+            #expect(body("Maps.txt", of: "n", on: a) == "Replaced")
+            for _ in 1...3 {
+                try await pass(a)
+                try await pass(a, second: two)
+                for client in [b, c] { try await pass(client) }
+            }
+            for client in [a, b, c] { #expect(body("Maps.txt", of: "n", on: client) == "Replaced") }
+            try await idle(a, second: two)
+            try await idle(b, c)
+        }
+    }
 }

@@ -55,7 +55,7 @@ public enum LampWorkspaceContextFileStore {
         }
         func noteAttached(_ keys: [String]) throws {
             guard !keys.isEmpty else { return }
-            ledger.noteAttached(keys, now: Date(timeIntervalSince1970: Double(LampLibrary.nowMilliseconds()) / 1_000))
+            ledger.noteAttached(keys)
             try ledger.save(in: workspaceURL)
         }
         let reserved = Set(
@@ -1083,7 +1083,7 @@ public enum LampWorkspaceContextFileStore {
                 // A different filesystem may not support hard links. Keep the
                 // context usable, even though this individual path cannot share storage.
                 do {
-                    try fileManager.copyItem(at: object, to: temporary)
+                    try copy(object, to: temporary, fileManager: fileManager)
                     try makeReadOnly(temporary, fileManager: fileManager)
                     try fileManager.moveItem(at: temporary, to: destination)
                 } catch {
@@ -1097,6 +1097,17 @@ public enum LampWorkspaceContextFileStore {
                 throw error
             }
         }
+    }
+
+    /// A copy with the file's own date, by which a removal elsewhere is judged.
+    /// Linux's `copyItem` dates it now.
+    private static func copy(_ file: URL, to destination: URL, fileManager: FileManager) throws {
+        try fileManager.copyItem(at: file, to: destination)
+        #if os(Linux)
+        if let date = try fileManager.attributesOfItem(atPath: file.path)[.modificationDate] {
+            try fileManager.setAttributes([.modificationDate: date], ofItemAtPath: destination.path)
+        }
+        #endif
     }
 
     @LampWritingWorkspaceFiles
@@ -1121,7 +1132,7 @@ public enum LampWorkspaceContextFileStore {
 
         let temporary = directory.appendingPathComponent(".\(digest)-\(UUID().uuidString)")
         do {
-            try fileManager.copyItem(at: source, to: temporary)
+            try copy(source, to: temporary, fileManager: fileManager)
             guard try contentDigest(of: temporary) == digest else {
                 throw CocoaError(.fileReadCorruptFile)
             }

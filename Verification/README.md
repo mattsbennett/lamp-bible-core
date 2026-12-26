@@ -745,7 +745,14 @@ own tombstone is of too, with a date the list reaches (`removalIsNamed`,
 since is another one (`aSourceAttachedSinceIsNotNamed`). A device that carried
 out a removal heard at one server doesn't fetch the source from another that
 still has it (`aSourceTakenElsewhereStaysAway`). One that never had it does
-(`aSourceNeverHadIsFetched`).
+(`aSourceNeverHadIsFetched`). A source the server's copy of which was written
+after the removal is another one, and is dated by that write as it is fetched
+(`aSourceWrittenSinceItsRemovalIsAnotherOne`).
+
+A tombstone that comes without the list reads as one made in clearing up. So the
+device that removed the source holds its tombstone back until its list is up
+(`waitsForItsList`): for one pass where both sides changed the list, and for a
+day where the server won't take it (`aRefusedListHoldsNoRemovalForGood`).
 
 The workspace of a writing recorded deleted, with nobody using it, is frozen:
 a pass leaves its files as they are, on this device and the server, and only

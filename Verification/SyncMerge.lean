@@ -5618,8 +5618,8 @@ theorem aSourceAPersonRemovedIsTaken (held recordedDeleted listIsLatest : Bool) 
     sourceUnderTombstone held recordedDeleted true listIsLatest = .carriedOut := by
   simp [sourceUnderTombstone]
 
-/-! The list goes to every server a device uses, and to each of them before the
-tombstone. So it says a source was removed only along with that server's own
+/-! The list goes to every server a device uses, and can be there before the
+tombstone is. So it says a source was removed only along with that server's own
 tombstone. A person's removal has one date in both. A later tombstone was made
 in clearing up, and a source here `since` after the tombstone is another one. -/
 
@@ -5652,6 +5652,48 @@ theorem aSourceAttachedSinceIsNotNamed (listed : Option Nat) (now d : Nat) (p : 
   cases listed with
   | none => rfl
   | some l => simp [removalIsNamed, sourceAttachment]; omega
+
+/-! A tombstone that comes without its list reads as one made in clearing up. So
+the device that removed the source holds the tombstone back while its list has
+still to go up: until the next pass where it has just merged the server's, and
+for a day where the server doesn't take it. -/
+
+def waitsForItsList (listBehind merged : Bool) (deletedAt now wait : Nat) : Bool :=
+  listBehind && (merged || Nat.blt (now - deletedAt + (deletedAt - now)) wait)
+
+theorem aRemovalGoesWithItsList (merged : Bool) (deletedAt now wait : Nat) :
+    waitsForItsList false merged deletedAt now wait = false := by simp [waitsForItsList]
+
+theorem aRemovalWaitsForAMergedList (deletedAt now wait : Nat) :
+    waitsForItsList true true deletedAt now wait = true := by simp [waitsForItsList]
+
+-- Whatever clock dated the removal, a time comes when it goes.
+theorem aRefusedListHoldsNoRemovalForGood (deletedAt now wait : Nat) (over : deletedAt + wait ≤ now) :
+    waitsForItsList true false deletedAt now wait = false := by
+  have : Nat.blt (now - deletedAt + (deletedAt - now)) wait = false := by
+    rw [← Bool.not_eq_true, Nat.blt_eq]; omega
+  simp [waitsForItsList, this]
+
+/-! A fetched source that the list names is another one where the server's copy
+was written after the removal. It is dated by that write. -/
+
+def fetchedSourceSince (t : Tombstone) (written : Option Nat) : Option Nat :=
+  match t.deletedAt, written with
+  | some d, some w => if t.presentSince.getD 0 ≤ d ∧ d < w then some w else t.presentSince
+  | _, _ => t.presentSince
+
+theorem aSourceWrittenSinceItsRemovalIsAnotherOne (listed p : Option Nat) (d w : Nat) (since : d < w) :
+    removalIsNamed listed (some d) ((fetchedSourceSince ⟨p, some d⟩ (some w)).getD 0) = false := by
+  cases listed with
+  | none => rfl
+  | some l =>
+    simp only [removalIsNamed, fetchedSourceSince, Bool.and_eq_false_iff]
+    left
+    rw [← Bool.not_eq_true, Nat.ble_eq]
+    split <;> simp_all <;> omega
+
+theorem aFetchDatesNothingTheListLeavesAlone (p written : Option Nat) :
+    fetchedSourceSince ⟨p, none⟩ written = p := by cases written <;> rfl
 
 /-! A device that uses two servers can hear of a removal at one and find the
 source still counted at the other. It had that copy, so it doesn't fetch it
@@ -10088,6 +10130,17 @@ def documentDecisionName : DocumentDecision → String
                     [toString frozen, toString hasRow, toString tombstoned, toString here, toString saved,
                      toString putBack, toString removed, toString named,
                      toString (workspaceFileLeft frozen hasRow tombstoned here saved putBack removed named)]
+  for behind in [false, true] do
+    for merged in [false, true] do
+      for (deletedAt, now) in [(100, 100), (100, 86400099), (100, 86400100), (86400100, 100), (86400099, 100)] do
+        IO.println <| conformanceLine "waitsForItsList"
+          [toString behind, toString merged, toString deletedAt, toString now,
+           toString (waitsForItsList behind merged deletedAt now 86400000)]
+  for present in [none, some 3, some 5, some 6] do
+    for deletedAt in [none, some 5] do
+      for written in [none, some 4, some 5, some 6, some 9] do
+        IO.println <| conformanceLine "fetchedSourceSince"
+          [optNat present, optNat deletedAt, optNat written, optNat (fetchedSourceSince ⟨present, deletedAt⟩ written)]
   for here in [false, true] do
     for listed in [false, true] do
       for had in [false, true] do
