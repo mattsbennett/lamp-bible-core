@@ -7854,8 +7854,9 @@ public actor LampLibrary {
         let lock = try lockModuleIDs()
         defer { lock.unlock() }
         let cleanup = try writingCleanup(for: pendingWritingMoveSourceIDs())
-        try moveWritingFiles(try openUserDatabase(), in: files, device: device, inUse: inUse, cleanup: cleanup,
-                             queueRemovals: queueRemovals)
+        let made = try moveWritingFiles(try openUserDatabase(), in: files, device: device, inUse: inUse, cleanup: cleanup,
+                                        queueRemovals: queueRemovals)
+        if let failure = made.failure { throw failure }
     }
 
     /// Moves whose destination has gone, for documents the person saved since.
@@ -7887,29 +7888,38 @@ public actor LampLibrary {
         return try queue.read(Self.pendingWritingMoveSourceIDs)
     }
 
+    /// `isMoreLeft` is set, whether or not this throws, where moves were left
+    /// for another pass: one takes files from only so many writings
+    /// (`writingMovesPerPass`).
     func replayWritingMoves(
-        device: String?, inUse: inout Set<String>?, asking: LampSyncWritingFiles.InUse?
+        device: String?, inUse: inout Set<String>?, isMoreLeft: inout Bool, asking: LampSyncWritingFiles.InUse?
     ) async throws {
         guard movesWritingFiles else { return }
         let lock = try lockModuleIDs()
         let ids = try writingMovesDue()
         guard !ids.isEmpty else { return }
         try await replayWritingMoves(
-            try openUserDatabase(), device: device, inUse: &inUse, asking: asking,
+            try openUserDatabase(), device: device, inUse: &inUse, isMoreLeft: &isMoreLeft, asking: asking,
             cleanup: writingCleanup(for: ids), lock: lock
         )
     }
 
     private nonisolated func replayWritingMoves(
-        _ queue: DatabaseQueue, device: String?, inUse: inout Set<String>?,
+        _ queue: DatabaseQueue, device: String?, inUse: inout Set<String>?, isMoreLeft: inout Bool,
         asking: LampSyncWritingFiles.InUse?, cleanup: WritingCleanup, lock: sending LampFileLock
     ) async throws {
         defer { lock.unlock() }
         // Keep the answer even if a different move fails.
         inUse = await Self.writingsInUse(inLibraryAt: rootURL, sampled: inUse, asking: asking)
         try Task.checkCancellation()
-        try moveWritingFiles(queue, in: nil, device: device, inUse: inUse, cleanup: cleanup, queueRemovals: nil)
+        let made = try moveWritingFiles(queue, in: nil, device: device, inUse: inUse, cleanup: cleanup,
+                                        limit: Self.writingMovesPerPass, queueRemovals: nil)
+        isMoreLeft = made.isMoreLeft
+        if let failure = made.failure { throw failure }
     }
+
+    /// The module lock is held throughout, and pictures can be large.
+    @TaskLocal static var writingMovesPerPass = 25
 
     /// Gives each rescued writing what `LampWorkspaceCopies` hasn't copied
     /// yet. Pass the manifest from a pass, or nil outside one.
@@ -7931,15 +7941,21 @@ public actor LampLibrary {
     ) {
         guard movesWritingFiles, !ids.isEmpty else { return }
         do {
-            try moveWritingFiles(queue, only: ids, in: nil, device: nil, inUse: inUse, cleanup: cleanup, queueRemovals: nil)
+            let made = try moveWritingFiles(queue, only: ids, in: nil, device: nil, inUse: inUse, cleanup: cleanup,
+                                            queueRemovals: nil)
+            if let failure = made.failure { throw failure }
         } catch { Self.logWritingCleanupFailure("Could not finish moving rescued writing files. Sync will retry.") }
     }
 
+    /// Past `limit` the rest of the moves stay in the journal, and more are
+    /// left. Only one that took something from the old writing counts, so
+    /// those that can never finish leave the others their turn. `failure` is
+    /// the last move's that failed; the others went on.
     private nonisolated func moveWritingFiles(
         _ queue: DatabaseQueue, only ids: Set<LampExactID>? = nil,
         in stores: LampSyncWritingFiles?, device: String?, inUse: Set<String>?, cleanup: WritingCleanup,
-        queueRemovals: (@Sendable ([String: Int64]) throws -> Void)?
-    ) throws {
+        limit: Int = .max, queueRemovals: (@Sendable ([String: Int64]) throws -> Void)?
+    ) throws -> (isMoreLeft: Bool, failure: Error?) {
         // A writing's own documents go before the ones it was still to be
         // given, and so keep their names. Its links say which are which, in
         // the order they were made. The journal's own order doesn't: a late
@@ -7957,7 +7973,7 @@ public actor LampLibrary {
                 return (one, $0.offset) < (other, $1.offset)
             }.map(\.element)
         }
-        guard !moves.isEmpty else { return }
+        guard !moves.isEmpty else { return (false, nil) }
         // An import can still roll back. Leave its move in the journal
         // until a row owns the originals or a retry can clear them.
         let owners = try Self.writingSweep(in: queue, inUse: inUse, toMove: true)
@@ -7970,13 +7986,20 @@ public actor LampLibrary {
         let pictures = LampRescueFiles(root: rootURL, staging: rootURL.appendingPathComponent(
             Self.importStagingFolderName, isDirectory: true))
         var finished = [(old: String, new: String, media: LampMovedWritingMedia)]()
+        var worked = 0, isMoreLeft = false
         for (old, new) in moves where ids?.contains(LampExactID(old)) != false {
+            try Task.checkCancellation()
             do {
                 if cleanup.importingKeys.contains(LampBookMediaFiles.fileSystemKey(old)) || owners.isDraft(old) { continue }
                 guard owners.sweeps(old) else {
                     try queue.write { try retire($0, old, new) }
                     continue
                 }
+                guard worked < limit else {
+                    isMoreLeft = true
+                    continue
+                }
+                let heldFiles = files.holdsFiles(of: old)
                 // Before the documents, whose links then name the copies.
                 let media = LampMovedWritingMedia(from: old, to: new, using: pictures) {
                     (try? files.documents.documents(writingID: new).map(\.data)) ?? []
@@ -7984,6 +8007,7 @@ public actor LampLibrary {
                 if !media.isComplete {
                     Self.logWritingCleanupFailure("Could not copy a rescued writing’s pictures and recordings. Sync will retry.")
                 }
+                defer { if media.hasPlaced || heldFiles && !files.holdsFiles(of: old) { worked += 1 } }
                 let done = try files.move(
                     from: old, to: new, media: media, device: device, at: now
                 ) { paths in
@@ -8008,14 +8032,16 @@ public actor LampLibrary {
             let waiting = Set(try queue.read(Self.pendingWritingMoveSourceIDs)
                 .filter { !done.contains(LampExactID($0)) }.map(LampBookMediaFiles.fileSystemKey))
             let sharing = Dictionary(grouping: finished) { LampBookMediaFiles.fileSystemKey($0.old) }.mapValues { $0.map(\.media) }
-            // Reading them all can take a while, so before the transactions,
-            // and only for a folder that could go now.
-            for (key, media) in sharing where !waiting.contains(key) && !cleanup.unsure.contains(key)
-                && media.allSatisfy(\.isComplete) {
-                for one in media { one.proveCopies() }
-            }
+            var proved: Set<String> = []
             for (old, new, _) in finished {
+                try Task.checkCancellation()
                 let key = LampBookMediaFiles.fileSystemKey(old)
+                // Reading them all can take a while, so before the transaction,
+                // and only for a folder that could go now.
+                if proved.insert(key).inserted, !waiting.contains(key), !cleanup.unsure.contains(key),
+                   let media = sharing[key], media.allSatisfy(\.isComplete) {
+                    for one in media { one.proveCopies() }
+                }
                 do {
                     // Looked for and retired in one transaction. A document
                     // saved since the move listed the folder is seen here,
@@ -8038,7 +8064,7 @@ public actor LampLibrary {
                 } catch { failure = error }
             }
         }
-        if let failure { throw failure }
+        return (isMoreLeft, failure)
     }
 
     private static func linkRescue(

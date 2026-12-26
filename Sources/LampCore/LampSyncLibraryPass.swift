@@ -40,8 +40,9 @@ public struct LampSyncLibraryPass {
         /// be told. `gaps` leaves these out too.
         public let passedOnWritings: [LampWritingPictureFault]
         /// Whether another pass has something to do already: a picture came
-        /// for a writing in `heldWritings`' place, or a file waits because the
-        /// server's answer was out of date. Try again as for
+        /// for a writing in `heldWritings`' place, a file waits because the
+        /// server's answer was out of date, or more rescued writings have files
+        /// to follow them than one pass moves. Try again as for
         /// `outcome.deferred`, waiting longer each time.
         public let needsAnotherPass: Bool
         public let skippedHighlightSets: [String]
@@ -605,6 +606,7 @@ public struct LampSyncLibraryPass {
         var unreadableLedger = false
         var ledgerMerged = false
         var workspaceGate: LampSyncWorkspaceGate.Result?
+        var moreWritingsToMove = false
         var workspaceObservations = LampSyncWorkspaceInventory.Observed()
         var sweptDecks: [String: Int64] = [:]
         var gaps: [LampSyncLocalFiles.Unreadable] = []
@@ -719,6 +721,7 @@ public struct LampSyncLibraryPass {
                 observation = gathered.observation
                 workspaceObservations = gathered.workspaceObservations
                 workspaceGate = gathered.workspaceGate
+                moreWritingsToMove = gathered.moreWritingsToMove
                 carriedDeletions = gathered.gathered.deletedLocally
                 repicked = gathered.repicked
                 personal = .init(exported: gathered.gathered.local.map(\.path), kept: gathered.editablePaths, manifest: manifest)
@@ -1034,7 +1037,7 @@ public struct LampSyncLibraryPass {
         }
         returnsResult = true
         var heldWritings: [LampWritingPictureFault] = [], passedOn: [LampWritingPictureFault] = []
-        var needsAnotherPass = passLibrary.gathered.heldBackUnverified
+        var needsAnotherPass = passLibrary.gathered.heldBackUnverified || moreWritingsToMove
         var theirPictures = Set<String>()
         for (path, export) in passLibrary.gathered.writings {
             guard let module = LampSyncFolderLayout.remoteModuleID(of: path) else { continue }
@@ -1146,6 +1149,7 @@ public struct LampSyncLibraryPass {
     }
 
     private struct GatheredLibrary {
+        var moreWritingsToMove = false
         var workspaceGate: LampSyncWorkspaceGate.Result?
         var workspaceObservations = LampSyncWorkspaceInventory.Observed()
         var gathered = LampSyncBundlePass.Gathered()
@@ -1252,8 +1256,10 @@ public struct LampSyncLibraryPass {
         // A quit can leave the old files beside a committed rescue. Give
         // them their new owner before any sweep sees a deleted writing.
         var inUse = openWritings()
+        var moreWritingsToMove = false
         do {
-            try await library.replayWritingMoves(device: deviceName, inUse: &inUse, asking: openWritings)
+            try await library.replayWritingMoves(
+                device: deviceName, inUse: &inUse, isMoreLeft: &moreWritingsToMove, asking: openWritings)
         } catch {
             try Task.checkCancellation()
             log(.warning, "Could not finish moving rescued writing files. Sync will retry.", String(describing: error))
@@ -1266,6 +1272,7 @@ public struct LampSyncLibraryPass {
             log(.warning, "Could not copy a rescued writing’s workspace. Sync will retry.", String(describing: error))
         }
         var result = GatheredLibrary()
+        result.moreWritingsToMove = moreWritingsToMove
         let modules = try await library.installedModuleFiles()
         let placed = LampSyncLocalFiles.installedModules(modules, here: here)
         let states = try await library.editableModuleSaveTimes()

@@ -1068,6 +1068,103 @@ struct LampModuleRescueTests {
         }
     }
 
+    /// Writings rescued with their files still to follow, each with a document.
+    private func manyPending(_ a: Client, _ ids: [String]) async throws -> LampSyncWritingFiles {
+        let files = LampSyncWritingFiles(libraryRoot: a.library.rootURL)
+        for id in ids {
+            try await a.library.savePersonalDevotional(LampDevotional(
+                id: id, moduleID: "study", moduleName: "Study", title: id, content: "Unsent"))
+            try files.documents.write(Data(id.utf8), writingID: id, name: "A.md", replacing: nil)
+        }
+        try #require(try await LampLibrary(rootURL: a.library.rootURL, movesWritingFiles: false)
+            .removeEditableModuleDeletedElsewhere(id: "study", kind: .devotional, ifUnchangedSince: nil))
+        return files
+    }
+
+    /// The old IDs whose moves wait, in the order they are made.
+    private func journal(_ a: Client) async throws -> [String] {
+        let db = try DatabaseQueue(path: a.library.rootURL.appendingPathComponent("UserData.sqlite").path)
+        return try await db.read { try String.fetchAll($0, sql: "SELECT old_id FROM writing_file_moves ORDER BY rowid DESC") }
+    }
+
+    @Test func aPassMovesTheFilesOfOnlySoManyWritings() async throws {
+        try await withClients(.devotional) { a, _ in
+            let ids = (1...5).map { "w\($0)" }
+            let files = try await manyPending(a, ids)
+            let order = try await journal(a)
+            try #require(order.sorted() == ids)
+            for left in [3, 1, 0] {
+                _ = try await LampLibrary.$writingMovesPerPass.withValue(2) { try await a.pass() }
+                #expect(try await journal(a) == order.suffix(left))
+                #expect(a.lastResult?.needsAnotherPass == (left > 0))
+                for id in ids {
+                    #expect(try files.documents.documents(writingID: id).isEmpty == !order.suffix(left).contains(id))
+                }
+            }
+        }
+    }
+
+    /// Fails at every pass, or has its files moved in one and then waits, as a
+    /// module that can't be read could own its pictures.
+    enum Stuck: CaseIterable { case fails, waitsForItsPictures }
+
+    @Test(arguments: Stuck.allCases)
+    func movesThatNeverEndLeaveTheOthersTheirTurn(_ stuck: Stuck) async throws {
+        try await withClients(.devotional) { a, _ in
+            let root = a.library.rootURL
+            let files = try await manyPending(a, ["w1", "w2", "w3", "w4"])
+            let order = try await journal(a), first = Set(order.prefix(2))
+            for id in first {
+                switch stuck {
+                case .fails:
+                    try FileManager.default.createDirectory(at: files.reviews.directoryURL, withIntermediateDirectories: true)
+                    try marked("different").encoded().write(to: files.reviews.url(writingID: id))
+                case .waitsForItsPictures:
+                    let folder = root.appendingPathComponent("Media/Devotionals/\(id)")
+                    try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+                    try Data([1]).write(to: folder.appendingPathComponent("sun.png"))
+                    try Data("not a database".utf8).write(to: root.appendingPathComponent("Databases/broken.sqlite"))
+                }
+            }
+            var passes = 0
+            repeat {
+                passes += 1
+                _ = try await LampLibrary.$writingMovesPerPass.withValue(1) {
+                    try await LampLibrary.$logWritingCleanupFailure.withValue({ _ in }) { try await a.pass() }
+                }
+            } while a.lastResult?.needsAnotherPass == true && passes < 9
+            #expect(passes == (stuck == .fails ? 2 : 4))
+            #expect(Set(try await journal(a)) == first)
+            for id in order.suffix(2) { #expect(try files.documents.documents(writingID: id).isEmpty) }
+        }
+    }
+
+    /// Before the next one, or after the last before any leaves the journal.
+    @Test(arguments: [3, 1])
+    func aCancelledPassStopsBetweenMoves(of count: Int) async throws {
+        try await withClients(.devotional) { a, _ in
+            let ids = (1...count).map { "w\($0)" }
+            let files = try await manyPending(a, ids)
+            let placed = LockedValue(0)
+            let system = LampExclusivePlacement.Moves.system.rename
+            await #expect(throws: CancellationError.self) {
+                try await LampSyncWritingFiles.$rename.withValue({ from, to in
+                    placed.withLock { $0 += 1 }
+                    withUnsafeCurrentTask { $0?.cancel() }
+                    return system(from, to)
+                }) {
+                    // A task of its own, so that only it is cancelled.
+                    try await Task { @MainActor in _ = try await a.pass() }.value
+                }
+            }
+            #expect(placed.withLock { $0 } == 1)
+            #expect(try await journal(a).count == count)
+            _ = try await a.pass()
+            #expect(try await journal(a).isEmpty)
+            for id in ids { #expect(try files.documents.documents(writingID: id).isEmpty) }
+        }
+    }
+
     /// What a document's text became as it was placed, under a kept copy's
     /// name or its own.
     enum Placed: CaseIterable { case asItWas, withItsLinksChanged, editedSince, underItsOwnName }

@@ -38,6 +38,8 @@ final class LampMovedWritingMedia {
     private var colliding: Set<LampExactID> = []
     /// The old folder couldn't be listed, so any file could be missing.
     private var isUnread = false
+    /// This attempt gave the new writing a file it didn't have.
+    private(set) var hasPlaced = false
     private let documents: () -> [Data]
     /// What could be a spare name, without its extension, in those documents.
     private lazy var sparesNamed = Set(documents().flatMap(Self.hexRuns))
@@ -77,7 +79,7 @@ final class LampMovedWritingMedia {
     /// Nil for what isn't a file.
     private func copy(_ file: String) -> Copy? {
         if !isSpareGiven(for: file) {
-            switch files.copy(file, from: old, to: new, as: file) {
+            switch place(file, as: file) {
             case .placed, .same: return Copy(file: file, name: file, state: .proved)
             case .alike: return Copy(file: file, name: file, state: .alike)
             case .notAFile: return nil
@@ -88,9 +90,15 @@ final class LampMovedWritingMedia {
         return copyToSpare(file)
     }
 
+    private func place(_ file: String, as name: String) -> LampRescueFiles.Copied {
+        let copied = files.copy(file, from: old, to: new, as: name)
+        if copied == .placed { hasPlaced = true }
+        return copied
+    }
+
     private func copyToSpare(_ file: String) -> Copy? {
         let name = spareName(for: file)
-        switch files.copy(file, from: old, to: new, as: name) {
+        switch place(file, as: name) {
         case .placed, .same: return Copy(file: file, name: name, state: .proved)
         case .alike: return Copy(file: file, name: name, state: .alike)
         case .notAFile: return nil
