@@ -76,6 +76,13 @@ def record(number, kind=""):
         handle.write(f"{kind} {number}\n" if kind else f"{number}\n")
 
 
+def named(pattern):
+    """The ID of a test for each name in a shard's `--filter`."""
+    names = [re.sub(r"\\(.)", r"\1", name.lstrip("^")) for name in pattern[len("(?:"):-1].split(")|(?:")]
+    ends = {"(": ")", "/": "test()", ".": "Suite/test()"}
+    return [f"{name}{ends[name[-1]]}/o.swift:1:2" for name in names]
+
+
 def suite_of_tests(mode):
     """A `swift test`, as far as its log, its events and its exit go. The
     rest shard fails as `mode` says; another shard passes."""
@@ -92,16 +99,20 @@ def suite_of_tests(mode):
     many = [f"Core.Many/test{n}()/m.swift:{n}:2" for n in range(1, 10)]
     known = "Core.One/known()/a.swift:30:4"
     failing = {"alike": alike[:4], "raw": alike[-1:], "many": many[:6], "a few": many[:5], "suite": ["Core.One"],
-               "no test": [None], "nameless": [], "xctest": alike[:1], "known": []}.get(mode, alike[:1])
+               "no test": [None], "nameless": [], "xctest": alike[:1], "known": [],
+               "one stale, known": []}.get(mode, alike[:1])
     everything = alike + many + [known]
-    ran, failed = (everything if rest else ["Other.Suite/passes()/o.swift:1:2"]), (failing if rest else [])
+    ran = everything if rest or again else named(given["--filter"])
+    failed = failing if rest else []
     if again:
         # Told apart by their whole IDs, or the wrong ones are run again.
         ran = [test for test in everything if re.search(given["--filter"], test)]
         ran = {"fewer": [], "others": ran + many[-1:]}.get(mode, ran)
         failed = failing if mode == "fails again" else []
-    if not rest and not again and mode == "stale":
+    if not rest and not again and mode == "all stale":
         ran = []
+    if not rest and not again and "one stale" in mode:
+        ran = ran[1:] or ran
     events = open(given["--event-stream-output-path"], "a")
 
     def write(kind, payload):
@@ -192,8 +203,7 @@ else:
         part.stdout.readline()
     record(os.getsid(0))  # last, so the check knows all of this run is up
     if mode == "pass":
-        print("Test run with 1 test passed after 0.001 seconds.", flush=True)
-        sys.exit(0)
+        suite_of_tests("known")
     time.sleep(600)
 '''
 
@@ -248,7 +258,10 @@ RERUNS = [
     Rerun("another target failed, naming no test", "another target", False, "LampOther failed with no test named",
           reruns=False),
     Rerun("an XCTest failed too", "xctest", False, "not only Swift Testing's tests failed: Core (XCTest)", reruns=False),
-    Rerun("a shard that ran no tests", "stale", False, "ran no tests", reruns=False),
+    Rerun("a shard that ran no tests", "all stale", False, "ran no tests", reruns=False),
+    Rerun("a name in a shard that no test goes by", "one stale, known", False,
+          r"no test goes by LampPresentationUITests\.LampPresentationBackdropSurveyCanvasTests/: stale", reruns=False),
+    Rerun("a stale name beside a failed test", "one stale", False, "no rerun: stale names in backdrops", reruns=False),
     Rerun("a build that fails", "no build", False, "the build failed", reruns=False),
 ]
 

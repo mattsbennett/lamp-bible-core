@@ -21,8 +21,8 @@ against 235 s.
 Each shard but the last names the tests it runs, and skips what any shard
 before it names; the last names none, and runs the rest. So every test runs
 once, in the first shard that names it or else in the last, and a test
-renamed out of a shard still runs, in the last. A named shard that ran no
-test at all fails the run: its names are stale.
+renamed out of a shard still runs, in the last. A name in the plan that
+no test of its shard goes by fails the run: it is stale.
 
 Every test that encodes video stays in the last shard, together. The
 hardware encoder panicked this Mac once while several encodes ran at once,
@@ -124,10 +124,10 @@ def tests(target: str, suite: str, *functions: str) -> list[str]:
 PUI, MODULEKIT, LAMPCORE = "LampPresentationUITests", "LampModuleKitTests", "LampCoreTests"
 MAC = "LampBibleMacTests"
 
-# Balanced on this Mac, side by side, where every shard takes longer than
-# it would alone: on 2026-12-09 core's shards each took 116-126 s, and the
-# Mac's 68-120 s before the Vespers variants and the scan's halves were
-# moved apart. Rebalance from the times a run prints.
+# Balanced on this Mac, side by side, where every shard takes two or three
+# times as long as it would alone: on 2026-12-09 core's shards each took
+# 116-126 s, and on 2026-12-26 the Mac's took 178-227 s, the whole run 245 s.
+# Rebalance from the times a run prints.
 PLANS: dict[str, list[Shard]] = {
     "lamp-bible-core": [
         # One main-actor test of 442 cases, about 110 s, in thirds.
@@ -141,19 +141,22 @@ PLANS: dict[str, list[Shard]] = {
         Shard("rest"),
     ],
     "lamp-bible-macos": [
-        Shard("templates-1", tests(MAC, "DesignTemplateTests", "eachTemplateInTheFirstFourThemes")),
-        Shard("templates-2", tests(MAC, "DesignTemplateTests", "eachTemplateInTheLastThreeThemes")),
-        # The wash scan's halves in two shards, each beside a shorter piece.
-        Shard("scan", tests(MAC, "DeckToolTests", "theScanAgreesWithTheFirstSlidesDrawn")
+        # Six, though more would run side by side: they are as even as whole
+        # suites make them, and each more takes from the rest the time that
+        # a test waiting on a clock needs.
+        #
+        # With half of the wash scan, away from the rest of its suite.
+        Shard("designs", tests(MAC, "DesignKitTests") + tests(MAC, "DesignGateTests")
+              + tests(MAC, "DeckToolTests", "theScanAgreesWithTheFirstSlidesDrawn")),
+        Shard("decktool", tests(MAC, "DeckToolTests")),
+        # The writing editor's page, opened over and over, and a third of the
+        # templates' drawings, for the main thread while a page is waited for.
+        Shard("editor", tests(MAC, "TipTapReviewMarksPageTests") + tests(MAC, "WritingDocumentSaveTests")
               + tests(MAC, "DesignTemplateTests", "eachVariantInVespers")),
-        Shard("surveys", tests(MAC, "DeckToolTests", "surveyBackdropReportsTheCanvassOwnSurvey",
-                               "surveyBackdropReadsALoopsGreysInItsTint", "surveyBackdropEchoesTheFrameHoldingThePictureBeside",
-                               "surveyBackdropSolvesTheLeastWash")),
-        # The scan's other half, and the rest of DeckToolTests: it skips
-        # what the shards above run.
-        Shard("decktool", tests(MAC, "DeckToolTests", "theScanAgreesWithTheLastSlidesDrawn") + tests(MAC, "DeckToolTests")),
-        Shard("designkit", tests(MAC, "DesignKitTests")),
-        Shard("designgate", tests(MAC, "DesignGateTests")),
+        Shard("templates", tests(MAC, "DesignTemplateTests")),
+        # The chat's list, the notes and the menus, on screen.
+        Shard("panes", tests(MAC, "LampChatListTests") + tests(MAC, "NotesInspectorTests")
+              + tests(MAC, "LampWindowRegistryTests")),
         Shard("rest"),
     ],
 }
@@ -609,6 +612,21 @@ def failed_tests(outcome: Outcome) -> tuple[dict[str, list[str]], str | None]:
     return events.failures, None
 
 
+def stale_names(shard: Shard, outcome: Outcome) -> list[str]:
+    """Which of the names `shard` has in the plan no test of its goes by.
+    One that didn't get to its end can't say, and fails anyway; one that
+    passed must."""
+    try:
+        events = read_events(outcome.events)
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        events = Events()
+    if outcome.code != 0 and (events.runs_ended == 0 or events.runs_ended != events.runs_started):
+        return []
+    # One turned off counts: it is there.
+    there = [test for test, kind in events.kinds.items() if kind == "function"]
+    return [name for name in shard.tests if not any(re.search(name, test) for test in there)]
+
+
 def rerun_command(tests: list[str]) -> list[str]:
     """Runs `tests`, by ID, and no other, one at a time."""
     return ["swift", "test", "--skip-build", "--ignore-lock", "--no-parallel",
@@ -750,11 +768,21 @@ def run(args: argparse.Namespace, package: str, plan: list[Shard], commands: lis
 
     failed: list[str] = []
     print(f"\nlampsuite: {package}: tests took {time.monotonic() - tests_started:.0f}s")
+    stale: list[str] = []
     for shard, _ in commands:
         why = report(shard.name, outcomes[shard.name], shard.is_rest)
+        names = stale_names(shard, outcomes[shard.name])
+        if names and not why:
+            why = f"no test goes by {', '.join(names)}: stale in Scripts/lampsuite"
+            print(f"   FAILED: {why}")
+        if names:
+            stale.append(shard.name)
         if why:
             failed.append(shard.name)
     flaky: dict[str, list[str]] = {}
+    if stale:
+        print(f"\nlampsuite: no rerun: stale names in {', '.join(stale)}\nlampsuite: FAILED: {', '.join(failed)}")
+        return 1
     if failed:
         flaky, why = rerun(args, {name: outcomes[name] for name in failed}, logs, processes, handles)
         if why:
