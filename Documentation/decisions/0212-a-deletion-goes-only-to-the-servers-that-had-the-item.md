@@ -41,8 +41,10 @@ A file deleted for one server can come down from another before the first is
 told. What happens at the first then depends on what the file is. An installed
 one, such as a book, is deleted there. A document and its marks stay, because a
 document held here could be that server's own. So does a notes or writing module
-once it is editable here, which counts as making it, and a highlight set saved
-after the removal.
+once it is editable here, which counts as making it. A highlight set
+stays if it was saved after the removal. One saved before is deleted there, unless
+its own server hadn't been met when the set was deleted here: that one is kept, as
+any item is.
 
 Two accounts can share an address, and so its file records. A removal is for an
 address and an account, and the records keep, in the same file, whose they are:

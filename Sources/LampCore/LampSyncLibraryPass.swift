@@ -2258,7 +2258,14 @@ public struct LampSyncLibraryPass {
             lastModified: Dictionary(
                 sets.map { ($0.id, Int($0.lastModified.timeIntervalSince1970)) }
             ) { a, _ in a }
-        )
+        ).filter { path, deletedAt in
+            // Written since, most likely by a new set given the old one's
+            // name, whose ID nothing here knows yet. The deletion has nothing
+            // left to do there, and planned, it would keep that file from
+            // ever coming down: a member with no export counts as held.
+            guard let entry = manifest.entry(at: path), entry.isMember else { return true }
+            return (entry.presentSince ?? .min) <= deletedAt
+        }
         // The client queues the set's file a moment after the ledger dates the
         // deletion. At the ledger's time the queued removal is never settled.
         result.gathered.deletedLocally.merge(setDeletions, uniquingKeysWith: max)
