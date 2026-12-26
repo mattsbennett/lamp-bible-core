@@ -13,11 +13,10 @@ extension LampLibrary {
     }
 
     func moveRescuedWritingFiles(
-        in files: LampSyncWritingFiles? = nil, device: String?, queuedRemovals: Set<String>? = nil,
+        in files: LampSyncWritingFiles? = nil, device: String?,
         queueRemovals: (@Sendable ([String: Int64]) throws -> Void)? = nil
     ) throws {
-        try moveRescuedWritingFiles(in: files, device: device, inUse: [], queuedRemovals: queuedRemovals,
-                                    queueRemovals: queueRemovals)
+        try moveRescuedWritingFiles(in: files, device: device, inUse: [], queueRemovals: queueRemovals)
     }
 
     func removeEditableModuleDeletedElsewhere(

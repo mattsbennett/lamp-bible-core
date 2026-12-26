@@ -383,6 +383,17 @@ public enum LampWritingWorkspaceLayout {
         ) != nil
     }
 
+    /// Whether a name is one `keptCopyName` makes for `name`, on any device
+    /// and at any time. A stem cut to fit counts as the whole one.
+    public static func isKeptCopy(_ copy: String, of name: String) -> Bool {
+        let copy = copy.precomposedStringWithCanonicalMapping
+        let (stem, name) = ((copy as NSString).deletingPathExtension, name.precomposedStringWithCanonicalMapping)
+        guard isKeptCopy(copy), let suffix = stem.range(of: " (edits from ", options: .backwards) else { return false }
+        let base = stem[..<suffix.lowerBound], whole = (name as NSString).deletingPathExtension
+        guard base != whole else { return true }
+        return whole.hasPrefix(base) && (whole + copy[copy.index(copy.startIndex, offsetBy: base.count)...]).utf8.count > maximumKeptCopyBytes
+    }
+
     /// A device's name as a kept copy holds it: in NFC, without what a file
     /// name or the copy's own pattern cannot hold, and at most 60 bytes,
     /// cut between characters.

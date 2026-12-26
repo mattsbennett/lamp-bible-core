@@ -84,6 +84,7 @@ struct LampWritingWorkspaceLayoutTests {
                 let copy = LampWritingWorkspaceLayout.keptCopyName(of: name, device: device, at: when, timeZone: utc)
                 #expect(LampWritingWorkspaceLayout.isDocumentName(copy), "\(copy)")
                 #expect(LampWritingWorkspaceLayout.isKeptCopy(copy), "\(copy)")
+                #expect(names.filter { LampWritingWorkspaceLayout.isKeptCopy(copy, of: $0) } == [name], "\(copy)")
                 #expect(copy.utf8.count <= LampWritingWorkspaceLayout.maximumKeptCopyBytes, "\(copy)")
                 #expect((copy as NSString).pathExtension == (name as NSString).pathExtension, "\(copy)")
                 #expect(copy.contains("2026-11-18 11.06"), "\(copy)")
@@ -93,6 +94,8 @@ struct LampWritingWorkspaceLayoutTests {
             == "outline (edits from iPhone, 2026-11-18 11.06).md")
         #expect(!LampWritingWorkspaceLayout.isKeptCopy("outline.md"))
         #expect(!LampWritingWorkspaceLayout.isKeptCopy("notes (edits from me).md"))
+        // Only a stem that had to be cut can be longer than its copy's.
+        #expect(!LampWritingWorkspaceLayout.isKeptCopy("note (edits from Mac, 2026-01-01 01.01).md", of: "notebook.md"))
     }
 
     /// A name already taken here gets a number, never the taken name.

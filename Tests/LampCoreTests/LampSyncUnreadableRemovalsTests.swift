@@ -602,8 +602,7 @@ struct LampSyncUnreadableRemovalsTests {
         #expect(LampSyncRemovedModules.load(fromLibraryAt: root).removedAt.isEmpty)
     }
 
-    /// Marks whose document is queued wait for where the document went. With
-    /// the queue unreadable they can't be told from marks standing alone.
+    /// A move writes down what it removes before it moves anything.
     @Test func rescuedMarksWaitWhenTheQueueCannotBeRead() async throws {
         let a = try Client()
         defer { a.remove() }
@@ -624,7 +623,7 @@ struct LampSyncUnreadableRemovalsTests {
         try Obstacle.folder.place(inLibraryAt: root)
 
         await #expect(throws: CocoaError.self) {
-            try await a.library.moveRescuedWritingFiles(device: "Mac", queueRemovals: { _ in })
+            try await a.library.moveRescuedWritingFiles(device: "Mac")
         }
 
         #expect(try files.reviews.reviewed().map(\.writingID) == ["original"])

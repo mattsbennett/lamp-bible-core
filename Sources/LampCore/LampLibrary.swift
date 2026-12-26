@@ -7844,12 +7844,10 @@ public actor LampLibrary {
         )
     }
 
-    /// A client keeping files outside the library supplies both stores and
-    /// its queued paths so a retry can recognize an interrupted document move.
+    /// A client keeping files outside the library supplies both stores.
     /// `inUse` is its answer as `LampSyncWritingFiles.InUse` gives it.
     public func moveRescuedWritingFiles(
         in files: LampSyncWritingFiles? = nil, device: String?, inUse: Set<String>?,
-        queuedRemovals: Set<String>? = nil,
         queueRemovals: (@Sendable ([String: Int64]) throws -> Void)? = nil
     ) throws {
         guard movesWritingFiles || files != nil else { return }
@@ -7857,7 +7855,7 @@ public actor LampLibrary {
         defer { lock.unlock() }
         let cleanup = try writingCleanup(for: pendingWritingMoveSourceIDs())
         try moveWritingFiles(try openUserDatabase(), in: files, device: device, inUse: inUse, cleanup: cleanup,
-                             queuedRemovals: queuedRemovals, queueRemovals: queueRemovals)
+                             queueRemovals: queueRemovals)
     }
 
     /// Moves whose destination has gone, for documents the person saved since.
@@ -7940,7 +7938,6 @@ public actor LampLibrary {
     private nonisolated func moveWritingFiles(
         _ queue: DatabaseQueue, only ids: Set<LampExactID>? = nil,
         in stores: LampSyncWritingFiles?, device: String?, inUse: Set<String>?, cleanup: WritingCleanup,
-        queuedRemovals: Set<String>? = nil,
         queueRemovals: (@Sendable ([String: Int64]) throws -> Void)?
     ) throws {
         // A writing's own documents go before the ones it was still to be
@@ -7966,14 +7963,6 @@ public actor LampLibrary {
         let owners = try Self.writingSweep(in: queue, inUse: inUse, toMove: true)
         let files = stores ?? LampSyncWritingFiles(libraryRoot: rootURL)
         let now = Date(timeIntervalSince1970: Double(Self.nowMilliseconds()) / 1_000)
-        // Read once, and only by a move that has marks to tell apart.
-        var removals = queuedRemovals
-        func waitingRemovals() throws -> Set<String> {
-            if let removals { return removals }
-            let read = Set(try LampSyncRemovedModules.read(fromLibraryAt: rootURL).removedAt.keys)
-            removals = read
-            return read
-        }
         var failure: Error?
         func retire(_ db: Database, _ old: String, _ new: String) throws {
             try db.execute(sql: "DELETE FROM writing_file_moves WHERE old_id = ? AND new_id = ?", arguments: [old, new])
@@ -7996,7 +7985,7 @@ public actor LampLibrary {
                     Self.logWritingCleanupFailure("Could not copy a rescued writing’s pictures and recordings. Sync will retry.")
                 }
                 let done = try files.move(
-                    from: old, to: new, media: media, device: device, at: now, queuedRemovals: try waitingRemovals()
+                    from: old, to: new, media: media, device: device, at: now
                 ) { paths in
                     if let queueRemovals { return try queueRemovals(paths) }
                     try LampSyncRemovedModules.update(inLibraryAt: rootURL) { removals in

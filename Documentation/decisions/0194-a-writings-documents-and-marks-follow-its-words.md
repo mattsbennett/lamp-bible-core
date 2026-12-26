@@ -27,9 +27,10 @@ The rescue link can outlive the move, and a draft can recover without a
 link. The journal entry commits with the words so a quit cannot lose the
 move. Only the device holding that entry queues the old paths before
 moving files. A conflicting document gets a kept copy. Its marks merge
-under the name of that copy. Without a document or a queued removal for
-it, marks move under the name in their record. A queued removal can mean
-an interrupted placement, so the move waits and logs each retry.
+under the name of that copy. Marks can be left without one, as when an
+interrupted move had already placed it. They then go to the document at
+the new ID that holds their words, the kept copy or the one with its
+name, and otherwise move under the name in their record.
 
 Deleting the rescue leaves its move pending. Once the editor releases
 the files, they move to the deleted ID. The ledger sweep then removes

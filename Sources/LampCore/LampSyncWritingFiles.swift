@@ -771,7 +771,6 @@ public struct LampSyncWritingFiles: Sendable {
     /// device name, so leave the journal entry until every file is placed.
     func move(
         from old: String, to new: String, media: LampMovedWritingMedia, device: String?, at date: Date,
-        queuedRemovals: @autoclosure () throws -> Set<String>,
         queue: ([String: Int64]) throws -> Void
     ) throws -> Bool {
         let fm = FileManager.default
@@ -799,32 +798,67 @@ public struct LampSyncWritingFiles: Sendable {
             if let review { paths[review] = stamp }
             pairs.append((file, review))
         }
-        // A queued document may already have been placed under a kept
-        // copy's name. Only independent records can use their own names.
-        var waitingForMarks = false
-        if marks.keys.contains(where: { $0 != nil }) {
-            let directory = LampWritingWorkspaceLayout.directoryName(for: old)
-            for path in try queuedRemovals() {
-                guard let document = LampWritingWorkspaceLayout.document(ofPath: path),
-                      document.folder == directory else { continue }
-                let key = LampSyncFolderLayout.reviewDocumentKey(writingID: old, document: document.name)
-                if marks.removeValue(forKey: key) != nil { waitingForMarks = true }
-            }
-        }
         for path in marks.values { paths[path] = stamp }
         if !paths.isEmpty { try queue(paths) }
-        var waitingForDocument = false
+        var waitingForDocument = false, waitingForMarks = false
         for (file, review) in pairs {
             if try !moveDocument(file, review: review, from: old, to: new, media: media, device: device, at: date) {
                 waitingForDocument = true
                 if review != nil { waitingForMarks = true }
             }
         }
-        for path in marks.values { try moveMarks(path, from: old, to: new, document: nil) }
+        // Their documents went earlier, or were removed.
+        for path in marks.values {
+            let there = try documentMarked(by: path, from: old, to: new, media: media)
+            try moveMarks(path, from: old, to: new, document: there?.name, change: there?.change)
+        }
         if waitingForMarks {
             LampLibrary.logWritingCleanupFailure("Could not place rescued writing marks. Sync will retry.")
         }
         return !waitingForDocument && !waitingForMarks
+    }
+
+    // A locked phone can't be made in a test.
+    @TaskLocal static var readDocument: @Sendable (URL) throws -> Data = { try Data(contentsOf: $0) }
+
+    /// The document at the new ID that marks are of, for marks whose own is
+    /// no longer beside the old one, and what became of its links on the way.
+    /// It has its name still, or was given a kept copy's as it was placed. The
+    /// one with the text they were made in, else the one that has the most of
+    /// the marked words. Nil, for the name in their record, where none has
+    /// any, as when the person deleted the document.
+    ///
+    /// Throws where one can't be read, and the marks wait.
+    private func documentMarked(
+        by path: String, from old: String, to new: String, media: LampMovedWritingMedia
+    ) throws -> (name: String, change: LampMovedWritingMedia.TextChange?)? {
+        let record = try LampWritingReview.decoded(from: Data(contentsOf: reviews.rootURL.appendingPathComponent(path)))
+        guard let name = record.document else { return nil }
+        let names = try LampWorkspaceSources.childFilesIfPresent(
+            of: documents.folderURL(writingID: new), fileManager: .default
+        ).filter(LampWorkspaceSources.isPortableDocument).map(\.lastPathComponent.precomposedStringWithCanonicalMapping)
+        let copies = names.filter { LampWritingWorkspaceLayout.isKeptCopy($0, of: name) }.sorted()
+        let texts: [(name: String, text: String)] = try (names.filter { LampExactID.same($0, name) } + copies).compactMap {
+            let text = LampWritingDocumentText(opening: try Self.readDocument(documents.url(writingID: new, name: $0)))?.text
+            return text.map { [name = $0] in (name, $0) }
+        }
+        let made = Set(record.marks.flatMap(\.pieces).map(\.anchoredIn))
+        for (name, text) in texts {
+            if made.contains(LampWritingReview.digest(of: text)) { return (name, nil) }
+            // Placed, its links took the new ID.
+            let before = Data(text.replacing("lamp-media://\(new)/", with: "lamp-media://\(old)/").utf8)
+            let moved = media.document(before)
+            if moved.change != nil, moved.data == Data(text.utf8),
+               made.contains(LampWritingReview.digest(of: String(decoding: before, as: UTF8.self))) {
+                return (name, moved.change)
+            }
+        }
+        var best: (name: String, count: Int)?
+        for (name, text) in texts {
+            let count = record.located(in: text).count
+            if count > best?.count ?? 0 { best = (name, count) }
+        }
+        return best.map { ($0.name, nil) }
     }
 
     private func moveMarks(

@@ -1068,26 +1068,100 @@ struct LampModuleRescueTests {
         }
     }
 
-    @Test func marksWithAQueuedDocumentRemovalWaitForPlacement() async throws {
+    /// What a document's text became as it was placed, under a kept copy's
+    /// name or its own.
+    enum Placed: CaseIterable { case asItWas, withItsLinksChanged, editedSince, underItsOwnName }
+
+    /// Marks can be written beside the old document as it goes, or be all a
+    /// stopped move left. Where it went is told from the documents, since the
+    /// removal queued for it can wait for a server nobody visits.
+    @Test(arguments: Placed.allCases)
+    func marksWhoseDocumentHasGoneFindWhereItWent(_ placed: Placed) async throws {
+        try await withClients(.devotional) { a, _ in
+            let files = LampSyncWritingFiles(libraryRoot: a.library.rootURL)
+            let new = try await pending(a)
+            let relinked = placed == .withItsLinksChanged || placed == .underItsOwnName
+            let link = relinked ? " ![Sun](lamp-media://original/sun.png)" : ""
+            let text = "The red fox." + link
+            let review = LampWritingReview(writingID: "original", document: "A.md").markingAssistantChange(
+                from: "The fox." + link, to: text, at: Date(timeIntervalSince1970: 1_000))
+            try files.reviews.save(review)
+            let there = switch placed {
+            case .asItWas: text
+            case .withItsLinksChanged, .underItsOwnName: text.replacing("original", with: new)
+            case .editedSince: "Once more. The red fox."
+            }
+            let copy = placed == .underItsOwnName ? "A.md" : LampWritingWorkspaceLayout.keptCopyName(
+                of: "A.md", device: "Mac", at: Date(timeIntervalSince1970: 1_000))
+            // Another device's version, with the same words. It is a match only
+            // where nothing has the very text the marks were made in.
+            let other = placed == .editedSince ? "Another outline." : "Another outline. The red fox."
+            if placed != .underItsOwnName {
+                try files.documents.write(Data(other.utf8), writingID: new, name: "A.md", replacing: nil)
+            }
+            try files.documents.write(Data(there.utf8), writingID: new, name: copy, replacing: nil)
+            try files.documents.write(Data(text.utf8), writingID: new, name: "B.md", replacing: nil)
+            let path = try LampWritingWorkspaceLayout.documentPath(writingID: "original", name: "A.md")
+            try LampSyncRemovedModules.update(inLibraryAt: a.library.rootURL) {
+                $0.record(path, at: deletion, for: "a server nobody visits")
+            }
+            try await a.library.moveRescuedWritingFiles(device: "Mac")
+            #expect(try await moves(a).isEmpty)
+            #expect(try files.reviews.reviewed().map(\.writingID) == [new])
+            let moved = try files.reviews.review(writingID: new, document: copy)
+            #expect(moved.marks.map(\.id) == review.marks.map(\.id))
+            if relinked {
+                #expect(moved.marks.flatMap(\.pieces).map(\.anchoredIn) == [LampWritingReview.digest(of: there)])
+            }
+            let ranges = moved.located(in: there).flatMap(\.ranges).map { (there as NSString).substring(with: $0) }
+            #expect(ranges == review.located(in: text).flatMap(\.ranges).map { (text as NSString).substring(with: $0) })
+        }
+    }
+
+    /// A pass sends no removal of a move that hasn't finished, so marks that
+    /// waited for the queue to empty would wait for good.
+    @Test(arguments: [false, true])
+    func marksWhoseDocumentIsNowhereHoldNothingUp(anotherHasItsName: Bool) async throws {
+        try await withClients(.devotional) { a, _ in
+            let files = LampSyncWritingFiles(libraryRoot: a.library.rootURL)
+            try files.documents.write(Data([1]), writingID: "original", name: "A.md", replacing: nil)
+            _ = try await a.pass()
+            let new = try await pending(a)
+            let review = marked("original", document: "A.md")
+            try files.reviews.save(review)
+            try files.documents.remove(writingID: "original", name: "A.md")
+            if anotherHasItsName {
+                try files.documents.write(Data([2]), writingID: new, name: "A.md", replacing: nil)
+            }
+            let path = try LampWritingWorkspaceLayout.documentPath(writingID: "original", name: "A.md")
+            try LampSyncRemovedModules.update(inLibraryAt: a.library.rootURL) { $0.record(path, at: deletion) }
+            _ = try await a.pass()
+            #expect(try await moves(a).isEmpty)
+            #expect(a.lastOutcome?.tombstoned.contains(path) == true)
+            #expect(try files.reviews.review(writingID: "original", document: "A.md").marks.isEmpty)
+            #expect(try files.reviews.review(writingID: new, document: "A.md").marks.map(\.id) == review.marks.map(\.id))
+        }
+    }
+
+    @Test func marksWaitForADocumentThatCannotBeRead() async throws {
         try await withClients(.devotional) { a, _ in
             let files = LampSyncWritingFiles(libraryRoot: a.library.rootURL)
             let new = try await pending(a)
             let review = marked("original", document: "A.md")
             try files.reviews.save(review)
-            let path = try LampWritingWorkspaceLayout.documentPath(writingID: "original", name: "A.md")
-            try LampSyncRemovedModules.update(inLibraryAt: a.library.rootURL) { $0.record(path, at: deletion) }
-            try await confirmation(expectedCount: 2) { logged in
-                try await LampLibrary.$logWritingCleanupFailure.withValue({ _ in logged() }) {
-                    for _ in 0..<2 { try await a.library.moveRescuedWritingFiles(device: "Mac") }
+            let copy = LampWritingWorkspaceLayout.keptCopyName(
+                of: "A.md", device: "Mac", at: Date(timeIntervalSince1970: 1_000))
+            try files.documents.write(Data("The red fox.".utf8), writingID: new, name: copy, replacing: nil)
+            struct Locked: Error {}
+            await #expect(throws: Locked.self) {
+                try await LampSyncWritingFiles.$readDocument.withValue({ _ in throw Locked() }) {
+                    try await a.library.moveRescuedWritingFiles(device: "Mac")
                 }
             }
             #expect(try await moves(a) == [new])
-            #expect(try files.reviews.review(writingID: "original", document: "A.md").marks == review.marks)
-            #expect(Array(LampSyncRemovedModules.load(fromLibraryAt: a.library.rootURL).removedAt.keys) == [path])
-            try files.documents.write(Data([1]), writingID: "original", name: "A.md", replacing: nil)
+            #expect(try files.reviews.reviewed().map(\.writingID) == ["original"])
             try await a.library.moveRescuedWritingFiles(device: "Mac")
-            #expect(try files.documents.documents(writingID: new).map(\.data) == [Data([1])])
-            #expect(try files.reviews.review(writingID: new, document: "A.md").marks == review.marks)
+            #expect(try files.reviews.review(writingID: new, document: copy).marks == review.marks)
             #expect(try await moves(a).isEmpty)
         }
     }
