@@ -5,6 +5,10 @@ import LampModuleKit
 /// The links of a recovered writing's documents, as they are to be under its
 /// new ID. A move gives them the same ones, so it knows by its bytes a
 /// document an editor took there first.
+///
+/// They hold for the pictures as they were found. After a `takeAlong` that
+/// gives nil or throws `fileReadNoSuchFile`, make them anew: a move may have
+/// copied a picture since, under another name than these give it.
 public final class LampDocumentLinks: @unchecked Sendable {
     public let old: String, new: String, libraryRoot: URL
     private let lock = NSLock()
@@ -100,7 +104,8 @@ extension LampWritingDocumentStore {
             }
             // Left where anything fails: the move finds both and keeps what differs.
             if let old {
-                try? takeOld(source, holding: old, placed: data, at: target, name, links, patience)
+                let recorded = if case .recorded = outcome { true } else { false }
+                try? takeOld(source, holding: old, placed: data, at: target, recorded: recorded, name, links, patience)
             }
             return TakenAlong(
                 data: data, outcome: outcome, leftOld: (try? Self.regularFileIsPresent(at: source)) != false)
@@ -108,16 +113,20 @@ extension LampWritingDocumentStore {
     }
 
     /// Whether the old file goes. It must have been `placed`, be what was
-    /// read, and be where a move would look for it. And that `moveWaits`:
+    /// read, and be where a move would look for it. The save must be
+    /// `recorded`, or a deletion made earlier on another device could still
+    /// take the new file, and the words with it. And that `moveWaits`:
     /// it keeps the old path from sync until the file has gone, and wouldn't
     /// be made if a writing had the old ID again.
     /// (`Verification/SyncMerge.lean`: `takesOldDocument`.)
-    static func takesOld(placed: Bool, oldUnchanged: Bool, rootsAreLibrary: Bool, moveWaits: Bool) -> Bool {
-        placed && oldUnchanged && rootsAreLibrary && moveWaits
+    static func takesOld(
+        placed: Bool, recorded: Bool, oldUnchanged: Bool, rootsAreLibrary: Bool, moveWaits: Bool
+    ) -> Bool {
+        placed && recorded && oldUnchanged && rootsAreLibrary && moveWaits
     }
 
     private func takeOld(
-        _ source: URL, holding old: Data, placed data: Data, at target: URL, _ name: String,
+        _ source: URL, holding old: Data, placed data: Data, at target: URL, recorded: Bool, _ name: String,
         _ links: LampDocumentLinks, _ patience: TimeInterval
     ) throws {
         guard try Self.regularFileIsPresent(at: source) else { return }
@@ -129,22 +138,18 @@ extension LampWritingDocumentStore {
         // A row can't come or go between the answer and the removal.
         try database?.write { db in
             guard try Self.takesOld(
-                placed: there.placed, oldUnchanged: there.oldUnchanged, rootsAreLibrary: rootsAreLibrary,
+                placed: there.placed, recorded: recorded, oldUnchanged: there.oldUnchanged,
+                rootsAreLibrary: rootsAreLibrary,
                 moveWaits: LampLibrary.moveWaits(db, from: links.old, to: links.new, inLibraryAt: links.libraryRoot)
             ) else { return }
-            var queued = LampSyncRemovedModules()
-            try LampSyncRemovedModules.update(inLibraryAt: links.libraryRoot) {
-                queued = $0
-                $0.record(path, at: LampLibrary.nowMilliseconds())
-            }
+            let withdraw = try LampSyncRemovedModules.recordForRemoval(
+                of: path, inLibraryAt: links.libraryRoot, at: LampLibrary.nowMilliseconds())
             do {
                 try Self.removeOld(source)
             } catch {
                 // Sent once a writing has the old ID again, it would take the
                 // server's copy of a file that stayed.
-                try LampSyncRemovedModules.updateNamingNone(inLibraryAt: links.libraryRoot) {
-                    $0.putBack(path, asIn: queued)
-                }
+                try withdraw()
                 throw error
             }
             LampDocumentPublication.record(at: source, from: before, to: nil, source: .localRemoval)

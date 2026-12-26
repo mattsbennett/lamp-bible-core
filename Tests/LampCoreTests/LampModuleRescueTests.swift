@@ -1166,8 +1166,8 @@ struct LampModuleRescueTests {
     }
 
     /// What a document's text became as it was placed, under a kept copy's
-    /// name or its own.
-    enum Placed: CaseIterable { case asItWas, withItsLinksChanged, editedSince, underItsOwnName }
+    /// name or its own, or since, when the person renamed it.
+    enum Placed: CaseIterable { case asItWas, withItsLinksChanged, editedSince, underItsOwnName, renamed }
 
     /// Marks can be written beside the old document as it goes, or be all a
     /// stopped move left. Where it went is told from the documents, since the
@@ -1177,7 +1177,7 @@ struct LampModuleRescueTests {
         try await withClients(.devotional) { a, _ in
             let files = LampSyncWritingFiles(libraryRoot: a.library.rootURL)
             let new = try await pending(a)
-            let relinked = placed == .withItsLinksChanged || placed == .underItsOwnName
+            let relinked = [.withItsLinksChanged, .underItsOwnName, .renamed].contains(placed)
             let link = relinked ? " ![Sun](lamp-media://original/sun.png)" : ""
             let text = "The red fox." + link
             let review = LampWritingReview(writingID: "original", document: "A.md").markingAssistantChange(
@@ -1185,19 +1185,25 @@ struct LampModuleRescueTests {
             try files.reviews.save(review)
             let there = switch placed {
             case .asItWas: text
-            case .withItsLinksChanged, .underItsOwnName: text.replacing("original", with: new)
+            case .withItsLinksChanged, .underItsOwnName, .renamed: text.replacing("original", with: new)
             case .editedSince: "Once more. The red fox."
             }
-            let copy = placed == .underItsOwnName ? "A.md" : LampWritingWorkspaceLayout.keptCopyName(
+            let copy = switch placed {
+            case .underItsOwnName: "A.md"
+            case .renamed: "Outline.md"
+            default: LampWritingWorkspaceLayout.keptCopyName(
                 of: "A.md", device: "Mac", at: Date(timeIntervalSince1970: 1_000))
+            }
             // Another device's version, with the same words. It is a match only
             // where nothing has the very text the marks were made in.
-            let other = placed == .editedSince ? "Another outline." : "Another outline. The red fox."
+            let other = placed == .editedSince || placed == .renamed ? "Another outline." : "Another outline. The red fox."
             if placed != .underItsOwnName {
                 try files.documents.write(Data(other.utf8), writingID: new, name: "A.md", replacing: nil)
             }
             try files.documents.write(Data(there.utf8), writingID: new, name: copy, replacing: nil)
-            try files.documents.write(Data(text.utf8), writingID: new, name: "B.md", replacing: nil)
+            // One with the marked words alone isn't theirs under another name.
+            let unrelated = placed == .renamed ? "The red fox." : text
+            try files.documents.write(Data(unrelated.utf8), writingID: new, name: "B.md", replacing: nil)
             let path = try LampWritingWorkspaceLayout.documentPath(writingID: "original", name: "A.md")
             try LampSyncRemovedModules.update(inLibraryAt: a.library.rootURL) {
                 $0.record(path, at: deletion, for: "a server nobody visits")

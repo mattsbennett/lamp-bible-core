@@ -30,11 +30,13 @@ moving files. A conflicting document gets a kept copy. Its marks merge
 under the name of that copy. Marks can be left without one, as when an
 interrupted move had already placed it. They then go to the document at
 the new ID that holds their words, the kept copy or the one with its
-name, and otherwise move under the name in their record.
+name, else one renamed there that still has their text. Otherwise they
+move under the name in their record.
 
 An editor can take a document to the new ID itself, without waiting for
-the move. The old file goes only once the new one stands there and only
-while the move still waits, so whatever fails is left for the move.
+the move. The old file goes only once the new one stands there, with its
+save recorded, and only while the move still waits, so whatever fails is
+left for the move.
 
 Deleting the rescue leaves its move pending. Once the editor releases
 the files, they move to the deleted ID. The ledger sweep then removes

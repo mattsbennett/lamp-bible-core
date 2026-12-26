@@ -1856,9 +1856,9 @@ struct SyncModelConformanceTests {
     @Test func takesOldDocument() throws {
         try conform("takesOldDocument") { f in
             String(LampWritingDocumentStore.takesOld(
-                placed: f[0] == "true", oldUnchanged: f[1] == "true",
-                rootsAreLibrary: f[2] == "true", moveWaits: f[3] == "true"
-            )) == f[4]
+                placed: f[0] == "true", recorded: f[1] == "true", oldUnchanged: f[2] == "true",
+                rootsAreLibrary: f[3] == "true", moveWaits: f[4] == "true"
+            )) == f[5]
         }
     }
 

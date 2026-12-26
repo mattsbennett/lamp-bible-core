@@ -190,27 +190,75 @@ extension LampRescuedWorkspaceTests {
     }
 
     /// Nothing is thrown once the document stands, and no removal is left
-    /// queued for a file that stayed.
-    @Test(arguments: [false, true])
-    func aRemovalThatFailsLeavesTheQueueAsItWas(queuedBefore: Bool) async throws {
+    /// queued for a file that stayed, but one queued again meanwhile is.
+    @Test(arguments: [false, true], [false, true])
+    func aRemovalThatFailsLeavesTheQueueAsItWas(queuedBefore: Bool, queuedSince: Bool) async throws {
         try await withRecovered { a, _, it in
             if queuedBefore {
                 try LampSyncRemovedModules.update(inLibraryAt: it.root) { $0.record(Self.path, at: 1_000) }
             }
             let queue = LampSyncRemovedModules.load(fromLibraryAt: it.root)
+            let since = LampLibrary.nowMilliseconds() + 60_000
             struct Refused: Error {}
             let during = LockedValue(false)
             let taken = try LampWritingDocumentStore.$beforeRemovingOld.withValue({ _ in
                 during.withLock { $0 = LampSyncRemovedModules.load(fromLibraryAt: it.root) != queue }
+                if queuedSince {
+                    try LampSyncRemovedModules.update(inLibraryAt: it.root) { $0.record(Self.path, at: since) }
+                }
                 throw Refused()
             }) { try it.store.takeAlong("A.md", it.links) }
             #expect(taken?.leftOld == true)
             // Queued first: a quit after the file went would forget it.
             #expect(during.withLock { $0 })
-            #expect(LampSyncRemovedModules.load(fromLibraryAt: it.root) == queue)
+            if queuedSince {
+                #expect(it.queued == [Self.path: since])
+            } else {
+                #expect(LampSyncRemovedModules.load(fromLibraryAt: it.root) == queue)
+            }
             try await pass(a)
             #expect(try it.texts(it.new) == ["A.md": relinked(Self.words, it.new)])
             #expect(try it.texts(Self.old).isEmpty)
+        }
+    }
+
+    /// The library is busy as the save is recorded and free as the old file
+    /// would go, and the recovered writing was deleted on the other Mac. Until
+    /// the save is recorded, that deletion can take the new file.
+    @Test(arguments: [true, false])
+    func anUnrecordedSaveLeavesTheOldDocument(isRecorded: Bool) async throws {
+        try await withRecovered { a, b, it in
+            try await pass(a, open: { [Self.old] })
+            try await pass(b)
+            // By a view still open on the old one.
+            _ = try it.store.write(
+                Data("Written since".utf8), writingID: Self.old, name: "A.md", replacing: it.opened,
+                savedBy: .person(writingID: Self.old, inLibraryAt: it.root))
+            try #require(try await b.library.deletePersonalDevotional(id: it.new) != nil)
+            try await pass(b)
+            var configuration = Configuration()
+            configuration.allowsUnsafeTransactions = true
+            let holder = try DatabaseQueue(
+                path: LampLibrary.userDatabaseURL(inLibraryAt: it.root).path, configuration: configuration)
+            if !isRecorded { try await holder.writeWithoutTransaction { try $0.execute(sql: "BEGIN IMMEDIATE") } }
+            let links = it.links
+            let release = LampDocumentPublication.Subscription { change in
+                if change.source == .localSave, change.url.path.contains(it.new) {
+                    try? holder.writeWithoutTransaction { if $0.isInsideTransaction { try $0.execute(sql: "COMMIT") } }
+                }
+                return nil
+            }
+            // After the deletion, whatever the clock says.
+            let later = LampLibrary.nowMilliseconds() + 60_000
+            let taken = try LampLibrary.$fixedMilliseconds.withValue(later) {
+                try it.store.takeAlong("A.md", links, waitingUpTo: isRecorded ? 1 : 0)
+            }
+            await release.finish()
+            #expect(taken?.leftOld == !isRecorded)
+            #expect(it.queued.isEmpty == !isRecorded)
+            try await settle(a, b)
+            let left = try [Self.old, it.new].flatMap { try it.texts($0).values }
+            #expect(left.contains("Written since"))
         }
     }
 

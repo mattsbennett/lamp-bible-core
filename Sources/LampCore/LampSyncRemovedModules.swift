@@ -563,16 +563,6 @@ public struct LampSyncRemovedModules: Codable, Equatable, Sendable {
         }
     }
 
-    /// Leaves a path as `earlier` has it, for a removal that then failed.
-    mutating func putBack(_ path: String, asIn earlier: Self) {
-        forget([path])
-        if let named = earlier.servers(of: path) {
-            set(named, of: path)
-        } else {
-            removedAt[path] = earlier.removedAt[path]
-        }
-    }
-
     /// Forgets `paths` in the library's record, writing only if that moved
     /// it. Says whether it wrote.
     ///
@@ -649,14 +639,21 @@ public struct LampSyncRemovedModules: Codable, Equatable, Sendable {
     }
 
     /// Records a removal, and answers with what puts the queue back as it
-    /// was, for a module that then couldn't be removed.
+    /// was, for a file that then couldn't be removed.
     static func recordForRemoval(
         of module: LampInstalledModule, inLibraryAt libraryRoot: URL, at date: Date, fileManager: FileManager
     ) throws -> () throws -> Void {
         guard let path = queuedPath(id: module.id, kind: module.kind) else { return {} }
+        return try recordForRemoval(
+            of: path, inLibraryAt: libraryRoot, at: LampSyncSavedAt.milliseconds(date), fileManager: fileManager)
+    }
+
+    static func recordForRemoval(
+        of path: String, inLibraryAt libraryRoot: URL, at time: Int64, fileManager: FileManager = .default
+    ) throws -> () throws -> Void {
         let (earlier, servers, recorded) = try update(inLibraryAt: libraryRoot, fileManager: fileManager) { records in
             let earlier = records.removedAt[path], servers = records.servers(of: path)
-            records.record(path, at: LampSyncSavedAt.milliseconds(date))
+            records.record(path, at: time)
             return (earlier, servers, records.removedAt[path])
         }
         return {

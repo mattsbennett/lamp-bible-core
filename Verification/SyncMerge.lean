@@ -5683,23 +5683,29 @@ theorem aWaitingMoveKeepsItsSourceFiles (deleted held isOpen : Bool) :
 
 An editor that has recovered its writing under a new ID takes a document
 there without waiting for the move. The old file goes only once it stands
-there, is what was read, and a move of it still waits. -/
+there and the library has the save, is what was read, and a move of it still
+waits. -/
 
-def takesOldDocument (placed oldUnchanged rootsAreLibrary moveWaits : Bool) : Bool :=
-  placed && oldUnchanged && rootsAreLibrary && moveWaits
+def takesOldDocument (placed recorded oldUnchanged rootsAreLibrary moveWaits : Bool) : Bool :=
+  placed && recorded && oldUnchanged && rootsAreLibrary && moveWaits
 
-theorem anOldDocumentStaysUntilItIsPlaced (oldUnchanged rootsAreLibrary moveWaits : Bool) :
-    takesOldDocument false oldUnchanged rootsAreLibrary moveWaits = false := by
+theorem anOldDocumentStaysUntilItIsPlaced (recorded oldUnchanged rootsAreLibrary moveWaits : Bool) :
+    takesOldDocument false recorded oldUnchanged rootsAreLibrary moveWaits = false := by
   simp [takesOldDocument]
 
-theorem anOldDocumentChangedSinceStays (placed rootsAreLibrary moveWaits : Bool) :
-    takesOldDocument placed false rootsAreLibrary moveWaits = false := by
+-- Unrecorded, the new file can still go with a deletion made before it.
+theorem anOldDocumentStaysUntilItsSaveIsRecorded (placed oldUnchanged rootsAreLibrary moveWaits : Bool) :
+    takesOldDocument placed false oldUnchanged rootsAreLibrary moveWaits = false := by
+  simp [takesOldDocument]
+
+theorem anOldDocumentChangedSinceStays (placed recorded rootsAreLibrary moveWaits : Bool) :
+    takesOldDocument placed recorded false rootsAreLibrary moveWaits = false := by
   simp [takesOldDocument]
 
 -- With the move waiting, no sweep takes the old files either.
 theorem anOldDocumentGoesOnlyWhileItsMoveWaits
-    (placed oldUnchanged rootsAreLibrary moveWaits deleted held isOpen : Bool)
-    (goes : takesOldDocument placed oldUnchanged rootsAreLibrary moveWaits = true) :
+    (placed recorded oldUnchanged rootsAreLibrary moveWaits deleted held isOpen : Bool)
+    (goes : takesOldDocument placed recorded oldUnchanged rootsAreLibrary moveWaits = true) :
     writingFilesSwept deleted held isOpen moveWaits = false := by
   simp_all [takesOldDocument, writingFilesSwept]
 
@@ -10159,12 +10165,13 @@ def documentDecisionName : DocumentDecision → String
 
 #eval show IO Unit from do
   for placed in [false, true] do
-    for unchanged in [false, true] do
-      for library in [false, true] do
-        for waits in [false, true] do
-          IO.println <| conformanceLine "takesOldDocument"
-            [toString placed, toString unchanged, toString library, toString waits,
-             toString (takesOldDocument placed unchanged library waits)]
+    for recorded in [false, true] do
+      for unchanged in [false, true] do
+        for library in [false, true] do
+          for waits in [false, true] do
+            IO.println <| conformanceLine "takesOldDocument"
+              [toString placed, toString recorded, toString unchanged, toString library, toString waits,
+               toString (takesOldDocument placed recorded unchanged library waits)]
 
 #eval show IO Unit from do
   -- Submit body 1. Body 3 can differ from both the held and submitted text.
