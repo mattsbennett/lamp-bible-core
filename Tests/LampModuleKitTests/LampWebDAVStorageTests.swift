@@ -450,21 +450,32 @@ struct LampWebDAVStorageTests {
         )
         WebDAVTestURLProtocol.handler = { request in
             let url = try #require(request.url)
+            if request.httpMethod == "HEAD" {
+                let status = switch url.lastPathComponent {
+                case "gone-412.lamp": 404
+                case "unseen.lamp": 500
+                default: 200
+                }
+                return (HTTPURLResponse(url: url, statusCode: status, httpVersion: nil, headerFields: nil)!, Data())
+            }
             #expect(request.httpMethod == "DELETE")
             #expect(request.value(forHTTPHeaderField: "If-Match") == "\"1\"")
             let status = switch url.lastPathComponent {
             case "seen.lamp": 204
             case "gone.lamp": 404
-            case "moved.lamp": 412
+            case "moved.lamp", "gone-412.lamp", "unseen.lamp": 412
             default: 500
             }
             return (HTTPURLResponse(url: url, statusCode: status, httpVersion: nil, headerFields: nil)!, Data())
         }
         try await storage.delete(path: "Notes/seen.lamp", condition: .ifRevision("\"1\""))
         try await storage.delete(path: "Notes/gone.lamp", condition: .ifRevision("\"1\""))
-        await #expect {
-            try await storage.delete(path: "Notes/moved.lamp", condition: .ifRevision("\"1\""))
-        } throws: { LampSyncConditionalWrite.isRefusal($0) }
+        try await storage.delete(path: "Notes/gone-412.lamp", condition: .ifRevision("\"1\""))
+        for refused in ["moved.lamp", "unseen.lamp"] {
+            await #expect {
+                try await storage.delete(path: "Notes/" + refused, condition: .ifRevision("\"1\""))
+            } throws: { LampSyncConditionalWrite.isRefusal($0) }
+        }
         await #expect(throws: LampWebDAVStorage.StorageError.self) {
             try await storage.delete(path: "Notes/broken.lamp", condition: .ifRevision("\"1\""))
         }

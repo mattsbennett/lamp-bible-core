@@ -2255,7 +2255,8 @@ struct LampSyncLibraryPassInstallChecksTests {
 
         func delete(path: String, condition: LampSyncWriteCondition) async throws {
             try lock.withLock {
-                if case .ifRevision(let expected) = condition, revisions[path] != expected {
+                // One already gone counts as deleted.
+                if case .ifRevision(let expected) = condition, let held = revisions[path], held != expected {
                     throw LampSyncConditionalWrite.WriteError.conflict
                 }
                 bodies[path] = nil

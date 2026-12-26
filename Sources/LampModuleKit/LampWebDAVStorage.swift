@@ -289,12 +289,14 @@ public struct LampWebDAVStorage: Sendable, LampSyncRemoteStore {
     }
 
     /// DELETE under the same preconditions PUT uses. 404 is a file already
-    /// gone; 412 is one at another revision, which stays.
+    /// gone; 412 is one at another revision, which stays. Some servers answer
+    /// 412 for one already gone too, so it is looked for.
     public func delete(path: String, condition: LampSyncWriteCondition) async throws {
         var headers = try Self.putHeaders(for: condition)
         headers.removeValue(forKey: "Content-Type")
         let (_, response, _) = try await send(method: "DELETE", path: path, headers: headers)
         if response.statusCode == 412 || response.statusCode == 428 {
+            if (try? await exists(path)) == false { return }
             throw StorageError.preconditionFailed
         }
         try requireSuccess(response, allowed: [200, 202, 204, 404])
