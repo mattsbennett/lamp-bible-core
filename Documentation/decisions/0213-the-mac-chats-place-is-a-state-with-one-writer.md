@@ -20,15 +20,24 @@ first going down. A reply longer than the pane is read from its first line, so
 it stays there while the rest fills in and as the turn ends (the owner's
 choice, 2026-12-25).
 
-A move up from the end, however small, leaves it at once, or the next words to
-arrive would undo a wheel's notch. A trackpad's scroll counts by where it comes
-to rest, and within 24 points of the end is at it.
+A reader's move is judged step by step, by its direction and never by the
+device. A step down that comes within 24 points of the end, or back to where
+they last had it, is at the end. A step up that lands above there leaves it,
+however small, or the next words to arrive would undo a wheel's notch. Words
+that arrive during a scroll take the end away from the reader, and never the
+reader from the end.
+
+Only one thing is judged as a scroll rests: a scroll that came down to the end
+is still at it after drifting up by 24 points or less, since fingers drift as
+they lift. We first judged each scroll whole, from where it began to where it
+rested. That took a copy of the place and the list it began with, and each copy
+was out of date by the time it was used.
 
 A message the person sends brings them to the end from anywhere, whatever is
-left of a scroll. A turn they didn't just send, whether its message waited or
-came from the phone, takes along only a reader who had the end in view. Someone
-stopped at a long reply's first line is following too, but is still reading it,
-and stays there.
+left of a scroll. A turn they didn't just send, whether its message waited
+or came from the phone, takes along only a reader who had the end in view.
+Someone stopped at a long reply's first line is following too, but is still
+reading it, and stays there.
 
 ## Considered options
 
