@@ -67,7 +67,7 @@ struct LampSyncModuleLifeScenarioTests {
         }
     }
 
-    @Test func aFetchedCopyKeepsOnlySurvivorsAndDoesNotReviveTheDeletedModule() async throws {
+    @Test func aFetchedCopyKeepsOnlySurvivorsAndGoesToTheOtherServer() async throws {
         try await withLibraries { a, b in
             _ = try await a.holding(.notesModule)
             _ = try await b.pass()
@@ -98,12 +98,13 @@ struct LampSyncModuleLifeScenarioTests {
             #expect(try await notes(b) == [first + 1])
             #expect(try await b.library.personalDeletionLedger() == before)
 
+            // The other server's module was never this one's, so it goes there
+            // too, without the note that was deleted.
             try await settle([b, a])
             for client in [a, b] {
-                #expect(try await client.library.editableModule(id: "study") == nil)
-                #expect(try await client.library.installedModuleFiles().isEmpty)
+                #expect(try await notes(client) == [first + 1])
             }
-            #expect(a.store.body(at: path) == nil)
+            #expect(a.store.body(at: path) != nil)
         }
     }
 
@@ -160,12 +161,13 @@ struct LampSyncModuleLifeScenarioTests {
         }
     }
 
-    @Test func switchingSourcesRescuesOnlyTheOfflineNoteAndRemovesTheAgreedArchive() async throws {
+    /// The second server deleted a module of its own. This one was only ever
+    /// the first's, on both devices.
+    @Test func aModuleFromOneServerStaysWholeWhereAnotherDeletedItsOwn() async throws {
         try await withLibraries { a, b in
             _ = try await a.holding(.notesModule)
             try await a.library.setPersonalVerseNote(reference: first + 1, moduleID: "study", content: "Offline")
             _ = try await b.pass()
-            // Picking the same bytes after the deletion still matches the first source.
             let bytes = try #require(a.store.body(at: path))
             try await pick(bytes, in: b)
             try #require(b.record(path)?.uploadedDigest == LampSyncContentRevision.digest(for: bytes))
@@ -176,17 +178,15 @@ struct LampSyncModuleLifeScenarioTests {
             try await LampLibrary.$fixedMilliseconds.withValue(deletion + 20_000) {
                 for client in [a, b] {
                     _ = try await client.pass(secondStore: second)
-                    #expect(client.lastOutcome?.deletedLocally == [path])
-                    #expect(try await client.library.editableModule(id: "study") == nil)
-                    #expect(try await client.library.installedModuleFiles().isEmpty)
+                    #expect(client.lastOutcome?.deletedLocally == [])
                 }
             }
-            #expect(try await a.library.verseNotes().map(\.content) == ["Offline"])
             try await settle([a, b], secondStore: second)
             for client in [a, b] {
-                #expect(try await client.library.verseNotes().map(\.content) == ["Offline"])
+                #expect(try await notes(client) == [first, first + 1])
+                #expect(try await client.library.verseNotes().map(\.content).contains("Offline") == false)
             }
-            #expect(second.body(at: path) == nil)
+            #expect(second.body(at: path) != nil)
         }
     }
     @Test func lostRecordsBringBackOnlyTheEmptyModuleForBothLibraries() async throws {

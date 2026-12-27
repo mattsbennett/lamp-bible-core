@@ -11,7 +11,8 @@ source and its queued removals, so the same function decides for it.
 ## Considered options
 
 - Checking only the active source would let an old download's arrival time
-  bring a deleted module back after a source switch.
+  replace a newer version at another source after a switch. Whether a deletion
+  there takes it is asked of the records, not of a date (0215).
 - A separate store of install times would have to stay in step with every
   archive replacement and removal.
 - Making a module editable used to keep every item whatever the copy's date.
@@ -37,8 +38,8 @@ source and its queued removals, so the same function decides for it.
   any such record leaves the copy undated.
 - Missing or unreadable records leave every other install undated for
   that pass. A hand pick on a library with no records file is undated
-  for item deletions as well as for a path tombstone. This keeps a lost
-  history from turning an old download into a choice.
+  for item deletions. This keeps a lost history from turning an old
+  download into a choice. A path tombstone takes neither (0215).
 - A [choice made editable](0185-making-a-module-editable-skips-items-held-elsewhere.md)
   keeps every item and records each present at the later of the pick and
   the item's own second, raised just past any deletion the ledger already

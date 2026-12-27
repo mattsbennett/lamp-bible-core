@@ -1608,20 +1608,23 @@ extension LampSyncEditableModulePassTests {
         }
     }
 
-    @Test func theLibraryPassDeletesOnlyTheExactHighlightSpelling() async throws {
+    /// The server keeps one entry for both spellings, and so do the records,
+    /// so neither says whose it was.
+    @Test func theLibraryPassDeletesNeitherOfTwoHighlightSpellings() async throws {
         try await withClients { a, _ in
             let (first, second) = try await highlightModules(in: a)
             var records = LampSyncFileRecords()
             records.setHighlightModuleID(first, forSet: "a", in: a.source)
             records.setHighlightModuleID(second, forSet: "b", in: a.source)
-            try records.save(toLibraryAt: a.library.rootURL)
             let path = "Highlights/\(second).lamp"
+            records.recordInstall(path, in: a.source, revision: "r", digest: nil)
+            try records.save(toLibraryAt: a.library.rootURL)
             try await a.store.seed(.init(manifest: try LampSyncLibraryManifest().removing(path, at: deletion, revision: nil)))
             _ = try await a.pass()
             let outcome = try #require(a.lastOutcome)
-            #expect(outcome.failures.isEmpty)
-            #expect(outcome.deletedLocally.map(LampExactID.init) == [LampExactID(path)])
-            #expect(try await a.library.highlightSets().map(\.id) == ["a"])
+            #expect(outcome.failures.count == 1 && outcome.failures[0].contains("two things here go by this name"))
+            #expect(outcome.deletedLocally.isEmpty)
+            #expect(try await a.library.highlightSets().map(\.id).sorted() == ["a", "b"])
         }
     }
 
@@ -1646,6 +1649,7 @@ extension LampSyncEditableModulePassTests {
             let first = "Caf\u{e9}", second = "Cafe\u{301}"
             var records = LampSyncFileRecords()
             records.setHighlightModuleID("old", forSet: first, in: a.source)
+            records.recordInstall("Highlights/new.lamp", in: a.source, revision: "r", digest: nil)
             try records.save(toLibraryAt: a.library.rootURL)
 
             // Discovery can still read the tombstoned file before it is reaped.
@@ -1680,6 +1684,7 @@ extension LampSyncEditableModulePassTests {
                     }
                     records.setHighlightModuleID("study", forSet: id, in: a.source)
                 }
+                records.recordInstall(path, in: a.source, revision: "r", digest: nil)
                 try records.save(toLibraryAt: a.library.rootURL)
                 try await a.store.seed(.init(manifest: try LampSyncLibraryManifest().removing(path, at: deletion, revision: nil)))
                 _ = try await a.pass()
@@ -1713,47 +1718,49 @@ extension LampSyncEditableModulePassTests {
         }
     }
 
-    @Test func twoPlainClaimsOnOneModuleDeleteTheFirstSet() async throws {
+    @Test func aDeletionTakesNeitherOfTwoPlainClaimsOnOneModule() async throws {
         try await withClients { a, _ in
             var records = LampSyncFileRecords()
             for (id, name) in [("a", "Second"), ("b", "First")] {
                 try await a.library.saveHighlightSet(.init(id: id, name: name, translationID: id == "a" ? "KJVs" : "ESVs"))
                 records.setHighlightModuleID("study", forSet: id, in: a.source)
             }
-            try records.save(toLibraryAt: a.library.rootURL)
             let path = "Highlights/study.lamp"
+            records.recordInstall(path, in: a.source, revision: "r", digest: nil)
+            try records.save(toLibraryAt: a.library.rootURL)
             try await a.store.seed(.init(manifest: try LampSyncLibraryManifest().removing(path, at: deletion, revision: nil)))
             _ = try await a.pass()
             let outcome = try #require(a.lastOutcome)
-            #expect(outcome.failures.isEmpty)
             #expect(outcome.changedDuringPass.isEmpty)
-            #expect(outcome.deletedLocally == [path])
-            #expect(try await a.library.highlightSets().map(\.id) == ["a"])
+            #expect(outcome.failures.count == 1 && outcome.failures[0].contains("two things here go by this name"))
+            #expect(outcome.deletedLocally.isEmpty)
+            #expect(try await a.library.highlightSets().map(\.id).sorted() == ["a", "b"])
         }
     }
 
-    @Test func aTwinsLaterSaveCannotOverrideAHighlightDeletion() async throws {
+    @Test func aTwinsLaterSaveDoesNotSettleWhoseADeletionWas() async throws {
         try await withClients { a, _ in
             let (first, second) = try await highlightModules(in: a)
             var records = LampSyncFileRecords()
             records.setHighlightModuleID(first, forSet: "a", in: a.source)
             records.setHighlightModuleID(second, forSet: "b", in: a.source)
-            try records.save(toLibraryAt: a.library.rootURL)
             let path = "Highlights/\(first).lamp"
+            records.recordInstall(path, in: a.source, revision: "r", digest: nil)
+            try records.save(toLibraryAt: a.library.rootURL)
             try await a.store.seed(.init(manifest: try LampSyncLibraryManifest().removing(path, at: deletion, revision: nil)))
             try await LampLibrary.$fixedMilliseconds.withValue(deletion + 1) {
                 _ = try await a.library.saveHighlightSet(.init(id: "b", name: "Second edited", translationID: "KJVs"))
             }
             _ = try await a.pass()
             let outcome = try #require(a.lastOutcome)
-            #expect(outcome.failures.isEmpty)
-            #expect(outcome.deletedLocally.map(LampExactID.init) == [LampExactID(path)])
-            #expect(try await a.library.highlightSets().map(\.id) == ["b"])
+            #expect(outcome.failures.count == 1 && outcome.failures[0].contains("two things here go by this name"))
+            #expect(outcome.deletedLocally.isEmpty)
+            #expect(try await a.library.highlightSets().map(\.id).sorted() == ["a", "b"])
         }
     }
 
     enum HighlightCollision: CaseIterable {
-        case records, manifest, staleModule
+        case records, staleModule
     }
 
     @Test(arguments: HighlightCollision.allCases)
@@ -1761,7 +1768,7 @@ extension LampSyncEditableModulePassTests {
         try await withClients { a, _ in
             let first = "Caf\u{e9}", second = "Cafe\u{301}"
             let ids = collision == .records ? [first, second] : ["a", "b"]
-            let names = collision == .manifest || collision == .staleModule ? [first, second] : ["study", "study"]
+            let names = collision == .staleModule ? [first, second] : ["study", "study"]
             let live = collision == .staleModule ? ["a"] : ids
             var records = LampSyncFileRecords()
             var manifest = LampSyncLibraryManifest()
@@ -1771,8 +1778,9 @@ extension LampSyncEditableModulePassTests {
             for (id, module) in zip(ids, names) {
                 records.setHighlightModuleID(module, forSet: id, in: a.source)
             }
+            records.recordInstall("Highlights/\(names[0]).lamp", in: a.source, revision: "r", digest: nil)
             try records.save(toLibraryAt: a.library.rootURL)
-            if collision == .manifest || collision == .staleModule {
+            if collision == .staleModule {
                 manifest = try manifest.recordingWrite("Highlights/\(first).lamp", revision: nil, replacing: nil, at: deletion - 1)
             }
             let path = "Highlights/\(names[1]).lamp"
@@ -2282,6 +2290,7 @@ extension LampSyncEditableModulePassTests {
         }
     }
 
+    /// Nothing says it was ever shared, so it stays, once.
     @Test(arguments: [false, true], ["Books/study.lamp", "Notes/study.lamp"])
     func unreadableRecordsRecoverOnTheNextPass(removedHere: Bool, path: String) async throws {
         try await withClients { a, _ in
@@ -2307,18 +2316,18 @@ extension LampSyncEditableModulePassTests {
 
             _ = try await a.pass(adoptsEditableModules: true)
             #expect(a.lastOutcome?.failures == [])
-            #expect(a.lastOutcome?.uploaded.contains(path) == removedHere)
-            #expect(a.lastOutcome?.deletedLocally == (removedHere ? [] : [path]))
+            #expect(a.lastOutcome?.uploaded.contains(path) == true)
+            #expect(a.lastOutcome?.deletedLocally == [])
             #expect(LampSyncRemovedModules.load(fromLibraryAt: root).removedAt[path] == nil)
-            #expect(try await a.library.installedModuleFiles().count == (removedHere ? 1 : 0))
+            #expect(try await a.library.installedModuleFiles().count == 1)
             #expect(LampSyncFileRecords.readIfAvailable(fromLibraryAt: root, fileManager: .default) != nil)
-            #expect((a.record(path) != nil) == removedHere)
+            #expect(a.record(path) != nil)
 
             _ = try await a.pass(adoptsEditableModules: true)
             #expect(a.lastOutcome?.failures == [])
             #expect(a.lastOutcome?.uploaded == [])
             #expect(a.lastOutcome?.deletedLocally == [])
-            #expect((a.record(path) != nil) == removedHere)
+            #expect(a.record(path) != nil)
         }
     }
 

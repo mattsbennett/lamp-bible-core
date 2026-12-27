@@ -28,12 +28,18 @@ public enum LampSyncFilePlan {
         /// When this client last saved it, in milliseconds since 1970. A
         /// copy saved after a deletion survives it.
         public let savedAt: Int64?
+        /// The server never had this file from here or gave it, so the two
+        /// share only a name, and a deletion there wasn't of this one.
+        public var isApart: Bool
 
-        public init(path: String, changedSinceUpload: Bool, lastRevision: String?, savedAt: Int64?) {
+        public init(
+            path: String, changedSinceUpload: Bool, lastRevision: String?, savedAt: Int64?, isApart: Bool = false
+        ) {
             self.path = path
             self.changedSinceUpload = changedSinceUpload
             self.lastRevision = lastRevision
             self.savedAt = savedAt
+            self.isApart = isApart
         }
     }
 
@@ -55,7 +61,8 @@ public enum LampSyncFilePlan {
         /// bundle update with `recordingWrite`. Merged files are not here:
         /// write those from `merge`, once reconciled.
         public var uploads: [String: LampSyncWriteCondition] = [:]
-        /// Deleted elsewhere after the copy here was saved.
+        /// Deleted elsewhere after the copy here was saved, where the server
+        /// had that copy from here or gave it.
         public var deleteLocally: [String] = []
         /// On the server but unknown to the manifest, or put back after a
         /// deletion: record each with `adopting` once it is installed here.
@@ -252,17 +259,23 @@ public enum LampSyncFilePlan {
             action.adopt = listed
             return action
         }
-        if let local, let deletedAt = entry.deletedAt, (local.savedAt ?? .min) > deletedAt {
-            // Saved here after the deletion: it survives, and goes back up,
-            // recorded after the deletion. A chat, say, is dated by its
+        if let local, let deletedAt = entry.deletedAt,
+           (local.savedAt ?? .min) > deletedAt || (carriedOutHere && local.isApart) {
+            // Saved here after the deletion, or never that server's: it
+            // survives, and goes up, recorded after the deletion. No clock is
+            // asked of one apart. A chat, say, is dated by its
             // writing and not by its own words, so where the server still has
             // a copy of it this client never did, the two are compared first.
+            // So is one apart, with a copy the deletion doesn't name: that can
+            // have been written since, by a device yet to record it.
             let isUnseen = !carriedOutHere && listed.map {
                 !LampSyncConditionalWrite.namesSameRevision($0, local.lastRevision)
             } == true
+            let unnamed = carriedOutHere && local.isApart && !kind.isMedia && !entry.namesACopy ? listed : nil
             var action = isUnseen
                 ? change(kind: kind, local: local, listed: listed)
-                : .upload(kind.isMedia ? .ifAbsent : listed.map { .ifRevision($0) } ?? .ifAbsent)
+                : unnamed.map { Action(merge: $0) }
+                    ?? .upload(kind.isMedia ? .ifAbsent : listed.map { .ifRevision($0) } ?? .ifAbsent)
             if action.upload != nil || action.merge != nil { action.supersede = deletedAt }
             return action
         }

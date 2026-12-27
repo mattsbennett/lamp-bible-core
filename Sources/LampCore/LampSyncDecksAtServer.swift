@@ -25,8 +25,7 @@ struct LampSyncDecksAtServer: Sendable {
 
     init(records: LampSyncFileRecords, here: LampSyncRemovedModules.Here) {
         for (path, record) in records.sources[here.server.source]?.files ?? [:]
-        where LampSyncFolderLayout.kind(of: path) == .deck
-            && records.servers(holding: path).contains(where: { here.isNamed(by: .init(source: $0.source, account: $0.account)) }) {
+        where LampSyncFolderLayout.kind(of: path) == .deck && records.speak(for: path, at: here) {
             let key = LampBookMediaFiles.fileSystemKey(path)
             if record.uploadedDigest != nil || record.effectiveRevision != nil {
                 standings[key] = .agreed
@@ -79,6 +78,46 @@ struct LampSyncDecksAtServer: Sendable {
             case .sentFromHere: return .goes
             }
         }
+    }
+}
+
+extension LampSyncFileRecords {
+    /// Whether what is recorded of `path` is the server's a pass is at, and
+    /// not another account's at the same address.
+    func speak(for path: String, at here: LampSyncRemovedModules.Here) -> Bool {
+        servers(holding: path).contains { here.isNamed(by: .init(source: $0.source, account: $0.account)) }
+    }
+
+    /// The `files` here at paths this server deleted something from, that
+    /// never passed between the two, by the records as they were when the
+    /// pass began (`hasShared`).
+    ///
+    /// Decks aren't among them, since their deletions are in a record of
+    /// their own (`LampSyncDecksAtServer`), and nor are the pictures of notes
+    /// and writings, which stay while something names them. The deletion of
+    /// what Lamp keeps of its own beside a writing takes nothing here at all.
+    ///
+    /// `contested` are the paths two files here claim: highlight sets given
+    /// one name, or names that differ only in how a letter is written, which
+    /// share the server's one entry. No record says whose it was.
+    func apart(
+        _ files: [LampSyncLocalFile], deletedBy manifest: LampSyncLibraryManifest, at here: LampSyncRemovedModules.Here
+    ) -> (apart: Set<String>, contested: Set<String>) {
+        let named = files.lazy.map(\.path).filter { path in
+            guard let entry = manifest.entry(at: path), !entry.isMember, entry.deletedAt != nil else { return false }
+            switch LampSyncLocalDeletion.target(of: path) {
+            case .module, .deckAsset, .writingReview, .writingDocument, .contextFile, .skillFile: break
+            case .deck, .writingMedia, .noteMedia, .workspaceRecord, .collection, .unsupported: return false
+            }
+            return true
+        }
+        let contested = Set(Dictionary(grouping: named) { $0 }.filter { $0.value.count > 1 }.values.joined())
+        return (Set(named.filter { !contested.contains($0) && !hasShared($0, at: here) }), contested)
+    }
+
+    /// `hasShared`, and with the account a pass is for.
+    func hasShared(_ path: String, at here: LampSyncRemovedModules.Here) -> Bool {
+        hasShared(path, in: here.server.source) && speak(for: path, at: here)
     }
 }
 

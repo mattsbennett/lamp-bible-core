@@ -293,9 +293,16 @@ including the download count.
 
 ### Save times
 
-A tombstone is settled against a copy by the copy's last save: saved after
-the deletion, the copy survives and goes back up; otherwise it goes
-(`aSaveAfterTheDeletionSurvives`). A copy with no save time always goes,
+A tombstone is asked first whether this device and the server ever shared the
+copy (`recordIsShared`). If they didn't, the copy is another file under the same
+name. It stays whatever its date (`aFileApartIsNeverDeletedHere`) and goes up
+past the deletion (`aFileApartGoesUpPastTheDeletion`), over the deleted copy
+if the tombstone names it. One that names no copy could be of an older one than
+the server has, so the two are compared first
+(`aCopyTheDeletionDoesNotNameIsCompared`). A shared copy
+is settled by its last save: saved after
+the deletion, it survives and goes back up; otherwise it goes
+(`aSaveAfterTheDeletionSurvives`). A shared copy with no save time always goes,
 since nothing says the edit came after (`anUnreportedSaveLosesToADeletion`).
 So each client must report a save time for every copy that holds a person's
 own writing — notes, writing, highlights and decks — and each app's coverage
@@ -305,8 +312,8 @@ The gather and adoption share `installedChoice`. The epoch never counts,
 even on a path queued for removal here. On such a path the old copy is
 gone, so a hand pick counts even before the pass forgets the records
 at every source. Otherwise missing, unreadable or newer records leave
-the archive undated. With readable records a matching digest at this
-path on any source makes the copy undated, even after a source switch.
+the archive undated, so it replaces no copy the server counts. With readable records a matching
+digest at this path on any source does too, even after a source switch.
 Failing a match, a record without a digest on the active source cannot
 establish a change. Outside a pass, with no active source, any such
 record leaves the copy undated. Swift selects the record and clears
@@ -315,7 +322,7 @@ rule is the same for every kind.
 
 A hand install takes the time of the choice. Downloads and portable restores
 take the epoch, which reports no save (`installedModuleSavedAt`). Under a
-tombstone an agreed copy goes (`aTombstoneDeletesAnAgreedInstall`) and a
+tombstone a copy agreed with that server goes (`aTombstoneDeletesAnAgreedInstall`) and a
 later choice goes back up (`aLaterChoiceSupersedesATombstone`).
 Device clocks still decide the order.
 A tie or a clock behind the deletion loses. Once a choice wins, the pass

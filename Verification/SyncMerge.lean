@@ -3720,6 +3720,10 @@ def deletesRevision (e : ManifestEntry) (r : Nat) : Bool :=
   | none, none => true
   | a, b => a == some r || b == some r
 
+-- Whether a tombstone says which copy it is of. One that doesn't deletes any,
+-- and can't tell the deleted copy from one written since.
+def namesACopy (e : ManifestEntry) : Bool := e.revision.isSome || e.deletedRevision.isSome
+
 def removeFile (e : ManifestEntry) (time : Nat) (rev : Option Nat) : ManifestEntry :=
   .withStamps e.written (laterStamp e.deleted (some time, rev))
 
@@ -4348,9 +4352,13 @@ def savedAfter (h : HeldFile) (d : Nat) : Bool :=
 -- One that isn't is never tombstoned, asked to be deleted here, or reaped: a
 -- held copy survives a tombstone and goes back up. `carriedOutHere` is whether
 -- a deletion made elsewhere takes the held copy (`deletionCarriedOutHere`).
+-- `apart` is whether the held copy never passed between this device and the
+-- server (`recordIsShared`): a deletion there was of another file, so this
+-- one stays whatever any clock says.
 def filePlanAction (cls : FileClass) (entry : Option ManifestEntry) (held : Option HeldFile)
     (deletedHere listed : Option Nat) (deletable : Bool := true)
-    (deletedRecord : Option Nat := none) (carriedOutHere : Bool := true) : PlanAction :=
+    (deletedRecord : Option Nat := none) (carriedOutHere : Bool := true)
+    (apart : Bool := false) : PlanAction :=
   match if deletable then deletedHere else none with
   | some d =>
     let after := removeFile (entry.getD emptyEntry) d listed
@@ -4402,18 +4410,23 @@ def filePlanAction (cls : FileClass) (entry : Option ManifestEntry) (held : Opti
           | some r =>
             if !deletesRevision e r then { changeAction cls held listed with adopt := some r }
             else match held with
-              | some h => if savedAfter h d then
+              | some h => if savedAfter h d || (carriedOutHere && apart) then
                   -- Dated by its writing and not by its own words: a server
                   -- copy this client never had is compared first.
                   if !carriedOutHere && h.lastRevision != some r then
                     let a := changeAction cls held listed
                     if a.upload.isSome || a.merge.isSome then { a with supersede := some d } else a
+                  -- Nor does one apart go over a copy the deletion can't say
+                  -- it was of.
+                  else if carriedOutHere && apart && cls != .media && !namesACopy e then
+                    { merge := some r, supersede := some d }
                   else { uploadAction (if cls == .media then .ifAbsent else .ifRevision r) with supersede := some d }
                 else { deleteLocally := carriedOutHere, reap := some r }
               | none => { reap := some r }
           | none =>
             match held with
-            | some h => if savedAfter h d then { uploadAction .ifAbsent with supersede := some d }
+            | some h => if savedAfter h d || (carriedOutHere && apart) then
+                  { uploadAction .ifAbsent with supersede := some d }
                 else { deleteLocally := carriedOutHere }
             | none => {}
 
@@ -6582,8 +6595,8 @@ theorem aWorkspaceRecordIsDeletedFromTheServerAlone (id : Option Nat) :
       deletionCarriedOutHere (deleteTarget .workspaceRecord id) = false := ⟨rfl, rfl⟩
 
 theorem aServerOnlyDeletionTakesNothingHere (cls : FileClass) (entry : Option ManifestEntry)
-    (held : Option HeldFile) (deletedHere listed deletedRecord : Option Nat) (deletable : Bool) :
-    (filePlanAction cls entry held deletedHere listed deletable deletedRecord false).deleteLocally = false := by
+    (held : Option HeldFile) (deletedHere listed deletedRecord : Option Nat) (deletable apart : Bool) :
+    (filePlanAction cls entry held deletedHere listed deletable deletedRecord false apart).deleteLocally = false := by
   have keeps := (changeActionNeverDeletes cls held listed).1
   have kept : ∀ d, (refusedTombstoneAction cls held listed d).deleteLocally = false := by
     intro d
@@ -6600,6 +6613,112 @@ theorem aWorkspaceRecordSentAgainSupersedesItsTombstone (h : HeldFile) (written 
     filePlanAction .unlisted (some ⟨written, r, some d, r⟩) (some h) none none true none false =
       { uploadAction .ifAbsent with supersede := some d } := by
   simp [filePlanAction, tombstone, savedAfter, dated]
+
+/-! A device's record of one path at one server: the revision it installed,
+the digest it sent or took, and the revision of an upload no bundle has named
+yet. -/
+structure FileRecord where
+  installed : Option Nat
+  digest : Option Nat
+  pending : Option Nat
+  deriving DecidableEq, Repr
+
+-- Whether the file passed between the two. A digest alone counts: a download
+-- can be answered with no revision. An upload no bundle named doesn't.
+def recordIsShared : Option FileRecord → Bool
+  | none => false
+  | some r => r.installed.isSome || (r.digest.isSome && r.pending.isNone)
+
+theorem noRecordIsNotShared : recordIsShared none = false := rfl
+
+theorem aDigestAloneIsShared (digest : Nat) : recordIsShared (some ⟨none, some digest, none⟩) = true := rfl
+
+theorem anUploadNothingNamedIsNotShared (digest pending : Nat) :
+    recordIsShared (some ⟨none, some digest, some pending⟩) = false := rfl
+
+-- A later upload under way takes nothing from what was shared before it.
+theorem anUploadOverASharedFileLeavesItShared (installed : Nat) (digest pending : Option Nat) :
+    recordIsShared (some ⟨some installed, digest, pending⟩) = true := rfl
+
+-- What a bundle read back does to the record of a file it counts at `member`:
+-- an upload still pending at that revision is named. Not where the record is
+-- another account's at the same address (`speaks` false), whose revisions are
+-- of other files.
+def confirmNamed (speaks : Bool) (member : Option Nat) (r : FileRecord) : FileRecord :=
+  if speaks && r.pending.isSome && r.pending == member then
+    { r with installed := r.pending, pending := none } else r
+
+theorem aNamedUploadIsShared (installed digest : Option Nat) (pending : Nat) :
+    recordIsShared (some (confirmNamed true (some pending) ⟨installed, digest, some pending⟩)) = true := by
+  simp [confirmNamed, recordIsShared]
+
+theorem anotherAccountsManifestNamesNothing (member : Option Nat) (r : FileRecord) :
+    confirmNamed false member r = r := rfl
+
+theorem anUploadNotNamedStaysPending (r : FileRecord) (member : Option Nat) (other : r.pending ≠ member) :
+    confirmNamed true member r = r := by
+  simp [confirmNamed, other]
+
+/-- A server's deletion never takes a file it had no part in, whatever the
+file's save time says. -/
+theorem aFileApartIsNeverDeletedHere (cls : FileClass) (entry : Option ManifestEntry)
+    (held : Option HeldFile) (deletedHere listed deletedRecord : Option Nat) (deletable here : Bool) :
+    (filePlanAction cls entry held deletedHere listed deletable deletedRecord here true).deleteLocally = false := by
+  cases here with
+  | false => exact aServerOnlyDeletionTakesNothingHere cls entry held deletedHere listed deletedRecord deletable true
+  | true =>
+    have keeps := (changeActionNeverDeletes cls held listed).1
+    have kept : ∀ d, (refusedTombstoneAction cls held listed d).deleteLocally = false := by
+      intro d
+      unfold refusedTombstoneAction
+      cases held <;> cases listed <;> simp only [] <;> split <;> simp_all [uploadAction]
+    unfold filePlanAction
+    repeat' split
+    all_goals try simp_all [uploadAction]
+    all_goals repeat' split
+    all_goals first | rfl | exact keeps
+
+/-- Being apart changes a plan only where the file would have been deleted
+here, or the deletion can't say which copy it was of: every other file is
+planned as it was. -/
+theorem apartChangesOnlyADeletionHere (cls : FileClass) (entry : Option ManifestEntry)
+    (held : Option HeldFile) (deletedHere listed deletedRecord : Option Nat) (deletable here : Bool)
+    (named : ∀ e, entry = some e → namesACopy e = true)
+    (h : (filePlanAction cls entry held deletedHere listed deletable deletedRecord here).deleteLocally = false) :
+    filePlanAction cls entry held deletedHere listed deletable deletedRecord here true =
+      filePlanAction cls entry held deletedHere listed deletable deletedRecord here := by
+  cases here with
+  | false => simp [filePlanAction]
+  | true =>
+    revert h
+    unfold filePlanAction
+    repeat' split
+    all_goals simp_all [uploadAction]
+
+/-- A kept file goes up, recorded after the deletion, over the deleted copy
+where the server still lists it. -/
+theorem aFileApartGoesUpPastTheDeletion (cls : FileClass) (h : HeldFile) (r d : Nat) (written : Option Nat)
+    (tombstone : entryIsMember ⟨written, some r, some d, some r⟩ = false) :
+    filePlanAction cls (some ⟨written, some r, some d, some r⟩) (some h) none (some r) true none true true =
+        { uploadAction (if cls == .media then .ifAbsent else .ifRevision r) with supersede := some d } ∧
+      filePlanAction cls (some ⟨written, some r, some d, some r⟩) (some h) none none true none true true =
+        { uploadAction .ifAbsent with supersede := some d } := by
+  simp [filePlanAction, tombstone, deletesRevision, namesACopy]
+
+/-- A deletion that names no copy can't tell the deleted one from one written
+since, so the file here never goes over what the server has: they are compared,
+and what comes of it is recorded after the deletion. -/
+theorem aCopyTheDeletionDoesNotNameIsCompared (cls : FileClass) (h : HeldFile) (r d : Nat) (written : Option Nat)
+    (kind : cls ≠ .media) (tombstone : entryIsMember ⟨written, none, some d, none⟩ = false) :
+    filePlanAction cls (some ⟨written, none, some d, none⟩) (some h) none (some r) true none true true =
+      { merge := some r, supersede := some d } := by
+  simp [filePlanAction, tombstone, deletesRevision, namesACopy, kind]
+
+/-- And so the path is a member again, whatever the clock that sent it says. -/
+theorem aFileApartIsAMemberOnceSent (e : ManifestEntry) (d now : Nat) (deleted : e.deletedAt = some d)
+    (rev : Option Nat) : entryIsMember (recordWrite e rev e.revision (max now (d + 1))) = true := by
+  simp [recordWrite, entryIsMember, deleted]
+  try omega
 
 /-- Every *other* file in a Mac workspace still travels with its tree and is
 never deleted as a file. -/
@@ -8550,12 +8669,19 @@ def delete (w : World) (who : Who) : World :=
                deletedRecord := c.lastRevision }
     { w' with clock := w.clock + 1 }
 
+-- A deletion made here is dated past the write of the copy it took, as the
+-- pass dates one of a notes or writing module. A copy kept from a deletion
+-- made on a faster clock was recorded after that, so later than this
+-- device's own clock may say yet.
 def read (p : Policy) (w : World) (who : Who) : World :=
   let d := w.device who
   let listed := w.server.map (·.revision)
+  let member := if entryIsMember w.entry then Prod.mk <$> w.entry.presentSince <*> w.entry.revision else none
+  let queued := d.deletedHere.map fun t =>
+    queuedDeletionStamp .notes d.copy.isSome t member d.deletedRecord listed
   w.setDevice who
-    { d with plan := some (filePlanAction .listed (entryOf w.entry) (held p who d) d.deletedHere listed w.deletable
-          (d.deletedHere.bind fun _ => d.deletedRecord),
+    { d with plan := some (filePlanAction .listed (entryOf w.entry) (held p who d) queued listed w.deletable
+          (d.deletedHere.bind fun _ => d.deletedRecord) (apart := d.copy.any (·.recorded.isNone)),
         listed, d.copy, w.entry, d.deletedHere) }
 
 -- Sends `content` if the server still satisfies `c`: the new revision, and
@@ -8588,6 +8714,7 @@ def act (p : Policy) (w : World) (who : Who) : World :=
           w.setDevice who { d with copy := some ⟨f.content, some f.revision, some recorded, f.seen⟩ }
         | none => w
       else w
+    let wasApart := (w.device who).copy.any (·.recorded.isNone)
     -- Merge, then send the merge over the revision merged with.
     let (w, written) := match action.merge, (w.device who).copy, w.server with
       | some r, some c, some f =>
@@ -8616,6 +8743,15 @@ def act (p : Policy) (w : World) (who : Who) : World :=
     let entry := match action.tombstone with
       | some d => removeFile entry d listed
       | none => entry
+    -- A copy that was apart is the server's once the entry counts what was
+    -- sent. One that lost to a later deletion is still apart. A copy shared
+    -- before stays shared whatever became of this write.
+    let w := match written with
+      | some (rev, _) =>
+        if !wasApart || (entryIsMember entry && entry.revision == some rev) then w else
+          let d := w.device who
+          w.setDevice who { d with copy := d.copy.map fun (c : Copy) => { c with recorded := none } }
+      | none => w
     let d := w.device who
     -- Dropped as the apps drop it: a deletion the manifest took against the
     -- entry the pass read (`recordsAdeletion`, the pass's `tombstoned`), or
@@ -8628,9 +8764,14 @@ def act (p : Policy) (w : World) (who : Who) : World :=
     -- Reap. A queued deletion whose file is gone has nothing left to do, so a
     -- reap done drops the deletion the pass read, as the pass reports it
     -- settled.
+    -- Not where the entry is a member by now: another device can have put the
+    -- same bytes back, at the revision this one is to clear away. The update
+    -- and the reap are one step here. In a pass another device can write
+    -- between them, and only the revision the reap names then guards its
+    -- file: nothing here shows that one put back in between stays.
     match action.reap with
     | some r =>
-      if conditionHolds w.server (.ifRevision r) then
+      if !entryIsMember w.entry && conditionHolds w.server (.ifRevision r) then
         let d := w.device who
         let w := if d.deletedHere == readDeletion then w.setDevice who { d with deletedHere := none } else w
         { w with server := none }
@@ -8948,7 +9089,7 @@ def plan (d : Device) (s : Server) : PlanAction :=
   -- server, so one named by neither is dropped.
   let queued := if queuedRemoval (d.named || last.isSome) false true != .acts then none
     else d.removal.map fun t => queuedDeletionStamp .notes held.isSome t member last listed
-  filePlanAction .listed (some m) held queued listed true last
+  filePlanAction .listed (some m) held queued listed true last (apart := d.record.isNone)
 
 def mergeRows (localRows incoming : Items) (l : Ledger) (refuses : Bool × Bool) : Items :=
   let rows := applyLedger l incoming
@@ -10084,10 +10225,23 @@ def manifestEntries : List ManifestEntry :=
           for listed in [none, some 1, some 2, some 3] do
             -- The copy this client last had of a path it deleted.
             for deletedRecord in (if deletedHere.isSome then [none, some 1, some 3] else [none]) do
-              IO.println <| conformanceLine "filePlanAction"
-                [fileClassName cls, toString deletable, toString here, optEntryCode entry, heldCode held,
-                 optNat deletedHere, optNat listed, optNat deletedRecord,
-                 actionCode (filePlanAction cls entry held deletedHere listed deletable deletedRecord here)]
+              for apart in (if held.isSome then [false, true] else [false]) do
+                IO.println <| conformanceLine "filePlanAction"
+                  [fileClassName cls, toString deletable, toString here, optEntryCode entry, heldCode held,
+                   optNat deletedHere, optNat listed, optNat deletedRecord, toString apart,
+                   actionCode (filePlanAction cls entry held deletedHere listed deletable deletedRecord here apart)]
+  for installed in [none, some 1] do
+    for digest in [none, some 2] do
+      for pending in [none, some 3] do
+        IO.println <| conformanceLine "recordIsShared"
+          [optNat installed, optNat digest, optNat pending,
+           toString (recordIsShared (some ⟨installed, digest, pending⟩))]
+        for speaks in [true, false] do
+          for member in [none, some 1, some 3] do
+            let after := confirmNamed speaks member ⟨installed, digest, pending⟩
+            IO.println <| conformanceLine "confirmNamed"
+              [toString speaks, optNat member, optNat installed, optNat digest, optNat pending,
+               optNat after.installed, optNat after.digest, optNat after.pending]
 
 def localKindName : LocalKind → String
   | .module => "module" | .collection => "collection" | .deck => "deck"

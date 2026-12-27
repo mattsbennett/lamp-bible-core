@@ -1318,17 +1318,17 @@ struct LampSyncLibrarySideTests {
 enum SyncModuleFixture: String, CaseIterable {
     case study, daily
 
-    static func studyBook(in folder: URL, title: String = "Study") throws -> URL {
+    static func studyBook(in folder: URL, id: String = "study", title: String = "Study") throws -> URL {
         let books = folder.appendingPathComponent("Books")
         try FileManager.default.createDirectory(at: books, withIntermediateDirectories: true)
-        let file = books.appendingPathComponent("study.lamp")
+        let file = books.appendingPathComponent("\(id).lamp")
         _ = try LampModuleCompiler().compile(
             data: Data(#"""
-            {"meta":{"schemaVersion":"1.0","id":"study","type":"book","title":"\#(title)","language":"en"},
+            {"meta":{"schemaVersion":"1.0","id":"\#(id)","type":"book","title":"\#(title)","language":"en"},
              "sections":[{"id":"one","type":"chapter","title":"One",
                "content":[{"type":"paragraph","content":{"text":"A lamp to the feet."}}]}]}
             """#.utf8),
-            sourceFilename: "study.json", destinationURL: file
+            sourceFilename: "\(id).json", destinationURL: file
         )
         return file
     }

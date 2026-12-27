@@ -1444,6 +1444,7 @@ struct LampModuleRescueTests {
     private func rescueOpenWriting(_ a: Client) async throws -> (LampSyncWritingFiles, String) {
         let files = try draftFiles(a)
         try await saveWriting(a, dawn().content)
+        try a.noteShared("Writing/study.lamp")
         let manifest = try LampSyncLibraryManifest().removing("Writing/study.lamp", at: deletion, revision: nil)
         try await a.store.seed(.init(manifest: manifest))
         _ = try await a.pass(openWritings: { ["original"] })
@@ -1513,6 +1514,7 @@ struct LampModuleRescueTests {
             } else {
                 _ = try draftFiles(a)
                 try await saveWriting(a, dawn().content)
+                try a.noteShared("Writing/study.lamp")
                 let manifest = try LampSyncLibraryManifest().removing("Writing/study.lamp", at: deletion, revision: nil)
                 try await a.store.seed(.init(manifest: manifest))
             }
@@ -1581,6 +1583,7 @@ struct LampModuleRescueTests {
             let files = try draftFiles(a)
             try await saveWriting(a, dawn().content)
             let saved = try #require(try await a.library.heldWriting(id: "original")?.lastModified)
+            try a.noteShared("Writing/study.lamp")
             let manifest = try LampSyncLibraryManifest().removing("Writing/study.lamp", at: deletion, revision: nil)
             try await a.store.seed(.init(personalDeletions: deletionLedger(), manifest: manifest))
             _ = try await a.pass(openWritings: { ["original"] })

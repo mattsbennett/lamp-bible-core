@@ -144,7 +144,8 @@ struct LampSyncRemovalServersTests {
 
     // MARK: - And no other
 
-    /// The second server's book at the same path is another book.
+    /// The second server's book at the same path is another book. The first
+    /// takes it in as any other new one, once its own is gone.
     @Test(arguments: [1, 2, 3])
     func aBookRemovedForOneServerStaysAtTheOther(visits: Int) async throws {
         let devices = try Devices()
@@ -173,10 +174,33 @@ struct LampSyncRemovalServersTests {
         #expect(try await installed(home).isEmpty)
         #expect(try queue(traveller).removedAt.isEmpty)
         try await devices.settle()
-        #expect(bookIsOn(devices.second))
+        for store in [devices.first, devices.second] { #expect(bookIsOn(store)) }
+        for client in [traveller, home, native] { #expect(try await title(client) == "Another study") }
+    }
+
+    /// The first server is told that its own book went. What the second gave
+    /// is still shared with the second, and goes when that is deleted there.
+    @Test func tellingOneServerForgetsNothingOfTheOther() async throws {
+        let devices = try Devices()
+        defer { devices.remove() }
+        let (traveller, home, native) = (devices.traveller, devices.home, devices.native)
+        try await installBook(native, title: "Another study")
+        try await devices.atFirst(native)
+        try await installBook(home)
+        try await devices.atFirst(home)
+        try await devices.atFirst()
+        try await removeBook(devices, traveller)
+        try await devices.atSecond()
+        try await devices.atFirst()
         #expect(!bookIsOn(devices.first))
-        #expect(try await installed(native) == ["study"])
-        #expect(try await installed(home).isEmpty)
+        #expect(try await title(traveller) == "Another study")
+        try await removeBook(devices, native)
+        try await devices.atFirst(native)
+        #expect(!bookIsOn(devices.second))
+        try await devices.atSecond()
+        #expect(traveller.lastOutcome?.deletedLocally == [book])
+        #expect(try await installed(traveller).isEmpty)
+        #expect(!bookIsOn(devices.second))
     }
 
     @Test func aBookOnBothServersGoesFromEachAsItIsVisited() async throws {
@@ -965,6 +989,7 @@ struct LampSyncRemovalServersTests {
     /// The second server's own comes down here and is removed too. The first
     /// server's was written after the removal it is told of, and stays. The
     /// second's was written after the first removal and before its own, and goes.
+    /// The first's then goes to the second, which never had it.
     @Test(arguments: [false, true]) func eachServerIsToldWhenItsOwnWasRemoved(secondFirst: Bool) async throws {
         let devices = try Devices()
         defer { devices.remove() }
@@ -978,10 +1003,12 @@ struct LampSyncRemovalServersTests {
         try #require(try await title(mac) == "Another study")
         try await removeBook(devices, mac)
         #expect(try named(book, mac) == [true, true])
+        var isTold = false
         for isSecond in secondFirst ? [true, false, true, false] : [false, true, false, true, false] {
             if isSecond {
                 try await devices.atSecond()
-                #expect(!bookIsOn(devices.second))
+                #expect(bookIsOn(devices.second) == isTold)
+                isTold = true
             } else {
                 try await devices.atFirst()
                 #expect(mac.lastOutcome?.tombstoned == [])
@@ -991,8 +1018,7 @@ struct LampSyncRemovalServersTests {
         }
         #expect(try queue(mac).removedAt.isEmpty)
         for client in [home, native] { try await devices.atFirst(client) }
-        #expect(try await title(home) == "Saved since")
-        #expect(try await title(native) == nil)
+        for client in [home, native] { #expect(try await title(client) == "Saved since") }
     }
 
     /// The phone's first pass over this library, with what its old store still

@@ -1841,6 +1841,20 @@ public struct LampSyncLibraryPass {
         try Task.checkCancellation()
         result.migratedInstalledDates = migrated
         result.gathered.local = described.files
+        // Before anything asks what this server's deletions take.
+        let here = LampSyncRemovedModules.Here(
+            source, account: workspaceAccount, accounts: try await library.syncServersMet().accounts(at: source))
+        let (apart, contested) = agreed.apart(described.files, deletedBy: manifest, at: here)
+        result.gathered.apart = apart
+        result.gathered.replacedWhole = Set(described.files.lazy.filter { file in
+            switch LampSyncLocalDeletion.target(of: file.path) {
+            case .skillFile, .contextFile: true
+            default: installedArchives.contains(file.url)
+            }
+        }.map(\.path))
+        for path in contested {
+            result.gathered.refused[path] = "two things here go by this name, so its deletion elsewhere takes neither"
+        }
         if sweep.hasDrafts {
             result.gathered.withheld.formUnion(described.files.lazy.map(\.path).filter(sweep.withholds))
         }
@@ -1887,7 +1901,14 @@ public struct LampSyncLibraryPass {
         if syncsWorkspaceFiles {
             let root = documentStore.rootURL
             // Whether a folder is frozen isn't known without the deletions.
-            let deletedSources = keeps.unreadable ? [:] : workspaces.deletedSources(withheld: sweep.withholds)
+            var deletedSources = keeps.unreadable ? [:] : workspaces.deletedSources(withheld: sweep.withholds)
+            // The folder's list takes only what this server shared. A source
+            // attached from here on is none of that. Nor is one here that is
+            // apart, or one of two: the list finds a file however its accents
+            // are encoded, as these sets do, and the records are exact.
+            deletedSources = deletedSources.filter {
+                agreed.hasShared($0.key, at: here) && !apart.contains($0.key) && !contested.contains($0.key)
+            }
             learned.serverSources = .init(
                 deletedAt: deletedSources, writtenAt: workspaces.writtenSources(), queued: inspected)
             let offloaded = await LampWorkspaceSources.offloadedSources(under: root, fileManager: fileManager)

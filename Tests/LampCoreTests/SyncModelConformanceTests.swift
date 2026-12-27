@@ -110,7 +110,7 @@ struct SyncModelConformanceTests {
         "selectedCandidateIndex", "moduleFolderListing", "initialSync",
         "mediaBatchComplete", "referencedMediaPhaseComplete", "macHighlightAllowsPublish", "archiveCaptureChoice",
         "sameColumn", "manifestMerge", "recordWrite", "nameOwnWrite", "adoptFile", "pruneTombstone",
-        "filePlanAction", "fetchModulePicture", "installedModuleSavedAt", "prefersLocalInstall", "deleteTarget", "deckFileAction", "deckConflict", "deckSave", "listedRevision", "ownWriteIsUnnamed", "fetchedAgain", "recordsAdeletion",
+        "filePlanAction", "recordIsShared", "confirmNamed", "fetchModulePicture", "installedModuleSavedAt", "prefersLocalInstall", "deleteTarget", "deckFileAction", "deckConflict", "deckSave", "listedRevision", "ownWriteIsUnnamed", "fetchedAgain", "recordsAdeletion",
         "reviewWording", "reviewRouting", "reviewFate",
         "deletionNotCarriedOut", "settingsUpdate", "bundlePathHolds", "directoryWrite",
         "directoryDelete", "emptyBundlePath", "versionMerges", "settingsWrite", "versionMerge",
@@ -163,7 +163,7 @@ struct SyncModelConformanceTests {
         // Dropping the in-pass erase from the enumeration still leaves
         // every property green, but exercises far fewer runs.
         let erasures = try #require(checks.first { $0[1] == "eraseNeverEmptiesTheServer" })
-        #expect(Int(erasures[2]) == 152_781)
+        #expect(Int(erasures[2]) == 153_439)
     }
 
     /// A table nobody checks is a model nobody holds to the code, and a
@@ -1587,12 +1587,12 @@ struct SyncModelConformanceTests {
                 #expect(LampSyncFolderLayout.kind(of: path)?.isListed == key.hasPrefix("listed"), "\(path)")
             }
         }
-        func held(_ field: String, at path: String) -> [LampSyncFilePlan.Local] {
+        func held(_ field: String, isApart: Bool, at path: String) -> [LampSyncFilePlan.Local] {
             guard field != "-" else { return [] }
             let parts = field.split(separator: ":").map(String.init)
             return [LampSyncFilePlan.Local(
                 path: path, changedSinceUpload: parts[0] == "true",
-                lastRevision: parts[1] == "-" ? nil : quoted(parts[1]), savedAt: Int64(parts[2])
+                lastRevision: parts[1] == "-" ? nil : quoted(parts[1]), savedAt: Int64(parts[2]), isApart: isApart
             )]
         }
         func code(_ plan: LampSyncFilePlan.Plan, at path: String) -> String {
@@ -1618,13 +1618,47 @@ struct SyncModelConformanceTests {
             try #require(paths["\(f[0]):\(f[1]):\(f[2])"]).allSatisfy { path in
                 let plan = LampSyncFilePlan.plan(
                     manifest: manifest(holding: f[3], at: path),
-                    local: held(f[4], at: path),
+                    local: held(f[4], isApart: f[8] == "true", at: path),
                     deletedLocally: f[5] == "-" ? [:] : [path: Int64(f[5])!],
                     listing: f[6] == "-" ? [:] : [path: quoted(f[6])],
                     deletedRecords: f[7] == "-" ? [:] : [path: quoted(f[7])]
                 )
-                return code(plan, at: path) == f[8]
+                return code(plan, at: path) == f[9]
             }
+        }
+    }
+
+    /// Whether a device and a server ever shared a file, by the device's
+    /// record of it there.
+    @Test func recordIsShared() throws {
+        try conform("recordIsShared") { f in
+            var records = LampSyncFileRecords()
+            records.sources["a server", default: .init()].files["Books/study.lamp"] = .init(
+                uploadedDigest: f[1] == "-" ? nil : f[1], installedRevision: f[0] == "-" ? nil : quoted(f[0]),
+                pendingRevision: f[2] == "-" ? nil : quoted(f[2])
+            )
+            return "\(records.hasShared("Books/study.lamp", in: "a server"))" == f[3]
+        }
+    }
+
+    /// What a bundle read back says of a send it counts, by whose record it is.
+    @Test func confirmNamed() throws {
+        try conform("confirmNamed") { f in
+            func revision(_ field: String) -> String? { field == "-" ? nil : quoted(field) }
+            let path = "Books/study.lamp"
+            var records = LampSyncFileRecords(), manifest = LampSyncLibraryManifest()
+            var kept = LampSyncFileRecords.Source()
+            kept.files[path] = .init(
+                uploadedDigest: f[3] == "-" ? nil : f[3], installedRevision: revision(f[2]), pendingRevision: revision(f[4]))
+            if f[0] == "false" { kept.filesOfAnother = [path] }
+            records.sources["a server"] = kept
+            if let member = revision(f[1]) {
+                manifest = try manifest.recordingWrite(path, revision: member, replacing: nil, at: 1)
+            }
+            records.confirmNamed(by: manifest, in: "a server")
+            let after = try #require(records.record(path, in: "a server"))
+            return after.installedRevision == revision(f[5]) && after.uploadedDigest == (f[6] == "-" ? nil : f[6])
+                && after.pendingRevision == revision(f[7])
         }
     }
 

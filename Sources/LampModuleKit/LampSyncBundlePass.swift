@@ -465,6 +465,17 @@ public struct LampSyncBundlePass {
         /// here after it was tombstoned elsewhere would be deleted instead.
         public var savedAt: [String: Int64] = [:]
 
+        /// The files here that only share a name with what this server
+        /// deleted (`LampSyncFileRecords.hasShared`): each stays, and goes up.
+        /// A client that says nothing has every deletion carried out, but for
+        /// files saved since.
+        public var apart: Set<String> = []
+
+        /// Those of them that are replaced whole and never merged, such as an
+        /// installed book. One that differs from a copy on the server nobody
+        /// can call the deleted one is left as it is, and so is that copy.
+        public var replacedWhole: Set<String> = []
+
         public init() {}
     }
 
@@ -645,6 +656,7 @@ public struct LampSyncBundlePass {
         var locals = LampSyncLocalFiles.locals(
             gathered.local, records: records, source: source, savedAt: { gathered.savedAt[$0] }
         )
+        for index in locals.indices { locals[index].isApart = gathered.apart.contains(locals[index].path) }
         let described = Set(gathered.local.map(\.path))
         for path in gathered.heldWithoutAFile.sorted() where !described.contains(path) {
             guard let revision = records.record(path, in: source)?.effectiveRevision else {
@@ -877,11 +889,20 @@ public struct LampSyncBundlePass {
         //    free to merge, publish and record their own agreement.
         var republish: [String: URL] = [:]
         var fetchedRevisions: [String: String] = [:]
+        var unnamed: [String: Found] = [:]
+        // The same as the copy under a deletion that names none. Only the
+        // bytes that were compared are sent over it.
+        var asCompared: Set<String> = []
+        // The copies fetched to merge with from under such a deletion, for where the merge has nothing of its own to add.
+        var toSendBack: [String: URL] = [:]
+        defer { for url in toSendBack.values { try? FileManager.default.removeItem(at: url.deletingLastPathComponent()) } }
         func reconcileGroup(_ paths: [String], label: String) async {
             do {
                 let result = try await reconcile(
                     paths, local: filesByPath, gathered: gathered, listing: listing,
-                    records: &records, staged: &staged, outcome: &outcome
+                    manifest: manifest, records: &records, unnamed: &unnamed,
+                    asCompared: &asCompared, toSendBack: &toSendBack,
+                    staged: &staged, outcome: &outcome
                 )
                 republish.merge(result.republish) { _, merged in merged }
                 fetchedRevisions.merge(result.fetchedRevisions) { _, fetched in fetched }
@@ -915,7 +936,12 @@ public struct LampSyncBundlePass {
             try await library.finishInstalling()
             tookTreesIn = true
             for file in staged {
-                records.recordInstall(file.path, in: source, revision: file.revision, digest: file.digest)
+                if gathered.apart.contains(file.path) {
+                    recordFound(.init(revision: file.revision, digest: file.digest), at: file.path, manifest: manifest,
+                                records: &records, unnamed: &unnamed)
+                } else {
+                    records.recordInstall(file.path, in: source, revision: file.revision, digest: file.digest)
+                }
                 // A merged one is reported as merged, not twice.
                 if !outcome.reconciled.contains(file.path) { outcome.installed.append(file.path) }
             }
@@ -935,6 +961,13 @@ public struct LampSyncBundlePass {
             toPublish[path] = .ifRevision(merge.revision)
             republish[path] = merge.file
         }
+        // It is sent as this device's, and not only named: another device can
+        // be about to clear that copy away, and a file sent again has, on most
+        // servers, a revision of its own that keeps it.
+        for (path, file) in toSendBack where republish[path] == nil && outcome.reconciled.contains(path) {
+            guard tookTreesIn || LampSyncFolderLayout.kind(of: path)?.isTakenInTogether != true else { continue }
+            republish[path] = file
+        }
         for (path, revision) in plan.merge where republish[path] != nil {
             toPublish[path] = .ifRevision(fetchedRevisions[path] ?? revision)
         }
@@ -945,6 +978,7 @@ public struct LampSyncBundlePass {
                 for path in heldBack {
                     toPublish[path] = nil
                     republish[path] = nil
+                    unnamed[path] = nil
                     records.sources[source]?.files[path] = beforeTransfers?[path]
                 }
                 // The held download may have created the source's first record.
@@ -1102,6 +1136,12 @@ public struct LampSyncBundlePass {
                 outcome.failures.append("\(path): its file is not the one that was read")
                 continue
             }
+            // Some are sent from where they live. One replaced since it was
+            // compared would go over a copy it was never compared with.
+            if asCompared.contains(path), digest != filesByPath[path]?.digest {
+                outcome.changedDuringPass.append(path)
+                continue
+            }
             // A PUT that answers without an ETag leaves this client with no
             // revision for a file it has just written. The next pass then
             // finds a revision in the listing where it recorded none, reads
@@ -1150,8 +1190,8 @@ public struct LampSyncBundlePass {
                     // same write every time and is refused every time — which
                     // is what two deck images did, on every pass, for ever.
                     try await settleExistingMedia(
-                        at: path, ours: digest, manifest: manifest,
-                        records: &records, written: written.keys, recovered: &recovered, outcome: &outcome
+                        at: path, ours: digest, manifest: manifest, records: &records, unnamed: &unnamed,
+                        written: written.keys, recovered: &recovered, outcome: &outcome
                     )
                 case .refused:
                     // Another device wrote first; the next pass plans again
@@ -1236,12 +1276,12 @@ public struct LampSyncBundlePass {
         outcome.deferred += waiting.sorted()
         // A folder lists no revisions, so what an earlier pass here sent, and
         // ended before the bundle said, is asked after and named.
-        var unnamed: [String: (sent: String, replaced: String)] = [:]
+        var ownUnnamed: [String: (sent: String, replaced: String)] = [:]
         for (path, record) in recordsAtStart where written[path] == nil && gathered.deletedLocally[path] == nil {
             guard let own = Self.unnamedWrite(record, named: manifest.entry(at: path)) else { continue }
             let found = try? await store.revision(path: path)
             try Task.checkCancellation()
-            if LampSyncConditionalWrite.namesSameRevision(found, own.sent) { unnamed[path] = own }
+            if LampSyncConditionalWrite.namesSameRevision(found, own.sent) { ownUnnamed[path] = own }
         }
         // A listed file with no revision still keeps its tombstone, even
         // when this client skips the fallback read.
@@ -1262,7 +1302,7 @@ public struct LampSyncBundlePass {
                     adopt: adopt, tombstones: {
                         cancelled = try (gathered.cancelledRemovals?() ?? []).union(waiting)
                         return plan.tombstone.filter { !cancelled.contains($0.key) }
-                    }, written: written, recovered: recovered, unnamed: unnamed, listing: listing,
+                    }, written: written, recovered: recovered, ownUnnamed: ownUnnamed, listing: listing,
                     present: present, supersede: plan.supersede,
                     time: time, mergingVersion: mergingVersion, patience: patience,
                     attempts: attempts, contributing: contributing
@@ -1295,13 +1335,26 @@ public struct LampSyncBundlePass {
             !cancelled.contains($0) && snapshot.bundle.manifest.recordsAdeletion(of: $0, notIn: opened.bundle.manifest)
         }.sorted()
         outcome.settled = plan.settled.filter { !cancelled.contains($0) }.sorted()
-        records.confirmRecorded(
-            written.compactMapValues(\.revision), in: source
-        )
+        // Only what the bundle counts, at the revision sent. Another device can
+        // have deleted the file later than the time this write was given, and
+        // one left pending goes up again.
+        records.confirmRecorded(written.compactMapValues(\.revision).filter {
+            snapshot.bundle.manifest.counts($0.key, at: $0.value)
+        }, in: source)
+        records.confirmNamed(by: snapshot.bundle.manifest, in: source)
+        // Found there, and named now. Until the bundle says so, a deletion
+        // it still carries could be of these, and would take them from here.
+        for (path, found) in unnamed
+        where written[path] == nil && snapshot.bundle.manifest.counts(path, at: found.revision) {
+            records.recordInstall(path, in: source, revision: found.revision, digest: found.digest)
+        }
 
         // 7. Only now may the bytes go. Before the bundle named the deletion,
         //    a missing file reads as one nobody has uploaded yet.
-        for (path, revision) in plan.reap.sorted(by: { $0.key < $1.key }) where !cancelled.contains(path) {
+        //    Nor where the bundle counts the file again: another device can
+        //    have put the same bytes back, at the same revision, meanwhile.
+        for (path, revision) in plan.reap.sorted(by: { $0.key < $1.key })
+        where !cancelled.contains(path) && snapshot.bundle.manifest.entry(at: path)?.isMember != true {
             do {
                 try await store.delete(path: path, condition: .ifRevision(revision))
                 // Reaping the server copy says nothing about a local
@@ -1323,7 +1376,8 @@ public struct LampSyncBundlePass {
         for path in Set(outcome.tombstoned).union(outcome.settled) {
             guard case .module = LampSyncLocalDeletion.target(of: path),
                   snapshot.bundle.manifest.entry(at: path)?.isMember != true else { continue }
-            records.forgetRemovedModule(path)
+            // One here now came from elsewhere, and is still that server's.
+            if held.contains(path) { records.forget(path, in: source) } else { records.forgetRemovedModule(path) }
         }
 
         // The bundle is committed. If cancellation interrupts the check,
@@ -1370,7 +1424,7 @@ public struct LampSyncBundlePass {
         tombstones: () throws -> [String: Int64],
         written: [String: (revision: String?, previous: String?)],
         recovered: [String: String?],
-        unnamed: [String: (sent: String, replaced: String)],
+        ownUnnamed: [String: (sent: String, replaced: String)],
         listing: [String: String],
         present: Set<String>,
         supersede: [String: Int64],
@@ -1396,7 +1450,7 @@ public struct LampSyncBundlePass {
                     at: supersede[path].map { max(time, $0 + 1) } ?? time
                 )
             }
-            for (path, own) in unnamed {
+            for (path, own) in ownUnnamed {
                 bundle.manifest = try bundle.manifest.naming(path, sent: own.sent, over: own.replaced, at: time)
             }
             // Checked again against the bundle this attempt merges into, not
@@ -1469,6 +1523,7 @@ public struct LampSyncBundlePass {
         ours digest: String,
         manifest: LampSyncLibraryManifest,
         records: inout LampSyncFileRecords,
+        unnamed: inout [String: Found],
         written: some Sequence<String>,
         recovered: inout [String: String?],
         outcome: inout Outcome
@@ -1480,20 +1535,41 @@ public struct LampSyncBundlePass {
             }
             guard try LampSyncContentRevision.digest(forFileAt: theirs.url) == digest else {
                 outcome.failures.append(
-                    "\(path): a different file is already there, so this one was not sent"
+                    "\(path): \(Self.aDifferentFileIsThere)"
                 )
                 return
             }
-            records.recordUpload(
-                path, in: source, digest: digest, revision: theirs.revision
-            )
-            records.confirmRecorded(
-                theirs.revision.map { [path: $0] } ?? [:], in: source
-            )
+            recordFound(.init(revision: theirs.revision, digest: digest), at: path, manifest: manifest,
+                        records: &records, unnamed: &unnamed)
             if Self.recoversMembership(of: path, manifest: manifest, written: Array(written) + recovered.keys) {
                 recovered[path] = theirs.revision
             }
             outcome.alreadyInStep.append(path)
+        }
+    }
+
+    /// A copy found on the server with what is held here in it.
+    private struct Found {
+        let revision: String?
+        let digest: String?
+    }
+
+    /// Records one. Where the bundle doesn't count the file yet it is kept as
+    /// a send is, `unnamed` until the pass's own bundle is written: a deletion
+    /// there can be of that very copy, and would take what is here if the
+    /// pass ended first. With no revision there is nothing to keep till then.
+    private func recordFound(
+        _ found: Found, at path: String, manifest: LampSyncLibraryManifest,
+        records: inout LampSyncFileRecords, unnamed: inout [String: Found]
+    ) {
+        if manifest.entry(at: path)?.isMember == true, let digest = found.digest {
+            records.recordUpload(path, in: source, digest: digest, revision: found.revision)
+            records.confirmRecorded(found.revision.map { [path: $0] } ?? [:], in: source)
+            return
+        }
+        unnamed[path] = found
+        if let revision = found.revision, let digest = found.digest {
+            records.recordUpload(path, in: source, digest: digest, revision: revision)
         }
     }
 
@@ -1554,8 +1630,11 @@ public struct LampSyncBundlePass {
     private func reconcile(
         _ paths: [String],
         local: [String: LampSyncLocalFile],
-        gathered: Gathered, listing: [String: String],
+        gathered: Gathered, listing: [String: String], manifest: LampSyncLibraryManifest,
         records: inout LampSyncFileRecords,
+        unnamed: inout [String: Found],
+        asCompared: inout Set<String>,
+        toSendBack: inout [String: URL],
         staged: inout [(path: String, revision: String?, digest: String?)],
         outcome: inout Outcome
     ) async throws -> (republish: [String: URL], fetchedRevisions: [String: String]) {
@@ -1573,6 +1652,11 @@ public struct LampSyncBundlePass {
         defer { try? FileManager.default.removeItem(at: scratch) }
         var unchanged: [String] = []
         var ahead: [String: URL] = [:]
+        // Apart from the server's, and it can't be told whether the copy
+        // there is the one that was deleted.
+        func isUnderAnUnnamedDeletion(_ path: String) -> Bool {
+            gathered.apart.contains(path) && manifest.entry(at: path)?.namesACopy == false
+        }
         for (index, path) in paths.enumerated() {
             let url = scratch.appendingPathComponent("\(index)")
             guard let file = try await store.read(path: path, into: url) else { continue }
@@ -1597,12 +1681,14 @@ public struct LampSyncBundlePass {
             ) {
             case .inStep:
                 guard let held = local[path] else { continue }
-                records.recordUpload(
-                    path, in: source, digest: held.digest, revision: file.revision
-                )
-                records.confirmRecorded(
-                    file.revision.map { [path: $0] } ?? [:], in: source
-                )
+                if isUnderAnUnnamedDeletion(path) {
+                    // Not this device's copy until it is sent from here.
+                    ahead[path] = held.url
+                    asCompared.insert(path)
+                    continue
+                }
+                recordFound(.init(revision: file.revision, digest: held.digest), at: path, manifest: manifest,
+                            records: &records, unnamed: &unnamed)
                 unchanged.append(path)
             case .ours:
                 // The server holds what this client sent, so only this side
@@ -1620,6 +1706,10 @@ public struct LampSyncBundlePass {
                     outcome.reconciled.append(path)
                     continue
                 }
+                if gathered.replacedWhole.contains(path), isUnderAnUnnamedDeletion(path) {
+                    outcome.failures.append("\(path): \(Self.aDifferentFileIsThere)")
+                    continue
+                }
                 gathered.takingTheirs?(path, file.revision)
                 downloaded[path] = file.url
                 digests[path] = fetched
@@ -1627,6 +1717,14 @@ public struct LampSyncBundlePass {
         }
         outcome.alreadyInStep.append(contentsOf: unchanged)
         guard !downloaded.isEmpty else { return (ahead, fetchedRevisions) }
+        // One that can't be kept isn't sent, and the next pass compares it
+        // again. Nor is one that came without its revision: the one listed
+        // can be of another copy.
+        for (path, file) in downloaded where isUnderAnUnnamedDeletion(path) && fetchedRevisions[path] != nil {
+            guard let folder = try? LampSyncScratchFile.folder() else { continue }
+            toSendBack[path] = folder.appendingPathComponent("body")
+            try? FileManager.default.copyItem(at: file, to: folder.appendingPathComponent("body"))
+        }
         // A merge always has a local copy. Withholding a failed merge
         // would also hide its pending edits from every following pass. A
         // deck's file here can be another deck's, though, whose edits must
@@ -1653,6 +1751,11 @@ public struct LampSyncBundlePass {
         for path in downloaded.keys {
             let takenTogether = LampSyncFolderLayout.kind(of: path)?.isTakenInTogether == true
             if Self.recordsMergedInstall(takenTogether: takenTogether, reconciled: true, treeIn: false) {
+                if gathered.apart.contains(path) {
+                    recordFound(.init(revision: fetchedRevisions[path], digest: digests[path]), at: path, manifest: manifest,
+                                records: &records, unnamed: &unnamed)
+                    continue
+                }
                 records.recordInstall(path, in: source, revision: fetchedRevisions[path], digest: digests[path])
             } else {
                 staged.append((path, fetchedRevisions[path], digests[path]))
@@ -1661,6 +1764,8 @@ public struct LampSyncBundlePass {
         outcome.reconciled.append(contentsOf: downloaded.keys)
         return (republish.merging(ahead) { merged, _ in merged }, fetchedRevisions)
     }
+
+    private static let aDifferentFileIsThere = "a different file is already there, so this one was not sent"
 
     /// Whether a merged path's install is recorded: only once the library
     /// has merged it, and for a file of a tree taken in together, once the

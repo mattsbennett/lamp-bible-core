@@ -39,7 +39,8 @@ the later time, so a version saved there in between goes with it.
 
 A file deleted for one server can come down from another before the first is
 told. What happens at the first then depends on what the file is. An installed
-one, such as a book, is deleted there. A document and its marks stay, because a
+one, such as a book, is deleted there, and the other server's copy goes up in its
+place at the next pass (0215). A document and its marks stay, because a
 document held here could be that server's own. So does a notes or writing module
 once it is editable here, which counts as making it. A highlight set
 stays if it was saved after the removal. One saved before is deleted there, unless
@@ -103,10 +104,8 @@ version sent, so one deleted here comes back once. One deleted there goes up
 again once from here, and so does the deck of a writing deleted there, which
 then stays with no writing.
 
-A whole file here, other than a presentation, isn't asked whether it was ever
-that server's. One deleted there, such as a book or a source, takes the file
-here at the same path, though the two never shared it, unless that is dated
-later.
+Any other whole file is asked the same of a deletion heard from a server: it goes
+only if the two shared it (0215).
 
 An iPhone's old store doesn't say where it heard of a deletion. Those of notes,
 writings and highlights are named for the server it last finished a sync with,

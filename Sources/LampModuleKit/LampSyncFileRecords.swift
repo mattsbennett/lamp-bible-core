@@ -60,6 +60,18 @@ public struct LampSyncFileRecords: Codable, Equatable, Sendable {
         /// The revision to plan against: a pending write is the newest thing
         /// this client knows, even though no manifest names it.
         public var effectiveRevision: String? { pendingRevision ?? installedRevision }
+
+        /// The server gave this device the file, or took it from here. A
+        /// digest without a revision counts: a download can be answered with
+        /// none, and one kept over a change of path or of store lost its own.
+        ///
+        /// An upload that no bundle has named does not. Where a revision is a
+        /// digest of the bytes, a copy sent over a deletion of the same bytes
+        /// would be taken for the one deleted.
+        /// (`Verification/SyncMerge.lean`: `recordIsShared`.)
+        fileprivate var isShared: Bool {
+            installedRevision != nil || (uploadedDigest != nil && pendingRevision == nil)
+        }
     }
 
     /// One sync source's records.
@@ -133,6 +145,18 @@ public struct LampSyncFileRecords: Codable, Equatable, Sendable {
             let (stored, record) = source.files[index]
             return LampExactID.same(stored, path) && record.uploadedDigest == digest
         }
+    }
+
+    /// Whether the server at `source` gave this device the file at `path`, or
+    /// took it from here. Only then is a deletion there of the file here; any
+    /// other is a different file under the same name, which stays. By the
+    /// exact path, and not where the records there are another account's.
+    ///
+    /// Ask it of the records as they were before a pass began. The pass
+    /// writes down what it exchanges as it goes.
+    public func hasShared(_ path: String, in source: String) -> Bool {
+        guard let index = sources.index(forKey: source), LampExactID.same(sources[index].key, source) else { return false }
+        return sources[index].value.speaks(for: path) && sources[index].value.files[path]?.isShared == true
     }
 
     /// Every server known to have had the file at `path` from here, or to have
@@ -341,6 +365,20 @@ public struct LampSyncFileRecords: Codable, Equatable, Sendable {
             record.installedRevision = revision
             record.pendingRevision = nil
             sources[source]?.files[path] = record
+        }
+    }
+
+    /// The same of every write a `manifest` names: one a pass sent before it
+    /// was cut off is named by the next to find it there, on any device.
+    /// Left pending, it would never count as shared, and a deletion made
+    /// elsewhere would not reach it here. Not one that is another account's:
+    /// this manifest is of other files, whatever revisions they have.
+    mutating func confirmNamed(by manifest: LampSyncLibraryManifest, in source: String) {
+        for (path, record) in sources[source]?.files ?? [:] {
+            guard sources[source]?.speaks(for: path) == true,
+                  let pending = record.pendingRevision, let entry = manifest.entry(at: path), entry.isMember,
+                  LampExactID.same(entry.path, path), LampSyncConditionalWrite.namesSameRevision(entry.revision, pending) else { continue }
+            confirmRecorded([path: pending], in: source)
         }
     }
 

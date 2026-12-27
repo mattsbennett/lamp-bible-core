@@ -1590,8 +1590,9 @@ struct LampSyncDocumentPassTests {
         }
     }
 
+    /// Nothing says that they were ever shared, so both come back, once.
     @Test(arguments: [false, true])
-    func unreadableRecordsDateOnlyADocumentMadeAgainAndItsMarks(madeAgain: Bool) async throws {
+    func withRecordsUnreadableADocumentAndItsMarksComeBackOnce(madeAgain: Bool) async throws {
         try await withClients { a, b, store in
             let marks = try LampSyncFolderLayout.writingReviewPath(writingID: "w", document: "outline.md")
             try LampWritingReviewStore(rootURL: b.library.rootURL).save(
@@ -1614,10 +1615,17 @@ struct LampSyncDocumentPassTests {
             try Data("broken".utf8).write(to: LampSyncFileRecords.url(inLibraryAt: a.library.rootURL))
 
             _ = try await a.pass()
-            #expect(a.lastOutcome?.deletedLocally.contains(path) == !madeAgain)
-            #expect(a.lastOutcome?.deletedLocally.contains(marks) == !madeAgain)
-            #expect((store.body(at: path) != nil) == madeAgain)
-            #expect((store.body(at: marks) != nil) == madeAgain)
+            #expect(a.lastOutcome?.deletedLocally == [])
+            for kept in [path, marks] { #expect(store.body(at: kept) != nil) }
+            _ = try await a.pass()
+            #expect(a.lastOutcome?.uploaded == [] && a.lastOutcome?.deletedLocally == [])
+
+            _ = try await b.pass()
+            try remove(b, at: deletion + 10_000)
+            for client in [b, a] { _ = try await client.pass() }
+            let taken = a.lastOutcome?.deletedLocally ?? []
+            #expect(taken.contains(path) && taken.contains(marks))
+            for gone in [path, marks] { #expect(store.body(at: gone) == nil) }
         }
     }
 

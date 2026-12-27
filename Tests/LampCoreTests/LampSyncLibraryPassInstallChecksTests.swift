@@ -670,7 +670,8 @@ struct LampSyncLibraryPassInstallChecksTests {
         _ = try await client.pass(syncsWorkspaceFiles: true)
         try #require(client.lastOutcome?.written?.bundle.manifest.entry(at: path)?.deletedAt == deletion)
 
-        // No upload record exists for this file. Only the gather knows its bytes.
+        // The record of this file says nothing of its bytes. Only the gather knows them.
+        try client.noteShared(path)
         let folder = root.appendingPathComponent(writing, isDirectory: true)
         let file = folder.appendingPathComponent("context/map.pdf")
         try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
@@ -2060,6 +2061,14 @@ struct LampSyncLibraryPassInstallChecksTests {
             LampSyncFileRecords.load(fromLibraryAt: library.rootURL).record(path, in: source)
         }
 
+        /// As a pass leaves a file it sent or took: the server and this
+        /// device have shared it, so a deletion there is of the one here.
+        func noteShared(_ path: String) throws {
+            var records = LampSyncFileRecords.load(fromLibraryAt: library.rootURL)
+            records.recordInstall(path, in: source, revision: "r", digest: nil)
+            try records.save(toLibraryAt: library.rootURL)
+        }
+
         func expectQuietPass() async throws {
             #expect(try await pass().isEmpty)
             #expect(lastOutcome?.uploaded.isEmpty == true)
@@ -2133,9 +2142,12 @@ struct LampSyncLibraryPassInstallChecksTests {
     class MemoryStore: LampSyncRemoteStore, @unchecked Sendable {
         private let lock = NSLock()
         private let listsRevisions: Bool
+        /// As in a folder, where a revision is a digest of the bytes.
+        private let revisionsAreDigests: Bool
 
-        init(listsRevisions: Bool = true) {
+        init(listsRevisions: Bool = true, revisionsAreDigests: Bool = false) {
             self.listsRevisions = listsRevisions
+            self.revisionsAreDigests = revisionsAreDigests
         }
 
         func seed(_ bundle: LampSyncSettingsBundle) async throws {
@@ -2164,7 +2176,7 @@ struct LampSyncLibraryPassInstallChecksTests {
 
         /// Another server holding the same files at the same revisions.
         func copy() -> MemoryStore {
-            let copy = MemoryStore(listsRevisions: listsRevisions)
+            let copy = MemoryStore(listsRevisions: listsRevisions, revisionsAreDigests: revisionsAreDigests)
             lock.withLock { (copy.bodies, copy.revisions, copy.counter) = (bodies, revisions, counter) }
             return copy
         }
@@ -2248,7 +2260,7 @@ struct LampSyncLibraryPassInstallChecksTests {
                 }
                 counter += 1
                 bodies[path] = data
-                revisions[path] = "\"\(counter)\""
+                revisions[path] = "\"\(revisionsAreDigests ? LampSyncContentRevision.digest(for: data) : "\(counter)")\""
                 return revisions[path]
             }
         }

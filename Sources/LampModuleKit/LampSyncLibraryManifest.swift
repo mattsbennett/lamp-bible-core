@@ -37,6 +37,9 @@ public struct LampSyncLibraryManifest: Codable, Equatable, Sendable {
             return presentSince > deletedAt
         }
 
+        /// Whether it says which copy it is of, and so which its deletion was.
+        var namesACopy: Bool { revision != nil || deletedRevision != nil }
+
         /// Whether a file on the server at `revision` is the one this
         /// entry's deletion was of, or the write it recorded before that.
         /// A tombstone with neither recorded matches any copy.
@@ -196,6 +199,13 @@ public struct LampSyncLibraryManifest: Codable, Equatable, Sendable {
         guard let entry = entry(at: path), entry.isMember,
               LampSyncConditionalWrite.namesSameRevision(entry.revision, replaced) else { return self }
         return try recordingWrite(path, revision: sent, replacing: replaced, at: time)
+    }
+
+    /// Whether the file at `path` is a member at `revision`, or at any where
+    /// the server named none.
+    func counts(_ path: String, at revision: String?) -> Bool {
+        guard let entry = entries[path], entry.isMember else { return false }
+        return revision == nil || LampSyncConditionalWrite.namesSameRevision(entry.revision, revision)
     }
 
     /// Records a deletion at `time` of the copy at `revision`, the one this
