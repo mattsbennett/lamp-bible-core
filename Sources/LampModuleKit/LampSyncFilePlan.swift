@@ -324,8 +324,7 @@ public enum LampSyncFilePlan {
     /// from the manifest, so evicted iCloud files are never read just to be
     /// compared. Only a file the manifest doesn't record as a member, one
     /// dropped in or put back, is asked for its revision, which on the
-    /// folder provider reads that one file. A pass also asks after a member
-    /// the manifest may be behind on (`asksBehindTheManifest`).
+    /// folder provider reads that one file.
     public static func listing(
         in store: any LampSyncRemoteStore,
         manifest: LampSyncLibraryManifest
@@ -343,23 +342,12 @@ public enum LampSyncFilePlan {
     ///   folder store is a read of the body — and a read that fails would
     ///   take the pass with it, before it could report why the path was
     ///   refused.
-    /// - Parameter doubting: whether to ask the store after a member all the
-    ///   same, given the revision the manifest names (`asksBehindTheManifest`).
-    /// - Returns: with the rest, `named`, the revision the manifest names of
-    ///   each member the listing gave none for, and `asked`, the revisions
-    ///   the store then gave.
     static func listingAndFolders(
         in store: any LampSyncRemoteStore,
         manifest: LampSyncLibraryManifest,
-        skippingRevisionFor isSkipped: (String, LampSyncFileKind) -> Bool = { _, _ in false },
-        doubting: (String, String) -> Bool = { _, _ in false }
-    ) async throws -> (
-        listing: [String: String], folders: Set<String>, found: Set<String>,
-        named: [String: String], asked: [String: String]
-    ) {
+        skippingRevisionFor isSkipped: (String, LampSyncFileKind) -> Bool = { _, _ in false }
+    ) async throws -> (listing: [String: String], folders: Set<String>, found: Set<String>) {
         var listing: [String: String] = [:]
-        var named: [String: String] = [:]
-        var asked: [String: String] = [:]
         var folders = Set<String>()
         var found = Set<String>()
         for directory in LampSyncFolderLayout.listedDirectories {
@@ -371,37 +359,14 @@ public enum LampSyncFilePlan {
                 found.insert(path)
                 let entry = manifest.entry(at: path)
                 let recorded = entry?.isMember == true ? entry?.revision : nil
-                if let revision = item.revision {
+                if let revision = item.revision ?? recorded {
                     listing[path] = revision
-                } else if let recorded {
-                    named[path] = recorded
-                    if !isSkipped(path, kind), doubting(path, recorded) {
-                        // One that can't be read now is planned on the
-                        // manifest's word, and fails alone if it is to move.
-                        asked[path] = try? await store.revision(path: path)
-                        try Task.checkCancellation()
-                    }
-                    listing[path] = asked[path] ?? recorded
                 } else if !isSkipped(path, kind), let revision = try await store.revision(path: path) {
                     listing[path] = revision
                 }
             }
         }
-        return (listing, folders, found, named, asked)
-    }
-
-    /// Whether a member whose listing gives no revision is asked after, though
-    /// the manifest names one: a pass sends a file and then says so in the
-    /// bundle, and one that ended in between left the manifest behind. This
-    /// client's record then has a write waiting to be named (`pending`). Or
-    /// its copy is about to go up over the revision named (`recorded`), and
-    /// would be refused on every pass if that is not the one there.
-    ///
-    /// Never where nothing changed, so a settled pass opens no file.
-    /// (`Verification/SyncMerge.lean`: `asksBehindTheManifest`.)
-    static func asksBehindTheManifest(pending: String?, recorded: String?, changed: Bool, named: String) -> Bool {
-        if let pending, !LampSyncConditionalWrite.namesSameRevision(pending, named) { return true }
-        return changed && LampSyncConditionalWrite.namesSameRevision(recorded, named)
+        return (listing, folders, found)
     }
 }
 

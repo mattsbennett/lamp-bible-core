@@ -109,8 +109,8 @@ struct SyncModelConformanceTests {
         "guardedETagCondition", "cancellableRunTrace", "backendTransition",
         "selectedCandidateIndex", "moduleFolderListing", "initialSync",
         "mediaBatchComplete", "referencedMediaPhaseComplete", "macHighlightAllowsPublish", "archiveCaptureChoice",
-        "sameColumn", "manifestMerge", "recordWrite", "nameFound", "adoptFile", "pruneTombstone",
-        "filePlanAction", "fetchModulePicture", "installedModuleSavedAt", "prefersLocalInstall", "deleteTarget", "deckFileAction", "deckConflict", "deckSave", "listedRevision", "asksBehindTheManifest", "manifestIsBehind", "fetchedAgain", "recordsAdeletion",
+        "sameColumn", "manifestMerge", "recordWrite", "nameOwnWrite", "adoptFile", "pruneTombstone",
+        "filePlanAction", "fetchModulePicture", "installedModuleSavedAt", "prefersLocalInstall", "deleteTarget", "deckFileAction", "deckConflict", "deckSave", "listedRevision", "ownWriteIsUnnamed", "fetchedAgain", "recordsAdeletion",
         "reviewWording", "reviewRouting", "reviewFate",
         "deletionNotCarriedOut", "settingsUpdate", "bundlePathHolds", "directoryWrite",
         "directoryDelete", "emptyBundlePath", "versionMerges", "settingsWrite", "versionMerge",
@@ -1387,9 +1387,9 @@ struct SyncModelConformanceTests {
             )
             return entryCode(recorded.entry(at: path)) == f[3]
         }
-        try conform("nameFound") { f in
+        try conform("nameOwnWrite") { f in
             let named = try manifest(holding: f[0], at: path).naming(
-                path, found: quoted("4"), over: quoted(f[1]), at: Int64(f[2])!
+                path, sent: quoted("4"), over: quoted(f[1]), at: Int64(f[2])!
             )
             return entryCode(named.entry(at: path)) == f[3]
         }
@@ -2314,26 +2314,27 @@ struct SyncModelConformanceTests {
             case "tombstone:2": "1:2:5:-"
             default: "-"
             }
-            let listing = try await LampSyncFilePlan.listingAndFolders(
-                in: store, manifest: manifest(holding: state, at: path), doubting: { _, _ in f[3] == "true" }
-            ).listing
+            let listing = try await LampSyncFilePlan.listing(in: store, manifest: manifest(holding: state, at: path))
             let revision = listing[path].map(LampSyncConditionalWrite.token(for:)) ?? "-"
-            #expect(revision == f[4] && store.asked == (f[5] == "true"), "listedRevision \(f.joined(separator: " "))")
+            #expect(revision == f[3] && store.asked == (f[4] == "true"), "listedRevision \(f.joined(separator: " "))")
         }
     }
 
     @Test func manifestLeftBehind() throws {
         func revision(_ field: String) -> String? { field == "-" ? nil : quoted(field) }
-        try conform("asksBehindTheManifest") { f in
-            LampSyncFilePlan.asksBehindTheManifest(
-                pending: revision(f[0]), recorded: revision(f[1]), changed: f[2] == "true", named: quoted("1")
-            ) == (f[3] == "true")
+        let named = try manifest(holding: "5:1:-:-", at: "Notes/notes.lamp").entry(at: "Notes/notes.lamp")
+        try #require(named?.revision == quoted("1"))
+        try conform("ownWriteIsUnnamed") { f in
+            var record = LampSyncFileRecords.Record()
+            (record.uploadedDigest, record.pendingRevision, record.installedRevision)
+                = (f[0] == "-" ? nil : f[0], revision(f[0]), revision(f[1]))
+            let own = f[3] == "true" ? nil : LampSyncBundlePass.unnamedWrite(record, named: named)
+            return (own != nil && own?.sent == revision(f[2])) == (f[4] == "true")
         }
-        try conform("manifestIsBehind") { f in
-            LampSyncBundlePass.manifestIsBehind(
-                named: quoted("1"), found: revision(f[0]), held: revision(f[1]), deletedHere: f[2] == "true"
-            ) == (f[3] == "true")
-        }
+        // A server's revision says nothing of what was sent.
+        var record = LampSyncFileRecords.Record()
+        (record.uploadedDigest, record.pendingRevision, record.installedRevision) = ("sent", quoted("2"), quoted("1"))
+        #expect(LampSyncBundlePass.unnamedWrite(record, named: named) == nil)
     }
 
     /// A fetch of bytes this client's own records name at the revision being

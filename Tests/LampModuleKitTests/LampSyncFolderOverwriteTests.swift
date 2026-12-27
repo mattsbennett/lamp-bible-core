@@ -8,51 +8,19 @@ import Testing
 struct LampSyncFolderOverwriteTests {
     private static let path = "Highlights/mine.lamp"
 
-    /// How the pass that sent the file ended: stopped, so its records were
-    /// saved, or killed, so they are the ones it began with.
-    enum Ending: CaseIterable { case stopped, killed }
-
-    @Test(arguments: Ending.allCases)
-    func aFileSentBeforeThePassEndedReachesTheOtherDevice(ending: Ending) async throws {
+    /// The device that sent it names it at its next pass. A settled pass asks
+    /// nothing.
+    @Test func aFileSentBeforeThePassEndedReachesTheOtherDevice() async throws {
         let shared = try Shared()
         defer { shared.remove() }
-        let mac = try shared.device("Mac"), phone = try shared.device("phone")
-        try await shared.agree(mac, phone, on: "one")
+        let (mac, phone) = try await shared.withAnUnnamedWrite()
 
-        try mac.edit("one two")
-        await mac.passEndingBeforeTheBundle(ending)
-        #expect(try shared.file() == "one two")
-
-        let settling = try await mac.pass()
-        #expect(settling.failures.isEmpty)
-        #expect(settling.installed.isEmpty, "its own file is no news to it")
+        #expect(try await mac.pass().failures.isEmpty)
         #expect(try shared.namedRevision() == shared.revision())
         #expect(mac.records.record(Self.path, in: mac.source)?.pendingRevision == nil)
 
-        let fetching = try await phone.pass()
-        #expect(fetching.installed == [Self.path])
+        #expect(try await phone.pass().installed == [Self.path])
         #expect(try phone.held() == "one two")
-        try await shared.expectNothingLeftToDo(mac, phone)
-    }
-
-    @Test(arguments: Ending.allCases)
-    func anEditOnTheOtherDeviceIsMergedThoughTheFirstNeverComesBack(ending: Ending) async throws {
-        let shared = try Shared()
-        defer { shared.remove() }
-        let mac = try shared.device("Mac"), phone = try shared.device("phone")
-        try await shared.agree(mac, phone, on: "one")
-        try mac.edit("one two")
-        await mac.passEndingBeforeTheBundle(ending)
-
-        try phone.edit("one three")
-        let merging = try await phone.pass()
-        #expect(merging.failures.isEmpty)
-        #expect(try shared.file() == "one three + one two")
-        #expect(try shared.namedRevision() == shared.revision())
-
-        _ = try await mac.pass()
-        #expect(try mac.held() == shared.file())
-        #expect(try mac.held()?.contains("one three") == true)
         try await shared.expectNothingLeftToDo(mac, phone)
     }
 
@@ -60,91 +28,70 @@ struct LampSyncFolderOverwriteTests {
     @Test func aSlowClockStillNamesTheFile() async throws {
         let shared = try Shared()
         defer { shared.remove() }
-        let mac = try shared.device("Mac", clock: 9_000), phone = try shared.device("phone", clock: 1_000)
-        try await shared.agree(mac, phone, on: "one")
+        let mac = try shared.device("Mac", clock: 1_000), phone = try shared.device("phone", clock: 9_000)
+        try await shared.agree(phone, mac, on: "one")
         try mac.edit("one two")
-        await mac.passEndingBeforeTheBundle(.stopped)
-
-        try phone.edit("one three")
-        _ = try await phone.pass()
-        #expect(try shared.namedRevision() == shared.revision())
+        await mac.passEndingBeforeTheBundle()
         _ = try await mac.pass()
-        #expect(try mac.held() == "one three + one two")
-        try await shared.expectNothingLeftToDo(mac, phone)
-    }
-
-    /// Both edits come out the same, so nothing goes up, and the bundle would
-    /// never have been put right by a write.
-    @Test func theSameEditMadeOnBothIsNamedWithoutAWrite() async throws {
-        let shared = try Shared()
-        defer { shared.remove() }
-        let mac = try shared.device("Mac"), phone = try shared.device("phone")
-        try await shared.agree(mac, phone, on: "one")
-        try mac.edit("one two")
-        await mac.passEndingBeforeTheBundle(.stopped)
-
-        try phone.edit("one two")
-        let outcome = try await phone.pass()
-        #expect(outcome.uploaded.isEmpty && outcome.failures.isEmpty)
         #expect(try shared.namedRevision() == shared.revision())
-        try await shared.expectNothingLeftToDo(mac, phone)
     }
 
-    /// The file sent may have been replaced since, by a device whose own pass
-    /// ended the same way.
-    @Test func aThirdDevicesOverwriteOfItIsTakenOnce() async throws {
+    /// Anything else in the folder is another device's, or an older copy that
+    /// its bundle came before.
+    @Test(arguments: ["one", "one three"])
+    func anotherCopyThereIsNotNamed(copy: String) async throws {
         let shared = try Shared()
         defer { shared.remove() }
-        let mac = try shared.device("Mac"), phone = try shared.device("phone")
-        try await shared.agree(mac, phone, on: "one")
-        try mac.edit("one two")
-        await mac.passEndingBeforeTheBundle(.stopped)
-        try phone.edit("one three")
-        await phone.passEndingBeforeTheBundle(.stopped)
-        #expect(try shared.file() == "one three + one two")
-
-        let taking = try await mac.pass()
-        #expect(taking.installed == [Self.path])
-        #expect(try shared.namedRevision() == shared.revision())
-        try await shared.expectNothingLeftToDo(mac, phone)
-    }
-
-    /// Behind the bundle itself, a device takes the file without asking after
-    /// it, and finds one the bundle doesn't name.
-    @Test(arguments: [nil, "one two three"])
-    func aDeviceBehindTheBundleNamesWhatItFinds(edit: String?) async throws {
-        let shared = try Shared()
-        defer { shared.remove() }
-        let mac = try shared.device("Mac"), phone = try shared.device("phone")
-        try await shared.agree(mac, phone, on: "one")
-        try mac.edit("one two")
+        let (mac, _) = try await shared.withAnUnnamedWrite()
+        let named = try shared.namedRevision()
+        try shared.replace(with: copy)
         _ = try await mac.pass()
-        try mac.edit("one two three")
-        await mac.passEndingBeforeTheBundle(.stopped)
-
-        if let edit { try phone.edit(edit) }
-        let outcome = try await phone.pass()
-        #expect(outcome.uploaded.isEmpty && outcome.failures.isEmpty)
-        #expect(try phone.held() == "one two three")
-        #expect(try shared.namedRevision() == shared.revision())
-        try await shared.expectNothingLeftToDo(mac, phone)
+        #expect(try shared.namedRevision() == named)
     }
 
-    /// Deleted where it was sent from, the copy sent is the one that goes.
-    @Test func aFileDeletedAfterThePassEndedStaysDeleted() async throws {
+    /// The bundle there moved on, and its file is still to arrive.
+    @Test func aWriteIsNotNamedOverANewerOne() async throws {
         let shared = try Shared()
         defer { shared.remove() }
-        let mac = try shared.device("Mac"), phone = try shared.device("phone")
-        try await shared.agree(mac, phone, on: "one")
-        try mac.edit("one two")
-        await mac.passEndingBeforeTheBundle(.stopped)
+        let (mac, _) = try await shared.withAnUnnamedWrite()
+        let newer = try await shared.nameElsewhere("one two three", at: 5_000)
+        _ = try await mac.pass()
+        #expect(try shared.namedRevision() == newer)
+    }
 
-        let deleting = try await mac.pass(deletingAt: mac.now())
-        #expect(deleting.failures.isEmpty)
-        #expect(try shared.file() == nil)
-        let following = try await phone.pass()
-        #expect(following.deletedLocally == [Self.path])
-        #expect(try shared.file() == nil)
+    /// Nor where another device names one as this pass goes.
+    @Test func aWriteNamedMeanwhileStands() async throws {
+        let shared = try Shared()
+        defer { shared.remove() }
+        let (mac, _) = try await shared.withAnUnnamedWrite()
+        var newer: String?
+        mac.store.beforeTheBundle = { newer = try await shared.nameElsewhere("one two three", at: 5_000) }
+        _ = try await mac.pass()
+        #expect(newer != nil)
+        #expect(try shared.namedRevision() == newer)
+    }
+
+    /// Deleted here since, it isn't named again.
+    @Test func aWriteDeletedSinceIsNotNamed() async throws {
+        let shared = try Shared()
+        defer { shared.remove() }
+        let (mac, _) = try await shared.withAnUnnamedWrite()
+        _ = try await mac.pass(deletingAt: mac.now())
+        #expect(try shared.namedEntry()?.isMember == false)
+    }
+
+    /// Deleted here since, and changed by another device whose write the bundle
+    /// names as newer: that file stays.
+    @Test func aDeletionTakesNoNewerFile() async throws {
+        let shared = try Shared()
+        defer { shared.remove() }
+        let (mac, _) = try await shared.withAnUnnamedWrite()
+        let deleted = mac.now()
+        try shared.replace(with: "one two three")
+        mac.store.beforeTheBundle = { _ = try await shared.nameElsewhere("one two three", at: 5_000) }
+        _ = try await mac.pass(deletingAt: deleted)
+        #expect(try shared.file() == "one two three")
+        #expect(try shared.namedRevision() == shared.revision())
     }
 
     /// Two devices, their folder, and what each has of one file.
@@ -172,6 +119,32 @@ struct LampSyncFolderOverwriteTests {
             try await expectNothingLeftToDo(first, second)
         }
 
+        /// Two devices that agreed on a file, one of which has since sent
+        /// "one two" and named it nowhere.
+        func withAnUnnamedWrite() async throws -> (mac: Device, phone: Device) {
+            let mac = try device("Mac"), phone = try device("phone")
+            try await agree(mac, phone, on: "one")
+            try mac.edit("one two")
+            await mac.passEndingBeforeTheBundle()
+            try #require(try file() == "one two")
+            return (mac, phone)
+        }
+
+        func replace(with text: String) throws {
+            try Data(text.utf8).write(to: folder.appendingPathComponent(LampSyncFolderOverwriteTests.path))
+        }
+
+        /// A third device's bundle, naming its own copy of the file.
+        func nameElsewhere(_ text: String, at time: Int64) async throws -> String {
+            let revision = LampSyncDirectoryStore.revision(forDigest: LampSyncContentRevision.digest(for: Data(text.utf8)))
+            _ = try await LampSyncSettingsStore.update(in: LampSyncDirectoryStore(root: folder)) { bundle in
+                bundle.manifest = try bundle.manifest.recordingWrite(
+                    LampSyncFolderOverwriteTests.path, revision: revision, replacing: nil, at: time
+                )
+            }
+            return revision
+        }
+
         func file() throws -> String? {
             let url = folder.appendingPathComponent(LampSyncFolderOverwriteTests.path)
             guard FileManager.default.fileExists(atPath: url.path) else { return nil }
@@ -182,10 +155,12 @@ struct LampSyncFolderOverwriteTests {
             try file().map { LampSyncDirectoryStore.revision(forDigest: LampSyncContentRevision.digest(for: Data($0.utf8))) }
         }
 
-        func namedRevision() throws -> String? {
+        func namedRevision() throws -> String? { try namedEntry()?.revision }
+
+        func namedEntry() throws -> LampSyncLibraryManifest.Entry? {
             let bundle = try Data(contentsOf: folder.appendingPathComponent(LampSyncFolderLayout.bundlePath))
             return try LampSyncSettingsBundle.decode(bundle).manifest
-                .entry(at: LampSyncFolderOverwriteTests.path)?.revision
+                .entry(at: LampSyncFolderOverwriteTests.path)
         }
 
         /// A settled pass moves nothing, and opens no file but the bundle.
@@ -248,12 +223,11 @@ struct LampSyncFolderOverwriteTests {
             ).run(gathering: { gathered }, records: &records)
         }
 
-        func passEndingBeforeTheBundle(_ ending: Ending) async {
-            let before = records
+        /// Stopped once the file went up.
+        func passEndingBeforeTheBundle() async {
             store.refusesTheBundle = true
             await #expect(throws: Ended.self) { try await pass() }
             store.refusesTheBundle = false
-            if ending == .killed { records = before }
         }
     }
 
@@ -284,6 +258,8 @@ struct LampSyncFolderOverwriteTests {
         let folder: LampSyncDirectoryStore
         var opened: [String] = []
         var refusesTheBundle = false
+        /// Runs once, as the bundle is about to be written.
+        var beforeTheBundle: (() async throws -> Void)?
 
         init(folder: LampSyncDirectoryStore) { self.folder = folder }
 
@@ -309,7 +285,12 @@ struct LampSyncFolderOverwriteTests {
         }
 
         func write(_ data: Data, to path: String, condition: LampSyncWriteCondition) async throws -> String? {
-            if refusesTheBundle, path == LampSyncFolderLayout.bundlePath { throw Ended() }
+            if path == LampSyncFolderLayout.bundlePath {
+                if refusesTheBundle { throw Ended() }
+                let before = beforeTheBundle
+                beforeTheBundle = nil
+                try await before?()
+            }
             return try await folder.write(data, to: path, condition: condition)
         }
 

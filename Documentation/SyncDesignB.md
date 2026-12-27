@@ -189,14 +189,13 @@ know, and the next pass on any device adopts them. Lean:
 
 **Change detection** compares the listed revision with `lastRevision`. On WebDAV
 the listing's ETags are the truth. On the folder provider, `listing` takes a
-member's revision from the manifest, so evicted files are never read. A
+member's revision from the manifest, so evicted files are never read. Only a
 file the manifest doesn't record as a member is asked for its revision: one
-dropped in, or one put back. So is a member the manifest may be behind on, as
-after a pass that overwrote it and ended before the bundle said so: one this
-device has a write waiting for, or an edit about to go up over the revision
-named. The revision found is then named in that pass, so every other device
-fetches the file. On the folder provider each of these reads covers one file,
-and a settled pass makes none. Lean: `asksBehindTheManifest`, `nameFound`.
+dropped in, or one put back. On the folder provider that read covers one file.
+A pass that overwrote a file there and ended before the bundle said so is found
+by the device that sent it: its next pass asks for the file, and names it where
+it is exactly what was sent and the bundle still names the copy replaced. Until
+then no other device fetches it. Lean: `ownWriteIsUnnamed`, `nameOwnWrite`.
 
 **`changedSinceUpload`.** After a merged download, record the digest of
 your own export when the file accounts for every row you hold, its module
