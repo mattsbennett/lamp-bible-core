@@ -2327,6 +2327,8 @@ public struct LampSyncLibrarySide: LampSyncSourceLibrary {
     private func removeDocument(
         _ path: String, agreedDigest: String?
     ) throws {
+        // The pass can have been told to stop while this waited its turn.
+        try Task.checkCancellation()
         let store = LampWritingDocumentStore(rootURL: documentsRoot)
         _ = try store.removeDocument(
             path: path, agreedDigest: agreedDigest, localDevice: deviceName, notify: receiver?.didPublish

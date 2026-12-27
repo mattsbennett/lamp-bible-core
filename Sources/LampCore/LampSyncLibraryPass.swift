@@ -869,6 +869,8 @@ public struct LampSyncLibraryPass {
                 let bundle = snapshot.bundle
                 if case .client(let part) = settings {
                     try await part.receive(snapshot)
+                    // Told to stop as it prepared, it takes in no deletion.
+                    try Task.checkCancellation()
                     receivedVersions = Set(snapshot.versions.map(\.revision))
                 }
                 manifest = bundle.manifest

@@ -110,9 +110,17 @@ struct LampSyncCancelledPassTests {
         }
     }
 
+    private struct OnReceive: LampSyncLibraryPass.SettingsPart {
+        let act: @MainActor () -> Void
+        func receive(_ snapshot: LampSyncSettingsStore.Snapshot) async throws { act() }
+        func contribute(_ bundle: inout LampSyncSettingsBundle) {}
+        func committed(_ written: LampSyncSettingsStore.Snapshot) {}
+    }
+
     /// The bundle's own list of what other devices deleted is taken in before
-    /// any file is looked at.
-    @Test func aPassStoppedAsItReadsTheBundleTakesInNoDeletion() async throws {
+    /// any file is looked at, and after a phone's settings are.
+    @Test(arguments: [false, true])
+    func aPassStoppedAsItReadsTheBundleTakesInNoDeletion(asItTakesSettings: Bool) async throws {
         let store = Store()
         let a = try Client(sharing: store)
         defer { a.remove() }
@@ -130,8 +138,9 @@ struct LampSyncCancelledPassTests {
         _ = try await a.pass()
 
         let stop = Stop()
-        store.beforeRead(LampSyncFolderLayout.bundlePath) { stop.call() }
-        let pass = Task { _ = try await b.pass() }
+        if !asItTakesSettings { store.beforeRead(LampSyncFolderLayout.bundlePath) { stop.call() } }
+        let part = OnReceive { if asItTakesSettings { stop.call() } }
+        let pass = Task { _ = try await b.pass(settings: .client(part)) }
         stop.hold(pass, stopsAtChange: false)
         await #expect(throws: CancellationError.self) { try await pass.value }
         #expect(try await b.library.verseNotes().map(\.content) == ["So loved"])

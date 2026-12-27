@@ -229,6 +229,23 @@ struct LampWorkspaceDocumentsTakenInTests {
         #expect(kept.count == 1 && kept[0].isKeptCopy && kept[0].text == "edited here")
     }
 
+    /// Told to stop as it waits for the files' owner, a pass deletes none.
+    @Test func aStoppedPassDeletesNoDocument() async throws {
+        let (library, root, workspace) = try makeLibrary()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let pass = passLibrary(library, workspace: workspace)
+        let path = try LampWritingWorkspaceLayout.documentPath(writingID: "w", name: "outline.md")
+        _ = try await pass.install(path, from: try documentFile("agreed", in: workspace), agreedDigest: nil)
+        await #expect(throws: CancellationError.self) {
+            try await Task {
+                withUnsafeCurrentTask { $0?.cancel() }
+                try await pass.deleteLocally(path, agreedDigest: LampSyncContentRevision.digest(for: Data("agreed".utf8)))
+            }.value
+        }
+        let store = LampWritingDocumentStore(rootURL: LampWritingWorkspace.root(libraryRootURL: root))
+        #expect(try store.documents(writingID: "w").map(\.text) == ["agreed"])
+    }
+
     /// A document deleted here after the pass gathered is not brought back
     /// by that pass's download; and one a pass brings into a workspace with
     /// no ledger yet is one whose removal the next export notices.
