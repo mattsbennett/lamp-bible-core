@@ -218,14 +218,26 @@ public enum LampPresentationDeckSync {
     /// The ID a deck gives itself and the writing it says it was made from,
     /// known for a later version's deck too. Nil for one of no writing.
     static func stated(in data: Data) -> (id: String, writingID: String)? {
-        struct Header: Decodable {
-            struct Source: Decodable { let kind: String, id: String }
-            let id: String, source: Source?
-        }
-        guard let deck = try? JSONDecoder().decode(Header.self, from: data), let source = deck.source else { return nil }
-        switch LampPresentationSource.Kind(rawValue: source.kind) {
-        case .scripture, .standalone: return nil
-        case .devotional, .writing, nil: return (deck.id, source.id)
+        guard let deck = try? JSONDecoder().decode(Header.self, from: data), let writing = deck.writingID else { return nil }
+        return (deck.id, writing)
+    }
+
+    /// The writing a deck says it was made from, or nil for none. Throws for
+    /// one that can't be read.
+    static func statedWriting(in data: Data) throws -> String? {
+        try JSONDecoder().decode(Header.self, from: data).writingID
+    }
+
+    private struct Header: Decodable {
+        struct Source: Decodable { let kind: String, id: String }
+        let id: String, source: Source?
+
+        var writingID: String? {
+            guard let source else { return nil }
+            return switch LampPresentationSource.Kind(rawValue: source.kind) {
+            case .scripture, .standalone: nil
+            case .devotional, .writing, nil: source.id
+            }
         }
     }
 

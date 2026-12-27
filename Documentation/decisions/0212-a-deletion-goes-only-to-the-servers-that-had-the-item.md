@@ -70,16 +70,17 @@ it, and so is that of a deck whose writing the server deleted.
 
 A deleted writing's folder on this device is the same one for every server, but
 its 30 days are counted for each. That they are over at one says nothing of
-another, where the writing may still be. So the folder may go only once every
-server still in use here, and that exchanged a file of the folder with this
-device, says so. A device syncs with one server at a time, and one it has left
-gets no more passes. Its count would never end, and after any change of server
-no folder synced with both would ever go. So a server is no longer in use once
-30 days have been counted at others since a pass last began there. The pass need
-not have finished or even reached the server, because one that fails every day
-says nothing of what is there. The days are counted, not reckoned from a date,
-so a clock that was wrong for a while neither drops a server nor holds one for
-a year. The copy on the server that was left stays there.
+another, where the writing may still be. So the folder goes to the Trash (0214)
+only once every server still in use here, and that exchanged a file of the
+folder with this device, says so. A device syncs with one server at a time, and
+one it has left gets no more passes. Its count would never end, and after any
+change of server no folder synced with both would ever go. So a server is no
+longer in use once 30 days have been counted at others since a pass last began
+there. The pass need not have finished or even reached the server, because one
+that fails every day says nothing of what is there. So its beginning is noted
+before the server is asked for anything. The days are counted, not reckoned
+from a date, so a clock that was wrong for a while neither drops a server nor
+holds one for a year. The copy on the server that was left stays there.
 
 Where the record can't say, an item comes back once rather than a deletion
 going where it doesn't belong: a note deleted before the first pass at a server

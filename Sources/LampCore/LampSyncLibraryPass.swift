@@ -254,6 +254,7 @@ public struct LampSyncLibraryPass {
     private let openNotes: (@MainActor @Sendable () -> LampSyncOpenNotes)?
     private let openWritings: LampSyncWritingFiles.InUse
     private let workspaceAccount: String?
+    private let trash: LampSyncWorkspaceGate.Trash?
     let receiver: (any LampDocumentPublicationReceiver)?
     /// Nil where the library's filesystem keeps no identity worth trusting.
     let digests: LampSyncDigestCache?
@@ -276,7 +277,8 @@ public struct LampSyncLibraryPass {
     /// the client cannot tell which notes a pane may still save: their pictures
     /// are then not swept. Pass LampSyncAccount.identity (empty for a folder)
     /// to count workspace days. Missing inputs cannot establish that a
-    /// workspace is free.
+    /// workspace is free. `trash` puts a folder in the Trash, or throws with it
+    /// where it was; without it a deleted writing's folder is only counted.
     public init(
         library: LampLibrary,
         store: any LampSyncRemoteStore,
@@ -298,6 +300,7 @@ public struct LampSyncLibraryPass {
         openWritings: @escaping LampSyncWritingFiles.InUse,
         openNotes: (@MainActor @Sendable () -> LampSyncOpenNotes)? = nil,
         workspaceAccount: String? = nil,
+        trash: LampSyncWorkspaceGate.Trash? = nil,
         here: String = LampSyncLibraryPass.defaultHere,
         settings: Settings = .macDefaults,
         confirmByReading: @escaping (LampSyncFileKind) -> Bool = { _ in false },
@@ -332,6 +335,7 @@ public struct LampSyncLibraryPass {
         self.openWritings = openWritings
         self.openNotes = openNotes
         self.workspaceAccount = workspaceAccount
+        self.trash = trash
         self.receiver = receiver
         self.digests = digests
         self.seedHighlightModuleIDs = seedHighlightModuleIDs
@@ -1469,7 +1473,8 @@ public struct LampSyncLibraryPass {
         if syncsWorkspaceFiles {
             var gate = try await library.countWorkspaceDays(
                 source: source, account: workspaceAccount, inUse: inUse, asking: openWritings,
-                ledgerMerged: ledgerMerged, manifest: manifest, records: recordsReadable ? agreed : nil)
+                ledgerMerged: ledgerMerged, manifest: manifest, records: recordsReadable ? agreed : nil,
+                log: log, trash: trash)
             // Both absence and a failed read close the proof. Only the pass
             // knows which happened, from the same reads that fed the gate.
             gate.gaps = gate.gaps.map { gap in

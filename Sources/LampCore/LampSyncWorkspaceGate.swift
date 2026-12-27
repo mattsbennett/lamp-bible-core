@@ -3,12 +3,12 @@ import GRDB
 import LampModuleKit
 
 /// Counts days of independent evidence that nobody has a deleted writing, and
-/// says which folders could go. It removes nothing, and nothing in this result
-/// authorizes a later action, because an owner can return as soon as the lock
-/// is released.
+/// moves the folders whose days are over to the Trash (`remove`). Nothing in
+/// the result authorizes a later action, because an owner can return as soon
+/// as the lock is released.
 ///
 /// The days are one server's, and the folder here is the same for all of them.
-/// It could go only once its days are over at this server and at every other
+/// It goes only once its days are over at this server and at every other
 /// this device still uses and exchanged a file of the folder with. A server
 /// counts as used until 30 days have been counted elsewhere since a pass last
 /// began there, finished or not. One left behind gets no more passes, so its
@@ -29,9 +29,8 @@ public struct LampSyncWorkspaceGate {
     ///
     /// `ready` are the folders that could go as of this check. Only the one
     /// check of a day that reads everything afresh and marks the day done can
-    /// name any. `waitingElsewhere` are the servers a folder here still waits
-    /// for, whatever this one says, and `earliest` the day its count here can
-    /// be over, given a check every day. Both are for showing.
+    /// name any. Of those, `moved` went to the Trash, and `unmoved` are still
+    /// here because the move failed, each with the reason to give a person.
     public struct Result: Sendable {
         public internal(set) var gaps: [Gap] = []
         public internal(set) var alreadyChecked = false
@@ -39,23 +38,12 @@ public struct LampSyncWorkspaceGate {
         public internal(set) var days: [String: Int64] = [:]
         public internal(set) var due: Set<String> = []
         public internal(set) var ready: Set<String> = []
-        public internal(set) var waitingElsewhere: [String: [Server]] = [:]
-        public internal(set) var earliest: [String: Date] = [:]
+        public internal(set) var moved: Set<String> = []
+        public internal(set) var unmoved: [String: String] = [:]
 
-        fileprivate mutating func show(_ counter: Counter, of folder: String, day: Int64) {
-            days[folder] = counter.days
-            // Today's check can still count where the last one that did was earlier.
-            let next = max(day, counter.last + 1)
-            earliest[folder] = counter.days >= 31 ? nil
-                : Date(timeIntervalSince1970: Double(next + 30 - counter.days) * 86_400)
-        }
-
-        fileprivate mutating func forget(_ folder: String) {
-            days[folder] = nil
-            earliest[folder] = nil
-            waitingElsewhere[folder] = nil
-            due.remove(folder)
-        }
+        /// Whether this was the check that finished the day, the only one that
+        /// tries to move anything.
+        public var finishedTheDay: Bool { !alreadyChecked && !incomplete }
 
         fileprivate var incomplete: Bool {
             gaps.contains { gap in
@@ -72,13 +60,13 @@ public struct LampSyncWorkspaceGate {
     }
 
     /// A server as the file records name it, and who it was reached as.
-    public struct Server: Hashable, Comparable, Sendable {
-        public let source, account: String
+    struct Server: Hashable, Comparable {
+        let source, account: String
 
         private var exact: [LampExactID] { [LampExactID(source), LampExactID(account)] }
-        public static func == (one: Self, other: Self) -> Bool { one.exact == other.exact }
-        public static func < (one: Self, other: Self) -> Bool { one.exact.lexicographicallyPrecedes(other.exact) }
-        public func hash(into hasher: inout Hasher) { hasher.combine(exact) }
+        static func == (one: Self, other: Self) -> Bool { one.exact == other.exact }
+        static func < (one: Self, other: Self) -> Bool { one.exact.lexicographicallyPrecedes(other.exact) }
+        func hash(into hasher: inout Hasher) { hasher.combine(exact) }
     }
 
     let source: String
@@ -97,6 +85,7 @@ public struct LampSyncWorkspaceGate {
     @TaskLocal static var beforeReading: (@Sendable () -> Void)?
     @TaskLocal static var didLock: (@Sendable (LampFileLock) -> Void)?
     @TaskLocal static var afterModules: (@Sendable () -> Void)?
+    @TaskLocal static var beforeMove: (@Sendable () -> Void)?
     @TaskLocal static var openingModule: (@Sendable (URL) -> Void)?
 
     struct Counter: Equatable {
@@ -203,7 +192,7 @@ public struct LampSyncWorkspaceGate {
 
     // Darwin may list a decomposed prefix. Normalize only the folder
     // comparison, after hashing the original ID, and probe the generated path.
-    private static func folderKey(_ name: String) -> LampExactID {
+    static func folderKey(_ name: String) -> LampExactID {
         #if canImport(Darwin)
         LampExactID(name.precomposedStringWithCanonicalMapping)
         #else
@@ -211,14 +200,14 @@ public struct LampSyncWorkspaceGate {
         #endif
     }
 
-    private struct Wait: FetchableRecord, Decodable {
+    struct Wait: FetchableRecord, Decodable {
         let source, account, folder, id: String
         let present_since: Int64?
         let deleted_at, last_day, days, rule: Int64
         var counter: Counter { Counter(last: last_day, days: days) }
     }
 
-    private struct Entry: FetchableRecord, Decodable {
+    struct Entry: FetchableRecord, Decodable {
         let item_key: String
         let present_since, deleted_at: Int64?
         var deleted: Bool {
@@ -230,7 +219,7 @@ public struct LampSyncWorkspaceGate {
         }
     }
 
-    fileprivate struct Owners {
+    struct Owners {
         var keys = Set<String>()
         var folders = Set<LampExactID>()
 
@@ -437,19 +426,8 @@ public struct LampSyncWorkspaceGate {
                 for wait in try Wait.fetchAll(db, sql: """
                     SELECT * FROM workspace_waits WHERE source = ? AND account = ? AND rule = ?
                     """, arguments: [source, account, Self.version]) {
-                    result.show(wait.counter, of: wait.folder, day: day)
+                    result.days[wait.folder] = wait.days
                     if wait.days == 31 { result.due.insert(wait.folder) }
-                }
-                for other in try othersInUse(db) {
-                    let done = try String.fetchAll(db, sql: """
-                        SELECT folder FROM workspace_waits WHERE source = ? AND account = ? AND rule = ? AND days = 31
-                        """, arguments: [other.server.source, other.server.account, Self.version]).map(Self.folderKey)
-                    for folder in result.days.keys {
-                        let name = Self.folderKey(folder)
-                        if other.folders?.contains(name) != false, !done.contains(name) {
-                            result.waitingElsewhere[folder, default: []].append(other.server)
-                        }
-                    }
                 }
                 return false
             }
@@ -601,7 +579,7 @@ public struct LampSyncWorkspaceGate {
                         """, arguments: [source, account, folder, entry.item_key, entry.present_since,
                                          deletion, next.last, next.days, Self.version])
                 }
-                result.show(next, of: folder, day: day)
+                result.days[folder] = next.days
                 if proof.due(days: next.days, matches: matches) { result.due.insert(folder) }
             } else if let old, next == nil {
                 try clear(old, in: db)
@@ -611,7 +589,8 @@ public struct LampSyncWorkspaceGate {
         if !result.incomplete {
             for wait in absent {
                 try clear(wait, in: db)
-                result.forget(wait.folder)
+                result.days[wait.folder] = nil
+                result.due.remove(wait.folder)
             }
             try db.execute(sql: """
                 INSERT OR REPLACE INTO workspace_gate_runs (source, account, day, rule) VALUES (?, ?, ?, ?)
@@ -626,10 +605,8 @@ public struct LampSyncWorkspaceGate {
         for folder in result.days.keys {
             let name = Self.folderKey(folder)
             let waited = others.filter { $0.folders?.contains(name) != false }
-                .map { (server: $0.server, days: daysElsewhere[name]?[$0.server] ?? 0) }
-            let left = waited.filter { $0.days != 31 }.map(\.server)
-            if !left.isEmpty { result.waitingElsewhere[folder] = left }
-            if Self.mayGo(due: result.due.contains(folder), fresh: fresh, others: waited.map(\.days)) {
+                .map { daysElsewhere[name]?[$0.server] ?? 0 }
+            if Self.mayGo(due: result.due.contains(folder), fresh: fresh, others: waited) {
                 result.ready.insert(folder)
             }
         }
@@ -668,15 +645,27 @@ public struct LampSyncWorkspaceGate {
         return LampSyncConditionalWrite.namesSameRevision(recorded, revision)
     }
 
-    private func localFolders() throws -> Set<LampExactID> {
+    /// The folder the writings' workspaces are in, or nil for none. Throws
+    /// where a part of the way there is a link or no folder.
+    func workspacesDirectory() throws -> URL? {
         var directory = root
         for part in [LampWritingWorkspace.workspacesFolder, LampWritingWorkspace.writingFolder] {
             directory.appendPathComponent(part, isDirectory: true)
-            do {
-                guard try files.attributesOfItem(atPath: directory.path)[.type] as? FileAttributeType == .typeDirectory
-                else { throw CocoaError(.fileReadUnknown) }
-            } catch CocoaError.fileNoSuchFile, CocoaError.fileReadNoSuchFile { return [] }
+            guard let type = try type(of: directory) else { return nil }
+            guard type == .typeDirectory else { throw CocoaError(.fileReadUnknown) }
         }
+        return directory
+    }
+
+    /// What is at the path itself, a link not followed, or nil for nothing.
+    func type(of url: URL) throws -> FileAttributeType? {
+        do {
+            return try files.attributesOfItem(atPath: url.path)[.type] as? FileAttributeType ?? .typeUnknown
+        } catch CocoaError.fileNoSuchFile, CocoaError.fileReadNoSuchFile { return nil }
+    }
+
+    private func localFolders() throws -> Set<LampExactID> {
+        guard let directory = try workspacesDirectory() else { return [] }
         var names = Set<LampExactID>()
         for name in try files.contentsOfDirectory(atPath: directory.path) where !name.hasPrefix(".") {
             let url = directory.appendingPathComponent(name)

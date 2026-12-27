@@ -2029,7 +2029,7 @@ struct LampSyncLibraryPassInstallChecksTests {
             settings: LampSyncLibraryPass.Settings = .macDefaults,
             through link: URL? = nil, receiver: (any LampDocumentPublicationReceiver)? = nil,
             secondStore: MemoryStore? = nil, account: String? = nil, itsStore: MemoryStore? = nil,
-            setAside: Set<LampSyncLibraryPass.SetAside> = [],
+            setAside: Set<LampSyncLibraryPass.SetAside> = [], trash: LampSyncWorkspaceGate.Trash? = nil,
             openWritings: @escaping LampSyncWritingFiles.InUse = { [] },
             openNotes: (@MainActor @Sendable () -> LampSyncOpenNotes)? = nil,
             fileManager: FileManager = .default, patience: LampSyncConditionalWrite.Patience = .standard,
@@ -2047,7 +2047,7 @@ struct LampSyncLibraryPassInstallChecksTests {
                     fileManager: fileManager, deviceName: "Test device", syncsWorkspaceFiles: syncsWorkspaceFiles,
                     syncsDecks: syncsDecks, mirroredDecksRoot: mirroredDecksRoot,
                     adoptsEditableModules: adoptsEditableModules,
-                    openWritings: openWritings, openNotes: openNotes, workspaceAccount: account,
+                    openWritings: openWritings, openNotes: openNotes, workspaceAccount: account, trash: trash,
                     here: here, settings: settings, patience: patience, receiver: receiver,
                     seedHighlightModuleIDs: seedHighlightModuleIDs, setAside: setAside, log: log
                 ).run()

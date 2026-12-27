@@ -7605,7 +7605,10 @@ public actor LampLibrary {
 
     /// The folders of deleted writings wait for every server in use
     /// (`LampSyncWorkspaceGate`). The phone keeps none, and has no such table.
-    func beganPass(at source: String, account: String?) throws {
+    ///
+    /// A pass says so itself. A client that asks the server anything before
+    /// its pass says so first, since that can fail too.
+    public func beganPass(at source: String, account: String?) throws {
         #if !os(iOS)
         try LampSyncWorkspaceGate.began(at: source, account: account, in: openUserDatabase())
         #endif
@@ -7617,10 +7620,12 @@ public actor LampLibrary {
     /// modules first lets existing rows be saved during the walk. The write
     /// transaction then sees those saves and keeps the rows stable to commit.
     /// `asking` is asked in between, under the lock, for the writings in use.
-    /// `inUse` is what the caller had been told already.
+    /// `inUse` is what the caller had been told already. Without `trash` the
+    /// days are only counted.
     func countWorkspaceDays(
         source: String, account: String?, inUse: Set<String>?, asking: LampSyncWritingFiles.InUse?,
-        ledgerMerged: Bool, manifest: LampSyncLibraryManifest, records: LampSyncFileRecords?
+        ledgerMerged: Bool, manifest: LampSyncLibraryManifest, records: LampSyncFileRecords?,
+        log: @escaping LampSyncLog = { _, _, _ in }, trash: LampSyncWorkspaceGate.Trash? = nil
     ) async throws -> LampSyncWorkspaceGate.Result {
         typealias Gate = LampSyncWorkspaceGate
         guard let account else { return .init(gaps: [.account]) }
@@ -7641,7 +7646,7 @@ public actor LampLibrary {
                         turnLedger: { try self.turnLedger($0, to: $1) })
         let (result, attempt) = try await countWorkspaceDays(
             gate, in: queue, now: Self.nowMilliseconds(), attempt: workspaceAttempt,
-            inUse: inUse, asking: asking, lock: lock)
+            inUse: inUse, asking: asking, log: log, trash: trash, lock: lock)
         workspaceAttempt = attempt
         return result
     }
@@ -7650,14 +7655,21 @@ public actor LampLibrary {
     // nothing here may need that actor until the lock is let go.
     private nonisolated func countWorkspaceDays(
         _ gate: LampSyncWorkspaceGate, in queue: DatabaseQueue, now: Int64, attempt: LampSyncWorkspaceGate.Attempt?,
-        inUse: Set<String>?, asking: LampSyncWritingFiles.InUse?, lock: sending LampFileLock
+        inUse: Set<String>?, asking: LampSyncWritingFiles.InUse?, log: LampSyncLog, trash: LampSyncWorkspaceGate.Trash?,
+        lock: sending LampFileLock
     ) async throws -> (LampSyncWorkspaceGate.Result, LampSyncWorkspaceGate.Attempt?) {
         defer { lock.unlock() }
         try Task.checkCancellation()
         var attempt = attempt
         do {
-            let result = try await gate.count(queue, now: now, attempt: &attempt) {
-                await Self.writingsInUse(inLibraryAt: rootURL, sampled: inUse, asking: asking)
+            let root = rootURL
+            var result = try await gate.count(queue, now: now, attempt: &attempt) {
+                await Self.writingsInUse(inLibraryAt: root, sampled: inUse, asking: asking)
+            }
+            if let trash {
+                await gate.remove(&result, in: queue, asking: {
+                    Self.writingsInUse(inLibraryAt: root, sampled: inUse, asking: asking)
+                }, log: log, to: trash)
             }
             return (result, attempt)
         } catch is CancellationError {
@@ -7760,10 +7772,10 @@ public actor LampLibrary {
     /// Asks the client which writings it is using, and adds what the caller
     /// had been told already and the imports under way. Nil once anyone
     /// couldn't say. Ask under the module lock, and act before letting it go.
-    private nonisolated static func writingsInUse(
+    @MainActor private static func writingsInUse(
         inLibraryAt root: URL, sampled: Set<String>?, asking inUse: LampSyncWritingFiles.InUse?
-    ) async -> Set<String>? {
-        guard let now = await inUse?(), let sampled else { return nil }
+    ) -> Set<String>? {
+        guard let now = inUse?(), let sampled else { return nil }
         return now.union(sampled).union(LampWritingImportHolds.open(in: root))
     }
 

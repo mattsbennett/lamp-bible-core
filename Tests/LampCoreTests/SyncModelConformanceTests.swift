@@ -124,7 +124,7 @@ struct SyncModelConformanceTests {
         "takesOldDocument",
         "mergedRecord", "asksRevision",
         "probeWorkHolds", "probeStartsAPass",
-        "workspaceStatus", "workspaceDue", "workspaceStep", "workspaceServerInUse", "workspaceIdleAfter", "workspaceMayGo",
+        "workspaceStatus", "workspaceDue", "workspaceStep", "workspaceServerInUse", "workspaceIdleAfter", "workspaceMayGo", "workspaceRemoval",
         "writingFilesSwept", "sourceUnderTombstone", "removalIsNamed", "sourceStaysAway", "waitsForItsList", "fetchedSourceSince", "workspaceFileLeft", "documentSaveFate", "joinDocumentSave", "documentDeletionStamp", "queuedDeletionStamp", "defersDeletion",
         "belongsToServer", "collectionNumber", "unknownCollectionNumber", "markWhenNumbered",
         "turnedDeletion", "ownDeletionBelongs", "arrivedDeletionKeeps",
@@ -1806,6 +1806,12 @@ struct SyncModelConformanceTests {
         try conform("workspaceMayGo") { f in
             let others = f[2] == "none" ? [] : f[2].split(separator: "+").map { Int64($0)! }
             return String(Gate.mayGo(due: f[0] == "true", fresh: f[1] == "true", others: others)) == f[3]
+        }
+        try conform("workspaceRemoval") { f in
+            let mask = Int(f[0])!
+            func bit(_ n: Int) -> Bool { mask & (1 << n) != 0 }
+            return Gate.removal(ready: bit(0), unused: bit(1), deleted: bit(2),
+                                unpresented: bit(3), here: bit(4)).rawValue == f[1]
         }
         try conform("workspaceStep") { f in
             let mask = Int(f[0])!

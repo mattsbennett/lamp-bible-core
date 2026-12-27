@@ -1253,10 +1253,9 @@ struct LampSyncWorkspaceGateTests {
             let result = try await count(c, 100, records: records, library: library)
             #expect(result.gaps.isEmpty && result.due == [name("gone")])
             #expect(result.ready == (elsewhere.holds ? [] : [name("gone")]))
-            #expect(result.waitingElsewhere == (elsewhere.holds ? [name("gone"): [there]] : [:]))
-            // Shown as the day's check found it, with nothing to act on.
+            // With nothing to act on.
             let again = try await count(c, 100, records: records)
-            #expect(again.alreadyChecked && again.ready.isEmpty && again.waitingElsewhere == result.waitingElsewhere)
+            #expect(again.alreadyChecked && again.ready.isEmpty)
         }
     }
 
@@ -1280,7 +1279,6 @@ struct LampSyncWorkspaceGateTests {
                 // The last pass there is on day 35.
                 guard t <= 35 else { continue }
                 #expect(here.due.isEmpty == (t < 31))
-                if t > 0 { #expect(here.waitingElsewhere == [name("gone"): [.init(source: "second", account: "user:a")]]) }
                 try await c.library.beganPass(at: "second", account: "user:a")
                 #expect(try await count(c, t, source: "second", merged: false).days.isEmpty)
             }
@@ -1330,7 +1328,6 @@ struct LampSyncWorkspaceGateTests {
             #expect(try await idleDays(c) == ["\(c.source) user:a": 0, "\(c.source) user:b": 3, "\(c.source) ": 3])
             try await c.library.beganPass(at: c.source, account: "user:b")
             #expect(try await idleDays(c) == ["\(c.source) user:a": 0, "\(c.source) user:b": 0, "\(c.source) ": 3])
-            #expect(try await count(c, 4).waitingElsewhere[name("gone")]?.map(\.account) == ["", "user:b"])
         }
     }
 
@@ -1390,23 +1387,6 @@ struct LampSyncWorkspaceGateTests {
                 catch { Issue.record(error) }
             }) { try await count(c, 101) }
             #expect(result.due == [name("gone")] && result.ready.isEmpty)
-            #expect(result.waitingElsewhere == [name("gone"): [.init(source: "second", account: "user:a")]])
-        }
-    }
-
-    @Test func theLastDayIsShownAsItCanFirstBe() async throws {
-        try await fixture { c in
-            let (folder, day) = (name("gone"), day)
-            func date(_ t: Int64) -> [String: Date] { [folder: Date(timeIntervalSince1970: Double(t * day) / 1_000)] }
-            #expect(try await count(c, 5).earliest == date(36))
-            #expect(try await count(c, 6).earliest == date(36))
-            // Two days without a check.
-            #expect(try await count(c, 9).earliest == date(38))
-            #expect(try await count(c, 9).earliest == date(38))
-            // Not counted yet today.
-            #expect(try await count(c, 10, merged: false).earliest == date(38))
-            try await nearlyDue(c, before: 50)
-            #expect(try await count(c, 50).earliest.isEmpty)
         }
     }
 

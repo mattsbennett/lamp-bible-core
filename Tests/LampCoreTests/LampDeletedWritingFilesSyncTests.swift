@@ -5,8 +5,9 @@ import GRDB
 import Testing
 
 /// What sync does with the workspace of a writing that was deleted on one of
-/// two Macs. Nothing in Lamp puts such a folder's files under tombstones yet,
-/// so these tests stand in for the Mac that would.
+/// two Macs. Lamp moves such a folder to the Trash and leaves the server's
+/// copies. Nothing in it puts those under tombstones, so these tests stand in
+/// for the Mac that would.
 @MainActor
 struct LampDeletedWritingFilesSyncTests {
     typealias Client = LampSyncLibraryPassInstallChecksTests.Client

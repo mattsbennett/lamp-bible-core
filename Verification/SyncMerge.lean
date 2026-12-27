@@ -5477,7 +5477,7 @@ passes and can never be waited for. Of the clock only the order of two days is
 asked, so one that reads far ahead adds a single day. The client's
 answer about who is using what is asked under the lock, and `supplied` is that
 answer's. `fresh` is the one check of a day that read everything and marked the
-day. What it names is what could go: nothing here removes anything. -/
+day. What it names may go to the Trash in that same run (`workspaceRemoval`). -/
 
 /-- The days counted elsewhere since a pass last began at a server, and the
 last of them. -/
@@ -5552,6 +5552,39 @@ theorem aServerLeftBehindHoldsNothing (s : OtherServer) (left : 31 < s.idleDays)
   have old : Nat.ble s.idleDays 31 = false := by
     rw [← Bool.not_eq_true, Nat.ble_eq]; omega
   simp [workspaceWaitsFor, workspaceServerInUse, old]
+
+/-! The move to the Trash is made in the check that named the folder, under its
+lock. Each thing that can have changed since is asked again, and one that can't
+be told counts as false. Only this device's folder is moved. A move that fails
+leaves it, and a folder that is only on the server is passed over. -/
+
+inductive WorkspaceRemoval where
+  | nothing | move
+  deriving DecidableEq
+
+def workspaceRemoval (ready unused deleted unpresented here : Bool) : WorkspaceRemoval :=
+  if ready && unused && deleted && unpresented && here then .move else .nothing
+
+theorem aRemovalNeedsEveryAnswer (ready unused deleted unpresented here : Bool) :
+    workspaceRemoval ready unused deleted unpresented here = .move ↔
+      ready = true ∧ unused = true ∧ deleted = true ∧ unpresented = true ∧ here = true := by
+  cases ready <;> cases unused <;> cases deleted <;> cases unpresented <;> cases here <;>
+    simp [workspaceRemoval]
+
+theorem aRemovalNeedsTheDaysCheck (p : WorkspaceProof) (d : Nat) (f : Bool) (o : List OtherServer)
+    (unused deleted unpresented here : Bool)
+    (go : workspaceRemoval (workspaceMayGo p d f o) unused deleted unpresented here = .move) :
+    f = true ∧ d = 31 :=
+  have may := ((aRemovalNeedsEveryAnswer _ _ _ _ _).mp go).1
+  ⟨workspaceMayGoNeedsAFreshCheck p d f o may, workspaceDueNeedsThirtyOne p d (workspaceMayGoNeedsDue p d f o may)⟩
+
+/-- Whether the folder is still here afterwards. `worked` is the move's own. -/
+def workspaceFolderAfter (removal : WorkspaceRemoval) (worked here : Bool) : Bool :=
+  here && !(removal == .move && worked)
+
+theorem aFailedMoveLeavesTheFolder (removal : WorkspaceRemoval) (here : Bool) :
+    workspaceFolderAfter removal false here = here := by
+  simp [workspaceFolderAfter]
 
 -- The pair is (last UTC day, counted increments). An absent row has no
 -- matching pair. Swift rejects negative stored fields before arithmetic.
@@ -5893,6 +5926,12 @@ theorem aFrozenFolderIsOnlyReaped (hasRow named : Bool) (entry : Option Manifest
           | some r =>
             cases hr : deletesRevision e r <;>
               simp [workspaceFilePlan, workspaceFileLeft, filePlanAction, hd, hm, hr]
+
+-- Once the folder is in the Trash its files are members with no copy here.
+theorem aFolderInTheTrashIsNotFetched (hasRow named : Bool) (entry : ManifestEntry)
+    (kept : entry.deletedAt = none) (listed deletedRecord : Option Nat) :
+    workspaceFilePlan true hasRow (some entry) none none listed deletedRecord named = {} := by
+  simp [workspaceFilePlan, workspaceFileLeft, kept]
 
 -- The removal goes out, or a copy written since has settled it. Either way
 -- nothing comes down and nothing goes up.
@@ -10270,6 +10309,10 @@ def documentDecisionName : DocumentDecision → String
         IO.println <| conformanceLine "workspaceMayGo"
           [toString (workspaceDue whole due), toString fresh, if others.isEmpty then "none" else "+".intercalate (others.map toString),
            toString (workspaceMayGo whole due fresh (others.map (⟨0, true, ·⟩)))]
+  for mask in [:32] do
+    IO.println <| conformanceLine "workspaceRemoval"
+      [toString mask, match workspaceRemoval (mask.testBit 0) (mask.testBit 1) (mask.testBit 2)
+        (mask.testBit 3) (mask.testBit 4) with | .nothing => "nothing" | .move => "move"]
   for mask in [:16] do
     for days in [0, 1, 30, 31, 32] do
       for today in [0, 9, 39, 40, 41, 3650] do
