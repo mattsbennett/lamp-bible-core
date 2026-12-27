@@ -256,6 +256,9 @@ extension LampSyncWorkspaceGate {
     /// in one listed under another spelling, or left where a deletion doesn't
     /// say of which version it was. A folder's listing has no revisions, so
     /// each file is asked for its own.
+    ///
+    /// Nor may there be another version of the manifest, which can have come
+    /// since the pass read it. That is asked last, right before the check.
     static func isAsListed(_ store: any LampSyncRemoteStore, in manifest: LampSyncLibraryManifest) async -> Bool {
         do {
             for (folder, kind) in [(LampSyncFolderLayout.decksDirectory, LampSyncFileKind.deck),
@@ -270,7 +273,8 @@ extension LampSyncWorkspaceGate {
                         .contains(where: { LampSyncConditionalWrite.namesSameRevision(revision, $0) }) else { return false }
                 }
             }
-            return true
+            guard let versioned = store as? any LampSyncVersionedStore else { return true }
+            return try await !versioned.hasVersions(path: LampSyncSettingsStore.path)
         } catch { return false }
     }
 

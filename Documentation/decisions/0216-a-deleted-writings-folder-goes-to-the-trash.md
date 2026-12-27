@@ -51,7 +51,7 @@ A server that hasn't said this today hasn't counted its last day, even if it had
 before and is still being asked. Otherwise the check at another server, which
 can't see what this one has, would go by it. While there is more than one version
 of the server's list, no folder goes at all: the other one can say that the
-writing is back.
+writing is back. That is asked again at the very end.
 
 If every check is more than 31 days after the one before, a server that was left
 is never given up (0212), so the folder stays. That is accepted.

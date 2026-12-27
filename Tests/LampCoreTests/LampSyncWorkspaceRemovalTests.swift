@@ -1234,6 +1234,31 @@ extension LampDeletedWritingFilesSyncTests {
         }
     }
 
+    /// Nor when it comes only once the pass has read the bundle.
+    @Test func aVersionThatComesDuringTheCheckKeepsEveryFolder() async throws {
+        let store = LampSyncLibraryPassSettingsTests.VersionedStore()
+        try await deletedWriting(store: store) { deleter, _ in
+            let oneDay = 86_400
+            let trash = TestTrash(deleter.root.appendingPathComponent("Trash", isDirectory: true))
+            let other = try LampSyncSettingsBundle(macSettings: Data("other Mac".utf8)).encoded()
+            try await LampSyncWorkspaceGate.trustingFiles {
+                try await at(day + oneDay) { for _ in 1...2 { try await dailyPass(deleter, trash) } }
+                try await lastDayIsNext(deleter, after: day + oneDay)
+                try await at(day + 2 * oneDay) {
+                    try await LampSyncWorkspaceGate.$afterModules.withValue({ store.arrive(other) }) {
+                        try await dailyPass(deleter, trash)
+                    }
+                    #expect(trash.tried == [])
+                    for _ in 1...2 { try await dailyPass(deleter, trash) }
+                    #expect(trash.tried == [])
+                }
+                try #require(try await !store.hasVersions(path: LampSyncSettingsStore.path))
+                try await at(day + 3 * oneDay) { try await dailyPass(deleter, trash) }
+                #expect(trash.tried.count == 1)
+            }
+        }
+    }
+
     enum Folder: CaseIterable { case here, inTheTrash, inTheTrashAndOpen }
 
     /// A deletion that doesn't say which copy it took can't take the one there
