@@ -23,6 +23,9 @@ import Foundation
 /// A missing `root` reads as an empty library, and the first write makes it,
 /// until `requiringRoot` says this device has synced here: then it's an error.
 ///
+/// Every call in a cancelled task throws, as a request to a server does, so a
+/// pass that is stopped touches no more files here either.
+///
 /// `root` must already be accessible. On the Mac the caller holds its
 /// security scope for the store's whole lifetime, which is now a whole pass.
 ///
@@ -246,6 +249,7 @@ public struct LampSyncDirectoryStore: LampSyncVersionedStore, LampSyncRootedStor
     /// is reported under the file's own name: the file is there, only not
     /// downloaded.
     public func list(directory: String) async throws -> [LampSyncRemoteEntry]? {
+        try Task.checkCancellation()
         // A directory request may end in one slash. Preserve any other
         // empty part for the same validation as a read or write.
         let path = directory.unicodeScalars.last == "/"
@@ -467,6 +471,7 @@ public struct LampSyncDirectoryStore: LampSyncVersionedStore, LampSyncRootedStor
         resolving: Set<String>? = nil,
         writing: (URL) throws -> Void
     ) async throws -> String {
+        try Task.checkCancellation()
         // A revision can only be compared once an evicted file has arrived.
         if case .ifRevision = condition { _ = try await materialize(path) }
         let destination = try url(for: path)
@@ -504,6 +509,7 @@ public struct LampSyncDirectoryStore: LampSyncVersionedStore, LampSyncRootedStor
     /// A file that never arrives is an error, never "absent", and so is one
     /// in a required folder that is missing itself.
     private func materialize(_ path: String) async throws -> Bool {
+        try Task.checkCancellation()
         let file = try url(for: path)
         let placeholder = Self.placeholder(for: file)
         let hasFile = FileManager.default.fileExists(atPath: file.path)

@@ -88,6 +88,31 @@ struct LampSyncDirectoryStoreTests {
         }
     }
 
+    /// What stops a pass whose folder sync no longer points at.
+    @Test func aCancelledTaskTouchesNothing() async throws {
+        try put("Old", at: "Notes/a.lamp")
+        let store = store(), revision = revision(of: "Old")
+        let scratch = root.appendingPathExtension("scratch")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let calls: [(String, @Sendable () async throws -> Void)] = [
+            ("list", { _ = try await store.list(directory: "Notes/") }),
+            ("read", { _ = try await store.read(path: "Notes/a.lamp", into: scratch) }),
+            ("revision", { _ = try await store.revision(path: "Notes/a.lamp") }),
+            ("write a new file", { _ = try await store.write(Data("New".utf8), to: "Notes/b.lamp", condition: .ifAbsent) }),
+            ("write over one", { _ = try await store.write(Data("New".utf8), to: "Notes/a.lamp", condition: .ifRevision(revision)) }),
+            ("delete", { try await store.delete(path: "Notes/a.lamp", condition: .unconditional) }),
+        ]
+        for (name, call) in calls {
+            let task = Task {
+                withUnsafeCurrentTask { $0?.cancel() }
+                try await call()
+            }
+            await #expect(throws: CancellationError.self, "\(name)") { try await task.value }
+        }
+        #expect(contents("Notes/a.lamp") == "Old")
+        #expect(contents("Notes/b.lamp") == nil)
+    }
+
     @Test func aFolderNobodyHasSyncedWithIsMadeByTheFirstWrite() async throws {
         try FileManager.default.removeItem(at: root)
         #expect(try await store().list(directory: "") == nil)
