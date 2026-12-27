@@ -346,10 +346,12 @@ WebDAV, so `LampSyncArchive` and `LampSyncFolderPublisher` can retire.
 
 - It takes a plain, already-accessible folder URL. The caller holds the
   security scope for the store's whole lifetime, which is now the whole pass.
-- A missing folder reads as a new library and is made by the first write, until
-  this device has synced there. After that the pass uses `requiringRoot`, and a
-  missing folder throws `missingRoot`, so a disk that isn't mounted or an iCloud
-  Drive signed out of loses nothing. A wrapper forwards `LampSyncRootedStore`.
+- No write makes the folder. A first sync makes it once, as it starts, with
+  `makingRoot`. A device that has synced there before uses `requiringRoot`, and
+  a missing folder throws `missingRoot`, so a disk that isn't mounted or an
+  iCloud Drive signed out of loses nothing. `LampSyncLibraryPass.requiringItsFolder`
+  chooses between them, for a client's own reads, claim and move as for the
+  pass. A wrapper forwards `LampSyncRootedStore`.
 - `init(root:downloadTimeout:conflictVersions:startDownloading:)`. The last two
   default to iCloud's own (`NSFileVersion`, `startDownloadingUbiquitousItem`)
   and exist so tests can stage conflict versions and make an evicted file

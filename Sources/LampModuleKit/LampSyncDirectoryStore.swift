@@ -20,11 +20,15 @@ import Foundation
 /// one file that merges them, through `LampSyncVersionedStore`; a module
 /// file with versions stops its own sync until someone resolves them.
 ///
-/// A missing `root` reads as an empty library, and the first write makes it,
-/// until `requiringRoot` says this device has synced here: then it's an error.
+/// No write ever makes `root`, since it can go at any moment and one made in
+/// its place would be taken for the library. `makingRoot` makes it, once, for
+/// a first sync. A missing one otherwise reads as an empty library, until
+/// `requiringRoot` says it must be there: then every call throws.
 ///
 /// Every call in a cancelled task throws, as a request to a server does, so a
-/// pass that is stopped touches no more files here either.
+/// pass that is stopped touches no more files here either. One that has waited
+/// for another writer looks again when its turn comes. The wait itself is the
+/// file coordinator's, which nothing here can cut short.
 ///
 /// `root` must already be accessible. On the Mac the caller holds its
 /// security scope for the store's whole lifetime, which is now a whole pass.
@@ -42,7 +46,7 @@ public struct LampSyncDirectoryStore: LampSyncVersionedStore, LampSyncRootedStor
         case unresolvedVersions(String)
         /// An empty, relative or hidden-escaping component, or a symbolic link.
         case unsafePath(String)
-        /// The folder itself is gone, and this device has synced with it.
+        /// The folder itself is gone.
         case missingRoot
 
         public var errorDescription: String? {
@@ -52,8 +56,9 @@ public struct LampSyncDirectoryStore: LampSyncVersionedStore, LampSyncRootedStor
             case .unsafePath(let path): "Unsafe path in the sync folder: \(path)."
             case .missingRoot:
                 """
-                The sync folder can't be found, so nothing in it was changed. Check that \
-                its disk is connected, or that you're signed in to iCloud Drive, and sync again.
+                The sync folder can't be found. Check that its disk is connected, or that \
+                you're signed in to iCloud Drive, and sync again. If the folder is gone for \
+                good, choose one again in sync's settings to send your library there.
                 """
             }
         }
@@ -176,14 +181,47 @@ public struct LampSyncDirectoryStore: LampSyncVersionedStore, LampSyncRootedStor
         return store
     }
 
-    /// Throws where the folder is required and missing. Asked after nothing
-    /// was found, so a folder that went meanwhile isn't an answer of "absent",
-    /// and before a write, which would make it again.
-    private func checkRoot() throws {
-        guard requiresRoot else { return }
+    public func makingRoot() throws -> Self {
+        if !requiresRoot, !rootIsThere {
+            do {
+                try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false)
+            } catch where !rootIsThere {
+                // Its parent is gone too, as with a disk that isn't mounted.
+                throw FileManager.default.fileExists(atPath: root.deletingLastPathComponent().path)
+                    ? error : StoreError.missingRoot
+            } catch {}
+        }
+        return requiringRoot()
+    }
+
+    private var rootIsThere: Bool { Self.isFolder(root) }
+
+    private static func isFolder(_ url: URL) -> Bool {
         var isDirectory: ObjCBool = false
-        guard FileManager.default.fileExists(atPath: root.path, isDirectory: &isDirectory), isDirectory.boolValue
-        else { throw StoreError.missingRoot }
+        return FileManager.default.fileExists(atPath: url.path, isDirectory: &isDirectory) && isDirectory.boolValue
+    }
+
+    /// Throws where the folder is required and missing. Asked after nothing
+    /// was found, so a folder that went meanwhile isn't an answer of "absent".
+    private func checkRoot() throws {
+        if requiresRoot, !rootIsThere { throw StoreError.missingRoot }
+    }
+
+    /// Makes the folders a file goes in, below `root` and one at a time, so
+    /// each is made only where its parent still is.
+    private func makeFolders(for path: String) throws {
+        var folder = root
+        for component in LampPath.components(path).dropLast() {
+            folder.appendPathComponent(component)
+            if Self.isFolder(folder) { continue }
+            do {
+                try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
+            } catch where Self.isFolder(folder) {
+                // Another writer made it first.
+            } catch where !rootIsThere {
+                throw StoreError.missingRoot
+            }
+        }
     }
 
     /// A file's revision, from the digest of its bytes.
@@ -475,10 +513,7 @@ public struct LampSyncDirectoryStore: LampSyncVersionedStore, LampSyncRootedStor
         // A revision can only be compared once an evicted file has arrived.
         if case .ifRevision = condition { _ = try await materialize(path) }
         let destination = try url(for: path)
-        try checkRoot()
-        try FileManager.default.createDirectory(
-            at: destination.deletingLastPathComponent(), withIntermediateDirectories: true
-        )
+        try makeFolders(for: path)
         try rejectSymbolicLinks(path)
         try coordinate(.replacing, destination) { coordinated in
             try rejectSymbolicLinks(path)
@@ -565,10 +600,21 @@ public struct LampSyncDirectoryStore: LampSyncVersionedStore, LampSyncRootedStor
         !conflictVersions.unresolved(url).isEmpty
     }
 
-    /// The body's result, run under the store's coordination.
+    /// The body's result, run under the store's coordination. Another writer
+    /// can hold its turn back a long time, so a task cancelled meanwhile does
+    /// nothing with it.
     private func coordinate<T>(_ access: Coordination.Access, _ url: URL, _ body: (URL) throws -> T) throws -> T {
         var result: T?
-        try coordination.coordinate(url, access) { result = try body($0) }
+        do {
+            try coordination.coordinate(url, access) {
+                try Task.checkCancellation()
+                result = try body($0)
+            }
+        } catch where access == .replacing && !(error is CancellationError) && !rootIsThere {
+            // Gone before the write or during it: no refusal, and nothing
+            // that trying again at once would mend.
+            throw StoreError.missingRoot
+        }
         guard let result else { throw StoreError.unreadable(url.path) }
         return result
     }

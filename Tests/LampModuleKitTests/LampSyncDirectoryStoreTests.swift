@@ -113,13 +113,78 @@ struct LampSyncDirectoryStoreTests {
         #expect(contents("Notes/b.lamp") == nil)
     }
 
-    @Test func aFolderNobodyHasSyncedWithIsMadeByTheFirstWrite() async throws {
+    /// A first sync makes its folder, once, and no write makes it after that.
+    @Test func onlyAFirstSyncMakesTheFolder() async throws {
         try FileManager.default.removeItem(at: root)
         #expect(try await store().list(directory: "") == nil)
         #expect(try await store().read(path: "Notes/a.lamp") == nil)
-        _ = try await store().write(Data("New".utf8), to: "Notes/a.lamp", condition: .ifAbsent)
+        await #expect(throws: LampSyncDirectoryStore.StoreError.missingRoot) {
+            try await store().write(Data("New".utf8), to: "Notes/a.lamp", condition: .ifAbsent)
+        }
+        #expect(!FileManager.default.fileExists(atPath: root.path))
+
+        let made = try store().makingRoot()
+        _ = try await made.write(Data("New".utf8), to: "Notes/a.lamp", condition: .ifAbsent)
         #expect(contents("Notes/a.lamp") == "New")
+        #expect(try await store().makingRoot().read(path: "Notes/a.lamp") != nil, "one that is there is left alone")
         try FileManager.default.removeItem(at: root)
+        await #expect(throws: LampSyncDirectoryStore.StoreError.missingRoot) { try await made.list(directory: "") }
+        _ = try made.makingRoot()
+        #expect(!FileManager.default.fileExists(atPath: root.path), "nor is a required one made for a first sync")
+    }
+
+    /// A disk that isn't mounted takes the folder's own parent with it.
+    @Test func aFirstSyncDoesNotMakeWhatHoldsTheFolder() throws {
+        let store = LampSyncDirectoryStore(
+            root: root.appendingPathComponent("Disk/Sync"), downloadTimeout: .seconds(5), conflictVersions: .empty,
+            coordination: .uncoordinated, startDownloading: { _ in }
+        )
+        #expect(throws: LampSyncDirectoryStore.StoreError.missingRoot) { try store.makingRoot() }
+        #expect(!FileManager.default.fileExists(atPath: root.appendingPathComponent("Disk").path))
+    }
+
+    /// Between the look for the folder and the write itself, which another
+    /// writer can hold back.
+    @Test(arguments: [LampSyncWriteCondition.ifAbsent, .unconditional, .ifRevision("\"other\"")])
+    func aFolderThatGoesAsAWriteWaitsIsNotMadeAgain(condition: LampSyncWriteCondition) async throws {
+        try put("Old", at: "Notes/a.lamp")
+        let root = root
+        let store = waiting { try FileManager.default.removeItem(at: root) }
+        await #expect(throws: LampSyncDirectoryStore.StoreError.missingRoot) {
+            try await store.write(Data("New".utf8), to: "Notes/b.lamp", condition: condition)
+        }
+        #expect(!FileManager.default.fileExists(atPath: root.path))
+    }
+
+    /// A store whose turn at a file comes after `meanwhile`.
+    private func waiting(_ meanwhile: @escaping @Sendable () throws -> Void) -> LampSyncDirectoryStore {
+        LampSyncDirectoryStore(
+            root: root, downloadTimeout: .seconds(5), conflictVersions: .empty,
+            coordination: .init { url, _, body in
+                try meanwhile()
+                try body(url)
+            },
+            startDownloading: { _ in }
+        )
+    }
+
+    @Test func aTaskCancelledAsItWaitsItsTurnChangesNothing() async throws {
+        try put("Old", at: "Notes/a.lamp")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let store = waiting { withUnsafeCurrentTask { $0?.cancel() } }
+        let revision = revision(of: "Old"), scratch = root.appendingPathExtension("scratch")
+        let calls: [(String, @Sendable () async throws -> Void)] = [
+            ("write a new file", { _ = try await store.write(Data("New".utf8), to: "Notes/b.lamp", condition: .ifAbsent) }),
+            ("write over one", { _ = try await store.write(Data("New".utf8), to: "Notes/a.lamp", condition: .ifRevision(revision)) }),
+            ("delete", { try await store.delete(path: "Notes/a.lamp", condition: .unconditional) }),
+            ("read", { _ = try await store.read(path: "Notes/a.lamp", into: scratch) }),
+        ]
+        for (name, call) in calls {
+            await #expect(throws: CancellationError.self, "\(name)") { try await Task { try await call() }.value }
+        }
+        #expect(contents("Notes/a.lamp") == "Old")
+        #expect(contents("Notes/b.lamp") == nil)
+        #expect(!FileManager.default.fileExists(atPath: scratch.path))
     }
 
     @Test(arguments: WorkspacePathExamples.names)

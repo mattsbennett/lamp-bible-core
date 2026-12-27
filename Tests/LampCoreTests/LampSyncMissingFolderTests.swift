@@ -1,4 +1,5 @@
 import Foundation
+import GRDB
 @testable import LampModuleKit
 import LampTestSupport
 import Testing
@@ -115,6 +116,43 @@ struct LampSyncMissingFolderTests {
         #expect(try device.published(Self.kept) == "First, edited")
         #expect(try device.text(Self.removed) == nil)
         #expect(try device.published(Self.removed) == nil)
+    }
+
+    /// What says this device has synced here, each alone.
+    enum Witness: CaseIterable {
+        /// A file agreed, with no pass finished: the first one stopped.
+        case fileAgreed
+        /// A pass finished, whose records have gone since.
+        case passFinished
+        /// A client's word for where its earlier store last finished a sync.
+        case namedByTheClient
+    }
+
+    @Test(arguments: Witness.allCases)
+    func anyWitnessKeepsAMissingFolderFromBeingMade(_ witness: Witness) async throws {
+        let device = try Device()
+        defer { device.tearDown() }
+        try device.write("First", to: Self.kept)
+        if witness == .namedByTheClient {
+            try await device.library.mergePersonalDeletionLedger(.init(), lastSyncedAt: device.source)
+        } else {
+            _ = try await device.pass()
+        }
+        switch witness {
+        case .fileAgreed:
+            try await DatabaseQueue(path: LampLibrary.userDatabaseURL(inLibraryAt: device.library.rootURL).path).write { try LampSyncServersMet.forget($0) }
+        case .passFinished:
+            try LampSyncFileRecords().save(toLibraryAt: device.library.rootURL)
+        case .namedByTheClient:
+            break
+        }
+        #expect((device.records?.files.isEmpty == false) == (witness == .fileAgreed))
+        let met = try await device.library.syncServersMet().servers
+        #expect(met.contains { $0.source == device.source } == (witness != .fileAgreed))
+
+        try device.folderGoes()
+        await #expect(throws: LampSyncDirectoryStore.StoreError.missingRoot) { try await device.pass() }
+        #expect(!device.folderIsThere)
     }
 
     /// A folder nobody has synced with is a new library, there or not.

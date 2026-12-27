@@ -7728,6 +7728,8 @@ theorem claimingFirstNeverMeetsItsOwnFiles (marker content : Bool) :
 
 -- What a pass finds in a sync folder on this device, nil where it stops. The
 -- folder can be gone with its disk or with iCloud Drive, and be back later.
+-- Only what a missing one is read as is decided here: that no write makes it
+-- again afterwards is the folder store's to keep, and tests hold it.
 def folderBundleRead (folder synced bundle marker content : Bool) : Option BundleRead :=
   if folder then some (bundleRead bundle marker content)
   else if synced then none else some .fresh

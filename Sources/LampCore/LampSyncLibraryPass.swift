@@ -425,9 +425,10 @@ public struct LampSyncLibraryPass {
     }
 
     /// `store`, which must find its folder where this device has finished a
-    /// pass at `source` or left a file agreed. A first sync may make its own.
-    /// A client that reads or claims the library before its pass does so
-    /// through this, or it makes the folder the pass would have missed.
+    /// sync at `source` or left a file agreed. A first sync makes its own,
+    /// here, and then must find it too. A client that reads, claims or moves
+    /// the library before its pass does so through this, or takes a folder
+    /// that is missing for a new library.
     public static func requiringItsFolder(
         _ store: any LampSyncRemoteStore, at source: String, of library: LampLibrary
     ) async throws -> any LampSyncRemoteStore {
@@ -442,10 +443,9 @@ public struct LampSyncLibraryPass {
     ) async throws -> any LampSyncRemoteStore {
         guard let rooted = store as? any LampSyncRootedStore else { return store }
         let agreed = records?.sources.contains { LampExactID.same($0.key, source) && !$0.value.files.isEmpty } == true
-        let met = try await library.syncServersMet().servers.contains {
-            LampExactID.same($0.source, source) && !$0.isNamedOnly
-        }
-        return agreed || met ? rooted.requiringRoot() : store
+        // One a client named counts: its earlier store finished a sync there.
+        let met = try await library.syncServersMet().servers.contains { LampExactID.same($0.source, source) }
+        return agreed || met ? rooted.requiringRoot() : try rooted.makingRoot()
     }
 
     public func run() async throws -> Result {
