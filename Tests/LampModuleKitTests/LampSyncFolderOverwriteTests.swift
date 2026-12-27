@@ -94,6 +94,23 @@ struct LampSyncFolderOverwriteTests {
         #expect(try shared.namedRevision() == shared.revision())
     }
 
+    /// A pass that isn't to sync the file asks nothing of it and names nothing.
+    @Test(arguments: LeftOut.allCases) func aWriteThisPassLeavesOutIsNotAskedAfter(_ leftOut: LeftOut) async throws {
+        let shared = try Shared()
+        defer { shared.remove() }
+        let (mac, _) = try await shared.withAnUnnamedWrite()
+        let named = try shared.namedRevision()
+        mac.store.opened = []
+        _ = try await mac.pass(leavingOut: leftOut)
+        #expect(mac.store.opened == [])
+        #expect(try shared.namedRevision() == named)
+        // Once it is to be synced again, it is named.
+        _ = try await mac.pass()
+        #expect(try shared.namedRevision() == shared.revision() && named != shared.revision())
+    }
+
+    enum LeftOut: CaseIterable { case itsKind, withheld, refused, aDraft }
+
     /// Two devices, their folder, and what each has of one file.
     private struct Shared {
         let root: URL
@@ -206,7 +223,7 @@ struct LampSyncFolderOverwriteTests {
 
         func edit(_ text: String) throws { try Data(text.utf8).write(to: file) }
 
-        func pass(deletingAt deleted: Int64? = nil) async throws -> LampSyncBundlePass.Outcome {
+        func pass(deletingAt deleted: Int64? = nil, leavingOut leftOut: LeftOut? = nil) async throws -> LampSyncBundlePass.Outcome {
             passes += 1
             if deleted != nil { try? FileManager.default.removeItem(at: file) }
             var gathered = LampSyncBundlePass.Gathered()
@@ -217,10 +234,17 @@ struct LampSyncFolderOverwriteTests {
                 )]
             }
             if let deleted { gathered.deletedLocally = [LampSyncFolderOverwriteTests.path: deleted] }
+            if leftOut != nil { gathered.local = [] }
+            switch leftOut {
+            case .withheld: gathered.withheld = [LampSyncFolderOverwriteTests.path]
+            case .refused: gathered.refused = [LampSyncFolderOverwriteTests.path: "unreadable"]
+            case .aDraft: gathered.isDraftPath = { $0 == LampSyncFolderOverwriteTests.path }
+            case .itsKind, nil: break
+            }
             let time = now()
             return try await LampSyncBundlePass(
                 store: store, library: Library(file: file), source: source, now: { time }
-            ).run(gathering: { gathered }, records: &records)
+            ).run(gathering: { gathered }, records: &records, plannedKinds: { _ in leftOut != .itsKind })
         }
 
         /// Stopped once the file went up.

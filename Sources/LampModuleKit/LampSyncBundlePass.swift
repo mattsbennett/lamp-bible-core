@@ -1275,10 +1275,12 @@ public struct LampSyncBundlePass {
         }.keys)
         outcome.deferred += waiting.sorted()
         // A folder lists no revisions, so what an earlier pass here sent, and
-        // ended before the bundle said, is asked after and named.
+        // ended before the bundle said, is asked after and named. Only of what
+        // this pass is to sync: asking can download the file.
         var ownUnnamed: [String: (sent: String, replaced: String)] = [:]
         for (path, record) in recordsAtStart where written[path] == nil && gathered.deletedLocally[path] == nil {
-            guard let own = Self.unnamedWrite(record, named: manifest.entry(at: path)) else { continue }
+            guard let own = Self.unnamedWrite(record, named: manifest.entry(at: path)),
+                  isPlanned(path), !outcome.withheld.contains(path), gathered.isDraftPath?(path) != true else { continue }
             let found = try? await store.revision(path: path)
             try Task.checkCancellation()
             if LampSyncConditionalWrite.namesSameRevision(found, own.sent) { ownUnnamed[path] = own }

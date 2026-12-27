@@ -199,9 +199,12 @@ struct LampSyncUnsharedFileTests {
         }
     }
 
+    private func manifest(_ store: MemoryStore) throws -> LampSyncLibraryManifest {
+        try LampSyncSettingsBundle.decode(#require(store.body(at: LampSyncFolderLayout.bundlePath))).manifest
+    }
+
     private func isMember(_ path: String, _ store: MemoryStore) throws -> Bool {
-        let bundle = try LampSyncSettingsBundle.decode(#require(store.body(at: LampSyncFolderLayout.bundlePath)))
-        return bundle.manifest.entry(at: path)?.isMember == true
+        try manifest(store).entry(at: path)?.isMember == true
     }
 
     // MARK: - Never shared
@@ -808,6 +811,32 @@ struct LampSyncUnsharedFileTests {
             #expect(try await holds(kind, a, ours: false))
             #expect(store.body(at: path) == theirs)
             #expect(a.lastOutcome?.failures == ["\(path): a different file is already there, so this one was not sent"])
+        }
+    }
+
+    /// Sent over a copy both had, and cut off before the bundle said so.
+    /// Folders of writings were then left out of sync: nothing is asked of the
+    /// file, and the server's list stays as it is, until they are back in.
+    @Test func aCutOffSendIsNotNamedWhileItsKindIsLeftOut() async throws {
+        let store = Refusing(listsRevisions: false, revisionsAreDigests: true), path = try Kind.source.path
+        let a = try Client(sharing: store)
+        defer { a.remove() }
+        try await at(-1_000) { try await put(.source, a) }
+        try await at(1_000) {
+            for _ in 1...2 { _ = try await a.pass(syncsWorkspaceFiles: true) }
+            let named = try #require(manifest(store).entry(at: path)?.revision)
+            try await change(.source, a)
+            store.stopPasses(true)
+            await #expect(throws: Refusing.Refused.self) { try await a.pass(syncsWorkspaceFiles: true) }
+            store.stopPasses(false)
+            let sent = try #require(a.record(path)?.pendingRevision)
+            try #require(sent != named)
+            store.forgetAsked()
+            _ = try await a.pass(syncsWorkspaceFiles: false)
+            #expect(!store.asked.contains(path))
+            #expect(try manifest(store).entry(at: path)?.revision == named)
+            _ = try await a.pass(syncsWorkspaceFiles: true)
+            #expect(try manifest(store).entry(at: path)?.revision == sent)
         }
     }
 

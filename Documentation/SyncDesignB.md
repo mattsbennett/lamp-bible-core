@@ -193,7 +193,7 @@ member's revision from the manifest, so evicted files are never read. Only a
 file the manifest doesn't record as a member is asked for its revision: one
 dropped in, or one put back. On the folder provider that read covers one file.
 A pass that overwrote a file there and ended before the bundle said so is found
-by the device that sent it: its next pass asks for the file, and names it where
+by the device that sent it: its next pass that syncs the file asks for it, and names it where
 it is exactly what was sent and the bundle still names the copy replaced. Until
 then no other device fetches it. Lean: `ownWriteIsUnnamed`, `nameOwnWrite`.
 
