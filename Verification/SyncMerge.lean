@@ -7474,20 +7474,79 @@ theorem thePlanNeverAsksForARefusedDeletion (cls : FileClass) (entry : Option Ma
 `LampSyncFilePlan.listing` takes a listing's revision when it has one
 (WebDAV's ETags), a member's recorded revision when it doesn't (the folder
 provider), and asks the store only for a file the manifest doesn't record
-as a member. -/
+as a member, or a member it may be behind on. -/
 
--- The revision used, and whether the store was asked.
-def listedRevision (item recordedForMember stored : Option Nat) : Option Nat × Bool :=
+-- The revision used, and whether the store was asked. A member the store
+-- gives no answer for is taken at the manifest's word.
+def listedRevision (item recordedForMember stored : Option Nat) (doubted : Bool) : Option Nat × Bool :=
   match item, recordedForMember with
   | some r, _ => (some r, false)
-  | none, some r => (some r, false)
+  | none, some r => if doubted then (some (stored.getD r), true) else (some r, false)
   | none, none => (stored, true)
 
 -- So an evicted iCloud file the manifest records is never read just to be
 -- compared.
 theorem aRecordedMemberIsNeverRead (item stored : Option Nat) (r : Nat) :
-    (listedRevision item (some r) stored).2 = false := by
+    (listedRevision item (some r) stored false).2 = false := by
   cases item <;> rfl
+
+-- A pass sends a file, and then says so in the bundle. One that ended in
+-- between left a manifest that names the copy replaced. `pending` is this
+-- device's write that no bundle has named, `recorded` the revision it plans
+-- against.
+def asksBehindTheManifest (pending recorded : Option Nat) (changed : Bool) (named : Nat) : Bool :=
+  pending.any (· != named) || (changed && recorded == some named)
+
+-- A settled pass asks nothing: whatever was sent is named, and nothing has
+-- changed here.
+theorem aSettledMemberIsNeverAsked (recorded : Option Nat) (named : Nat) :
+    asksBehindTheManifest none recorded false named = false := rfl
+
+-- Whether the bundle is to name the revision found: this device now has the
+-- file as the folder does, and hasn't deleted it.
+def manifestIsBehind (named : Nat) (found held : Option Nat) (deletedHere : Bool) : Bool :=
+  !deletedHere && found.isSome && found != some named && held == found
+
+-- Named as a successor of the revision the manifest holds, and only while it
+-- still holds it as a member's.
+def nameFound (e : ManifestEntry) (found named time : Nat) : ManifestEntry :=
+  if entryIsMember e && e.revision == some named then recordWrite e (some found) (some named) time else e
+
+theorem aFoundRevisionIsNamed (e : ManifestEntry) (found named time : Nat)
+    (hm : entryIsMember e = true) (hr : e.revision = some named) :
+    (nameFound e found named time).revision = some found := by
+  simp [nameFound, recordWrite, hm, hr]
+
+-- A deletion another device recorded meanwhile stands.
+theorem namingNeverUndoesADeletion (e : ManifestEntry) (found named time : Nat)
+    (hm : entryIsMember e = false) : nameFound e found named time = e := by
+  simp [nameFound, hm]
+
+-- Until it is named, a device that holds the copy replaced finds nothing to
+-- do, however often it looks. Named, the file is fetched.
+theorem anUnnamedOverwriteIsNeverFetched (named : Nat) (saved : Option Nat) (stored : Option Nat) :
+    let held : HeldFile := ⟨false, some named, saved⟩
+    asksBehindTheManifest none held.lastRevision held.changed named = false ∧
+      changeAction .listed (some held) (listedRevision none (some named) stored false).1 = {} := by
+  simp [asksBehindTheManifest, changeAction, listedRevision]
+
+theorem aNamedOverwriteIsFetched (e : ManifestEntry) (found named time : Nat) (saved stored : Option Nat)
+    (hm : entryIsMember e = true) (hr : e.revision = some named) (moved : found ≠ named) :
+    (changeAction .listed (some ⟨false, some named, saved⟩)
+      (listedRevision none (nameFound e found named time).revision stored false).1).download = true := by
+  rw [aFoundRevisionIsNamed e found named time hm hr]
+  have differs : (some named != some found) = true := by simpa using Ne.symm moved
+  simp [changeAction, listedRevision, differs]
+
+-- An edit here over the copy replaced is not sent to be refused for ever: the
+-- file is asked after, and the two are merged.
+theorem anEditOverAnUnnamedOverwriteIsMerged (found named : Nat) (saved : Option Nat) (moved : found ≠ named) :
+    let held : HeldFile := ⟨true, some named, saved⟩
+    asksBehindTheManifest none held.lastRevision held.changed named = true ∧
+      (changeAction .listed (some held) (listedRevision none (some named) (some found) true).1).merge
+        = some found := by
+  have differs : (some named != some found) = true := by simpa using Ne.symm moved
+  simp [asksBehindTheManifest, changeAction, listedRevision, differs]
 
 /-! ### The settings bundle
 
@@ -9916,6 +9975,10 @@ def manifestEntries : List ManifestEntry :=
       for time in [3, 9] do
         IO.println <| conformanceLine "recordWrite"
           [entryCode e, optNat previous, toString time, entryCode (recordWrite e (some 4) previous time)]
+    for named in [1, 2] do
+      for time in [3, 9] do
+        IO.println <| conformanceLine "nameFound"
+          [entryCode e, toString named, toString time, entryCode (nameFound e 4 named time)]
     for rev in [1, 3, 4] do
       for time in [3, 9] do
         IO.println <| conformanceLine "adoptFile"
@@ -10451,9 +10514,20 @@ def probeEntryName : ProbeEntry → String
   for item in [none, some 1] do
     for (state, recorded) in states do
       for stored in [none, some 3] do
-        let (revision, asked) := listedRevision item recorded stored
-        IO.println <| conformanceLine "listedRevision"
-          [optNat item, state, optNat stored, optNat revision, toString asked]
+        for doubted in [false, true] do
+          let (revision, asked) := listedRevision item recorded stored doubted
+          IO.println <| conformanceLine "listedRevision"
+            [optNat item, state, optNat stored, toString doubted, optNat revision, toString asked]
+  for pending in [none, some 1, some 2] do
+    for recorded in [none, some 1, some 2] do
+      for changed in [false, true] do
+        IO.println <| conformanceLine "asksBehindTheManifest"
+          [optNat pending, optNat recorded, toString changed, toString (asksBehindTheManifest pending recorded changed 1)]
+  for found in [none, some 1, some 2] do
+    for held in [none, some 1, some 2] do
+      for deletedHere in [false, true] do
+        IO.println <| conformanceLine "manifestIsBehind"
+          [optNat found, optNat held, toString deletedHere, toString (manifestIsBehind 1 found held deletedHere)]
   for attempts in [0, 1, 2, 3] do
     for refusals in boolLists 3 do
       IO.println <| conformanceLine "settingsUpdate"

@@ -155,7 +155,8 @@ package protocol LampSyncSourceLibrary: LampSyncPassLibrary {
 ///
 /// A pass that dies between its files and its update leaves written-but-
 /// unrecorded revisions in `LampSyncFileRecords`, and the next pass records
-/// them. That is safe only because a file and the manifest disagreeing means
+/// them: a listing shows them on a server, and a folder is asked after them
+/// (`LampSyncFilePlan.asksBehindTheManifest`). That is safe only because a file and the manifest disagreeing means
 /// "changed, compare by value" and never a conflict — the invariant the
 /// model holds as `anUnknownFileIsAdopted`.
 ///
@@ -531,13 +532,26 @@ public struct LampSyncBundlePass {
         // a read of the body, and a read that fails takes the pass with it,
         // before the refusal it would have reported.
         let refusedSpellings = Set(gathered.refused.keys.map(folded))
+        let changed = Set(gathered.local.filter {
+            records.changedSinceUpload($0.path, in: source, digest: $0.digest)
+        }.map(\.path))
+        let recordsAtStart = records.sources[source]?.files ?? [:]
         let listed = try await LampSyncFilePlan.listingAndFolders(
             in: store, manifest: manifest,
             skippingRevisionFor: { path, kind in
                 if case .module = kind, gathered.withheld.contains(path) { return true }
                 return !plannedKinds(kind) || refusedSpellings.contains(folded(path)) || gathered.isDraftPath?(path) == true
+            },
+            doubting: { path, named in
+                LampSyncFilePlan.asksBehindTheManifest(
+                    pending: recordsAtStart[path]?.pendingRevision, recorded: recordsAtStart[path]?.effectiveRevision,
+                    changed: changed.contains(path), named: named
+                )
             }
         )
+        // What this pass finds in the folder of each file whose revision the
+        // manifest had to give, by asking or by taking the file.
+        var found = listed.asked
         var listing = listed.listing
         listing.merge(gathered.extraListing) { _, extra in extra }
         // Revisions no listing reaches and the caller did not ask for
@@ -802,6 +816,7 @@ public struct LampSyncBundlePass {
                         // and for anything else the next pass sees it again.
                         return
                     }
+                    found[path] = downloaded.revision
                     // A stale listing can offer a revision the device set aside.
                     let incoming = gathered.incomingRevision(path, received: downloaded.revision, listed: listing[path])
                     if gathered.withholds(path, revision: incoming) {
@@ -875,6 +890,7 @@ public struct LampSyncBundlePass {
                 )
                 republish.merge(result.republish) { _, merged in merged }
                 fetchedRevisions.merge(result.fetchedRevisions) { _, fetched in fetched }
+                found.merge(result.fetchedRevisions) { _, fetched in fetched }
             } catch {
                 outcome.failures.append("\(label): \(error.localizedDescription)")
             }
@@ -1221,6 +1237,12 @@ public struct LampSyncBundlePass {
             )
         }.keys)
         outcome.deferred += waiting.sorted()
+        let behind = listed.named.filter { path, named in
+            Self.manifestIsBehind(
+                named: named, found: written[path]?.revision ?? found[path],
+                held: records.record(path, in: source)?.effectiveRevision, deletedHere: gathered.deletedLocally[path] != nil
+            )
+        }
         // A listed file with no revision still keeps its tombstone, even
         // when this client skips the fallback read.
         let present = listed.found.union(listing.keys)
@@ -1239,7 +1261,7 @@ public struct LampSyncBundlePass {
                     adopt: adopt, tombstones: {
                         cancelled = try (gathered.cancelledRemovals?() ?? []).union(waiting)
                         return plan.tombstone.filter { !cancelled.contains($0.key) }
-                    }, written: written, recovered: recovered, listing: listing,
+                    }, written: written, recovered: recovered, found: found, behind: behind, listing: listing,
                     present: present, supersede: plan.supersede,
                     time: time, mergingVersion: mergingVersion, patience: patience,
                     attempts: attempts, contributing: contributing
@@ -1274,6 +1296,9 @@ public struct LampSyncBundlePass {
         outcome.settled = plan.settled.filter { !cancelled.contains($0) }.sorted()
         records.confirmRecorded(
             written.compactMapValues(\.revision), in: source
+        )
+        records.confirmRecorded(
+            found.filter { behind[$0.key] != nil && snapshot.bundle.manifest.names($0.value, at: $0.key) }, in: source
         )
 
         // 7. Only now may the bytes go. Before the bundle named the deletion,
@@ -1347,6 +1372,8 @@ public struct LampSyncBundlePass {
         tombstones: () throws -> [String: Int64],
         written: [String: (revision: String?, previous: String?)],
         recovered: [String: String?],
+        found: [String: String],
+        behind: [String: String],
         listing: [String: String],
         present: Set<String>,
         supersede: [String: Int64],
@@ -1366,11 +1393,19 @@ public struct LampSyncBundlePass {
             // A copy that survived a tombstone is recorded after it, however
             // far ahead the deleting device's clock ran.
             // (`Verification/SyncMerge.lean`: `aWriteSupersedesATombstoneFromAFastClock`.)
+            //
+            // One sent over a revision the manifest had missed is still the
+            // successor of the one it names, whatever the clocks say.
             for (path, write) in written {
+                let missed = behind[path].flatMap { bundle.manifest.names($0, at: path) ? $0 : nil }
                 bundle.manifest = try bundle.manifest.recordingWrite(
-                    path, revision: write.revision, replacing: write.previous,
+                    path, revision: write.revision, replacing: missed ?? write.previous,
                     at: supersede[path].map { max(time, $0 + 1) } ?? time
                 )
+            }
+            for (path, named) in behind where written[path] == nil {
+                guard let revision = found[path] else { continue }
+                bundle.manifest = try bundle.manifest.naming(path, found: revision, over: named, at: time)
             }
             // Checked again against the bundle this attempt merges into, not
             // only the one the pass read: two passes at once on a server that
@@ -1739,6 +1774,18 @@ public struct LampSyncBundlePass {
     /// How long a deletion's file is asked about again for, so a reap that
     /// failed is retried: a fortnight, in milliseconds.
     public static let reapRetryWindow: Int64 = 14 * 24 * 60 * 60 * 1_000
+
+    /// Whether the bundle is to name the revision `found` in a folder of a
+    /// member it named otherwise: where this client now has the file as the
+    /// folder does, whoever sent it. Left unnamed, no other device would fetch
+    /// it, and this one would find it changed on every pass. Not one deleted
+    /// here: naming it now would date it after its deletion, which covers the
+    /// copy found. (`Verification/SyncMerge.lean`: `manifestIsBehind`.)
+    static func manifestIsBehind(named: String, found: String?, held: String?, deletedHere: Bool) -> Bool {
+        guard let found, !deletedHere else { return false }
+        return !LampSyncConditionalWrite.namesSameRevision(found, named)
+            && LampSyncConditionalWrite.namesSameRevision(held, found)
+    }
 
     enum FetchedForMerge: Equatable {
         /// The server's copy is the one held here.

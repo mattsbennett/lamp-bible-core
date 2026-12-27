@@ -188,6 +188,21 @@ public struct LampSyncLibraryManifest: Codable, Equatable, Sendable {
         return copy
     }
 
+    /// Names the revision `found` of a member that `named` it otherwise: a
+    /// file overwritten by a pass that ended before its bundle said so. Not
+    /// where the manifest has moved on since, to another write or a deletion.
+    /// (`Verification/SyncMerge.lean`: `nameFound`.)
+    public func naming(_ path: String, found: String, over named: String, at time: Int64) throws -> Self {
+        guard names(named, at: path) else { return self }
+        return try recordingWrite(path, revision: found, replacing: named, at: time)
+    }
+
+    /// Whether `path` is a member at `revision`.
+    func names(_ revision: String, at path: String) -> Bool {
+        guard let entry = entries[path], entry.isMember else { return false }
+        return LampSyncConditionalWrite.namesSameRevision(entry.revision, revision)
+    }
+
     /// Records a deletion at `time` of the copy at `revision`, the one this
     /// device saw.
     public func removing(_ path: String, at time: Int64, revision: String?) throws -> Self {
