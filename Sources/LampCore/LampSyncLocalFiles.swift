@@ -483,22 +483,15 @@ extension LampSyncLocalFiles {
     ///
     /// A folder that cannot be listed falls back to asking after each of its
     /// members, so a server that refuses a listing behaves as it did.
-    ///
-    /// The manifest has no lengths. The ones the same listings already give
-    /// are kept when asked for, so a report never has to request a file. The
-    /// folders of `sizing` are listed for their lengths alone.
     static func unlistedMembers(
-        _ paths: [String], sizing: some Sequence<String> = [], from store: any LampSyncRemoteStore,
-        reportingWorkspaceSizes: Bool = false
-    ) async -> (revisions: [String: String], sizes: [String: (bytes: Int64, revision: String?)]) {
-        var sizes: [String: (bytes: Int64, revision: String?)] = [:]
+        _ paths: [String], from store: any LampSyncRemoteStore
+    ) async -> [String: String] {
         var byDirectory: [String: [String]] = [:]
         func directory(of path: String) -> String {
             let scalars = path.unicodeScalars
             return scalars.lastIndex(of: "/").map { String(String.UnicodeScalarView(scalars[..<$0])) } ?? ""
         }
         for path in paths { byDirectory[directory(of: path), default: []].append(path) }
-        if reportingWorkspaceSizes { for path in sizing { byDirectory[directory(of: path), default: []] += [] } }
         var revisions: [String: String] = [:]
         for (directory, members) in byDirectory.sorted(by: { $0.key < $1.key }) {
             let listing = try? await store.list(directory: directory)
@@ -532,17 +525,8 @@ extension LampSyncLocalFiles {
                     revisions[path] = revision
                 }
             }
-            // A sibling can be offloaded. Keep its size without adding it
-            // to the revisions the plan uses or asking the server about it.
-            if reportingWorkspaceSizes, directory.hasPrefix(LampSyncFolderLayout.writingWorkspacesDirectory + "/") {
-                for (name, entry) in entries where !entry.isDirectory && LampPath.isComponent(name) {
-                    guard let size = entry.size, size >= 0 else { continue }
-                    let path = directory + "/" + name
-                    sizes[path] = (size, entry.revision ?? revisions[path])
-                }
-            }
         }
-        return (revisions, sizes)
+        return revisions
     }
 
     /// Regular files directly inside a directory, links and subdirectories

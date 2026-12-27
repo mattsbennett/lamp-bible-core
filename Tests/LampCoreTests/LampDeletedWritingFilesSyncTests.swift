@@ -485,10 +485,9 @@ struct LampDeletedWritingFilesSyncTests {
                 #expect(!FileManager.default.fileExists(atPath: workspace(new).path))
                 #expect(try members(deleter.store).isSuperset(of: ["Context/Notes.txt", "Context/node_modules/a.js"]))
                 #expect(try LampSyncRemovedModules.read(fromLibraryAt: new.library.rootURL).removedAt == [:])
-                // What it takes up there is told all the same.
+                // What is there is still told.
                 let folder = try #require(new.lastResult?.workspaceInventory?.folders.first)
-                #expect(folder.kind == .leftover && folder.manifest.sources.files == 2)
-                #expect(folder.manifest.sources.missingSizes == 0)
+                #expect(folder.kind == .leftover && folder.serverOnly.count == 2)
                 try await idle(new)
             }
         }

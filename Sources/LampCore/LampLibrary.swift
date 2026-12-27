@@ -7703,16 +7703,6 @@ public actor LampLibrary {
                 owners.ledger[LampExactID(row["item_key"])] = .init(
                     presentSince: row["present_since"], deletedAt: row["deleted_at"])
             }
-            for row in try Row.fetchAll(db, sql: """
-                SELECT item_key, present_since, deleted_at FROM sync_deletions_set_aside
-                WHERE kind = ? ORDER BY deleted_at, server
-                """, arguments: [LampPersonalItemKind.devotional.rawValue]) {
-                // Several servers can each have one. The latest is shown.
-                let entry = LampPersonalDeletionLedger.Entry(
-                    presentSince: row["present_since"], deletedAt: row["deleted_at"])
-                guard entry.isDeleted(itemModified: nil) else { continue }
-                owners.setAside[LampExactID(row["item_key"])] = entry
-            }
             return owners
         }
         // The ordinary listing leaves out a module it can't read. Any one of

@@ -38,12 +38,10 @@ struct LampSyncWorkspaceInventoryTests {
 
     private func report(
         _ c: Client, manager: FileManager = .default,
-        manifest: LampSyncLibraryManifest = .init(), observed: Inventory.Observed = .init(),
-        unreadable: Bool = false
+        manifest: LampSyncLibraryManifest = .init(), unreadable: Bool = false
     ) async throws -> Inventory.Report {
         try await c.library.workspaceInventory.report(
-            library: c.library, source: c.source, manifest: manifest, observed: observed,
-            unreadableLedger: unreadable, fileManager: manager)
+            library: c.library, manifest: manifest, unreadableLedger: unreadable, fileManager: manager)
     }
 
     @Test func fourKindsPreserveBothSpellings() async throws {
@@ -303,42 +301,31 @@ struct LampSyncWorkspaceInventoryTests {
         }
     }
 
-    /// Each folder says when its writing went, one set aside at this server too.
-    @Test func aFolderSaysWhenItsWritingWasDeleted() async throws {
+    /// The deletion counts whether it is in force at this server or set aside.
+    @Test func aWritingIsDeletedWhereNothingHereHoldsIt() async throws {
         try await run { c in
-            for id in ["gone", "kept", "stray"] { try put(c, id) }
-            try await c.library.savePersonalDevotional(.init(
-                id: "kept", moduleID: LampPersonalModule.writing.id, moduleName: "Writing", title: "Live", content: "Body"))
-            var ledger = LampPersonalDeletionLedger()
-            ledger.recordDeletion(.devotional, "gone", at: 90_000)
-            try await c.library.mergePersonalDeletionLedger(ledger)
-            func dates() async throws -> [Kinds] {
-                let found = try await report(c).folders
-                return ["gone", "kept", "stray"].map { id in
-                    let name = LampWritingWorkspaceLayout.directoryName(for: id)
-                    let row = found.first { $0.name == name }
-                    return .init(kind: row?.kind, at: row?.deletedAt)
-                }
+            func save(_ id: String) async throws {
+                try await c.library.savePersonalDevotional(.init(
+                    id: id, moduleID: LampPersonalModule.writing.id, moduleName: "Writing", title: "Live", content: "Body"))
             }
-            let at = Date(timeIntervalSince1970: 90)
-            #expect(try await dates() == [.init(kind: .leftover, at: at), .init(kind: .owned), .init(kind: .unrecorded)])
+            try await save("kept")
+            try await deleted(c, ["gone"])
             #expect(try await c.library.isWritingDeleted(id: "gone"))
             // At a server that never had the writing from here.
             try await c.library.startServersMet(records: nil, recordsAbsent: true, settled: [])
             try await LampLibrary.$syncingAt.withValue(.init(source: "second", account: "user:a")) {
                 try await c.library.takeDeletionLedger(.init())
             }
-            #expect(try await dates() == [.init(kind: .unrecorded, at: at), .init(kind: .owned), .init(kind: .unrecorded)])
+            #expect(try await c.library.workspaceOwners().ledger[LampExactID("gone")]?.deletedAt == nil)
             #expect(try await c.library.isWritingDeleted(id: "gone"))
-            for id in ["kept", "stray", "never"] { #expect(try await !c.library.isWritingDeleted(id: id)) }
-            try await c.library.savePersonalDevotional(.init(
-                id: "gone", moduleID: LampPersonalModule.writing.id, moduleName: "Writing", title: "Back", content: "Body"))
+            for id in ["kept", "never"] { #expect(try await !c.library.isWritingDeleted(id: id)) }
+            try await save("gone")
             #expect(try await !c.library.isWritingDeleted(id: "gone"))
         }
     }
 
     /// Heard at one server, and not in force at the next.
-    @Test func aDeletionHeardAtAnotherServerIsOnRecord() async throws {
+    @Test func aDeletionHeardAtAnotherServerLeavesTheFolderUnrecorded() async throws {
         try await run { c in
             try put(c, "stray")
             try await c.library.meetServer(source: "first", account: "user:a")
@@ -351,17 +338,10 @@ struct LampSyncWorkspaceInventoryTests {
             var ledger = LampPersonalDeletionLedger()
             ledger.recordDeletion(.devotional, "stray", at: 90_000)
             try await pass(at: "first", ledger)
-            let at = Date(timeIntervalSince1970: 90)
             #expect(try await report(c).folders.map(\.kind) == [.leftover])
             try await pass(at: "second")
-            let row = try #require(try await report(c).folders.first)
-            #expect(row.kind == .unrecorded && row.deletedAt == at)
+            #expect(try await report(c).folders.map(\.kind) == [.unrecorded])
         }
-    }
-
-    private struct Kinds: Equatable {
-        var kind: Inventory.Kind?
-        var at: Date?
     }
 
     @Test func noDeletionIsUnrecorded() async throws {
@@ -370,7 +350,6 @@ struct LampSyncWorkspaceInventoryTests {
             let row = try #require(try await report(c).folders.first)
             #expect(row.kind == .unrecorded)
             #expect(row.title == "Private")
-            #expect(row.disk.topLevel.bytes == 9)
         }
     }
 
@@ -385,7 +364,7 @@ struct LampSyncWorkspaceInventoryTests {
             _ = try await report(c)
             for id in known + ["new"] { try put(c, id, ".lamp/sync-files.json", "{") }
             let result = try await report(c)
-            // An owned folder's contents aren't shown, so its ledger isn't read.
+            // Nothing is said of an owned folder's contents, so its ledger isn't read.
             let unread = ["gone", "stray", "new"].map(folder).sorted()
             #expect(result.folders.count == 4)
             #expect(result.folders.filter { $0.kind == .unknown }.map(\.name) == unread)
@@ -399,52 +378,32 @@ struct LampSyncWorkspaceInventoryTests {
             try await deleted(c, ["gone", "dead"])
             let base = "Workspaces/Writing/\(folder("gone"))/"
             var manifest = LampSyncLibraryManifest()
-            var observed = Inventory.Observed()
             for name in ["Context/sub/a.pdf", "Revisions/a.json", "Conversations/native-chat-gpt.json",
-                         "EnabledSkills.json", "DeletedFiles.json", "Documents/draft.md", "New/unknown", "Conversations/native-chat-queue-gpt.json"] {
+                         "EnabledSkills.json", "DeletedFiles.json", "Documents/draft.md", "New/unknown", "Context/node_modules/a.js"] {
                 manifest = try manifest.recordingWrite(base + name, revision: "a", replacing: nil, at: now)
-                observed.listed[base + name] = (5, "a")
             }
             manifest = try manifest.removing("Workspaces/Writing/\(folder("dead"))/EnabledSkills.json", at: now, revision: nil)
                 .recordingWrite("Workspaces/Skills/abc/SKILL.md", revision: "a", replacing: nil, at: now)
-            let result = try await report(c, manifest: manifest, observed: observed)
+            let result = try await report(c, manifest: manifest)
             #expect(result.folders.count == 1)
             let row = try #require(result.folders.first)
             #expect(row.kind == .leftover)
-            #expect(row.disk == Inventory.Contents())
             #expect(row.serverOnly == ["sub/a.pdf"])
-            #expect(row.manifest.sources.files == 1 && row.manifest.sources.bytes == 5)
-            #expect(row.manifest.chats.files == 1 && row.manifest.chats.bytes == 5)
-            #expect(row.manifest.versions.files == 1 && row.manifest.versions.bytes == 5)
-            #expect(row.manifest.topLevel.files == 3 && row.manifest.topLevel.bytes == 15)
-            #expect(row.manifest.other.files == 2 && row.manifest.other.bytes == 10)
         }
     }
 
-    @Test func offloadsAndLocalShapes() async throws {
+    @Test func onlyASourceWithNoFileHereIsOnTheServerAlone() async throws {
         try await run { c in
-            let draft = try put(c, "gone")
-            try put(c, "gone", ".lamp/native-chat-gpt.json", "{}")
-            try put(c, "gone", ".lamp/revisions/v.json", "123")
-            try put(c, "gone", "context/sub/here.pdf", "1234")
-            try put(c, "gone", "stray/x", "12345")
+            try put(c, "gone")
+            try put(c, "gone", "context/sub/here.pdf")
             try await deleted(c, ["gone"])
-            var ledger = LampWorkspaceFileLedger()
-            ledger.noteOffloaded("Context/away.pdf")
-            try await ledger.save(in: draft.deletingLastPathComponent())
-            let base = "Workspaces/Writing/\(folder("gone"))/Context/"
-            let manifest = try LampSyncLibraryManifest()
-                .recordingWrite(base + "away.pdf", revision: "v", replacing: nil, at: now)
-                .recordingWrite(base + "sub/here.pdf", revision: "v", replacing: nil, at: now)
-            let result = try await report(c, manifest: manifest)
-            let row = try #require(result.folders.first)
+            var manifest = LampSyncLibraryManifest()
+            for name in ["away.pdf", "sub/here.pdf"] {
+                manifest = try manifest.recordingWrite(
+                    "Workspaces/Writing/\(folder("gone"))/Context/\(name)", revision: "v", replacing: nil, at: now)
+            }
+            let row = try #require(try await report(c, manifest: manifest).folders.first)
             #expect(row.serverOnly == ["away.pdf"])
-            #expect(row.offloaded == ["away.pdf"])
-            #expect(row.manifest.sources.missingSizes == 2)
-            #expect(row.disk.sources.files == 1 && row.disk.sources.bytes == 4)
-            #expect(row.disk.chats.files == 1 && row.disk.chats.bytes == 2)
-            #expect(row.disk.versions.files == 1 && row.disk.versions.bytes == 3)
-            #expect(row.disk.other.files == 2 && row.disk.other.bytes > 5)
         }
     }
 
@@ -466,25 +425,6 @@ struct LampSyncWorkspaceInventoryTests {
             return try super.contentsOfDirectory(at: url, includingPropertiesForKeys: keys, options: mask)
         }
         #endif
-    }
-
-    @Test func hiddenFilesCountAsOtherExceptInTheWorkspaceStore() async throws {
-        try await run { c in
-            try put(c, "gone")
-            for name in [".DS_Store", "context/.DS_Store", "context/.hidden/deep/file", ".lamp/.DS_Store",
-                         ".lamp/revisions/.v.json", ".lamp/revisions/v.json", ".lamp/native-chat-gpt.json"] {
-                try put(c, "gone", name)
-            }
-            try fm.createDirectory(at: c.documentsRoot.appendingPathComponent(".hidden"), withIntermediateDirectories: true)
-            let result = try await report(c)
-            #expect(result.folders.count == 1)
-            let disk = try #require(result.folders.first { $0.name == folder("gone") }?.disk)
-            #expect(disk.topLevel.files == 1)
-            #expect(disk.sources.files == 0)
-            #expect(disk.other.files == 5 && disk.other.bytes == 45)
-            #expect(disk.versions.files == 1)
-            #expect(disk.chats.files == 1)
-        }
     }
 
     #if canImport(Darwin)
@@ -548,18 +488,18 @@ struct LampSyncWorkspaceInventoryTests {
         try await run { c in
             let draft = try put(c, "gone")
             try put(c, "gone", "context/sub/a.pdf", "A")
-            let stray = try put(c, "gone", "stray/x", "1")
             try await deleted(c, ["gone"])
-            let first = try await report(c)
+            let manifest = try LampSyncLibraryManifest().recordingWrite(
+                "Workspaces/Writing/\(folder("gone"))/Context/sub/b.pdf", revision: "v", replacing: nil, at: now)
+            let first = try await report(c, manifest: manifest)
+            #expect(first.folders.first?.serverOnly == ["sub/b.pdf"])
             let files = Files()
             c.store.forgetAsked()
-            #expect(try await report(c, manager: files) == first)
+            #expect(try await report(c, manager: files, manifest: manifest) == first)
             #expect(files.calls == 0)
             #expect(c.store.asked.isEmpty)
-            try Data("longer".utf8).write(to: stray)
-            #expect(try await report(c).folders.first?.disk.other.bytes == 6)
             try put(c, "gone", "context/sub/b.pdf", "B")
-            #expect(try await report(c).folders.first?.disk.sources.files == 2)
+            #expect(try await report(c, manifest: manifest).folders.first?.serverOnly == [])
             try Data("# Changed".utf8).write(to: draft)
             #expect(try await report(c).folders.first?.title == "Changed")
         }
@@ -571,29 +511,6 @@ struct LampSyncWorkspaceInventoryTests {
             try await deleted(c, ["gone"])
             _ = try await c.pass(syncsWorkspaceFiles: false)
             #expect(c.lastResult?.workspaceInventory == nil)
-        }
-    }
-
-    @Test func alreadyListedOffloadNeedsNoRequest() async throws {
-        try await run { c in
-            let draft = try put(c, "gone")
-            let base = "Workspaces/Writing/\(folder("gone"))/Context"
-            let away = base + "/away.pdf"
-            let here = base + "/here.pdf"
-            _ = try await c.store.write(Data("Here".utf8), to: here, condition: .ifAbsent)
-            let rev = try await c.store.write(Data("There".utf8), to: away, condition: .ifAbsent)
-            var ledger = LampWorkspaceFileLedger()
-            ledger.noteOffloaded("Context/away.pdf")
-            try await ledger.save(in: draft.deletingLastPathComponent())
-            let manifest = try LampSyncLibraryManifest().recordingWrite(away, revision: rev, replacing: nil, at: now)
-            let listing = await LampSyncLocalFiles.unlistedMembers([here], from: c.store, reportingWorkspaceSizes: true)
-            var observed = Inventory.Observed()
-            observed.listed = listing.sizes
-            let row = try #require(try await report(c, manifest: manifest, observed: observed).folders.first)
-            #expect(row.manifest.sources.bytes == 5)
-            #expect(row.offloaded == ["away.pdf"])
-            #expect(listing.revisions[away] == nil)
-            #expect(c.store.asked == [base])
         }
     }
 
@@ -656,7 +573,6 @@ struct LampSyncWorkspaceInventoryTests {
             #expect(try workspaceRecords().isEmpty)
             let first = try #require(c.lastResult?.workspaceInventory?.folders.first)
             #expect(first.kind == .unrecorded)
-            #expect(first.manifest.sources.bytes == 6)
             let before = try #require(c.lastOutcome?.written?.bundle.manifest)
             try #require(before.entry(at: tombstone)?.isMember == false)
             let server = c.store.paths.map { c.store.body(at: $0) }

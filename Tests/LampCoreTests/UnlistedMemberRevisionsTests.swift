@@ -79,7 +79,7 @@ struct UnlistedMemberRevisionsTests {
             revision: item.etag, modifiedAt: item.lastModified, size: item.size
         )
         let store = CountingStore(listings: [directory: [entry]])
-        let revisions = await LampSyncLocalFiles.unlistedMembers([path], from: store).revisions
+        let revisions = await LampSyncLocalFiles.unlistedMembers([path], from: store)
         #expect(store.listed == [directory])
         #expect(revisions == [path: "\"etag\""])
         #expect(store.asked.isEmpty)
@@ -103,7 +103,7 @@ struct UnlistedMemberRevisionsTests {
                 "Workspaces/Writing/w1/Revisions/c.json",
             ],
             from: store
-        ).revisions
+        )
 
         #expect(revisions == [
             "Workspaces/Writing/w1/Revisions/a.json": "etag-a",
@@ -129,7 +129,7 @@ struct UnlistedMemberRevisionsTests {
         let revisions = await LampSyncLocalFiles.unlistedMembers(
             ["WritingMedia/writing/w1/here.png", "WritingMedia/writing/w1/gone.png"],
             from: store
-        ).revisions
+        )
 
         #expect(revisions == ["WritingMedia/writing/w1/here.png": "sha256:aaa"])
         #expect(store.asked == ["WritingMedia/writing/w1/here.png"])
@@ -152,7 +152,7 @@ struct UnlistedMemberRevisionsTests {
 
         let revisions = await LampSyncLocalFiles.unlistedMembers(
             ["BookMedia/book/one.jpg", "BookMedia/book/two.jpg"], from: store
-        ).revisions
+        )
 
         #expect(revisions == [
             "BookMedia/book/one.jpg": "etag-1",
@@ -178,7 +178,7 @@ struct UnlistedMemberRevisionsTests {
         }
 
         let store = CountingStore(listings: listings)
-        let revisions = await LampSyncLocalFiles.unlistedMembers(paths, from: store).revisions
+        let revisions = await LampSyncLocalFiles.unlistedMembers(paths, from: store)
 
         #expect(paths.count == 1_000)
         #expect(revisions.count == 1_000)
@@ -214,7 +214,7 @@ struct UnlistedMemberRevisionsTests {
                 "Workspaces/Writing/w1/Revisions/b.json",
             ],
             from: store
-        ).revisions
+        )
 
         #expect(revisions == [
             "Workspaces/Writing/w1/Revisions/a.json": "etag-a",
@@ -239,7 +239,7 @@ struct UnlistedMemberRevisionsTests {
 
         let revisions = await LampSyncLocalFiles.unlistedMembers(
             ["Workspaces/Writing/w1/Revisions/missing.json"], from: store
-        ).revisions
+        )
 
         #expect(revisions == [:], "absent from the listing is absent")
         #expect(store.asked.isEmpty, "and costs no request, which is the point of listing")

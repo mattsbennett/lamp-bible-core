@@ -649,7 +649,6 @@ public struct LampSyncLibraryPass {
         var ledgerMerged = false
         var workspaceGate: LampSyncWorkspaceGate.Result?
         var moreWritingsToMove = false
-        var workspaceObservations = LampSyncWorkspaceInventory.Observed()
         var sweptDecks: [String: Int64] = [:]
         var gaps: [LampSyncLocalFiles.Unreadable] = []
         var damagedDecks: [LampSyncLocalFiles.Unreadable] = []
@@ -761,7 +760,6 @@ public struct LampSyncLibraryPass {
                 gaps = gathered.gaps
                 skippedHighlightSets = gathered.skippedHighlightSets
                 observation = gathered.observation
-                workspaceObservations = gathered.workspaceObservations
                 workspaceGate = gathered.workspaceGate
                 moreWritingsToMove = gathered.moreWritingsToMove
                 carriedDeletions = gathered.gathered.deletedLocally
@@ -1075,9 +1073,8 @@ public struct LampSyncLibraryPass {
         if syncsWorkspaceFiles {
             let open = Set((openWritings() ?? []).map(LampExactID.init))
             inventory = try? await library.workspaceInventory.report(
-                library: library, source: source, manifest: outcome.written?.bundle.manifest ?? manifest,
-                observed: workspaceObservations, records: records, unreadableLedger: unreadableLedger,
-                open: open, fileManager: fileManager)
+                library: library, manifest: outcome.written?.bundle.manifest ?? manifest,
+                unreadableLedger: unreadableLedger, open: open, fileManager: fileManager)
             inventory?.logTotals(log)
         }
         returnsResult = true
@@ -1201,7 +1198,6 @@ public struct LampSyncLibraryPass {
     private struct GatheredLibrary {
         var moreWritingsToMove = false
         var workspaceGate: LampSyncWorkspaceGate.Result?
-        var workspaceObservations = LampSyncWorkspaceInventory.Observed()
         var gathered = LampSyncBundlePass.Gathered()
         var editablePaths: [String] = []
         /// This library's deletions of decks that the server is to hear of.
@@ -1805,7 +1801,7 @@ public struct LampSyncLibraryPass {
             by: agreed, at: source, account: workspaceAccount, kept: sweep.withholds, fileManager: fileManager
         ).all
         await Self.beforeWorkspaceGather?()
-        let (described, installedTimes, migrated, workspaceSizes) = try await Task.detached {
+        let (described, installedTimes, migrated) = try await Task.detached {
             let workspaces = try await LampSyncLocalFiles.workspaceFiles(
                 inLibraryAt: library.rootURL, stagingIn: exports,
                 includingWorkspaceFiles: syncsWorkspaceFiles, fileManager: fileManager
@@ -1813,13 +1809,7 @@ public struct LampSyncLibraryPass {
             var times: [String: Int64] = [:]
             var arrivals: [(LampSyncLocalFile, LampFileIdentity)] = []
             var observed = 0
-            var workspaceSizes = LampSyncWorkspaceInventory.Observed()
-            let prefix = LampSyncFolderLayout.writingWorkspacesDirectory + "/"
             let described = LampSyncLocalFiles.describe(gatheredSoFar + workspaces, digests: digests) { file, identity in
-                if syncsWorkspaceFiles, file.path.utf8.starts(with: prefix.utf8) {
-                    workspaceSizes.exported[file.path] = (
-                        identity.size, file.digest, file.isFixedAtItsPath ? file.url.path : nil)
-                }
                 guard case .module = file.kind, installedArchives.contains(file.url) else { return }
                 times[file.path] = passLibrary.noteInstalledArchive(
                     file, identity: identity,
@@ -1845,9 +1835,8 @@ public struct LampSyncLibraryPass {
                 }
                 passLibrary.noteInstalledArchive(file, identity: stamped)
             }
-            return (described, times, complete, workspaceSizes)
+            return (described, times, complete)
         }.value
-        result.workspaceObservations = workspaceSizes
         // The detached gather does not hear a cancellation; the pass does.
         try Task.checkCancellation()
         result.migratedInstalledDates = migrated
@@ -2459,7 +2448,7 @@ public struct LampSyncLibraryPass {
         // that will not install a source has no business pulling its bytes
         // into the sync folder to find out its revision.
         let withheld = result.gathered.withheld
-        let listing = await LampSyncLocalFiles.unlistedMembers(
+        let unlisted = await LampSyncLocalFiles.unlistedMembers(
             manifest.members
                 .filter { member in
                     guard let kind = member.kind, !kind.isListed, !withheld.contains(member.path) else { return false }
@@ -2472,12 +2461,8 @@ public struct LampSyncLibraryPass {
                 // picture the manifest names on every pass.
                 .filter { $0.kind != .bookMedia && $0.kind != .commentaryMedia && $0.kind != .dictionaryMedia }
                 .map(\.path),
-            // What a deleted writing's files take up there is still told.
-            sizing: manifest.members.lazy.map(\.path).filter(frozen.left.contains),
-            from: store, reportingWorkspaceSizes: syncsWorkspaceFiles
+            from: store
         )
-        let unlisted = listing.revisions
-        result.workspaceObservations.listed = listing.sizes
         // Which server this pass looked at, and what its manifest counts —
         // for what runs after it. Labelled with the source this gather's
         // store was built with, not whatever the settings say by the time
