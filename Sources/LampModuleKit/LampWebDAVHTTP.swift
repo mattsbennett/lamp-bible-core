@@ -24,15 +24,28 @@ public struct LampWebDAVHTTP: Sendable {
     public let baseURL: URL
     private let credentials: Credentials?
     private let session: URLSession
+    private let stallLimit: TimeInterval
 
     public init(
         baseURL: URL,
         credentials: Credentials? = nil,
         session: URLSession? = nil
     ) {
+        self.init(baseURL: baseURL, credentials: credentials, session: session, stallLimit: 60)
+    }
+
+    /// `stallLimit` is how long a request may go with nothing moving either
+    /// way before it ends. Only a test gives a shorter one.
+    init(
+        baseURL: URL,
+        credentials: Credentials? = nil,
+        session: URLSession? = nil,
+        stallLimit: TimeInterval
+    ) {
         self.baseURL = baseURL
         self.credentials = credentials
-        self.session = session ?? Self.makeSession()
+        self.stallLimit = stallLimit
+        self.session = session ?? URLSession(configuration: Self.configuration(stallLimit: stallLimit))
     }
 
     public func makeRequest(
@@ -66,7 +79,7 @@ public struct LampWebDAVHTTP: Sendable {
 
         var request = URLRequest(url: url)
         request.httpMethod = method
-        request.timeoutInterval = 60
+        request.timeoutInterval = stallLimit
         request.httpBody = body
         for (name, value) in headers {
             request.setValue(value, forHTTPHeaderField: name)
@@ -107,13 +120,18 @@ public struct LampWebDAVHTTP: Sendable {
         return (data, response)
     }
 
-    private static func makeSession() -> URLSession {
+    /// The stall limit is the only limit. Its timer starts again whenever data
+    /// arrives, and as an upload's data goes out, so a transfer that keeps
+    /// moving finishes however slow the connection. `timeoutIntervalForResource`
+    /// is left at the system's seven days: it counts the whole transfer, moving
+    /// or not, and since nothing here resumes one, a file needing longer than
+    /// it would start again and fail at every pass.
+    static func configuration(stallLimit: TimeInterval) -> URLSessionConfiguration {
         let configuration = URLSessionConfiguration.ephemeral
         configuration.requestCachePolicy = .reloadIgnoringLocalCacheData
         configuration.urlCache = nil
         configuration.urlCredentialStorage = nil
-        configuration.timeoutIntervalForRequest = 60
-        configuration.timeoutIntervalForResource = 300
-        return URLSession(configuration: configuration)
+        configuration.timeoutIntervalForRequest = stallLimit
+        return configuration
     }
 }
