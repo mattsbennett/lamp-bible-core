@@ -1854,9 +1854,10 @@ public struct LampSyncLibraryPass {
             deleted: syncsWorkspaceFiles ? Array(deletedWritings.keys) : [], sweep: sweep, manifest: manifest,
             here: Set(described.files.lazy.map(\.path)).union(described.unreadable.lazy.map(\.path))
         )
-        if !workspaces.frozen.isEmpty {
+        let leftAlone = workspaces.frozen.union(workspaces.undecided)
+        if !leftAlone.isEmpty {
             workspaces.askedBack = await LampWorkspaceSources.sourcesAskedBack(
-                in: workspaces.frozen, under: documentStore.rootURL
+                in: leftAlone, under: documentStore.rootURL
             )
         }
         // Withheld once the queue is read: a source the person removed from

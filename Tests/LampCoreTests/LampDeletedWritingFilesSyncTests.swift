@@ -493,6 +493,23 @@ struct LampDeletedWritingFilesSyncTests {
         }
     }
 
+    /// The folder has gone from here, and nobody can say what is in use. The
+    /// writing could be, but that is no reason to fetch the folder again.
+    @Test func aFolderThatWentIsNotFetchedWhileUseIsUnknown() async throws {
+        try await deletedWriting { deleter, _ in
+            try await at(day + 10) {
+                try FileManager.default.removeItem(at: workspace(deleter))
+                let counted = try members(deleter.store)
+                for _ in 1...2 {
+                    try await pass(deleter, open: nil)
+                    #expect(try ours(deleter) == [])
+                    #expect(!FileManager.default.fileExists(atPath: workspace(deleter).path))
+                    #expect(try members(deleter.store) == counted)
+                }
+            }
+        }
+    }
+
     /// A server first met after the deletion is not to hear of it, and is
     /// not sent what the writing left here either.
     @Test func aLeftoverFolderIsNotSentToAServerMetLater() async throws {
