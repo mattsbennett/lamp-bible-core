@@ -1502,6 +1502,8 @@ struct LampEditableModuleTests {
             // A rescued writing's links and moves are kept while its ID isn't held,
             // whichever module would hold it.
             "select old_id from writing_file_moves where new_id not in (select id from personal_devotionals)",
+            // Whether any writing, in whichever module, still has a folder.
+            "select id from personal_devotionals union all select old_id from writing_file_moves union all select new_id from writing_file_moves",
             "delete from writing_workspace_copies where old_id in (select id from personal_devotionals)",
             "insert or ignore into writing_workspace_copies (old_id, new_id) select item_key, new_key from rescued_items where kind = 'devotional' and item_key not in (select id from personal_devotionals)",
             "create trigger if not exists copied_writing_stored after insert on personal_devotionals begin delete from writing_workspace_copies where old_id = new.id",
