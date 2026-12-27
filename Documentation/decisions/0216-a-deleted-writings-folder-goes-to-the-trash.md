@@ -72,6 +72,11 @@ use and can't be named, that rule is off, so that whatever it is goes on
 syncing. A pass then still fetches nothing that a deleted writing's folder
 lacks here, unless that writing is one known to be open.
 
+Some deletions on the server don't say which copy they were of. In a deleted
+writing's folder such a deletion clears no source or chat away, because the copy
+there can be another device's, put there since. While the folder was here, its
+own file kept a pass from clearing that one away.
+
 ## Considered options
 
 - **Delete the folder.** A mistake in the counting would lose what no server

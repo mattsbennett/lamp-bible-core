@@ -6017,6 +6017,7 @@ def workspaceFileLeft (frozen hasRow tombstoned here savedSince putBack removedH
   else if frozen then here || putBack
   else here && !hasRow && !savedSince && !named
 
+-- A tombstone that names no copy can't say that the one listed isn't another's.
 -- `removed` is a removal queued here, which a file that is here again cancels.
 -- Another's copy in a frozen folder is neither fetched nor adopted.
 def workspaceFilePlan (frozen hasRow : Bool) (entry : Option ManifestEntry) (held : Option HeldFile)
@@ -6026,7 +6027,7 @@ def workspaceFilePlan (frozen hasRow : Bool) (entry : Option ManifestEntry) (hel
     | some h, some d => savedAfter h d
     | _, _ => false
   let putBack := match entry, listed with
-    | some e, some r => !deletesRevision e r
+    | some e, some r => !(namesACopy e && deletesRevision e r)
     | _, _ => false
   if workspaceFileLeft frozen hasRow tombstoned held.isSome savedSince putBack removed.isSome named then {}
   else
@@ -6052,8 +6053,19 @@ theorem aFrozenFolderIsOnlyReaped (hasRow named : Bool) (entry : Option Manifest
           cases listed with
           | none => simp [workspaceFilePlan, workspaceFileLeft, filePlanAction, hd, hm]
           | some r =>
-            cases hr : deletesRevision e r <;>
-              simp [workspaceFilePlan, workspaceFileLeft, filePlanAction, hd, hm, hr]
+            cases hr : deletesRevision e r <;> cases hn : namesACopy e <;>
+              simp [workspaceFilePlan, workspaceFileLeft, filePlanAction, hd, hm, hr, hn]
+
+theorem anUnnamedDeletionReapsNothingInAFrozenFolder (hasRow named : Bool) (e : ManifestEntry)
+    (held : Option HeldFile) (unnamed : namesACopy e = false) (listed deletedRecord : Option Nat) :
+    (workspaceFilePlan true hasRow (some e) held none listed deletedRecord named).reap = none := by
+  rcases aFrozenFolderIsOnlyReaped hasRow named (some e) held listed deletedRecord with h | ⟨rfl, h⟩
+  · rw [h]
+  · cases listed with
+    | none => rw [h]
+    | some r =>
+      cases hd : e.deletedAt <;> cases hm : entryIsMember e <;>
+        simp [workspaceFilePlan, workspaceFileLeft, hd, hm, unnamed]
 
 -- Once the folder is in the Trash its files are members with no copy here.
 theorem aFolderInTheTrashIsNotFetched (hasRow named : Bool) (entry : ManifestEntry)

@@ -1234,6 +1234,33 @@ extension LampDeletedWritingFilesSyncTests {
         }
     }
 
+    enum Folder: CaseIterable { case here, inTheTrash, inTheTrashAndOpen }
+
+    /// A deletion that doesn't say which copy it took can't take the one there
+    /// now, which another device can have put there since.
+    @Test(arguments: Folder.allCases) func aDeletionThatNamesNoCopyClearsNothingAway(_ folder: Folder) async throws {
+        try await deletedWriting { deleter, _ in
+            let path = member("Context/Another.txt"), theirs = Data("Another's".utf8), store = deleter.store
+            @MainActor func check(_ trash: TestTrash) async throws {
+                try await tombstone(["Context/Another.txt"], at: day, in: store)
+                try #require(try manifest(store).entry(at: path)?.namesACopy == false)
+                _ = try await store.write(theirs, to: path, condition: .ifAbsent)
+                for _ in 1...2 {
+                    try await dailyPass(deleter, trash, open: folder == .inTheTrashAndOpen ? ["w"] : [])
+                    #expect(store.body(at: path) == theirs)
+                    #expect(deleter.lastOutcome?.reaped == [])
+                    #expect(!sources(deleter).contains("Another.txt"))
+                    #expect(try manifest(store).entry(at: path)?.isMember == false)
+                }
+            }
+            if folder == .here {
+                try await at(day + 10) { try await check(TestTrash(deleter.root.appendingPathComponent("Trash", isDirectory: true))) }
+            } else {
+                try await moved(deleter) { trash, now in try await at(now + 10) { try await check(trash) } }
+            }
+        }
+    }
+
     /// Any writing could be in use, so nothing is known to be left alone. What
     /// went to the Trash still mustn't come back.
     @Test func aFolderInTheTrashStaysThereWhileNobodyCanSayWhatIsInUse() async throws {

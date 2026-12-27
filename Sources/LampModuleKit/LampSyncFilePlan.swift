@@ -289,7 +289,8 @@ public enum LampSyncFilePlan {
     /// using it. All that is still done there is reaping: a file the server
     /// has a tombstone for, with no copy here, is planned so that a deletion
     /// the server refused is tried again. Not if someone has `putBack` another
-    /// copy at its path, which would come down. And a source the person
+    /// copy at its path, which would come down, or can have: the tombstone
+    /// doesn't say which copy it was of. And a source the person
     /// `removedHere`, before the writing was deleted or since: that is their
     /// own act and still goes to the server.
     ///

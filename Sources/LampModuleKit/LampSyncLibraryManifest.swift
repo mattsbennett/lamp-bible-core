@@ -38,7 +38,7 @@ public struct LampSyncLibraryManifest: Codable, Equatable, Sendable {
         }
 
         /// Whether it says which copy it is of, and so which its deletion was.
-        var namesACopy: Bool { revision != nil || deletedRevision != nil }
+        package var namesACopy: Bool { revision != nil || deletedRevision != nil }
 
         /// Whether a file on the server at `revision` is the one this
         /// entry's deletion was of, or the write it recorded before that.

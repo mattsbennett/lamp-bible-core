@@ -201,6 +201,8 @@ public struct LampSyncWritingFiles: Sendable {
         /// whatever became of the writing: until they do, Lamp won't let the
         /// person sync with any other server.
         var askedBack: Set<String> = []
+        /// Every folder of a writing recorded deleted, in use or not.
+        private let deleted: Set<String>
         private let held: Set<String>
         private let used: Set<String>
         private let manifest: LampSyncLibraryManifest
@@ -213,6 +215,7 @@ public struct LampSyncWritingFiles: Sendable {
             here: Set<String>
         ) {
             held = Set(sweep.rows.held.map(LampWritingWorkspaceLayout.directoryName))
+            self.deleted = Set(deleted.map(LampWritingWorkspaceLayout.directoryName)).subtracting(held)
             let open = Set(known.map(LampBookMediaFiles.fileSystemKey))
             let idle = Set(deleted.filter {
                 sweep.mightSweep($0) && !open.contains(LampBookMediaFiles.fileSystemKey($0))
@@ -226,15 +229,28 @@ public struct LampSyncWritingFiles: Sendable {
         /// Sorts the frozen folders' paths into those left alone and those
         /// planned only to be reaped.
         func frozenPaths() -> (left: Set<String>, reaped: Set<String>) {
+            let unnamed = underAnUnnamedDeletion()
             guard !frozen.isEmpty else {
-                guard !undecided.isEmpty else { return ([], []) }
+                guard !undecided.isEmpty else { return (unnamed, []) }
                 return (manifest.paths.filter {
                     isIn(undecided, $0) && (!here.contains($0) || manifest.entry(at: $0)?.isMember != true)
-                }, [])
+                }.union(unnamed), [])
             }
             let paths = manifest.paths.union(here).filter { isIn(frozen, $0) }
-            let left = paths.filter { leaves($0, frozen: true, savedSince: false) }
+            let left = paths.filter { leaves($0, frozen: true, savedSince: false) }.union(unnamed)
             return (left, paths.subtracting(left))
+        }
+
+        /// Files of any deleted writing that aren't here, under a tombstone
+        /// that doesn't say which copy it was of. The one on the server can
+        /// have been put there since, so it stays, whoever is using the
+        /// folder and whatever was asked back.
+        private func underAnUnnamedDeletion() -> Set<String> {
+            guard !deleted.isEmpty else { return [] }
+            return Set(manifest.tombstones.lazy.filter { entry in
+                !entry.namesACopy && !here.contains(entry.path) && entry.kind == .workspaceFile
+                    && LampWritingWorkspaceLayout.workspaceFolder(ofPath: entry.path).map(deleted.contains) == true
+            }.map(\.path))
         }
 
         /// Those of the paths left alone that are sources the person removed
