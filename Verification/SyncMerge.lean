@@ -7667,6 +7667,20 @@ theorem uploadingFirstLocksAFreshLibraryOut : bundleRead false false true = .not
 theorem claimingFirstNeverMeetsItsOwnFiles (marker content : Bool) :
     bundleRead true marker content = .bundle := rfl
 
+-- What a pass finds in a sync folder on this device, nil where it stops. The
+-- folder can be gone with its disk or with iCloud Drive, and be back later.
+def folderBundleRead (folder synced bundle marker content : Bool) : Option BundleRead :=
+  if folder then some (bundleRead bundle marker content)
+  else if synced then none else some .fresh
+
+-- Read as new, it would be made again and sent everything, and what waited to
+-- be sent would be settled against the copy, not the library that comes back.
+theorem aMissingFolderIsNeverANewLibrary (bundle marker content : Bool) :
+    folderBundleRead false true bundle marker content = none := rfl
+
+theorem aFirstSyncMayMakeItsFolder (bundle marker content : Bool) :
+    folderBundleRead false false bundle marker content = some .fresh := rfl
+
 inductive EarlierLibrary where
   | mac | phone
   deriving DecidableEq, Repr

@@ -190,6 +190,19 @@ public protocol LampSyncVersionedStore: LampSyncRemoteStore {
     func hasVersions(path: String) async throws -> Bool
 }
 
+/// A store whose whole library is under a folder on this device, which can go
+/// missing: its disk isn't mounted, or iCloud Drive is signed out of.
+///
+/// A folder nobody has synced with yet may not be there either, and is made
+/// by the first write. So a store reads a missing one as empty until it's
+/// told otherwise. A wrapper around a store like this must adopt this protocol
+/// too and forward it, or a missing folder is taken for a new library.
+public protocol LampSyncRootedStore: LampSyncRemoteStore {
+    /// This store for a device that has synced here before: while its folder
+    /// is missing every call throws, and none makes the folder again.
+    func requiringRoot() -> Self
+}
+
 public extension LampSyncRemoteStore {
     func readPrefix(path: String, count: Int) async throws -> LampSyncRemoteFile? {
         try await LampSyncScratchFile.with { scratch in

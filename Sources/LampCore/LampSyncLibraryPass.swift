@@ -418,6 +418,30 @@ public struct LampSyncLibraryPass {
         try LampSyncModuleRefusals.clear(root: root)
     }
 
+    /// `store`, which must find its folder where this device has finished a
+    /// pass at `source` or left a file agreed. A first sync may make its own.
+    /// A client that reads or claims the library before its pass does so
+    /// through this, or it makes the folder the pass would have missed.
+    public static func requiringItsFolder(
+        _ store: any LampSyncRemoteStore, at source: String, of library: LampLibrary
+    ) async throws -> any LampSyncRemoteStore {
+        guard store is any LampSyncRootedStore else { return store }
+        let root = library.rootURL
+        let records = try await Task.detached { try LampSyncFileRecords.readIfPresent(fromLibraryAt: root) }.value
+        return try await requiringItsFolder(store, at: source, of: library, records: records)
+    }
+
+    private static func requiringItsFolder(
+        _ store: any LampSyncRemoteStore, at source: String, of library: LampLibrary, records: LampSyncFileRecords?
+    ) async throws -> any LampSyncRemoteStore {
+        guard let rooted = store as? any LampSyncRootedStore else { return store }
+        let agreed = records?.sources.contains { LampExactID.same($0.key, source) && !$0.value.files.isEmpty } == true
+        let met = try await library.syncServersMet().servers.contains {
+            LampExactID.same($0.source, source) && !$0.isNamedOnly
+        }
+        return agreed || met ? rooted.requiringRoot() : store
+    }
+
     public func run() async throws -> Result {
         // Nothing done for a caller who has already let go, not even the
         // settings journal's replay.
@@ -489,6 +513,10 @@ public struct LampSyncLibraryPass {
             records: loaded, recordsAbsent: recordsAbsent,
             settled: Set((macSettings?.agreedSources ?? []).map { $0 == preferenceSource ? source : $0 })
         )
+        // From here a folder that is gone stops the pass, where this device
+        // has synced with it: taken for a new library, it would be sent
+        // everything, and forgotten with all that was recorded of it.
+        let store = try await Self.requiringItsFolder(self.store, at: source, of: library, records: loaded)
         // Whose the records are, too, where another account was said. As they
         // were, they still say who had what was removed before now
         // (`agreedAtStart`).

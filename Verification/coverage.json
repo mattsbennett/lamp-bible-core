@@ -978,13 +978,16 @@
         "coordinatedGenericFileWriteAllowed",
         "contentRevision",
         "stableICloudReadDoesNotProtectLaterWrite",
-        "contentModuleImport"
+        "contentModuleImport",
+        "folderBundleRead",
+        "aMissingFolderIsNeverANewLibrary",
+        "aFirstSyncMayMakeItsFolder"
       ],
       "conformance": [
         "directoryWrite",
         "directoryDelete"
       ],
-      "boundary": "File coordination, NSFileVersion and iCloud's download of an evicted file are the OS's; a timed-out download is an error, never absence. The decision inside the coordinated block is held by tables. iCloud offers no server-side condition, so a later upload from another device can still land after the check. Conflict versions are read and resolved in one coordinated block; the settings store chooses the resolving write (`settingsWrite`), and only versions it names by their bytes are resolved. A read's copy keeps the file's modification date, for callers to date its bytes by since a listing carries none; a test holds that, not a table. Swift tests walk every scalar-separated parent for links and check the spelling returned by listings, including placeholders."
+      "boundary": "Whether the folder is there is asked each time nothing is found and before each write; one that goes between that question and the write is made again. LampSyncLibraryPass says this device has synced here, from a file agreed or a pass finished; Swift tests hold both. A folder that is there but empty is a new library, whoever emptied it. File coordination, NSFileVersion and iCloud's download of an evicted file are the OS's; a timed-out download is an error, never absence. The decision inside the coordinated block is held by tables. iCloud offers no server-side condition, so a later upload from another device can still land after the check. Conflict versions are read and resolved in one coordinated block; the settings store chooses the resolving write (`settingsWrite`), and only versions it names by their bytes are resolved. A read's copy keeps the file's modification date, for callers to date its bytes by since a listing carries none; a test holds that, not a table. Swift tests walk every scalar-separated parent for links and check the spelling returned by listings, including placeholders."
     },
     "Sources/LampModuleKit/LampSyncEditableInstallChecks.swift": {
       "rules": [
@@ -1631,7 +1634,7 @@
       "rules": [
         "reportedICloudVersionConflictStopsRead"
       ],
-      "boundary": "Reads only: every iCloud write goes through core's LampSyncDirectoryStore. It keeps part of the digest of iCloud's token in preferences when the token or the install changes, and that never leaves the device. A read stops on an unresolved NSFileVersion conflict, which the OS must report."
+      "boundary": "Reads only: every iCloud write goes through core's LampSyncDirectoryStore. It keeps part of the digest of iCloud's token in preferences when the token or the install changes, and that never leaves the device. A read stops on an unresolved NSFileVersion conflict, which the OS must report. The pass's store forwards core's demand for its folder, and the pass asks for that before it claims an empty library itself."
     },
     "../lamp-bible-ios/Lamp Bible/Data/LibraryConversion.swift": {
       "rules": [

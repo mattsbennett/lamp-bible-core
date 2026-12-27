@@ -58,6 +58,45 @@ struct LampSyncDirectoryStoreTests {
         )
     }
 
+    /// Every call, since a pass that took one "nothing there" for an answer
+    /// would act on it, and one write would make the folder again.
+    @Test func aRequiredFolderThatIsMissingStopsEveryCall() async throws {
+        let store = store().requiringRoot()
+        let file = root.appendingPathExtension("file"), scratch = root.appendingPathExtension("scratch")
+        try Data("New".utf8).write(to: file)
+        defer { try? FileManager.default.removeItem(at: file) }
+        #expect(try await store.list(directory: "Notes") == nil)
+        #expect(try await store.read(path: "Notes/a.lamp") == nil)
+
+        try FileManager.default.removeItem(at: root)
+        let calls: [(String, () async throws -> Void)] = [
+            ("list the root", { _ = try await store.list(directory: "") }),
+            ("list", { _ = try await store.list(directory: "Notes/") }),
+            ("read", { _ = try await store.read(path: "Notes/a.lamp") }),
+            ("read to a file", { _ = try await store.read(path: "Notes/a.lamp", into: scratch) }),
+            ("read the start", { _ = try await store.readPrefix(path: "Notes/a.lamp", count: 4) }),
+            ("revision", { _ = try await store.revision(path: "Notes/a.lamp") }),
+            ("read with versions", { _ = try await store.readWithVersions(path: "Notes/a.lamp", into: scratch) }),
+            ("has versions", { _ = try await store.hasVersions(path: "Notes/a.lamp") }),
+            ("write", { _ = try await store.write(Data("New".utf8), to: "Notes/a.lamp", condition: .ifAbsent) }),
+            ("write a file", { _ = try await store.write(fileAt: file, to: "Notes/a.lamp", condition: .unconditional) }),
+            ("delete", { try await store.delete(path: "Notes/a.lamp", condition: .unconditional) }),
+        ]
+        for (name, call) in calls {
+            await #expect(throws: LampSyncDirectoryStore.StoreError.missingRoot, "\(name)") { try await call() }
+            #expect(!FileManager.default.fileExists(atPath: root.path), "\(name)")
+        }
+    }
+
+    @Test func aFolderNobodyHasSyncedWithIsMadeByTheFirstWrite() async throws {
+        try FileManager.default.removeItem(at: root)
+        #expect(try await store().list(directory: "") == nil)
+        #expect(try await store().read(path: "Notes/a.lamp") == nil)
+        _ = try await store().write(Data("New".utf8), to: "Notes/a.lamp", condition: .ifAbsent)
+        #expect(contents("Notes/a.lamp") == "New")
+        try FileManager.default.removeItem(at: root)
+    }
+
     @Test(arguments: WorkspacePathExamples.names)
     func workspaceNamesSurviveWriteListingAndRead(_ name: String) async throws {
         defer { try? FileManager.default.removeItem(at: root) }

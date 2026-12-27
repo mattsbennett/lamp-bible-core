@@ -20,6 +20,9 @@ import Foundation
 /// one file that merges them, through `LampSyncVersionedStore`; a module
 /// file with versions stops its own sync until someone resolves them.
 ///
+/// A missing `root` reads as an empty library, and the first write makes it,
+/// until `requiringRoot` says this device has synced here: then it's an error.
+///
 /// `root` must already be accessible. On the Mac the caller holds its
 /// security scope for the store's whole lifetime, which is now a whole pass.
 ///
@@ -28,7 +31,7 @@ import Foundation
 /// conditional write's comparison and its write, and the condition would not
 /// hold. Until something serializes writers there, only tests build a store
 /// off Apple, through the internal initialiser, with their own coordination.
-public struct LampSyncDirectoryStore: LampSyncVersionedStore, Sendable {
+public struct LampSyncDirectoryStore: LampSyncVersionedStore, LampSyncRootedStore, Sendable {
     public enum StoreError: Error, LocalizedError, Equatable {
         /// Not a folder, or an evicted file that never arrived.
         case unreadable(String)
@@ -36,12 +39,19 @@ public struct LampSyncDirectoryStore: LampSyncVersionedStore, Sendable {
         case unresolvedVersions(String)
         /// An empty, relative or hidden-escaping component, or a symbolic link.
         case unsafePath(String)
+        /// The folder itself is gone, and this device has synced with it.
+        case missingRoot
 
         public var errorDescription: String? {
             switch self {
             case .unreadable(let path): "Cannot read the sync folder's file: \(path)."
             case .unresolvedVersions(let path): "The sync folder has unresolved versions of \(path)."
             case .unsafePath(let path): "Unsafe path in the sync folder: \(path)."
+            case .missingRoot:
+                """
+                The sync folder can't be found, so nothing in it was changed. Check that \
+                its disk is connected, or that you're signed in to iCloud Drive, and sync again.
+                """
             }
         }
     }
@@ -117,6 +127,7 @@ public struct LampSyncDirectoryStore: LampSyncVersionedStore, Sendable {
     }
 
     public let root: URL
+    private var requiresRoot = false
     private let downloadTimeout: Duration
     private let conflictVersions: ConflictVersions
     private let coordination: Coordination
@@ -154,6 +165,22 @@ public struct LampSyncDirectoryStore: LampSyncVersionedStore, Sendable {
         self.conflictVersions = conflictVersions
         self.coordination = coordination
         self.startDownloading = startDownloading
+    }
+
+    public func requiringRoot() -> Self {
+        var store = self
+        store.requiresRoot = true
+        return store
+    }
+
+    /// Throws where the folder is required and missing. Asked after nothing
+    /// was found, so a folder that went meanwhile isn't an answer of "absent",
+    /// and before a write, which would make it again.
+    private func checkRoot() throws {
+        guard requiresRoot else { return }
+        var isDirectory: ObjCBool = false
+        guard FileManager.default.fileExists(atPath: root.path, isDirectory: &isDirectory), isDirectory.boolValue
+        else { throw StoreError.missingRoot }
     }
 
     /// A file's revision, from the digest of its bytes.
@@ -225,7 +252,10 @@ public struct LampSyncDirectoryStore: LampSyncVersionedStore, Sendable {
             ? String(decoding: directory.utf8.dropLast(), as: UTF8.self) : directory
         let folder = directory.isEmpty ? root : try url(for: path)
         var isDirectory: ObjCBool = false
-        guard FileManager.default.fileExists(atPath: folder.path, isDirectory: &isDirectory) else { return nil }
+        guard FileManager.default.fileExists(atPath: folder.path, isDirectory: &isDirectory) else {
+            try checkRoot()
+            return nil
+        }
         guard isDirectory.boolValue else { throw StoreError.unreadable(path) }
         var found: [String: Bool] = [:]
         for item in try FileManager.default.contentsOfDirectory(
@@ -269,7 +299,11 @@ public struct LampSyncDirectoryStore: LampSyncVersionedStore, Sendable {
             try Self.copy(coordinated, to: destination)
             return try LampSyncContentRevision.digest(forFileAt: destination)
         }
-        return digest.map { LampSyncDownloadedFile(url: destination, revision: Self.revision(forDigest: $0)) }
+        guard let digest else {
+            try checkRoot()
+            return nil
+        }
+        return LampSyncDownloadedFile(url: destination, revision: Self.revision(forDigest: digest))
     }
 
     /// Reads and digests the file: only for a file the manifest doesn't
@@ -280,7 +314,10 @@ public struct LampSyncDirectoryStore: LampSyncVersionedStore, Sendable {
         return try coordinate(.reading, source) { coordinated in
             try rejectSymbolicLinks(path)
             if hasUnresolvedVersions(coordinated) { throw StoreError.unresolvedVersions(path) }
-            guard FileManager.default.fileExists(atPath: coordinated.path) else { return nil }
+            guard FileManager.default.fileExists(atPath: coordinated.path) else {
+                try checkRoot()
+                return nil
+            }
             return Self.revision(forDigest: try LampSyncContentRevision.digest(forFileAt: coordinated))
         }
     }
@@ -313,7 +350,7 @@ public struct LampSyncDirectoryStore: LampSyncVersionedStore, Sendable {
             )
             switch outcome {
             case .proceed: try FileManager.default.removeItem(at: coordinated)
-            case .nothingThere: break
+            case .nothingThere: try checkRoot()
             case .refuse: throw LampSyncConditionalWrite.WriteError.conflict
             case .unresolved: throw StoreError.unresolvedVersions(path)
             }
@@ -329,7 +366,10 @@ public struct LampSyncDirectoryStore: LampSyncVersionedStore, Sendable {
         let source = try url(for: path)
         return try coordinate(.reading, source) { coordinated in
             try rejectSymbolicLinks(path)
-            guard FileManager.default.fileExists(atPath: coordinated.path) else { return (nil, []) }
+            guard FileManager.default.fileExists(atPath: coordinated.path) else {
+                try checkRoot()
+                return (nil, [])
+            }
             try? FileManager.default.removeItem(at: destination)
             try Self.copy(coordinated, to: destination)
             let current = LampSyncDownloadedFile(
@@ -410,7 +450,9 @@ public struct LampSyncDirectoryStore: LampSyncVersionedStore, Sendable {
     }
 
     public func hasVersions(path: String) async throws -> Bool {
-        hasUnresolvedVersions(try url(for: path))
+        if hasUnresolvedVersions(try url(for: path)) { return true }
+        try checkRoot()
+        return false
     }
 
     // MARK: - Files
@@ -428,6 +470,7 @@ public struct LampSyncDirectoryStore: LampSyncVersionedStore, Sendable {
         // A revision can only be compared once an evicted file has arrived.
         if case .ifRevision = condition { _ = try await materialize(path) }
         let destination = try url(for: path)
+        try checkRoot()
         try FileManager.default.createDirectory(
             at: destination.deletingLastPathComponent(), withIntermediateDirectories: true
         )
@@ -458,7 +501,8 @@ public struct LampSyncDirectoryStore: LampSyncVersionedStore, Sendable {
     }
 
     /// Whether the file is there, downloading it first if it's evicted.
-    /// A file that never arrives is an error, never "absent".
+    /// A file that never arrives is an error, never "absent", and so is one
+    /// in a required folder that is missing itself.
     private func materialize(_ path: String) async throws -> Bool {
         let file = try url(for: path)
         let placeholder = Self.placeholder(for: file)
@@ -466,7 +510,10 @@ public struct LampSyncDirectoryStore: LampSyncVersionedStore, Sendable {
         let hasPlaceholder = FileManager.default.fileExists(atPath: placeholder.path)
         if hasFile && hasPlaceholder { throw StoreError.unresolvedVersions(path) }
         if hasFile { return true }
-        guard hasPlaceholder else { return false }
+        guard hasPlaceholder else {
+            try checkRoot()
+            return false
+        }
         try startDownloading(file)
         let clock = ContinuousClock()
         let deadline = clock.now.advanced(by: downloadTimeout)
