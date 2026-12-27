@@ -338,6 +338,8 @@ public enum LampSyncSettingsStore {
     /// device keeps writing files and settings the new sync ignores.
     /// (`Verification/SyncMerge.lean`: `mayClaim`,
     /// `thePhoneNeverClaimsAMacLibrary`.)
+    ///
+    /// Called off, it ends as `LampSyncLibraryMigration.migrate` does.
     public static func migratePhoneLibrary(
         in store: any LampSyncRemoteStore,
         attempts: Int = 3,
@@ -386,9 +388,16 @@ public enum LampSyncSettingsStore {
                 // writing, at format 3's, is copied there first.
                 _ = try await LampSyncFormatFourMove.copy(members: [], in: store, patience: patience)
             }
-            switch try await LampSyncConditionalWrite.write(
-                first.encoded(), to: path, in: store, condition: condition, patience: patience
-            ) {
+            // A move already on its way is finished. An empty bundle in a new
+            // library moves nobody, and is dropped with the pass.
+            let written = migratingPhone
+                ? try await LampSyncConditionalWrite.writeToTheEnd(
+                    first.encoded(), to: path, in: store, condition: condition, patience: patience
+                )
+                : try await LampSyncConditionalWrite.write(
+                    first.encoded(), to: path, in: store, condition: condition, patience: patience
+                )
+            switch written {
             case .written(let revision): return Snapshot(bundle: first, revision: revision)
             case .writtenUnconfirmed: throw LampSyncConditionalWrite.Unconfirmed(path: path)
             case .refused: continue

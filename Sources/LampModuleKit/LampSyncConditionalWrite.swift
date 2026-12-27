@@ -244,6 +244,24 @@ public enum LampSyncConditionalWrite {
         )
     }
 
+    /// `write` for the bundle that moves a library, which leaves every other
+    /// device reading it another way. A task cancelled before it doesn't start
+    /// it. Once started it is confirmed and answered for whatever becomes of
+    /// the task, so the move is never made and then reported as failed.
+    package static func writeToTheEnd(
+        _ data: Data,
+        to path: String,
+        in store: any LampSyncRemoteStore,
+        condition: LampSyncWriteCondition,
+        patience: Patience
+    ) async throws -> Outcome {
+        try Task.checkCancellation()
+        // Unstructured, so it isn't cancelled with the caller.
+        return try await Task {
+            try await write(data, to: path, in: store, condition: condition, patience: patience)
+        }.value
+    }
+
     private static func outcome(
         of put: () async throws -> String?,
         sent sentDigest: () throws -> String,

@@ -198,6 +198,9 @@ public enum LampSyncLibraryMigration {
     /// archive downloaded at `revision` on WebDAV, or on a folder the tree
     /// it captured, with `revision` nil. Returns the bundle there afterwards,
     /// the Mac's or one another Mac wrote first; run the next pass with it.
+    ///
+    /// Called off, it asks nothing more of the store, unless the bundle is on
+    /// its way: that is finished, and returned as any move is.
     public static func migrate(
         in store: any LampSyncRemoteStore,
         imported archive: LampSyncArchive,
@@ -239,7 +242,7 @@ public enum LampSyncLibraryMigration {
                 _ = try await LampSyncFormatFourMove.copy(
                     members: inPlaceFormatThreeFiles(in: archive), in: store, patience: patience
                 )
-                switch try await LampSyncConditionalWrite.write(
+                switch try await LampSyncConditionalWrite.writeToTheEnd(
                     bundle.encoded(), to: LampSyncSettingsStore.path, in: store,
                     condition: condition, patience: patience
                 ) {
