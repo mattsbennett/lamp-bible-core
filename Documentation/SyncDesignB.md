@@ -350,7 +350,8 @@ WebDAV, so `LampSyncArchive` and `LampSyncFolderPublisher` can retire.
   a missing folder throws `missingRoot`, so a disk that isn't mounted or an
   iCloud Drive signed out of loses nothing. `LampSyncLibraryPass.requiringItsFolder`
   chooses between them, for a client's own reads, claim and move as for the
-  pass. A wrapper forwards `LampSyncRootedStore`.
+  pass. A wrapper forwards `LampSyncRootedStore`. An old Mac installation whose
+  only trace of an earlier sync is its settings counts as a first sync there.
 - `init(root:downloadTimeout:conflictVersions:startDownloading:)`. The last two
   default to iCloud's own (`NSFileVersion`, `startDownloadingUbiquitousItem`)
   and exist so tests can stage conflict versions and make an evicted file

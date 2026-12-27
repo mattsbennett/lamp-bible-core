@@ -428,24 +428,28 @@ public struct LampSyncLibraryPass {
     /// sync at `source` or left a file agreed. A first sync makes its own,
     /// here, and then must find it too. A client that reads, claims or moves
     /// the library before its pass does so through this, or takes a folder
-    /// that is missing for a new library.
-    public static func requiringItsFolder(
-        _ store: any LampSyncRemoteStore, at source: String, of library: LampLibrary
-    ) async throws -> any LampSyncRemoteStore {
+    /// that is missing for a new library, and gives the pass the store it got,
+    /// or the pass can make the folder a second time.
+    public static func requiringItsFolder<Store: LampSyncRemoteStore>(
+        _ store: Store, at source: String, of library: LampLibrary
+    ) async throws -> Store {
         guard store is any LampSyncRootedStore else { return store }
         let root = library.rootURL
         let records = try await Task.detached { try LampSyncFileRecords.readIfPresent(fromLibraryAt: root) }.value
         return try await requiringItsFolder(store, at: source, of: library, records: records)
     }
 
-    private static func requiringItsFolder(
-        _ store: any LampSyncRemoteStore, at source: String, of library: LampLibrary, records: LampSyncFileRecords?
-    ) async throws -> any LampSyncRemoteStore {
+    private static func requiringItsFolder<Store: LampSyncRemoteStore>(
+        _ store: Store, at source: String, of library: LampLibrary, records: LampSyncFileRecords?
+    ) async throws -> Store {
         guard let rooted = store as? any LampSyncRootedStore else { return store }
         let agreed = records?.sources.contains { LampExactID.same($0.key, source) && !$0.value.files.isEmpty } == true
         // One a client named counts: its earlier store finished a sync there.
         let met = try await library.syncServersMet().servers.contains { LampExactID.same($0.source, source) }
-        return agreed || met ? rooted.requiringRoot() : try rooted.makingRoot()
+        // Told to stop meanwhile, it makes no folder where sync no longer goes.
+        try Task.checkCancellation()
+        // A rooted store gives back one of its own type.
+        return (agreed || met ? rooted.requiringRoot() : try rooted.makingRoot()) as! Store
     }
 
     public func run() async throws -> Result {
