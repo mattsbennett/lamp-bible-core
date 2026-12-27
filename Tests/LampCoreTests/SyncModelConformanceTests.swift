@@ -124,7 +124,7 @@ struct SyncModelConformanceTests {
         "takesOldDocument",
         "mergedRecord", "asksRevision",
         "probeWorkHolds", "probeStartsAPass",
-        "workspaceStatus", "workspaceDue", "workspaceStep", "workspaceServerInUse", "workspaceIdleAfter", "workspaceMayGo", "workspaceRemoval",
+        "workspaceStatus", "workspaceDue", "workspaceStep", "workspaceServerInUse", "workspaceIdleAfter", "workspaceSameFolder", "workspaceMayGo", "workspaceDaysBorneOut", "workspaceRemoval", "workspaceActsOn", "workspaceTryKept",
         "writingFilesSwept", "sourceUnderTombstone", "removalIsNamed", "sourceStaysAway", "waitsForItsList", "fetchedSourceSince", "workspaceFileLeft", "documentSaveFate", "joinDocumentSave", "documentDeletionStamp", "queuedDeletionStamp", "defersDeletion",
         "belongsToServer", "collectionNumber", "unknownCollectionNumber", "markWhenNumbered",
         "turnedDeletion", "ownDeletionBelongs", "arrivedDeletionKeeps",
@@ -1834,18 +1834,35 @@ struct SyncModelConformanceTests {
             String(Gate.Idle(days: Int64(f[0])!).isInUse) == f[1]
         }
         try conform("workspaceIdleAfter") { f in
-            Gate.Idle(days: Int64(f[0])!, last: Int64(f[1])!).counting(Int64(f[2])!)
-                == Gate.Idle(days: Int64(f[3])!, last: Int64(f[4])!)
+            Gate.Idle(days: Int64(f[0])!, last: Int64(f[1]), ahead: Int64(f[2])).counting(Int64(f[3])!)
+                == Gate.Idle(days: Int64(f[4])!, last: Int64(f[5]), ahead: Int64(f[6]))
+        }
+        try conform("workspaceSameFolder") { f in
+            let now = Int64(f[1]).map(Gate.Seen.here) ?? .nothing
+            return String(now.continues(Int64(f[0]))) == f[2]
         }
         try conform("workspaceMayGo") { f in
             let others = f[2] == "none" ? [] : f[2].split(separator: "+").map { Int64($0)! }
             return String(Gate.mayGo(due: f[0] == "true", fresh: f[1] == "true", others: others)) == f[3]
+        }
+        try conform("workspaceDaysBorneOut") { f in
+            Gate.Counter(last: 40, days: Int64(f[0])!).borneOut(f[1] == "true") == .init(last: 40, days: Int64(f[2])!)
         }
         try conform("workspaceRemoval") { f in
             let mask = Int(f[0])!
             func bit(_ n: Int) -> Bool { mask & (1 << n) != 0 }
             return Gate.removal(ready: bit(0), unused: bit(1), deleted: bit(2),
                                 unpresented: bit(3), here: bit(4)).rawValue == f[1]
+        }
+        func wait(tried: String) -> Gate.Wait {
+            .init(source: "", account: "", folder: "", id: "", present_since: nil, deleted_at: 1, last_day: 0, days: 0,
+                  rule: 0, folder_inode: nil, trash_day: Int64(tried))
+        }
+        try conform("workspaceActsOn") { f in
+            String(!wait(tried: f[0]).isLeftAlone(on: Int64(f[1])!)) == f[2]
+        }
+        try conform("workspaceTryKept") { f in
+            wait(tried: f[0]).trashDay(countedOn: Int64(f[1])!) == Int64(f[2])
         }
         try conform("workspaceStep") { f in
             let mask = Int(f[0])!

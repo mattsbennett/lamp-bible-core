@@ -81,7 +81,13 @@ there. The pass need not have finished or even reached the server, because one
 that fails every day says nothing of what is there. So its beginning is noted
 before the server is asked for anything. The days are counted, not reckoned
 from a date, so a clock that was wrong for a while neither drops a server nor
-holds one for a year. The copy on the server that was left stays there.
+holds one for a year. A date the clock comes back to was counted already, and
+one more than 31 days ahead counts only once a later one bears it out. The copy
+on the server that was left stays there.
+
+Which files a server exchanged is told by the file records, and only where all
+of those at its address are its own account's. Otherwise every folder waits for
+it.
 
 Where the record can't say, an item comes back once rather than a deletion
 going where it doesn't belong: a note deleted before the first pass at a server

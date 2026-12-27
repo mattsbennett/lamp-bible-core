@@ -14,9 +14,10 @@ public enum LampSyncWorkspaceInventory {
     public struct Folder: Equatable, Sendable {
         public let name: String
         public let kind: Kind
-        /// Read, as `serverOnly` is, only for leftovers and unrecorded folders.
-        public let title: String?
-        /// Relative names of live source members without a file here.
+        /// Whether it is on this device, and not only on the server.
+        public let isHere: Bool
+        /// Relative names of live source members without a file here, read
+        /// only for leftovers and unrecorded folders.
         public let serverOnly: [String]
     }
 
@@ -123,7 +124,6 @@ public enum LampSyncWorkspaceInventory {
 
     private struct Local {
         var sources = Set<String>()
-        var title: String?
         var stamps: [(URL, LampFileIdentity)] = []
 
         var isCurrent: Bool { stamps.allSatisfy { (try? LampFileIdentity(url: $0.0)) == $0.1 } }
@@ -184,7 +184,7 @@ public enum LampSyncWorkspaceInventory {
                 }
                 let sources = kind == .leftover || kind == .unrecorded ? remote[name] ?? [] : []
                 folders.append(Folder(
-                    name: name, kind: kind, title: local.title,
+                    name: name, kind: kind, isHere: disk?[name] != nil,
                     serverOnly: sources.subtracting(local.sources).sorted()))
             }
             try Task.checkCancellation()
@@ -279,15 +279,8 @@ public enum LampSyncWorkspaceInventory {
                     } else if values.isRegularFile == true {
                         if let source = Self.source(parts, in: "context") { local.sources.insert(source) }
                         // Of what is read, a directory stamp alone misses an edit.
-                        let isDraft = parts == [LampWritingWorkspace.draftFilename]
-                        if isDraft || parts == [".lamp", "sync-files.json"] {
+                        if parts == [".lamp", "sync-files.json"] {
                             local.stamps.append((file, try LampFileIdentity(regularFileAt: file)))
-                        }
-                        if isDraft {
-                            let handle = try FileHandle(forReadingFrom: file)
-                            defer { try? handle.close() }
-                            let data = try handle.read(upToCount: 64 * 1024) ?? Data()
-                            local.title = LampWritingWorkspace.title(ofDraft: String(decoding: data, as: UTF8.self))
                         }
                     } else {
                         throw CocoaError(.fileReadUnknown)

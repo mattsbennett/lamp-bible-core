@@ -105,10 +105,22 @@ public struct LampSyncFileRecords: Codable, Equatable, Sendable {
             files.index(forKey: path).flatMap { LampExactID.same(files[$0].key, path) ? files[$0].value : nil }
         }
 
+        /// Whether every file here is known to be of `account`, so that one
+        /// that isn't here was never exchanged with it.
+        package func areOnly(of account: String) -> Bool {
+            !files.isEmpty && LampExactID.same(self.account, account) && isBegun != true
+                && isBetweenAccounts != true && filesOfAnother?.isEmpty != false
+        }
+
         /// Whether the account's server had this file from here, or gave it.
         fileprivate func speaks(for path: String) -> Bool {
             isBetweenAccounts != true && exact(path) != nil
                 && filesOfAnother?.contains { LampExactID.same($0, path) } != true
+        }
+
+        /// Whether what is recorded of the file is certainly of `account`.
+        package func speaks(for path: String, of account: String) -> Bool {
+            LampExactID.same(self.account, account) && isBegun != true && speaks(for: path)
         }
 
         /// One only sent, with no answer, is no more agreed on than it was.

@@ -349,7 +349,7 @@ struct LampSyncWorkspaceInventoryTests {
             try put(c, "orphan")
             let row = try #require(try await report(c).folders.first)
             #expect(row.kind == .unrecorded)
-            #expect(row.title == "Private")
+            #expect(row.isHere)
         }
     }
 
@@ -486,7 +486,6 @@ struct LampSyncWorkspaceInventoryTests {
 
     @Test func quietReportAndInvalidation() async throws {
         try await run { c in
-            let draft = try put(c, "gone")
             try put(c, "gone", "context/sub/a.pdf", "A")
             try await deleted(c, ["gone"])
             let manifest = try LampSyncLibraryManifest().recordingWrite(
@@ -500,8 +499,6 @@ struct LampSyncWorkspaceInventoryTests {
             #expect(c.store.asked.isEmpty)
             try put(c, "gone", "context/sub/b.pdf", "B")
             #expect(try await report(c, manifest: manifest).folders.first?.serverOnly == [])
-            try Data("# Changed".utf8).write(to: draft)
-            #expect(try await report(c).folders.first?.title == "Changed")
         }
     }
 

@@ -43,7 +43,7 @@ public struct LampSyncLibraryManifest: Codable, Equatable, Sendable {
         /// Whether a file on the server at `revision` is the one this
         /// entry's deletion was of, or the write it recorded before that.
         /// A tombstone with neither recorded matches any copy.
-        func deletes(revision: String) -> Bool {
+        package func deletes(revision: String) -> Bool {
             let recorded = [self.revision, deletedRevision].compactMap { $0 }
             return recorded.isEmpty
                 || recorded.contains { LampSyncConditionalWrite.namesSameRevision($0, revision) }

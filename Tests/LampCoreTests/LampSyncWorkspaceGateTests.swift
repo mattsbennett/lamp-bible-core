@@ -46,7 +46,7 @@ struct LampSyncWorkspaceGateTests {
         try await LampLibrary.$fixedMilliseconds.withValue(t * day) {
             try await (library ?? c.library).countWorkspaceDays(
                 source: source ?? c.source, account: account, inUse: inUse, asking: asking ?? { inUse },
-                ledgerMerged: merged, manifest: manifest, records: records)
+                ledgerMerged: merged, manifest: manifest, records: records, isAsListed: true)
         }
     }
 
@@ -260,7 +260,9 @@ struct LampSyncWorkspaceGateTests {
             try agreed.write(to: archive)
             try await c.expectQuietPass()
             let manifest = try #require(c.lastResult?.manifest)
-            let records = LampSyncFileRecords.load(fromLibraryAt: c.library.rootURL)
+            var records = LampSyncFileRecords.load(fromLibraryAt: c.library.rootURL)
+            // The passes here didn't say whose they were.
+            records.sources[c.source]?.account = "user:a"
             try #require(c.record("Writing/study.lamp")?.effectiveRevision != nil)
             var result = Gate.Result()
             for t: Int64 in 0...31 {
@@ -447,7 +449,7 @@ struct LampSyncWorkspaceGateTests {
             try await publisher.library.savePersonalDevotional(writing("GONE", module: "study"))
             _ = try await publisher.pass()
             let path = "Writing/study.lamp"
-            #expect(try await c.pass().contains(path))
+            #expect(try await c.pass(account: "user:a").contains(path))
             let installed = try #require(try await pass(c).workspaceGate)
             #expect(installed.gaps.isEmpty && installed.owned == [name("gone")])
             #expect(try await c.library.editableModule(id: "study") == nil)
@@ -483,11 +485,30 @@ struct LampSyncWorkspaceGateTests {
                 let manifest = try LampSyncLibraryManifest().recordingWrite(path, revision: "v", replacing: nil, at: 1)
                 var records = LampSyncFileRecords()
                 records.recordInstall(path, in: c.source, revision: "v", digest: "d")
+                records.sources[c.source]?.account = "user:a"
                 let gate = try await count(c, t, manifest: manifest, records: records)
                 #expect(gate.gaps == (present ? [] : [.missingModule(path)]))
                 #expect(gate.days[name("gone")] == (present ? t / 2 : (t - 1) / 2))
                 t += 1
             }
+        }
+    }
+
+    /// Two accounts can share an address, and one's record of a writing module
+    /// can happen to name the other's revision of it.
+    @Test func onlyThisAccountsRecordsAgreeOnAWritingModule() async throws {
+        try await fixture { c in
+            let path = "Writing/writing.lamp"
+            let manifest = try LampSyncLibraryManifest().recordingWrite(path, revision: "v", replacing: nil, at: 1)
+            var records = LampSyncFileRecords()
+            records.recordInstall(path, in: c.source, revision: "v", digest: "d")
+            for (t, isTheirs) in [(Int64(0), true), (1, false)] {
+                records.sources[c.source]?.account = isTheirs ? "user:b" : "user:a"
+                let gate = try await count(c, t, manifest: manifest, records: records)
+                #expect(gate.gaps == (isTheirs ? [.revision(path)] : []))
+            }
+            records.sources[c.source]?.filesOfAnother = [path]
+            #expect(try await count(c, 2, manifest: manifest, records: records).gaps == [.revision(path)])
         }
     }
 
@@ -497,7 +518,7 @@ struct LampSyncWorkspaceGateTests {
 
     @Test func passNeedsEditorSnapshot() async throws {
         try await fixture { c in
-            _ = try await c.pass()
+            _ = try await c.pass(account: "user:a")
             let missing = try #require(try await pass(c, inUse: { nil }).workspaceGate)
             #expect(missing.gaps == [.holds] && missing.days.isEmpty)
             #expect(try await waitCount(c) == 0)
@@ -508,7 +529,7 @@ struct LampSyncWorkspaceGateTests {
 
     @Test func aWritingInUseHasNoDays() async throws {
         try await fixture { c in
-            _ = try await c.pass()
+            _ = try await c.pass(account: "user:a")
             let gate = try #require(try await pass(c, inUse: { ["gone"] }).workspaceGate)
             #expect(gate.gaps.isEmpty && gate.owned == [name("gone")] && gate.days.isEmpty)
             #expect(try await waitCount(c) == 0)
@@ -951,6 +972,7 @@ struct LampSyncWorkspaceGateTests {
                 .recordingWrite(path, revision: "v", replacing: nil, at: 1)
             var records = LampSyncFileRecords()
             records.recordInstall(module, in: c.source, revision: "1", digest: "2")
+            records.sources[c.source]?.account = "user:a"
             let old = try await count(c, 1, manifest: manifest, records: records)
             #expect(old.gaps == [.revision(module)] && old.days.isEmpty)
             records.recordUpload(module, in: c.source, digest: "own", revision: "2")
@@ -990,7 +1012,64 @@ struct LampSyncWorkspaceGateTests {
         }
     }
 
+    /// What an older build counted, and goes on writing where both are used.
+    @Test func aTableFromAnOlderBuildIsGivenWhatItLacks() async throws {
+        try await fixture(["here", "away"]) { c in
+            try await Gate.trustingFiles {
+                let manifest = try LampSyncLibraryManifest().recordingWrite(
+                    "Workspaces/Writing/\(name("away"))/Context/a.pdf", revision: "v", replacing: nil, at: 1)
+                try await count(c, 0, manifest: manifest)
+                try fm.removeItem(at: c.documentsRoot.appendingPathComponent(name("away")))
+                try await c.library.beganPass(at: "second", account: "user:a")
+                try await count(c, 1, manifest: manifest)
+                let queue = try database(c)
+                let lacks = [("workspace_waits", "folder_inode"), ("workspace_waits", "trash_day"),
+                             ("workspace_servers", "ahead_day"), ("workspace_gate_runs", "asked_day")]
+                try await queue.write { db in
+                    for (table, column) in lacks {
+                        try db.execute(sql: "ALTER TABLE \(table) DROP COLUMN \(column)")
+                    }
+                    try db.execute(sql: "UPDATE workspace_waits SET days = 30, last_day = 39")
+                }
+                let library = LampLibrary(rootURL: c.library.rootURL)
+                // It can't say which folder it counted, so the one here starts over.
+                let next = try await count(c, 40, manifest: manifest, library: library)
+                #expect(next.days == [name("here"): 0, name("away"): 31])
+                for (table, column) in lacks {
+                    #expect(try await queue.read { try $0.columns(in: table).contains { $0.name == column } }, "\(table) \(column)")
+                }
+                #expect(try await idleDays(c)["second user:a"] == 1)
+                #expect(try await count(c, 41, manifest: manifest, library: library).days[name("here")] == 1)
+            }
+        }
+    }
+
     // MARK: - Another server's wait
+
+    enum FolderThen: CaseIterable { case stays, goes, isPutBack, isAnother }
+
+    /// A pass here can be the only one to see that the folder went.
+    @Test(arguments: FolderThen.allCases) func anotherServersWaitIsForTheFolderItCounted(then: FolderThen) async throws {
+        try await deletedAtTwoServers { c in
+            try await Gate.trustingFiles {
+                let folder = c.documentsRoot.appendingPathComponent(name("gone")), aside = c.root.appendingPathComponent("Aside")
+                try await count(c, 0, source: "second")
+                try await count(c, 1, source: "second")
+                try await count(c, 1)
+                if then != .stays { try fm.moveItem(at: folder, to: aside) }
+                if then == .isAnother { try fm.createDirectory(at: folder, withIntermediateDirectories: true) }
+                if then == .isPutBack {
+                    try await count(c, 2)
+                    try fm.moveItem(at: aside, to: folder)
+                }
+                try await count(c, 3)
+                let days = try await database(c).read {
+                    try Int64.fetchOne($0, sql: "SELECT days FROM workspace_waits WHERE source = 'second'")
+                }
+                #expect(days == ([.stays, .goes].contains(then) ? 1 : nil))
+            }
+        }
+    }
 
     /// As a pass at that server leaves the ledger.
     private func turn(_ c: Client, to source: String) async throws {
@@ -1198,6 +1277,7 @@ struct LampSyncWorkspaceGateTests {
 
     enum Elsewhere: CaseIterable {
         case counting, thirtyDaysBehind, knownOnlyByAWait, knownOnlyByItsFiles, ownedThere, lostRecords, anotherAccountHere
+        case recordsOfAnotherAccount, recordsOfTwoAccounts, recordsOfNobodyYet, aFileOfAnotherAccount
         case done, leftBehind, noFileOfTheFolder
 
         var holds: Bool {
@@ -1219,8 +1299,18 @@ struct LampSyncWorkspaceGateTests {
             var records = LampSyncFileRecords()
             records.recordUpload(path("other"), in: c.source, digest: "d", revision: "1")
             if elsewhere != .lostRecords, there.source != c.source {
-                records.recordUpload(path(elsewhere == .noFileOfTheFolder ? "other" : name("gone")),
+                let hasNone: Set<Elsewhere> = [
+                    .noFileOfTheFolder, .recordsOfAnotherAccount, .recordsOfTwoAccounts, .recordsOfNobodyYet, .aFileOfAnotherAccount]
+                records.recordUpload(path(hasNone.contains(elsewhere) ? "other" : name("gone")),
                                      in: there.source, digest: "d", revision: "1")
+                if elsewhere != .knownOnlyByItsFiles { records.sources[there.source]?.account = "user:a" }
+                switch elsewhere {
+                case .recordsOfAnotherAccount: records.sources[there.source]?.account = "user:c"
+                case .recordsOfTwoAccounts: records.sources[there.source]?.isBetweenAccounts = true
+                case .recordsOfNobodyYet: records.sources[there.source]?.isBegun = true
+                case .aFileOfAnotherAccount: records.sources[there.source]?.filesOfAnother = [path("other")]
+                default: break
+                }
             }
             try await count(c, 0)
             try await count(c, 90, account: there.account, source: there.source,
@@ -1303,6 +1393,17 @@ struct LampSyncWorkspaceGateTests {
             }
             // Put right, the clock starts the count here over, from day 100.
             #expect(ready == 131)
+        }
+    }
+
+    /// The same dates come round again and again, and only their first time
+    /// says that a day has passed.
+    @Test(arguments: [101, 5000]) func aClockSetBackLeavesNoServerBehind(other: Int64) async throws {
+        try await deletedAtTwoServers { c in
+            try await c.library.beganPass(at: "second", account: "user:a")
+            for _ in 1...40 { for t in [100, other] { try await count(c, t) } }
+            let days = try #require(try await idleDays(c)["second user:a"])
+            #expect(days == (other == 101 ? 2 : 1))
         }
     }
 
@@ -1407,6 +1508,8 @@ struct LampSyncWorkspaceGateTests {
             let baseline = try await gather(false)
             let requests = c.store.asked.sorted()
             let reads = cache.counts().read - before
+            // Until a pass that says who it is has finished, the records are nobody's.
+            #expect(try await gather(true).workspaceGate?.gaps == [.revision("Writing/writing.lamp")])
             for first in [true, false] {
                 let prior = cache.counts().read
                 let counted = try await gather(true)

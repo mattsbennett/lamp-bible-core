@@ -7620,18 +7620,23 @@ public actor LampLibrary {
     /// modules first lets existing rows be saved during the walk. The write
     /// transaction then sees those saves and keeps the rows stable to commit.
     /// `asking` is asked in between, under the lock, for the writings in use.
-    /// `inUse` is what the caller had been told already. Without `trash` the
-    /// days are only counted.
+    /// `inUse` is what the caller had been told already. `isAsListed` is what
+    /// `LampSyncWorkspaceGate.isAsListed` said of the server today, or nil
+    /// before it is asked, which the result says when to do. Without `trash`
+    /// it never does, and no folder's last day is over or anything moved.
     func countWorkspaceDays(
         source: String, account: String?, inUse: Set<String>?, asking: LampSyncWritingFiles.InUse?,
         ledgerMerged: Bool, manifest: LampSyncLibraryManifest, records: LampSyncFileRecords?,
-        log: @escaping LampSyncLog = { _, _, _ in }, trash: LampSyncWorkspaceGate.Trash? = nil
+        log: @escaping LampSyncLog = { _, _, _ in }, isAsListed: Bool? = nil, trash: LampSyncWorkspaceGate.Trash? = nil
     ) async throws -> LampSyncWorkspaceGate.Result {
         typealias Gate = LampSyncWorkspaceGate
         guard let account else { return .init(gaps: [.account]) }
         guard let lock = try? lockModuleIDs() else { return .init(gaps: [.lock]) }
         Gate.didLock?(lock)
         guard lock.acquired else { return .init(gaps: [.lock]) }
+        // Before the database is, so that a library put in this one's place
+        // from here on isn't taken for it.
+        let opened = try? Gate.Library(at: rootURL)
         let queue: DatabaseQueue
         do {
             queue = try openUserDatabase()
@@ -7642,11 +7647,11 @@ public actor LampLibrary {
         Gate.beforeReading?()
         let gate = Gate(source: source, account: account,
                         ledgerMerged: ledgerMerged, manifest: manifest, records: records,
-                        root: rootURL, files: fileManager, storageKey: storageKey(for:),
+                        root: rootURL, opened: opened, files: fileManager, storageKey: storageKey(for:),
                         turnLedger: { try self.turnLedger($0, to: $1) })
         let (result, attempt) = try await countWorkspaceDays(
             gate, in: queue, now: Self.nowMilliseconds(), attempt: workspaceAttempt,
-            inUse: inUse, asking: asking, log: log, trash: trash, lock: lock)
+            inUse: inUse, asking: asking, log: log, isAsListed: isAsListed, trash: trash, lock: lock)
         workspaceAttempt = attempt
         return result
     }
@@ -7655,21 +7660,28 @@ public actor LampLibrary {
     // nothing here may need that actor until the lock is let go.
     private nonisolated func countWorkspaceDays(
         _ gate: LampSyncWorkspaceGate, in queue: DatabaseQueue, now: Int64, attempt: LampSyncWorkspaceGate.Attempt?,
-        inUse: Set<String>?, asking: LampSyncWritingFiles.InUse?, log: LampSyncLog, trash: LampSyncWorkspaceGate.Trash?,
-        lock: sending LampFileLock
+        inUse: Set<String>?, asking: LampSyncWritingFiles.InUse?, log: LampSyncLog, isAsListed: Bool?,
+        trash: LampSyncWorkspaceGate.Trash?, lock: sending LampFileLock
     ) async throws -> (LampSyncWorkspaceGate.Result, LampSyncWorkspaceGate.Attempt?) {
         defer { lock.unlock() }
         try Task.checkCancellation()
         var attempt = attempt
         do {
             let root = rootURL
-            var result = try await gate.count(queue, now: now, attempt: &attempt) {
+            let presentations = isAsListed == true ? gate.readPresentations(log) : nil
+            if isAsListed == false {
+                log(.warning, "Deleted writings' folders stay, because the server's files aren't as its list has them", nil)
+            }
+            var result = try await gate.count(
+                queue, now: now, attempt: &attempt, presentations: presentations, mayAsk: isAsListed == nil && trash != nil,
+                log: log
+            ) {
                 await Self.writingsInUse(inLibraryAt: root, sampled: inUse, asking: asking)
             }
             if let trash {
-                await gate.remove(&result, in: queue, asking: {
+                await gate.remove(&result, on: now / 86_400_000, in: queue, asking: {
                     Self.writingsInUse(inLibraryAt: root, sampled: inUse, asking: asking)
-                }, log: log, to: trash)
+                }, presentations: presentations, log: log, to: trash)
             }
             return (result, attempt)
         } catch is CancellationError {
@@ -13213,7 +13225,7 @@ public actor LampLibrary {
         #if !os(iOS)
         // A schema change during gather would invalidate the revisions of
         // the exports it just read. The phone never counts workspace days.
-        try db.execute(sql: LampSyncWorkspaceGate.schema)
+        try LampSyncWorkspaceGate.prepare(db)
         #endif
         try db.execute(sql: LampSyncServersMet.schema)
         try db.execute(sql: LampSyncDeletionMarks.schema)

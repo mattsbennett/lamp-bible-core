@@ -481,13 +481,15 @@ struct LampDeletedWritingFilesSyncTests {
                 }
                 let new = try Client(sharing: deleter.store)
                 defer { new.remove() }
+                deleter.store.forgetAsked()
                 for _ in 1...2 { try await pass(new) }
+                #expect(deleter.store.asked.filter { $0.hasPrefix(member("")) } == [])
                 #expect(!FileManager.default.fileExists(atPath: workspace(new).path))
                 #expect(try members(deleter.store).isSuperset(of: ["Context/Notes.txt", "Context/node_modules/a.js"]))
                 #expect(try LampSyncRemovedModules.read(fromLibraryAt: new.library.rootURL).removedAt == [:])
                 // What is there is still told.
                 let folder = try #require(new.lastResult?.workspaceInventory?.folders.first)
-                #expect(folder.kind == .leftover && folder.serverOnly.count == 2)
+                #expect(folder.kind == .leftover && !folder.isHere && folder.serverOnly.count == 2)
                 try await idle(new)
             }
         }

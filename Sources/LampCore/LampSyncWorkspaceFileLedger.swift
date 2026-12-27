@@ -417,6 +417,11 @@ public struct LampWorkspaceFileLedger: Codable, Equatable {
         return try? JSONDecoder().decode(LampWorkspaceFileLedger.self, from: data)
     }
 
+    /// Nil too for one of a later Lamp's, which can say more than is read.
+    static func loadIfUnderstood(in workspace: URL) -> LampWorkspaceFileLedger? {
+        loadIfReadable(in: workspace).flatMap { $0.formatVersion == 1 ? $0 : nil }
+    }
+
     public struct UnreadableLedger: LocalizedError {
         public init() {}
 
@@ -463,7 +468,7 @@ public struct LampWorkspaceFileLedger: Codable, Equatable {
         return try? JSONDecoder().decode(Portable.self, from: data)
     }
 
-    private static func url(in workspace: URL) -> URL {
+    static func url(in workspace: URL) -> URL {
         LampAgentChatTranscriptStore.directory(in: workspace).appendingPathComponent(localFilename)
     }
 

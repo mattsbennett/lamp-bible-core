@@ -502,7 +502,7 @@ struct LampSyncLibraryPassSettingsTests {
         }
     }
 
-    private final class VersionedStore: MemoryStore, LampSyncVersionedStore, @unchecked Sendable {
+    final class VersionedStore: LampSyncLibraryPassInstallChecksTests.MemoryStore, LampSyncVersionedStore, @unchecked Sendable {
         private let versionLock = NSLock()
         private var conflicts: [String: Data] = [:]
 

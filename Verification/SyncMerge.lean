@@ -5486,20 +5486,33 @@ theorem workspaceDueNeedsThirtyOne (p : WorkspaceProof) (d : Nat) :
 other server still in use here that exchanged a file of it with this device. A
 pass beginning at a server sets its idle days to 0, whatever becomes of the pass,
 and each day first counted at another adds one. A server left behind gets no more
-passes and can never be waited for. Of the clock only the order of two days is
-asked, so one that reads far ahead adds a single day. The client's
+passes and can never be waited for. A day the clock comes back to adds nothing,
+and one far ahead nothing until a later day bears it out. The client's
 answer about who is using what is asked under the lock, and `supplied` is that
 answer's. `fresh` is the one check of a day that read everything and marked the
 day. What it names may go to the Trash in that same run (`workspaceRemoval`). -/
 
-/-- The days counted elsewhere since a pass last began at a server, and the
-last of them. -/
+/-- The days counted elsewhere since a pass last began at a server, the last of
+them, and one that may only be a clock reading far ahead. -/
 structure WorkspaceIdle where
   days : Nat
-  last : Nat
+  last : Option Nat
+  ahead : Option Nat
+
+/-- Whether a day far past the last is no longer a single reading. -/
+def workspaceBornOut (ahead : Option Nat) (day : Nat) : Bool :=
+  match ahead with
+  | some a => Nat.blt a day && Nat.ble day (a + 31)
+  | none => false
 
 def workspaceIdleAfter (idle : WorkspaceIdle) (day : Nat) : WorkspaceIdle :=
-  ⟨if Nat.blt idle.last day then idle.days + 1 else idle.days, day⟩
+  match idle.last with
+  | none => ⟨idle.days + 1, some day, none⟩
+  | some last =>
+    if day + 31 < last then ⟨0, some day, none⟩
+    else if day ≤ last then ⟨idle.days, some last, none⟩
+    else if last + 31 < day ∧ workspaceBornOut idle.ahead day = false then ⟨idle.days, some last, some day⟩
+    else ⟨idle.days + 1, some day, none⟩
 
 /-- The first day can be the one the pass itself ran on, so 31 make 30 whole. -/
 def workspaceServerInUse (idleDays : Nat) : Bool := Nat.ble idleDays 31
@@ -5507,7 +5520,7 @@ def workspaceServerInUse (idleDays : Nat) : Bool := Nat.ble idleDays 31
 /-- A day counted elsewhere adds one at most, whatever the clock read. -/
 theorem workspaceIdleAddsOneAtMost (idle : WorkspaceIdle) (day : Nat) :
     (workspaceIdleAfter idle day).days ≤ idle.days + 1 := by
-  simp only [workspaceIdleAfter]; split <;> omega
+  unfold workspaceIdleAfter; (repeat' split) <;> simp
 
 theorem workspaceIdleBound (idle : WorkspaceIdle) (counted : List Nat) :
     (counted.foldl workspaceIdleAfter idle).days ≤ idle.days + counted.length := by
@@ -5519,15 +5532,46 @@ theorem workspaceIdleBound (idle : WorkspaceIdle) (counted : List Nat) :
     simp only [List.foldl_cons, List.length_cons]; omega
 
 /-- A server stays in use through 31 days counted elsewhere, on any clock. -/
-theorem workspaceServerStaysInUse (last : Nat) (counted : List Nat) (few : counted.length ≤ 31) :
-    workspaceServerInUse (counted.foldl workspaceIdleAfter ⟨0, last⟩).days = true := by
-  have bound := workspaceIdleBound ⟨0, last⟩ counted
+theorem workspaceServerStaysInUse (last : Option Nat) (counted : List Nat) (few : counted.length ≤ 31) :
+    workspaceServerInUse (counted.foldl workspaceIdleAfter ⟨0, last, none⟩).days = true := by
+  have bound := workspaceIdleBound ⟨0, last, none⟩ counted
   simp only [workspaceServerInUse, Nat.ble_eq]; simp only at bound; omega
 
 /-- A second server that counts the same day adds nothing. -/
 theorem workspaceIdleCountsADayOnce (idle : WorkspaceIdle) (day : Nat) :
     workspaceIdleAfter (workspaceIdleAfter idle day) day = workspaceIdleAfter idle day := by
-  simp [workspaceIdleAfter, Nat.blt_eq]
+  obtain ⟨days, last, ahead⟩ := idle
+  cases last with
+  | none => simp [workspaceIdleAfter]
+  | some last =>
+    by_cases back : day + 31 < last
+    · simp [workspaceIdleAfter, back]
+    by_cases seen : day ≤ last
+    · simp [workspaceIdleAfter, back, seen]
+    by_cases far : last + 31 < day ∧ workspaceBornOut ahead day = false
+    · have itself : workspaceBornOut (some day) day = false := by simp [workspaceBornOut, Nat.blt_eq]
+      simp [workspaceIdleAfter, back, seen, far, itself]
+    · simp [workspaceIdleAfter, back, seen, far]
+
+/-- Only a day later than every one counted since the last start adds to them,
+so a clock set back adds nothing by coming to the same dates again. -/
+theorem workspaceIdleOnlyGoesForward (idle : WorkspaceIdle) (day last : Nat) (was : idle.last = some last) :
+    let next := workspaceIdleAfter idle day
+    (idle.days < next.days → last < day ∧ next.last = some day) ∧
+      (next.days = 0 ∨ ∃ now, next.last = some now ∧ last ≤ now) := by
+  simp only [workspaceIdleAfter, was]
+  (repeat' split) <;> simp_all <;> omega
+
+/-- One reading more than 31 days ahead, put right before the next, is as if
+it had never been. -/
+theorem workspaceIdleForgetsOneReadingFarAhead (days last ahead day : Nat)
+    (far : last + 31 < ahead) (right : day ≤ last + 31) (sane : last ≤ day + 31) :
+    workspaceIdleAfter (workspaceIdleAfter ⟨days, some last, none⟩ ahead) day =
+      workspaceIdleAfter ⟨days, some last, none⟩ day := by
+  have a : ¬ ahead + 31 < last := by omega
+  have b : ¬ ahead ≤ last := by omega
+  have c : ¬ last + 31 < day := by omega
+  simp [workspaceIdleAfter, workspaceBornOut, a, b, c, far]
 
 structure OtherServer where
   idleDays : Nat
@@ -5560,6 +5604,27 @@ theorem workspaceMayGoNeedsEveryServerInUse (p : WorkspaceProof) (d : Nat) (f : 
   have one := go.2 s listed
   simpa [workspaceWaitsFor, had, used] using one
 
+/-- What a check leaves of a server's days. They are over only where it found
+that server's files as its list has them, today, and no presentation there that
+needs the folder. -/
+def workspaceDaysBorneOut (days : Nat) (borneOut : Bool) : Nat :=
+  if borneOut then days else min 30 days
+
+theorem workspaceDaysBorneOutAddsNothing (d : Nat) (b : Bool) : workspaceDaysBorneOut d b ≤ d := by
+  cases b <;> simp [workspaceDaysBorneOut]; omega
+
+/-- So a folder that one server in use refused goes by no other's check. -/
+theorem aServerThatRefusesHoldsTheFolder (p : WorkspaceProof) (d : Nat) (f : Bool) (o : List OtherServer)
+    (s : OtherServer) (listed : s ∈ o) (used : workspaceServerInUse s.idleDays = true)
+    (had : s.exchanged = true) (days : Nat) (refused : s.days = workspaceDaysBorneOut days false) :
+    workspaceMayGo p d f o = false := by
+  cases go : workspaceMayGo p d f o with
+  | false => rfl
+  | true =>
+    have over := workspaceMayGoNeedsEveryServerInUse p d f o go s listed used had
+    simp [workspaceDaysBorneOut] at refused
+    omega
+
 theorem aServerLeftBehindHoldsNothing (s : OtherServer) (left : 31 < s.idleDays) :
     workspaceWaitsFor s = false := by
   have old : Nat.ble s.idleDays 31 = false := by
@@ -5569,7 +5634,8 @@ theorem aServerLeftBehindHoldsNothing (s : OtherServer) (left : 31 < s.idleDays)
 /-! The move to the Trash is made in the check that named the folder, under its
 lock. Each thing that can have changed since is asked again, and one that can't
 be told counts as false. Only this device's folder is moved. A move that fails
-leaves it, and a folder that is only on the server is passed over. -/
+leaves it, and a folder that is only on the server is passed over. `here` is
+whether the folder is still the one whose days were counted. -/
 
 inductive WorkspaceRemoval where
   | nothing | move
@@ -5591,6 +5657,33 @@ theorem aRemovalNeedsTheDaysCheck (p : WorkspaceProof) (d : Nat) (f : Bool) (o :
   have may := ((aRemovalNeedsEveryAnswer _ _ _ _ _).mp go).1
   ⟨workspaceMayGoNeedsAFreshCheck p d f o may, workspaceDueNeedsThirtyOne p d (workspaceMayGoNeedsDue p d f o may)⟩
 
+/-! A folder is tried once a day, whichever server's check it is. `tried` is
+the day it was last tried. A count keeps it, but not from a clock that was far
+ahead. -/
+
+def workspaceActsOn (tried : Option Nat) (today : Nat) : Bool :=
+  match tried with
+  | none => true
+  | some day => day < today
+
+def workspaceTryKept (tried : Option Nat) (today : Nat) : Option Nat :=
+  tried.filter (· ≤ today + 31)
+
+theorem aFolderIsActedOnOnceADay (day today : Nat) :
+    workspaceActsOn (some day) today = true ↔ day < today := by
+  simp [workspaceActsOn]
+
+/-- So whatever the clock had said, a try holds the folder 31 days at most. -/
+theorem aTryHoldsNoFolderForLong (tried : Option Nat) (today later : Nat) (past : today + 31 < later) :
+    workspaceActsOn (workspaceTryKept tried today) later = true := by
+  cases tried with
+  | none => simp [workspaceTryKept, workspaceActsOn]
+  | some day =>
+    by_cases near : day ≤ today + 31
+    · have : day < later := by omega
+      simp [workspaceTryKept, workspaceActsOn, Option.filter, near, this]
+    · simp [workspaceTryKept, workspaceActsOn, Option.filter, near]
+
 /-- Whether the folder is still here afterwards. `worked` is the move's own. -/
 def workspaceFolderAfter (removal : WorkspaceRemoval) (worked here : Bool) : Bool :=
   here && !(removal == .move && worked)
@@ -5598,6 +5691,23 @@ def workspaceFolderAfter (removal : WorkspaceRemoval) (worked here : Bool) : Boo
 theorem aFailedMoveLeavesTheFolder (removal : WorkspaceRemoval) (here : Bool) :
     workspaceFolderAfter removal false here = here := by
   simp [workspaceFolderAfter]
+
+/-- Whether a wait can be for the folder found `now`, by the number of the one
+`counted`, none for no folder. Its answer is part of `samePair` below. -/
+def workspaceSameFolder (counted now : Option Nat) : Bool :=
+  match now with
+  | none => true
+  | some _ => now == counted
+
+/-- A folder that comes back was gone, whichever it is. -/
+theorem aFolderPutBackStartsOver (now : Nat) : workspaceSameFolder none (some now) = false := by
+  simp [workspaceSameFolder]
+
+theorem anotherFolderStartsOver (counted now : Nat) (other : counted ≠ now) :
+    workspaceSameFolder (some counted) (some now) = false := by
+  simp [workspaceSameFolder, Ne.symm other]
+
+theorem aFolderThatWentKeepsItsDays (counted : Option Nat) : workspaceSameFolder counted none = true := rfl
 
 -- The pair is (last UTC day, counted increments). An absent row has no
 -- matching pair. Swift rejects negative stored fields before arithmetic.
@@ -5642,6 +5752,8 @@ inductive WorkspaceRun (first : Nat) : Nat → Nat → Nat → Prop where
       l ≤ t + 31 →
       workspaceStep l d t p false true true = some (next, count) →
       WorkspaceRun first next count (if d < count then n + 1 else n)
+  | refused {l d n : Nat} :
+      WorkspaceRun first l d n → WorkspaceRun first l (workspaceDaysBorneOut d false) n
 
 theorem workspaceRunBound (first last days increments : Nat)
     (run : WorkspaceRun first last days increments) :
@@ -5655,6 +5767,9 @@ theorem workspaceRunBound (first last days increments : Nat)
       simp [workspaceStep, Nat.not_lt.mpr near, Nat.not_lt.mpr sane] at step
       (repeat' split at step) <;> simp_all <;> omega
     split <;> omega
+  | @refused l d n _ ih =>
+    have less := workspaceDaysBorneOutAddsNothing d false
+    omega
 
 theorem workspaceDueNeedsIncrements (first last days increments : Nat) (p : WorkspaceProof)
     (run : WorkspaceRun first last days increments) (due : workspaceDue p days = true) :
@@ -10453,20 +10568,35 @@ def documentDecisionName : DocumentDecision → String
   let whole : WorkspaceProof := ⟨true, true, true, true, true, true, true, true, true, true, true, true, true⟩
   for days in [0, 30, 31, 32] do
     IO.println <| conformanceLine "workspaceServerInUse" [toString days, toString (workspaceServerInUse days)]
-    for last in [0, 99, 100, 101, 500] do
-      let next := workspaceIdleAfter ⟨days, last⟩ 100
-      IO.println <| conformanceLine "workspaceIdleAfter"
-        [toString days, toString last, "100", toString next.days, toString next.last]
+    for last in [none, some 0, some 68, some 69, some 99, some 100, some 131, some 132] do
+      for ahead in [none, some 68, some 69, some 99, some 100, some 101] do
+        let next := workspaceIdleAfter ⟨days, last, ahead⟩ 100
+        IO.println <| conformanceLine "workspaceIdleAfter"
+          [toString days, optNat last, optNat ahead, "100", toString next.days, optNat next.last, optNat next.ahead]
+  for counted in [none, some 1, some 2] do
+    for now in [none, some 1, some 2] do
+      IO.println <| conformanceLine "workspaceSameFolder"
+        [optNat counted, optNat now, toString (workspaceSameFolder counted now)]
   for due in [30, 31] do
     for fresh in [false, true] do
       for others in [[], [31], [30], [0], [31, 31], [31, 12]] do
         IO.println <| conformanceLine "workspaceMayGo"
           [toString (workspaceDue whole due), toString fresh, if others.isEmpty then "none" else "+".intercalate (others.map toString),
            toString (workspaceMayGo whole due fresh (others.map (⟨0, true, ·⟩)))]
+  for days in [0, 29, 30, 31] do
+    for borneOut in [false, true] do
+      IO.println <| conformanceLine "workspaceDaysBorneOut"
+        [toString days, toString borneOut, toString (workspaceDaysBorneOut days borneOut)]
   for mask in [:32] do
     IO.println <| conformanceLine "workspaceRemoval"
       [toString mask, match workspaceRemoval (mask.testBit 0) (mask.testBit 1) (mask.testBit 2)
         (mask.testBit 3) (mask.testBit 4) with | .nothing => "nothing" | .move => "move"]
+  for tried in [none, some 0, some 39, some 40, some 41, some 71, some 72] do
+    for today in [0, 39, 40, 41] do
+      IO.println <| conformanceLine "workspaceActsOn"
+        [optNat tried, toString today, toString (workspaceActsOn tried today)]
+      IO.println <| conformanceLine "workspaceTryKept"
+        [optNat tried, toString today, optNat (workspaceTryKept tried today)]
   for mask in [:16] do
     for days in [0, 1, 30, 31, 32] do
       for today in [0, 9, 39, 40, 41, 3650] do

@@ -2031,7 +2031,8 @@ struct LampSyncLibraryPassInstallChecksTests {
             through link: URL? = nil, receiver: (any LampDocumentPublicationReceiver)? = nil,
             secondStore: MemoryStore? = nil, account: String? = nil, itsStore: MemoryStore? = nil,
             setAside: Set<LampSyncLibraryPass.SetAside> = [], trash: LampSyncWorkspaceGate.Trash? = nil,
-            openWritings: @escaping LampSyncWritingFiles.InUse = { [] },
+            openWritings: @escaping LampSyncWritingFiles.InUse = { [] }, knownOpen: Set<String> = [],
+            checkedWorkspaces: @escaping (LampSyncWorkspaceGate.Result) -> Void = { _ in },
             openNotes: (@MainActor @Sendable () -> LampSyncOpenNotes)? = nil,
             fileManager: FileManager = .default, patience: LampSyncConditionalWrite.Patience = .standard,
             whileGathering: (@MainActor @Sendable () async -> Void)? = nil
@@ -2048,9 +2049,10 @@ struct LampSyncLibraryPassInstallChecksTests {
                     fileManager: fileManager, deviceName: "Test device", syncsWorkspaceFiles: syncsWorkspaceFiles,
                     syncsDecks: syncsDecks, mirroredDecksRoot: mirroredDecksRoot,
                     adoptsEditableModules: adoptsEditableModules,
-                    openWritings: openWritings, openNotes: openNotes, workspaceAccount: account, trash: trash,
+                    openWritings: openWritings, knownOpenWritings: { knownOpen }, openNotes: openNotes, workspaceAccount: account, trash: trash,
                     here: here, settings: settings, patience: patience, receiver: receiver,
-                    seedHighlightModuleIDs: seedHighlightModuleIDs, setAside: setAside, log: log
+                    seedHighlightModuleIDs: seedHighlightModuleIDs, setAside: setAside, log: log,
+                    checkedWorkspaces: checkedWorkspaces
                 ).run()
             }
             lastResult = result

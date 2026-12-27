@@ -413,9 +413,31 @@ public enum LampWorkspaceSources {
         return sourcesOnlyOnTheServer(in: all, fileManager: fileManager, load: LampWorkspaceFileLedger.loadIfReadable)
     }
 
+    /// How many of one writing's sources this device has only on the server,
+    /// for a person about to delete it. Nil where that can't be told, which is
+    /// never the same as none. One asked back is on its way here, and needn't
+    /// be counted.
     @LampWritingWorkspaceFiles
+    public static func countOnlyOnTheServer(
+        ofWriting id: String, askedBackToo: Bool = true, inLibraryAt libraryRoot: URL, fileManager: FileManager = .default
+    ) -> Int? {
+        let workspace = LampWritingWorkspace.url(libraryRootURL: libraryRoot, writingID: id)
+        do {
+            guard try fileManager.attributesOfItem(atPath: workspace.path)[.type] as? FileAttributeType == .typeDirectory
+            else { return nil }
+        } catch CocoaError.fileNoSuchFile, CocoaError.fileReadNoSuchFile {
+            // Most writings never have one.
+            return 0
+        } catch { return nil }
+        let found = sourcesOnlyOnTheServer(
+            in: [workspace], acts: askedBackToo ? [.offloaded, .wanted] : [.offloaded],
+            fileManager: fileManager, load: LampWorkspaceFileLedger.loadIfUnderstood)
+        return found.hasReadFailure ? nil : found.members.count + found.unrepresentableCount
+    }
+
     static func sourcesOnlyOnTheServer(
-        in workspaces: [URL], fileManager: FileManager, load: (URL) -> LampWorkspaceFileLedger?
+        in workspaces: [URL], acts: Set<LampWorkspaceFileLedger.SourceAct> = [.offloaded, .wanted],
+        fileManager: FileManager, load: (URL) -> LampWorkspaceFileLedger?
     ) -> ServerSourceInventory {
         var members: [String] = []
         var unreadableMembers: Set<String> = []
@@ -434,7 +456,7 @@ public enum LampWorkspaceSources {
             }
             // The pane can omit names it cannot display. The lock must
             // account for every outstanding act, even a malformed key.
-            for (key, act) in ledger.acts where act == .offloaded || act == .wanted {
+            for (key, act) in ledger.acts where acts.contains(act) {
                 guard let path = LampWorkspaceFileLedger.contextPath(forKey: key) else {
                     unrepresentableCount += 1
                     continue

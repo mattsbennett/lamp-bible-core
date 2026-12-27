@@ -192,9 +192,10 @@ public struct LampSyncWritingFiles: Sendable {
     /// for this device's files at a server that is not to hear of it too.
     struct Workspaces: Sendable {
         let frozen: Set<String>
-        /// Those that would be, where the client couldn't say what is in use.
-        /// They sync as any other, but for what isn't here: it may have gone
-        /// to the Trash, and isn't fetched back.
+        /// Those that would be, where the client couldn't say all that is in
+        /// use. What is here goes on syncing. What isn't may have gone to the
+        /// Trash, and nothing is fetched to its place, nor to that of a file
+        /// the server has deleted.
         let undecided: Set<String>
         /// Sources a person asked to have back from the server. They come down
         /// whatever became of the writing: until they do, Lamp won't let the
@@ -205,12 +206,19 @@ public struct LampSyncWritingFiles: Sendable {
         private let manifest: LampSyncLibraryManifest
         private let here: Set<String>
 
-        /// `here` is every path the gather found, readable or not.
-        init(deleted: some Sequence<String>, sweep: Sweep, manifest: LampSyncLibraryManifest, here: Set<String>) {
+        /// `here` is every path the gather found, readable or not. `known` are
+        /// writings in use for certain, whatever else is.
+        init(
+            deleted: some Sequence<String>, sweep: Sweep, known: Set<String> = [], manifest: LampSyncLibraryManifest,
+            here: Set<String>
+        ) {
             held = Set(sweep.rows.held.map(LampWritingWorkspaceLayout.directoryName))
-            let idle = Set(deleted.filter(sweep.mightSweep).map(LampWritingWorkspaceLayout.directoryName)).subtracting(held)
+            let open = Set(known.map(LampBookMediaFiles.fileSystemKey))
+            let idle = Set(deleted.filter {
+                sweep.mightSweep($0) && !open.contains(LampBookMediaFiles.fileSystemKey($0))
+            }.map(LampWritingWorkspaceLayout.directoryName)).subtracting(held)
             (frozen, undecided) = sweep.inUse == nil ? ([], idle) : (idle, [])
-            used = Set(((sweep.inUse ?? []).union(sweep.keptIDs) + sweep.rows.awaiting + sweep.rows.moving)
+            used = Set(((sweep.inUse ?? known).union(sweep.keptIDs) + sweep.rows.awaiting + sweep.rows.moving)
                 .map(LampWritingWorkspaceLayout.directoryName))
             (self.manifest, self.here) = (manifest, here)
         }
@@ -220,7 +228,9 @@ public struct LampSyncWritingFiles: Sendable {
         func frozenPaths() -> (left: Set<String>, reaped: Set<String>) {
             guard !frozen.isEmpty else {
                 guard !undecided.isEmpty else { return ([], []) }
-                return (Set(manifest.members.lazy.map(\.path).filter { !here.contains($0) && isIn(undecided, $0) }), [])
+                return (manifest.paths.filter {
+                    isIn(undecided, $0) && (!here.contains($0) || manifest.entry(at: $0)?.isMember != true)
+                }, [])
             }
             let paths = manifest.paths.union(here).filter { isIn(frozen, $0) }
             let left = paths.filter { leaves($0, frozen: true, savedSince: false) }

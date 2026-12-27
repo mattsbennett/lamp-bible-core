@@ -253,6 +253,7 @@ public struct LampSyncLibraryPass {
     private let adoptsEditableModules: Bool
     private let openNotes: (@MainActor @Sendable () -> LampSyncOpenNotes)?
     private let openWritings: LampSyncWritingFiles.InUse
+    private let knownOpenWritings: @MainActor @Sendable () -> Set<String>
     private let workspaceAccount: String?
     private let trash: LampSyncWorkspaceGate.Trash?
     let receiver: (any LampDocumentPublicationReceiver)?
@@ -267,13 +268,19 @@ public struct LampSyncLibraryPass {
     /// What the client keeps beside its decks, pruned once a writing's decks
     /// are removed (`LampSyncBundleLedgers.apply`).
     let afterRemovingDecks: () throws -> Void
+    /// Told what the day's check of the writings' folders found, and which it
+    /// moved, as soon as it is done: the pass can still fail, and nothing is
+    /// tried again that day.
+    let checkedWorkspaces: (LampSyncWorkspaceGate.Result) -> Void
     /// Told what the gather saw of the server as soon as it is known, and
     /// again as the pass leaves it: what runs after a pass, an offload
     /// among them, judges against it, even when the pass fails later.
     let observe: (Observation) -> Void
 
     /// `openWritings` says which writings the client is using, and gives nil
-    /// when it can't say (`LampSyncWritingFiles.InUse`). Omit `openNotes` when
+    /// when it can't say (`LampSyncWritingFiles.InUse`). `knownOpenWritings`
+    /// are those it can name even then, so that they go on syncing whole.
+    /// Omit `openNotes` when
     /// the client cannot tell which notes a pane may still save: their pictures
     /// are then not swept. Pass LampSyncAccount.identity (empty for a folder)
     /// to count workspace days. Missing inputs cannot establish that a
@@ -298,6 +305,7 @@ public struct LampSyncLibraryPass {
         mirroredDecksRoot: URL? = nil,
         adoptsEditableModules: Bool = false,
         openWritings: @escaping LampSyncWritingFiles.InUse,
+        knownOpenWritings: @escaping @MainActor @Sendable () -> Set<String> = { [] },
         openNotes: (@MainActor @Sendable () -> LampSyncOpenNotes)? = nil,
         workspaceAccount: String? = nil,
         trash: LampSyncWorkspaceGate.Trash? = nil,
@@ -312,6 +320,7 @@ public struct LampSyncLibraryPass {
         log: @escaping LampSyncLog = { _, _, _ in },
         holdWhileSavingRecords: Hold = .none,
         afterRemovingDecks: @escaping () throws -> Void = {},
+        checkedWorkspaces: @escaping (LampSyncWorkspaceGate.Result) -> Void = { _ in },
         observe: @escaping (Observation) -> Void = { _ in }
     ) {
         self.library = library
@@ -333,6 +342,7 @@ public struct LampSyncLibraryPass {
         self.mirroredDecksRoot = syncsDecks ? nil : mirroredDecksRoot
         self.adoptsEditableModules = adoptsEditableModules
         self.openWritings = openWritings
+        self.knownOpenWritings = knownOpenWritings
         self.openNotes = openNotes
         self.workspaceAccount = workspaceAccount
         self.trash = trash
@@ -343,6 +353,7 @@ public struct LampSyncLibraryPass {
         self.log = log
         self.holdWhileSavingRecords = holdWhileSavingRecords
         self.afterRemovingDecks = afterRemovingDecks
+        self.checkedWorkspaces = checkedWorkspaces
         self.observe = observe
     }
 
@@ -645,6 +656,7 @@ public struct LampSyncLibraryPass {
         var plannedSettings: LampSyncBundleSettings.Planned?
         var ledgers: LampSyncBundleLedgers.Contribution?
         var manifest = LampSyncLibraryManifest()
+        var hasOtherVersions = false
         var unreadableLedger = false
         var ledgerMerged = false
         var workspaceGate: LampSyncWorkspaceGate.Result?
@@ -743,7 +755,7 @@ public struct LampSyncLibraryPass {
                 let gathered = try await self.gather(
                     library: library, store: store, source: source,
                     exports: exports, staging: staging,
-                    highlightModuleIDs: highlightModuleIDs, manifest: manifest,
+                    highlightModuleIDs: highlightModuleIDs, manifest: manifest, hasOtherVersions: hasOtherVersions,
                     unreadableLedger: unreadableLedger, ledgerMerged: ledgerMerged, sweptDecks: sweptDecks,
                     decksThere: decksThere, deckDeletionsThere: deckDeletionsThere,
                     agreed: agreedAtStart, recordsReadable: loaded != nil, recordsAbsent: recordsAbsent,
@@ -880,6 +892,9 @@ public struct LampSyncLibraryPass {
                     receivedVersions = Set(snapshot.versions.map(\.revision))
                 }
                 manifest = bundle.manifest
+                // Another can say that a writing is back, and none is asked
+                // here before a deleted one's folder goes.
+                hasOtherVersions = !snapshot.versions.isEmpty
                 preparedFrom = bundle
                 plannedSettings = try macSettings?.receive(bundle)
                 let applied = try await LampSyncBundleLedgers.apply(
@@ -1071,7 +1086,7 @@ public struct LampSyncLibraryPass {
         // report instead of failing.
         var inventory: LampSyncWorkspaceInventory.Report?
         if syncsWorkspaceFiles {
-            let open = Set((openWritings() ?? []).map(LampExactID.init))
+            let open = Set((openWritings() ?? knownOpenWritings()).map(LampExactID.init))
             inventory = try? await library.workspaceInventory.report(
                 library: library, manifest: outcome.written?.bundle.manifest ?? manifest,
                 unreadableLedger: unreadableLedger, open: open, fileManager: fileManager)
@@ -1293,7 +1308,8 @@ public struct LampSyncLibraryPass {
         exports: URL,
         staging: URL,
         highlightModuleIDs: [LampExactID: String],
-        manifest: LampSyncLibraryManifest, unreadableLedger: Bool, ledgerMerged: Bool, sweptDecks: [String: Int64],
+        manifest: LampSyncLibraryManifest, hasOtherVersions: Bool,
+        unreadableLedger: Bool, ledgerMerged: Bool, sweptDecks: [String: Int64],
         decksThere: LampSyncDecksAtServer?, deckDeletionsThere: LampPresentationDeckDeletionLedger,
         agreed: LampSyncFileRecords, recordsReadable: Bool, recordsAbsent: Bool,
         passLibrary: LampSyncLibrarySide,
@@ -1467,10 +1483,15 @@ public struct LampSyncLibraryPass {
         }.map(\.path))
         let recordedPictures = tombstones.filter { agreed.record($0, in: source) != nil }
         if syncsWorkspaceFiles {
-            var gate = try await library.countWorkspaceDays(
-                source: source, account: workspaceAccount, inUse: inUse, asking: openWritings,
-                ledgerMerged: ledgerMerged, manifest: manifest, records: recordsReadable ? agreed : nil,
-                log: log, trash: trash)
+            func check(_ isAsListed: Bool?) async throws -> LampSyncWorkspaceGate.Result {
+                try await library.countWorkspaceDays(
+                    source: source, account: workspaceAccount, inUse: inUse, asking: openWritings,
+                    ledgerMerged: ledgerMerged, manifest: manifest, records: recordsReadable ? agreed : nil,
+                    log: log, isAsListed: isAsListed, trash: hasOtherVersions ? nil : trash)
+            }
+            var gate = try await check(nil)
+            // The check has let its lock go, and is made afresh.
+            if gate.asksTheServer { gate = try await check(await LampSyncWorkspaceGate.isAsListed(store, in: manifest)) }
             // Both absence and a failed read close the proof. Only the pass
             // knows which happened, from the same reads that fed the gate.
             gate.gaps = gate.gaps.map { gap in
@@ -1482,6 +1503,7 @@ public struct LampSyncLibraryPass {
             }
             result.workspaceGate = gate
             gate.logTotals(log)
+            checkedWorkspaces(gate)
         }
         // A writing or a note deleted here before this server had it leaves
         // its files on this device alone. Nothing is said of them there.
@@ -1859,7 +1881,8 @@ public struct LampSyncLibraryPass {
             result.gathered.withheld.formUnion(described.files.lazy.map(\.path).filter(sweep.withholds))
         }
         var workspaces = LampSyncWritingFiles.Workspaces(
-            deleted: syncsWorkspaceFiles ? Array(deletedWritings.keys) : [], sweep: sweep, manifest: manifest,
+            deleted: syncsWorkspaceFiles ? Array(deletedWritings.keys) : [], sweep: sweep,
+            known: sweep.inUse == nil ? knownOpenWritings() : [], manifest: manifest,
             here: Set(described.files.lazy.map(\.path)).union(described.unreadable.lazy.map(\.path))
         )
         let leftAlone = workspaces.frozen.union(workspaces.undecided)
