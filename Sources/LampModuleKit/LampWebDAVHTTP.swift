@@ -26,6 +26,11 @@ public struct LampWebDAVHTTP: Sendable {
     private let session: URLSession
     private let stallLimit: TimeInterval
 
+    /// How long one request may take, however steadily it moves: long enough
+    /// for the largest module over a slow connection, and short enough that a
+    /// server sending a byte at a time can't hold sync up for days.
+    static let transferLimit: TimeInterval = 6 * 60 * 60
+
     public init(
         baseURL: URL,
         credentials: Credentials? = nil,
@@ -35,17 +40,21 @@ public struct LampWebDAVHTTP: Sendable {
     }
 
     /// `stallLimit` is how long a request may go with nothing moving either
-    /// way before it ends. Only a test gives a shorter one.
+    /// way before it ends, and `transferLimit` how long it may take in all.
+    /// Only a test gives shorter ones.
     init(
         baseURL: URL,
         credentials: Credentials? = nil,
         session: URLSession? = nil,
-        stallLimit: TimeInterval
+        stallLimit: TimeInterval,
+        transferLimit: TimeInterval = LampWebDAVHTTP.transferLimit
     ) {
         self.baseURL = baseURL
         self.credentials = credentials
         self.stallLimit = stallLimit
-        self.session = session ?? URLSession(configuration: Self.configuration(stallLimit: stallLimit))
+        self.session = session ?? URLSession(
+            configuration: Self.configuration(stallLimit: stallLimit, transferLimit: transferLimit)
+        )
     }
 
     public func makeRequest(
@@ -92,7 +101,9 @@ public struct LampWebDAVHTTP: Sendable {
         return request
     }
 
+    /// No request starts in a task already cancelled, here and below.
     public func send(_ request: URLRequest) async throws -> (Data, HTTPURLResponse) {
+        try Task.checkCancellation()
         let (data, response) = try await session.data(for: request)
         guard let response = response as? HTTPURLResponse else {
             throw TransportError.invalidResponse
@@ -103,6 +114,7 @@ public struct LampWebDAVHTTP: Sendable {
     /// Like `send`, but the body goes to a file instead of into memory. The
     /// file is the caller's to move or remove.
     public func download(_ request: URLRequest) async throws -> (URL, HTTPURLResponse) {
+        try Task.checkCancellation()
         let (url, response) = try await session.download(for: request)
         guard let response = response as? HTTPURLResponse else {
             try? FileManager.default.removeItem(at: url)
@@ -113,6 +125,7 @@ public struct LampWebDAVHTTP: Sendable {
 
     /// Like `send`, but the request body is read from a file.
     public func upload(_ request: URLRequest, fromFile url: URL) async throws -> (Data, HTTPURLResponse) {
+        try Task.checkCancellation()
         let (data, response) = try await session.upload(for: request, fromFile: url)
         guard let response = response as? HTTPURLResponse else {
             throw TransportError.invalidResponse
@@ -120,18 +133,20 @@ public struct LampWebDAVHTTP: Sendable {
         return (data, response)
     }
 
-    /// The stall limit is the only limit. Its timer starts again whenever data
-    /// arrives, and as an upload's data goes out, so a transfer that keeps
-    /// moving finishes however slow the connection. `timeoutIntervalForResource`
-    /// is left at the system's seven days: it counts the whole transfer, moving
-    /// or not, and since nothing here resumes one, a file needing longer than
-    /// it would start again and fail at every pass.
-    static func configuration(stallLimit: TimeInterval) -> URLSessionConfiguration {
+    /// The stall limit's timer starts again whenever data arrives, and as an
+    /// upload's data goes out, so a slow transfer that keeps moving goes on.
+    /// The transfer limit counts the whole of it, moving or not. Nothing here
+    /// resumes a transfer, so a file that needs longer starts again and fails
+    /// at every pass.
+    static func configuration(
+        stallLimit: TimeInterval, transferLimit: TimeInterval = LampWebDAVHTTP.transferLimit
+    ) -> URLSessionConfiguration {
         let configuration = URLSessionConfiguration.ephemeral
         configuration.requestCachePolicy = .reloadIgnoringLocalCacheData
         configuration.urlCache = nil
         configuration.urlCredentialStorage = nil
         configuration.timeoutIntervalForRequest = stallLimit
+        configuration.timeoutIntervalForResource = transferLimit
         return configuration
     }
 }

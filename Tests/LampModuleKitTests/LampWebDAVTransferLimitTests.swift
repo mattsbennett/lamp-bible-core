@@ -3,14 +3,33 @@ import Foundation
 import Testing
 
 struct LampWebDAVTransferLimitTests {
-    /// Nothing ends a transfer for taking long, only for having stopped.
-    @Test func aRequestIsLimitedByStallingAlone() throws {
+    /// A minute with nothing moving, and six hours in all.
+    @Test func aRequestIsLimitedByStallingAndInAll() throws {
         let configuration = LampWebDAVHTTP.configuration(stallLimit: 60)
         #expect(configuration.timeoutIntervalForRequest == 60)
-        #expect(configuration.timeoutIntervalForResource >= 24 * 60 * 60)
+        #expect(configuration.timeoutIntervalForResource == 6 * 60 * 60)
 
         let url = try #require(URL(string: "https://dav.example.com/sync/"))
         #expect(try LampWebDAVHTTP(baseURL: url).makeRequest(method: "GET", path: "a").timeoutInterval == 60)
+    }
+
+    /// `URLSession` would answer with an error of its own.
+    @Test func aCancelledTaskStartsNoRequest() async throws {
+        let http = LampWebDAVHTTP(baseURL: try #require(URL(string: "http://127.0.0.1:9/")))
+        let request = try http.makeRequest(method: "GET", path: "a")
+        let calls: [(String, @Sendable () async throws -> Void)] = [
+            ("send", { _ = try await http.send(request) }),
+            ("download", { _ = try await http.download(request) }),
+            ("upload", { _ = try await http.upload(request, fromFile: URL(fileURLWithPath: "/dev/null")) }),
+        ]
+        for (name, call) in calls {
+            await #expect(throws: CancellationError.self, "\(name)") {
+                try await Task {
+                    withUnsafeCurrentTask { $0?.cancel() }
+                    try await call()
+                }.value
+            }
+        }
     }
 }
 
@@ -24,9 +43,12 @@ struct LampWebDAVSlowTransferTests {
     private let stallLimit: TimeInterval = 2
     private let slowPieces = 90
 
-    private func http(_ server: SlowServer, stallLimit: TimeInterval) throws -> LampWebDAVHTTP {
+    private func http(
+        _ server: SlowServer, stallLimit: TimeInterval, transferLimit: TimeInterval = LampWebDAVHTTP.transferLimit
+    ) throws -> LampWebDAVHTTP {
         LampWebDAVHTTP(
-            baseURL: try #require(URL(string: "http://127.0.0.1:\(server.port)/")), stallLimit: stallLimit
+            baseURL: try #require(URL(string: "http://127.0.0.1:\(server.port)/")),
+            stallLimit: stallLimit, transferLimit: transferLimit
         )
     }
 
@@ -109,8 +131,36 @@ struct LampWebDAVSlowTransferTests {
         }
     }
 
-    /// The server never answers and the stall limit is an hour, so only the
-    /// cancellation can end these.
+    /// A server that sends or takes a little for ever never stalls, so only
+    /// the limit on the whole ends these.
+    @Test(arguments: [false, true])
+    func aTransferThatNeverEndsIsEndedInAll(isUpload: Bool) async throws {
+        let server = try SlowServer { connection in
+            if !isUpload {
+                connection.readRequestHead()
+                connection.beginBody(length: 1 << 30)
+            }
+            // Until the other end has gone.
+            while isUpload ? connection.receive(upTo: 4_096) > 0 : connection.send(Data(repeating: 7, count: 1_024)) {
+                connection.pause()
+            }
+        }
+        defer { server.stop() }
+
+        let http = try http(server, stallLimit: 3_600, transferLimit: stallLimit)
+        try await withBody(uploadSize) { body in
+            await #expect {
+                if isUpload {
+                    _ = try await http.upload(http.makeRequest(method: "PUT", path: "module"), fromFile: body)
+                } else {
+                    _ = try await http.download(http.makeRequest(method: "GET", path: "module"))
+                }
+            } throws: { ($0 as? URLError)?.code == .timedOut }
+        }
+    }
+
+    /// The server never answers. Were the cancellation lost, the limit on the
+    /// whole would end these with another error, half a minute on.
     @Test(arguments: [false, true])
     func aCancelledTransferEndsAtOnce(isUpload: Bool) async throws {
         let (begun, hasBegun) = AsyncStream<Void>.makeStream()
@@ -127,7 +177,7 @@ struct LampWebDAVSlowTransferTests {
         }
         defer { server.stop() }
 
-        let http = try http(server, stallLimit: 3_600)
+        let http = try http(server, stallLimit: 3_600, transferLimit: 30)
         try await withBody(uploadSize) { body in
             let transfer = Task {
                 if isUpload {
@@ -207,8 +257,9 @@ private final class SlowServer: @unchecked Sendable {
         /// The requests here carry no body, so their head is all there is.
         func readRequestHead() { receive(upTo: 65_536) }
 
-        func send(_ data: Data) {
-            _ = data.withUnsafeBytes { write(socket, $0.baseAddress, data.count) }
+        @discardableResult
+        func send(_ data: Data) -> Bool {
+            data.withUnsafeBytes { write(socket, $0.baseAddress, data.count) } > 0
         }
 
         func beginBody(length: Int) {
