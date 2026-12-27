@@ -14934,6 +14934,7 @@ public actor LampLibrary {
             // The compiler drops a null for a top-level sense's other
             // spelling but keeps a child as written. Found by Codex.
             func field(_ keys: String...) -> Any? { LampDictionaryStyles.field(keys, in: object) }
+            let references = Self.dictionaryReferences(from: object)
             return LampDictionarySense(
                 id: LampModuleText.stringValue(object["id"]),
                 label: LampModuleText.stringValue(object["label"]),
@@ -14943,13 +14944,17 @@ public actor LampLibrary {
                 definition: LampModuleText.plainText(from: field("definition", "def")),
                 derivation: LampModuleText.plainText(from: object["derivation"]),
                 usage: LampModuleText.plainText(from: object["usage"]),
-                scriptureLinks: Self.dictionaryScriptureLinks(from: object),
+                scriptureLinks: Self.dictionaryScriptureLinks(from: object, references: references),
                 dictionaryLinks: Self.dictionaryEntryLinks(from: object),
                 styles: LampDictionaryStyles.styles(in: object),
                 septuagintHebrew: LampSeptuagintHebrew.list(from: field("septuagintHebrew", "septuagint_hebrew")),
                 subMeanings: (object["subMeanings"] as? [Any])?.compactMap {
                     ($0 as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
                 }.filter { !$0.isEmpty } ?? [],
+                references: references,
+                louwNida: LampModuleText.plainText(from: object["louwNida"]),
+                domain: LampModuleText.plainText(from: object["domain"]),
+                subdomain: LampModuleText.plainText(from: object["subdomain"]),
                 children: children
             )
         }
@@ -14959,33 +14964,43 @@ public actor LampLibrary {
     /// annotated text and an explicit `references` collection. Preserve both so
     /// clients can make inline labels interactive and append references that do
     /// not occur verbatim in the prose.
-    private static func dictionaryScriptureLinks(from sense: [String: Any]) -> [LampScriptureLink] {
+    /// `references` is the sense's own, read once by the caller.
+    private static func dictionaryScriptureLinks(
+        from sense: [String: Any], references: [LampScriptureLink]
+    ) -> [LampScriptureLink] {
         var links: [LampScriptureLink] = []
         walkLinks(of: sense) { value, field, placing in
             Self.collectScriptureLinks(from: value, lexicon: true, field: field, placing: placing, into: &links)
         }
 
-        if let references = sense["references"] as? [Any] {
-            for value in references {
-                guard let reference = value as? [String: Any],
-                      let startReference = LampModuleText.integerValue(reference["sv"]) else { continue }
-                let endReference = LampModuleText.integerValue(reference["ev"])
-                // The same passage however its end is written: a verse's own
-                // end given, or none. Found by Codex.
-                guard !links.contains(where: {
-                    $0.startReference == startReference
-                        && ($0.endReference ?? $0.startReference) == (endReference ?? startReference)
-                }) else { continue }
-                links.append(LampScriptureLink(
-                    text: LampModuleText.stringValue(reference["label"] ?? reference["text"]),
-                    startReference: startReference,
-                    endReference: endReference
-                ))
-            }
+        // The same passage however its end is written: a verse's own end
+        // given, or none. Found by Codex. Looked up in a set, since a
+        // common word files thousands of verses.
+        struct Passage: Hashable { let start: Int, end: Int }
+        func passage(_ link: LampScriptureLink) -> Passage {
+            Passage(start: link.startReference, end: link.endReference ?? link.startReference)
+        }
+        var linked = Set(links.map(passage))
+        for reference in references where linked.insert(passage(reference)).inserted {
+            links.append(reference)
         }
 
         var seen = Set<String>()
         return links.filter { seen.insert($0.id).inserted }
+    }
+
+    /// The passages a sense's `references` files under it, in the order
+    /// written, cited in its text or not.
+    private static func dictionaryReferences(from sense: [String: Any]) -> [LampScriptureLink] {
+        (sense["references"] as? [Any] ?? []).compactMap { value in
+            guard let reference = value as? [String: Any],
+                  let startReference = LampModuleText.integerValue(reference["sv"]) else { return nil }
+            return LampScriptureLink(
+                text: LampModuleText.stringValue(reference["label"] ?? reference["text"]),
+                startReference: startReference,
+                endReference: LampModuleText.integerValue(reference["ev"])
+            )
+        }
     }
 
     /// Extracts annotated links to other lexicon entries. Strong's source data

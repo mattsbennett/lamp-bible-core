@@ -824,6 +824,18 @@ public struct LampDictionarySense: Equatable, Sendable {
     /// the lexicon says so, as a word's `subKey` names them: what
     /// `LampSubMeaning.pick` matches. Empty for most senses.
     public let subMeanings: [String]
+    /// The verses the lexicon files under this sense (its `references`), as
+    /// written, whether or not its text cites them. Louw–Nida files most of
+    /// a meaning's verses here and cites few of them in its text.
+    public let references: [LampScriptureLink]
+    /// The Louw–Nida number of this meaning ("8.63"), where the lexicon
+    /// gives one.
+    public let louwNida: String?
+    /// The semantic domain and subdomain the lexicon files this meaning
+    /// under ("Body, Body Parts, and Body Products", "Parts of the Body"),
+    /// where it gives them.
+    public let domain: String?
+    public let subdomain: String?
     /// The senses printed under this one, in print order (a 3.0 lexicon's
     /// outline, record 0144). Each sense's text, links and styles are its own
     /// level's: a parent holds nothing of its children's.
@@ -843,6 +855,10 @@ public struct LampDictionarySense: Equatable, Sendable {
         styles: [LampDictionaryStyle] = [],
         septuagintHebrew: [LampSeptuagintHebrew] = [],
         subMeanings: [String] = [],
+        references: [LampScriptureLink] = [],
+        louwNida: String? = nil,
+        domain: String? = nil,
+        subdomain: String? = nil,
         children: [LampDictionarySense] = []
     ) {
         self.id = id
@@ -858,6 +874,10 @@ public struct LampDictionarySense: Equatable, Sendable {
         self.styles = styles
         self.septuagintHebrew = septuagintHebrew
         self.subMeanings = subMeanings
+        self.references = references
+        self.louwNida = louwNida
+        self.domain = domain
+        self.subdomain = subdomain
         self.children = children
     }
 }

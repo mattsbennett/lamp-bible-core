@@ -276,9 +276,27 @@ public struct LampAgentDictionarySense: Codable, Equatable, Sendable {
     /// word, each with its Strong's number where one fits. Absent, rather
     /// than empty, for the lexicons that carry no such note.
     public let septuagintHebrew: [LampAgentSeptuagintHebrew]?
+    /// The verses the lexicon files under this sense, readable ("Romans
+    /// 8:3"), each once in its order, at most `referencesShown`. Absent
+    /// where the sense's own text already cites every one, itself or in a
+    /// passage holding it, so a lexicon that cites all it files says
+    /// nothing twice.
+    public let references: [String]?
+    /// How many different filed passages are left out of `references`
+    /// past the cap.
+    public let referencesOmitted: Int?
+    /// The Louw–Nida number, domain and subdomain, where the lexicon gives
+    /// them.
+    public let louwNida: String?
+    public let domain: String?
+    public let subdomain: String?
     /// The senses printed under this one, each with its own text and links
     /// (record 0144). Absent, rather than empty, for a sense with none.
     public let senses: [LampAgentDictionarySense]?
+
+    /// The most filed verses one sense lists: Louw–Nida files thousands
+    /// under a few meanings.
+    public static let referencesShown = 200
 
     public init(_ sense: LampDictionarySense) {
         label = sense.label
@@ -294,6 +312,59 @@ public struct LampAgentDictionarySense: Codable, Equatable, Sendable {
         relatedEntries = sense.dictionaryLinks.map(\.key).filter { seen.insert($0).inserted }
         let hebrew = sense.septuagintHebrew.map(LampAgentSeptuagintHebrew.init)
         septuagintHebrew = hebrew.isEmpty ? nil : hebrew
+        // A passage with no end written ends where it starts.
+        struct Passage: Hashable { let start: Int, end: Int }
+        func passage(_ link: LampScriptureLink) -> Passage {
+            Passage(start: link.startReference, end: link.endReference ?? link.startReference)
+        }
+        // Each filed passage once, in the order filed, so repeats don't use
+        // up the list.
+        var filedOnce = Set<Passage>()
+        let filed = sense.references.map(passage).filter { filedOnce.insert($0).inserted }
+        // A passage is cited only where the agent is shown the citation: an
+        // annotation placed, by its range, on words of a field given above.
+        // One in a blank field, under a key not given, or in a filed verse's
+        // own note has no range; one placed on nothing but space shows no
+        // words. Neither is a citation the agent can see.
+        let fields: [LampDictionaryStyle.Field: [Unicode.Scalar]] = [
+            .gloss: sense.gloss, .shortDefinition: sense.shortDefinition, .definition: sense.definition,
+            .derivation: sense.derivation, .usage: sense.usage,
+        ].compactMapValues { $0.map { Array($0.unicodeScalars) } }
+        func showsWords(_ link: LampScriptureLink) -> Bool {
+            guard let field = link.field, let range = link.range, let text = fields[field] else { return false }
+            let placed = range.clamped(to: 0..<text.count)
+            return text[placed].contains { !$0.properties.isWhitespace }
+        }
+        // A cited passage covers every filed one inside it: "1 Cor 3:1-3"
+        // cites 3:3. The citations by start, each with the furthest end of
+        // those starting at or before it, so a filed passage is inside one
+        // exactly when the last citation starting at or before it reaches
+        // its end: a binary search, where a common word files thousands.
+        let citations = sense.scriptureLinks.filter(showsWords).map(passage).sorted { $0.start < $1.start }
+        var reach: [Int] = []
+        for citation in citations { reach.append(max(reach.last ?? citation.end, citation.end)) }
+        func isCited(_ filed: Passage) -> Bool {
+            // How many citations start at or before the filed passage.
+            var low = 0, high = citations.count
+            while low < high {
+                let middle = (low + high) / 2
+                if citations[middle].start <= filed.start { low = middle + 1 } else { high = middle }
+            }
+            return low > 0 && reach[low - 1] >= filed.end
+        }
+        if filed.allSatisfy(isCited) {
+            references = nil
+            referencesOmitted = nil
+        } else {
+            references = filed.prefix(Self.referencesShown).map {
+                LampBibleReferenceFormatter.describeRange(from: $0.start, to: $0.end)
+            }
+            let omitted = filed.count - Self.referencesShown
+            referencesOmitted = omitted > 0 ? omitted : nil
+        }
+        louwNida = sense.louwNida
+        domain = sense.domain
+        subdomain = sense.subdomain
         senses = sense.children.isEmpty ? nil : sense.children.map(LampAgentDictionarySense.init)
     }
 }

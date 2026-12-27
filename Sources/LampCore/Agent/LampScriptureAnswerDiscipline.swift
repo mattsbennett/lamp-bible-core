@@ -22,8 +22,14 @@ public enum LampScriptureAnswerDiscipline {
     characterising it, rather than answering from recall. Mark an inference as an \
     inference, and name a source by its module title. Agreement with any tradition, \
     the reader's own included, is not support: only a text supports a claim, and a \
-    claim worth questioning is often one that sounds settled. Where the available \
-    translations differ over a word the answer turns on, say so and name them. Where \
-    you could not check something, say that rather than leaving it to look checked.
+    claim worth questioning is often one that sounds settled. Whenever a doctrinal \
+    claim comes up, whether the reader cites, shares or suggests it, a writing being \
+    assessed makes it, or you are about to make it, read the matching Bible Teaching \
+    article (module bible_teaching) where the library holds one, say where the claim \
+    and the article differ, and settle the difference from the passages, never from \
+    the article. \
+    Where the available translations differ over a word the answer turns on, say so \
+    and name them. Where you could not check something, say that rather than leaving \
+    it to look checked.
     """
 }

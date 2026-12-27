@@ -125,6 +125,9 @@
             "required": ["text"]
           }
         },
+        "louwNida": { "type": "string", "description": "The Louw-Nida number of this meaning, e.g. 8.63" },
+        "domain": { "type": "string", "description": "The Louw-Nida semantic domain this meaning is filed under, e.g. Body, Body Parts, and Body Products" },
+        "subdomain": { "type": "string", "description": "The subdomain within it, e.g. Parts of the Body" },
         "translationUsages": {
           "type": "array",
           "description": "Word translation usage counts from Bible versions",

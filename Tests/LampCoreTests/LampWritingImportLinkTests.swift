@@ -172,6 +172,21 @@ struct LampWritingImportLinkTests {
         #expect(errors.first?.contains("66099001") == true && errors.last?.contains("40099001") == true, "\(errors)")
     }
 
+    /// A link to a dictionary's article, such as a Bible Teaching article
+    /// a writing cites, is taken by its shape: a module and an entry. One
+    /// that names no module opens nothing, and is refused.
+    @Test func aDictionaryLinkNeedsItsModule() throws {
+        let article = try #require(URL(string: "lampbible://dictionary?module=bible_teaching&entry=trinity"))
+        #expect(LampWritingImport.linkProblem(article) == nil)
+        #expect(Self.errors("[the Trinity](\(article.absoluteString))").isEmpty)
+
+        let noModule = try #require(URL(string: "lampbible://dictionary?entry=trinity"))
+        #expect(LampWritingImport.linkProblem(noModule) == "lampbible://dictionary?entry=trinity is not a link Lamp can open.")
+        #expect(Self.errors("[the Trinity](lampbible://dictionary?entry=trinity)") == [
+            "lampbible://dictionary?entry=trinity is not a link Lamp can open.",
+        ])
+    }
+
     // MARK: The differential
 
     /// Over each form a link is written in, at each place a reader draws

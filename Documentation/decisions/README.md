@@ -489,3 +489,7 @@ deletion is set aside at some servers, and why an item can come back once.
 0213 (the Mac chat's place is a state with one writer) covers why Lamp draws
 the chat's list itself, what following a reply means, and why only one thing
 moves the view.
+0214 (a doctrinal claim is measured against Bible Teaching) covers when an
+agent reads the matching article, why a difference is settled from the
+passages and never from the article, and why the rule is in the always-on
+discipline as well as the skill.
