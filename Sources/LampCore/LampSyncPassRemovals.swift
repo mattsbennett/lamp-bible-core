@@ -37,8 +37,8 @@ extension LampSyncLibraryPass {
     }
 }
 
-/// Collects the items a pass removes as they go, so a pass that stops partway
-/// still knows what it had removed.
+/// Collects the items and files a pass removes as they go, so a pass that
+/// stops partway still knows what it had removed.
 ///
 /// An item is a row the ledger's transaction deleted. An item deleted on this
 /// device has lost its row already, so it never counts.
@@ -52,6 +52,12 @@ final class LampSyncPassRemovals: @unchecked Sendable {
     private let lock = NSLock()
     /// Each item with the sync path of the module that held it.
     private var items: [LampSyncLibraryPass.Removals.Item: String?] = [:]
+    /// The sync path of each file deleted because another device deleted it.
+    private var deleted: Set<LampExactID> = []
+
+    var files: [String] { lock.withLock { deleted }.sorted().map(\.string) }
+
+    func note(file path: String) { lock.withLock { _ = deleted.insert(LampExactID(path)) } }
 
     func note(_ removed: [Item]) {
         lock.withLock {
@@ -71,8 +77,11 @@ final class LampSyncPassRemovals: @unchecked Sendable {
 
     /// Takes in what a pass that is ending now had removed.
     func absorb(_ other: LampSyncPassRemovals) {
-        let items = other.lock.withLock { other.items }
-        lock.withLock { self.items.merge(items) { _, new in new } }
+        let (items, deleted) = other.lock.withLock { (other.items, other.deleted) }
+        lock.withLock {
+            self.items.merge(items) { _, new in new }
+            self.deleted.formUnion(deleted)
+        }
     }
 
     /// What to report beside `deletedLocally` and what `counted` already

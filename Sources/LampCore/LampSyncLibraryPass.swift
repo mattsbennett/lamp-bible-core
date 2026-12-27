@@ -372,13 +372,19 @@ public struct LampSyncLibraryPass {
     private static var lastAdoption: [LampExactID: LampLibrary.EditableModuleAdoption] = [:]
 
     private func keepUnreported(_ removals: LampSyncPassRemovals, for key: Data) {
-        let removed = removals.report()
-        guard !removed.isEmpty else { return }
+        let removed = removals.report(), files = removals.files
+        guard !removed.isEmpty || !files.isEmpty else { return }
         let kept = Self.unreported[key] ?? .init()
         kept.absorb(removals)
         Self.unreported[key] = kept
-        log(.notice, "Sync stopped after removing \(removed.items.count) item(s) deleted on another device",
-            removed.items.prefix(20).map(\.id.string).joined(separator: ", "))
+        if !removed.isEmpty {
+            log(.notice, "Sync stopped after removing \(removed.items.count) item(s) deleted on another device",
+                removed.items.prefix(20).map(\.id.string).joined(separator: ", "))
+        }
+        if !files.isEmpty {
+            log(.notice, "Sync stopped after deleting \(files.count) file(s) deleted on another device",
+                files.prefix(20).joined(separator: ", "))
+        }
     }
 
     private func hasHighlightFile(_ moduleID: String, in records: LampSyncFileRecords) -> Bool {
@@ -834,6 +840,7 @@ public struct LampSyncLibraryPass {
                     }
                 }
                 files.fetchedMedia = learned.fetchedMedia
+                files.didDeleteLocally = { removals.note(file: $0) }
                 files.repeatsUnmergedRows = passLibrary.gathered.repeatsUnmergedRows
                 files.installedWithoutAgreement = { installedWithoutAgreement.insert(LampExactID($0)) }
                 return files
@@ -1092,8 +1099,13 @@ public struct LampSyncLibraryPass {
                 }
             }
         }
+        // With those of passes that stopped, unless a file has come back.
+        let unsaidRemovals = Self.unreported.removeValue(forKey: key)
+        outcome.deletedLocally += (unsaidRemovals?.files ?? []).filter { path in
+            records.record(path, in: source) == nil && !outcome.deletedLocally.contains { LampExactID.same($0, path) }
+        }
         let removed = removals.report(besides: outcome.deletedLocally)
-        let earlier = Self.unreported.removeValue(forKey: key)?.report(
+        let earlier = unsaidRemovals?.report(
             besides: outcome.deletedLocally, counted: removed
         ) ?? .init()
         return Result(

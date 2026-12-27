@@ -169,6 +169,8 @@ public struct LampSyncBundlePass {
         /// The subset of reconciled paths that took in no remote changes.
         package var keptLocal: [String] = []
         public var uploaded: [String] = []
+        /// Deleted here because another device deleted it. A whole pass's
+        /// result also names those of passes before it that stopped.
         public var deletedLocally: [String] = []
         public var tombstoned: [String] = []
         /// Deletions queued here the manifest needs nothing more of: one it
@@ -385,6 +387,10 @@ public struct LampSyncBundlePass {
             return revisions.contains { LampSyncConditionalWrite.namesSameRevision($0, revision) }
         }
 
+        /// Told of each file as it is deleted here, for a pass that then
+        /// stops and gives no outcome.
+        package var didDeleteLocally: ((String) -> Void)?
+
         // A revision check can open the draft's file. A listed review can
         // belong to the draft even before the manifest names it.
         package var isDraftPath: ((String) -> Bool)?
@@ -518,6 +524,9 @@ public struct LampSyncBundlePass {
         // revision makes a migrated library report itself unmigrated on every
         // pass — which is what it did.
         let opened = try await LampSyncSettingsStore.readOrClaim(from: store, patience: patience)
+        // Receiving takes in the deletions the bundle names. Told to stop, a
+        // pass deletes nothing more here, and sends nothing more.
+        try Task.checkCancellation()
         try await receiving(opened)
 
         // Only now: the library has had the other devices' deletions applied
@@ -980,6 +989,7 @@ public struct LampSyncBundlePass {
             return aMedia == bMedia ? a.key < b.key : aMedia
         }
         for (path, condition) in inOrder {
+            try Task.checkCancellation()
             // A merged file is only ever the merge's own output: falling back
             // to the pre-merge copy would publish the other side's changes
             // straight back out of the library.
@@ -1183,6 +1193,7 @@ public struct LampSyncBundlePass {
         // 5. Drop what was deleted elsewhere.
         var unresolved = Set<String>()
         for path in plan.deleteLocally.sorted() where !needsSweep(path) {
+            try Task.checkCancellation()
             do {
                 guard unchangedSincePlanned(filesByPath[path]) else { throw ChangedDuringPass() }
                 let agreed = records.record(path, in: source)?.uploadedDigest
@@ -1209,6 +1220,7 @@ public struct LampSyncBundlePass {
                     records.forget(path, in: source)
                 }
                 outcome.deletedLocally.append(path)
+                gathered.didDeleteLocally?(path)
             } catch let change as ChangedDuringPass {
                 unresolved.insert(path)
                 outcome.changedDuringPass.append(path)
@@ -1254,6 +1266,7 @@ public struct LampSyncBundlePass {
                 guard let current = try await LampSyncSettingsStore.read(from: store, patience: patience) else {
                     throw LampSyncSettingsStore.StoreError.tooManyAttempts
                 }
+                try Task.checkCancellation()
                 try await receiving(current)
             }
             do {

@@ -2027,7 +2027,7 @@ struct LampSyncLibraryPassInstallChecksTests {
             log: @escaping LampSyncLog = { _, _, _ in },
             here: String = LampSyncLibraryPass.defaultHere,
             settings: LampSyncLibraryPass.Settings = .macDefaults,
-            through link: URL? = nil, receiver: PublicationRecorder? = nil,
+            through link: URL? = nil, receiver: (any LampDocumentPublicationReceiver)? = nil,
             secondStore: MemoryStore? = nil, account: String? = nil, itsStore: MemoryStore? = nil,
             setAside: Set<LampSyncLibraryPass.SetAside> = [],
             openWritings: @escaping LampSyncWritingFiles.InUse = { [] },
