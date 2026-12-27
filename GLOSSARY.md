@@ -233,6 +233,11 @@ chat** or a Terminal is running in its **Workspace**, or a save or an import
 of its files isn't finished. Its files are left where they are meanwhile.
 _Avoid_: busy, locked
 
+**Frozen**:
+Of a **Workspace**: its **Writing** is recorded deleted and isn't **In use**, so
+sync fetches, sends and counts none of its files.
+_Avoid_: archived, retired
+
 **Document**:
 A Markdown or text file in a **Workspace** that the writer goes on editing
 beside the **Writing**, such as an outline or notes for a leader; it syncs to
