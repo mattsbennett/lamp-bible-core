@@ -814,6 +814,46 @@ struct LampSyncUnsharedFileTests {
         }
     }
 
+    /// The copy there is the one this device sent before, cut off before the
+    /// bundle said so. The file here is ahead of it, and is replaced again
+    /// before it goes. Only what the pass read goes over that copy, so the
+    /// new one waits for the next pass.
+    @Test(arguments: [Kind.source, .book], [false, true])
+    func aFileReplacedBeforeItGoesOverItsOwnLastCopyWaits(_ kind: Kind, inAFolder: Bool) async throws {
+        let store = Meanwhile(inAFolder: inAFolder), path = try kind.path, sent = Data("Sent before".utf8)
+        let a = try Client(sharing: store)
+        defer { a.remove() }
+        try await at(-1_000) {
+            try await put(.deckAsset, a)
+            try await put(kind, a)
+        }
+        let revision = try await store.write(sent, to: path, condition: .ifAbsent)
+        var records = LampSyncFileRecords.load(fromLibraryAt: a.library.rootURL)
+        records.recordUpload(path, in: a.source, digest: LampSyncContentRevision.digest(for: sent), revision: revision)
+        try records.save(toLibraryAt: a.library.rootURL)
+        try #require(!records.hasShared(path, in: a.source))
+        let live = try await kind == .book
+            ? #require(a.library.installedModuleFiles().first).fileURL : file(kind, a)
+        try await store.seed(.init(manifest: LampSyncLibraryManifest().removing(path, at: Self.deletion, revision: nil)))
+        try await at(1_000) {
+            store.beforeSending(try Kind.deckAsset.path) { @MainActor in
+                if kind == .source { try FileManager.default.removeItem(at: live) }
+                try await change(kind, a)
+            }
+            _ = try await a.pass(syncsWorkspaceFiles: true)
+            try #require(!store.isArmed)
+            #expect(store.body(at: path) == sent)
+            #expect(a.lastOutcome?.changedDuringPass == [path])
+            #expect(try !isMember(path, store))
+            #expect(try await holds(kind, a, ours: false))
+            _ = try await a.pass(syncsWorkspaceFiles: true)
+            #expect(a.lastOutcome?.uploaded == [path] && a.lastOutcome?.failures == [])
+            #expect(try isMember(path, store))
+            #expect(try await holds(kind, a, ours: false))
+            try await expectQuiet([a])
+        }
+    }
+
     /// Sent over a copy both had, and cut off before the bundle said so.
     /// Folders of writings were then left out of sync: nothing is asked of the
     /// file, and the server's list stays as it is, until they are back in.

@@ -890,8 +890,8 @@ public struct LampSyncBundlePass {
         var republish: [String: URL] = [:]
         var fetchedRevisions: [String: String] = [:]
         var unnamed: [String: Found] = [:]
-        // The same as the copy under a deletion that names none. Only the
-        // bytes that were compared are sent over it.
+        // The same as the copy under a deletion that names none, or ahead of
+        // it. Only the bytes that were compared are sent over it.
         var asCompared: Set<String> = []
         // The copies fetched to merge with from under such a deletion, for where the merge has nothing of its own to add.
         var toSendBack: [String: URL] = [:]
@@ -1696,7 +1696,10 @@ public struct LampSyncBundlePass {
                 // The server holds what this client sent, so only this side
                 // changed: its copy goes up as it is, under the revision
                 // fetched, and nothing is merged.
-                if let held = local[path] { ahead[path] = held.url }
+                if let held = local[path] {
+                    ahead[path] = held.url
+                    if isUnderAnUnnamedDeletion(path) { asCompared.insert(path) }
+                }
             case .merge:
                 // A later write has its own date. Never use the opening
                 // manifest's date to replace a different revision.
