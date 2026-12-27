@@ -1,4 +1,4 @@
-# 0214. A deleted writing's folder goes to the Trash after 30 counted days
+# 0216. A deleted writing's folder goes to the Trash after 30 counted days
 
 A deleted writing left its workspace on the Mac for good: sources, chats and
 saved versions that nothing in Lamp shows any more. The Mac now moves that

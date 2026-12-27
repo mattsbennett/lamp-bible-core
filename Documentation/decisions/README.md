@@ -493,9 +493,9 @@ moves the view.
 agent reads the matching article, why a difference is settled from the
 passages and never from the article, and why the rule is in the always-on
 discipline as well as the skill.
-0214 (a deleted writing's folder goes to the Trash after 30 counted days)
-covers why it is one move made inside the daily check, why the server's copies
-stay, and what keeps a folder here.
 0215 (a server's deletion takes only a file it shared with this device) covers
 why a file with a deleted one's name stays and goes up, and why a deleted file
 can come back once.
+0216 (a deleted writing's folder goes to the Trash after 30 counted days)
+covers why it is one move made inside the daily check, why the server's copies
+stay, and what keeps a folder here.

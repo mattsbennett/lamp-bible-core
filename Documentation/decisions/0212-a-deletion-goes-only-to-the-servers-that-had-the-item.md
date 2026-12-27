@@ -71,7 +71,7 @@ it, and so is that of a deck whose writing the server deleted.
 
 A deleted writing's folder on this device is the same one for every server, but
 its 30 days are counted for each. That they are over at one says nothing of
-another, where the writing may still be. So the folder goes to the Trash (0214)
+another, where the writing may still be. So the folder goes to the Trash (0216)
 only once every server still in use here, and that exchanged a file of the
 folder with this device, says so. A device syncs with one server at a time, and
 one it has left gets no more passes. Its count would never end, and after any
