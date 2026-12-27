@@ -535,12 +535,16 @@ public struct LampSyncWorkspaceGate {
                 start, installs: installs, previous: nil, presentations: presentations, mayAsk: mayAsk, in: queue)
         } catch let unasked as Unasked {
             // Nothing was counted. Written down first, so that a pass stopped
-            // while it asks doesn't have the next one ask again today.
+            // while it asks doesn't have the next one ask again today. And
+            // a wait here that was over isn't until the server has answered,
+            // or another server's check could go by it meanwhile.
             try await queue.write {
                 try $0.execute(sql: """
                     INSERT INTO workspace_gate_runs (source, account, day, rule, asked_day) VALUES (?, ?, -1, ?, ?)
                     ON CONFLICT (source, account) DO UPDATE SET asked_day = excluded.asked_day
                     """, arguments: [source, account, Self.version, day])
+                try $0.execute(sql: "UPDATE workspace_waits SET days = 30 WHERE source = ? AND account = ? AND days = 31",
+                               arguments: [source, account])
             }
             let known = readPresentations(log)
             if unasked.ending.contains(where: { known?.hold($0) == false }) { return Result(asksTheServer: true) }

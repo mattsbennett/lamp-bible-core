@@ -652,17 +652,37 @@ struct LampSyncWorkspaceRemovalTests {
             #expect(here.days == [name("a"): 30] && here.ready.isEmpty)
             // The other server's never knew of it.
             try? fm.removeItem(at: decks)
-            func second(_ t: Int64) async throws -> Gate.Result {
-                try await LampLibrary.$fixedMilliseconds.withValue(t * day) {
-                    try await c.library.countWorkspaceDays(
-                        source: "second", account: "user:a", inUse: [], asking: { [] }, ledgerMerged: true, manifest: .init(),
-                        records: .init(), isAsListed: true) { try trash.take($0) }
-                }
-            }
-            let there = try await second(40)
+            let there = try await second(c, 40, trash)
             #expect(there.days == [name("a"): 31] && there.ready.isEmpty && trash.tried == [])
             // Once it no longer refuses, the folder goes.
             #expect(try await count(c, 41, trash).moved == [name("a")])
+        }
+    }
+
+    /// The pass stopped while it asked the server, whose wait was over before.
+    /// Another server's check then finishes its own, and can't go by it.
+    @Test(arguments: [30, 31] as [Int64]) func aServerStillBeingAskedHoldsTheFolderEverywhere(days: Int64) async throws {
+        try await fixture(["a"]) { c, trash in
+            try await alsoWaits(c, days: 30)
+            try await database(c.library.rootURL).write {
+                try $0.execute(sql: "UPDATE workspace_waits SET days = ? WHERE source <> 'second'", arguments: [days])
+            }
+            #expect(try await count(c, 40, trash, isAsListed: nil).asksTheServer)
+            let there = try await second(c, 40, trash)
+            #expect(there.days == [name("a"): 31] && there.ready.isEmpty && trash.tried == [])
+            #expect(isWhole("a", in: c))
+            // A yes finishes the wait that same day.
+            #expect(try await count(c, 41, trash, isAsListed: nil).asksTheServer)
+            #expect(try await count(c, 41, trash).moved == [name("a")])
+        }
+    }
+
+    /// The check at "second", which knows nothing of the first server.
+    private func second(_ c: Client, _ t: Int64, _ trash: TestTrash) async throws -> Gate.Result {
+        try await LampLibrary.$fixedMilliseconds.withValue(t * day) {
+            try await c.library.countWorkspaceDays(
+                source: "second", account: "user:a", inUse: [], asking: { [] }, ledgerMerged: true, manifest: .init(),
+                records: .init(), isAsListed: true) { try trash.take($0) }
         }
     }
 

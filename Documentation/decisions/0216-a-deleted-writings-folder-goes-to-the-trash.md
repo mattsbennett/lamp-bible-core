@@ -47,10 +47,11 @@ because the deleted one can be back in it. A shared folder's listing doesn't say
 which version of a file it has, so each of these files is asked about by itself.
 That is done last, when nothing else keeps a folder, and once a day.
 
-A server that hasn't said this today hasn't counted its last day. Otherwise the
-check at another server, which can't see what this one has, would go by it. While
-there is more than one version of the server's list, no folder goes at all: the
-other one can say that the writing is back.
+A server that hasn't said this today hasn't counted its last day, even if it had
+before and is still being asked. Otherwise the check at another server, which
+can't see what this one has, would go by it. While there is more than one version
+of the server's list, no folder goes at all: the other one can say that the
+writing is back.
 
 If every check is more than 31 days after the one before, a server that was left
 is never given up (0212), so the folder stays. That is accepted.
