@@ -738,6 +738,22 @@ struct LampWorkspaceSourceOffloadGatheringTests {
             != LampSyncAccount.identity(username: "ben", password: ""))
     }
 
+    @Test func aServerIsItsSchemeHostAndPort() {
+        let server = LampSyncAccount.server(at: "https://lamp.invalid/dav/")
+        #expect(server == "https://lamp.invalid:443")
+        #expect(LampSyncAccount.server(at: "http://lamp.invalid") == "http://lamp.invalid:80")
+        for same in ["https://lamp.invalid", "HTTPS://Lamp.Invalid:443/other?a#b", "https://someone@lamp.invalid/dav/"] {
+            #expect(LampSyncAccount.server(at: same) == server, "\(same)")
+        }
+        for other in ["http://lamp.invalid/dav/", "https://lamp.invalid:8443/dav/", "https://dav.lamp.invalid/dav/"] {
+            #expect(LampSyncAccount.server(at: other) != server, "\(other)")
+        }
+        for none in ["", "lamp.invalid/dav", "https://", "https:///dav", "ftp://lamp.invalid", "file:///dav",
+                     "https://lamp.invalid:0", "https://lamp.invalid:65536"] {
+            #expect(LampSyncAccount.server(at: none) == nil, "\(none)")
+        }
+    }
+
     @Test func aWorkspaceWhoseWritingIsGoneIsSkipped() async throws {
         let fixture = try Self.makeWorkspace()
         defer { try? FileManager.default.removeItem(at: fixture.library) }

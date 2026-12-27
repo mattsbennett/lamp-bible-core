@@ -464,6 +464,19 @@ public enum LampSyncAccount {
     public static func identity(username: String, password: String) -> String {
         username.isEmpty && password.isEmpty ? "" : "user:" + username
     }
+
+    /// The server at an address: its scheme, host and port, nil for an address
+    /// with none. A password goes to no other, so an address mistyped, or
+    /// changed from https to http, can't send it somewhere it was never meant
+    /// for. The folder may differ.
+    public static func server(at address: String) -> String? {
+        guard let url = URL(string: address), let scheme = url.scheme?.lowercased(),
+              ["http", "https"].contains(scheme),
+              let host = url.host()?.lowercased(), !host.isEmpty else { return nil }
+        let port = url.port ?? (scheme == "https" ? 443 : 80)
+        guard (1...65_535).contains(port) else { return nil }
+        return "\(scheme)://\(host):\(port)"
+    }
 }
 
 /// A source whose bytes have been hashed and whose identity was taken from
