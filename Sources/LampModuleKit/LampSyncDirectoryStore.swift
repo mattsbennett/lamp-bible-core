@@ -209,7 +209,7 @@ public struct LampSyncDirectoryStore: LampSyncVersionedStore, LampSyncRootedStor
 
     /// Makes the folders a file goes in, below `root` and one at a time, so
     /// each is made only where its parent still is.
-    private func makeFolders(for path: String) throws {
+    func makeFolders(for path: String) throws {
         var folder = root
         for component in LampPath.components(path).dropLast() {
             folder.appendPathComponent(component)

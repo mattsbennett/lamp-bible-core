@@ -156,6 +156,14 @@ struct LampSyncDirectoryStoreTests {
         #expect(!FileManager.default.fileExists(atPath: root.path))
     }
 
+    /// Between the look for the folder and making the one its file goes in.
+    @Test func aFolderThatGoesBeforeItsOwnAreMadeIsNotMadeAgain() throws {
+        let store = store().requiringRoot()
+        try FileManager.default.removeItem(at: root)
+        #expect(throws: LampSyncDirectoryStore.StoreError.missingRoot) { try store.makeFolders(for: "Notes/Deep/b.lamp") }
+        #expect(!FileManager.default.fileExists(atPath: root.path))
+    }
+
     /// A store whose turn at a file comes after `meanwhile`.
     private func waiting(_ meanwhile: @escaping @Sendable () throws -> Void) -> LampSyncDirectoryStore {
         LampSyncDirectoryStore(

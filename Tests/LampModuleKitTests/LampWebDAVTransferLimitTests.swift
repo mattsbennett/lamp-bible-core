@@ -131,19 +131,25 @@ struct LampWebDAVSlowTransferTests {
         }
     }
 
-    /// A server that sends or takes a little for ever never stalls, so only
-    /// the limit on the whole ends these.
+    /// A server that goes on sending or taking a little never stalls, so only
+    /// the limit on the whole ends these. This one goes on for five times
+    /// that, and then finishes, so a longer limit lets it.
     @Test(arguments: [false, true])
-    func aTransferThatNeverEndsIsEndedInAll(isUpload: Bool) async throws {
+    func aTransferThatKeepsMovingIsEndedInAll(isUpload: Bool) async throws {
+        let pieces = Int(stallLimit * 5 / 0.05)
         let server = try SlowServer { connection in
             if !isUpload {
                 connection.readRequestHead()
-                connection.beginBody(length: 1 << 30)
+                connection.beginBody(length: pieces * 1_024)
             }
-            // Until the other end has gone.
-            while isUpload ? connection.receive(upTo: 4_096) > 0 : connection.send(Data(repeating: 7, count: 1_024)) {
+            for _ in 0..<pieces {
+                guard isUpload ? connection.receive(upTo: 4_096) > 0 : connection.send(Data(repeating: 7, count: 1_024))
+                else { return }
                 connection.pause()
             }
+            guard isUpload else { return }
+            while connection.received < uploadSize, connection.receive(upTo: 1 << 20) > 0 {}
+            connection.answerCreated()
         }
         defer { server.stop() }
 
@@ -180,6 +186,8 @@ struct LampWebDAVSlowTransferTests {
         let http = try http(server, stallLimit: 3_600, transferLimit: 30)
         try await withBody(uploadSize) { body in
             let transfer = Task {
+                // One that ends before the server begins ends the wait too.
+                defer { hasBegun.finish() }
                 if isUpload {
                     _ = try await http.upload(http.makeRequest(method: "PUT", path: "module"), fromFile: body)
                 } else {
