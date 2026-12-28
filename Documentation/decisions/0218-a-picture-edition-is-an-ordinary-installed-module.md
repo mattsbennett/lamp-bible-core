@@ -29,5 +29,6 @@ it.
 - An app update with newer bundled text doesn't change the text of a reader who
   has the edition. The first app to change those texts has to offer a newer
   edition to them.
-- Removing the module brings the bundled text back and leaves the picture files
-  in place, since the bundled dictionary still has that ID.
+- Removing the module brings the bundled text back. On the Mac the picture files
+  stay, since the bundled dictionary still has that ID. The phone opens its
+  library without the bundle, so there they go with the module.
