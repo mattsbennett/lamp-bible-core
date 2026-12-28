@@ -76,7 +76,10 @@ struct LampCommentaryFrontMatterContentsTests {
 
     /// A chain that comes back on itself ends before the section it would
     /// repeat, and one naming a section not here ends there.
-    @Test(.timeLimit(.minutes(1)))
+    ///
+    /// The limit is for a walk that never ends. It counts the wait for a
+    /// turn too, which is over a minute in a full run on Linux.
+    @Test(.timeLimit(.minutes(10)))
     func aParentChainThatLoopsOrBreaksEnds() {
         let looped = LampCommentaryFrontMatterContents(sections: [
             Self.made("a", parent: "c"), Self.made("b", parent: "a"), Self.made("c", parent: "b"),
