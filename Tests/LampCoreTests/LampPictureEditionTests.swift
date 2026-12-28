@@ -1,6 +1,6 @@
 import Foundation
 import GRDB
-import LampCore
+@testable import LampCore
 import LampModuleKit
 import Testing
 
@@ -145,6 +145,32 @@ struct LampPictureEditionTests {
         #expect(try await library.installReporting(
             pictureEdition: edition("words"), from: download("words", fixture)) == nil)
         #expect(try installed(fixture) == before)
+    }
+
+    /// Another library on the same folder, as another process has, installs
+    /// one while the edition is being unpacked.
+    @Test func aCopyInstalledMeanwhileFromElsewhereIsLeftAsItIs() async throws {
+        let fixture = try Media.Fixture(), other = try Media.Fixture()
+        defer { fixture.remove(); other.remove() }
+        let own = try other.compiled(Data(#"""
+            {"meta":{"schemaVersion":"3.1","id":"words","name":"My Words","type":"dictionary","keyType":"headword","language":"english"},
+             "entries":[{"key":"own","lemma":"Own","blocks":[{"type":"paragraph","content":{"text":"The reader's own"}}]}]}
+            """#.utf8), id: "words", in: "own")
+        _ = try await other.library.install(from: own)
+        let files = try installed(other), root = fixture.libraryRoot
+        let edition = edition("words"), download = try download("words", fixture)
+        let result = try await LampLibrary.$beforeInstallLock.withValue({
+            for (path, data) in files {
+                let url = root.appendingPathComponent(path)
+                try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+                try data.write(to: url)
+            }
+        }) {
+            try await fixture.library.installReporting(pictureEdition: edition, from: download)
+        }
+        #expect(result == nil)
+        #expect(try installed(fixture) == files)
+        #expect(try await fixture.library.installedModules().map(\.name) == ["My Words"])
     }
 
     /// The phone reads its bundle elsewhere, so its library lists no bundled

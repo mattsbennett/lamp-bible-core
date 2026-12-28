@@ -453,8 +453,11 @@ public actor LampLibrary {
 
     /// Sync supplies the ID from the filename and the kind from the
     /// folder. Inspect the staged copy that would replace the installed files.
+    /// `mayInstall` is asked under the lock every install takes, whichever
+    /// library or process makes it, and says no by throwing.
     func installReporting(
-        from sourceURL: URL, dating: InstallDating, expectedID: String? = nil, expectedKind: LampModuleKind? = nil
+        from sourceURL: URL, dating: InstallDating, expectedID: String? = nil, expectedKind: LampModuleKind? = nil,
+        mayInstall: () throws -> Void = {}
     ) throws -> LampModuleInstallation {
         // Installing replaces a database file that a cached connection may be
         // holding open, so no connection outlives this call.
@@ -491,8 +494,10 @@ public actor LampLibrary {
         try Self.unpack(stagedModuleURL, to: stagedDatabaseURL)
 
         let fallbackID = sourceURL.deletingPathExtension().lastPathComponent
+        try Self.beforeInstallLock?()
         let lock = try lockModuleIDs()
         defer { lock.unlock() }
+        try mayInstall()
         // Only damage to the incoming database says anything about the
         // download. Read the library's own IDs outside that check.
         let editable = try editableModuleIDs()
@@ -602,6 +607,9 @@ public actor LampLibrary {
 
     /// Counts packs so a test can catch packing a module before its media is stripped.
     private(set) var stagedModulePacks = 0
+
+    /// Lets a test install from another library before this one has the lock.
+    @TaskLocal static var beforeInstallLock: (@Sendable () throws -> Void)?
 
     /// Lets tests obstruct a rename after preflight and picture placement.
     @TaskLocal static var beforeModuleReplacements: (@Sendable () throws -> Void)?

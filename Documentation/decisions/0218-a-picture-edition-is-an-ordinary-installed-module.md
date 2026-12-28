@@ -22,6 +22,10 @@ it.
 
 - An edition syncs as any installed module does. All three put about 278 MB on
   the server and on the reader's other devices.
+- "Never installs over it" is about this device. Where another device has sent
+  the server a dictionary of the reader's own with this ID, and this one hasn't
+  received it yet, a download here is the later choice and replaces it, as a
+  file opened by hand would.
 - An app update with newer bundled text doesn't change the text of a reader who
   has the edition. The first app to change those texts has to offer a newer
   edition to them.
