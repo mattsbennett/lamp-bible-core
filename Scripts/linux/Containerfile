@@ -11,6 +11,10 @@ FROM docker.io/library/swift:6.4.3-noble@sha256:2bc2056cd84d930f86b8a292858f7696
 # here, with the snapshot API, FTS5 and column metadata, and installed over
 # Ubuntu's own copy, where the loader looks first. A program built against
 # it then proves that one is what links and loads.
+#
+# Its memory statistics are off. They put one process-wide lock around every
+# heap allocation, and the suite's tests, opening databases side by side, spent
+# most of their time fighting over it.
 ARG SQLITE_TARBALL=https://www.sqlite.org/2025/sqlite-autoconf-3500400.tar.gz
 ARG SQLITE_SHA256=a3db587a1b92ee5ddac2f66b3edb41b26f9c867275782d46c3a088977d6a5b18
 RUN apt-get update -qq \
@@ -22,15 +26,16 @@ RUN apt-get update -qq \
  && cd /tmp/sqlite \
  && libdir="$(dirname "$(ldconfig -p | awk '/libsqlite3\.so\.0 /{print $NF; exit}')")" \
  && test -d "$libdir" \
- && CFLAGS="-O2 -DSQLITE_ENABLE_SNAPSHOT=1 -DSQLITE_ENABLE_FTS5=1 -DSQLITE_ENABLE_COLUMN_METADATA=1" \
+ && CFLAGS="-O2 -DSQLITE_ENABLE_SNAPSHOT=1 -DSQLITE_ENABLE_FTS5=1 -DSQLITE_ENABLE_COLUMN_METADATA=1 -DSQLITE_DEFAULT_MEMSTATUS=0" \
     ./configure --prefix=/usr --libdir="$libdir" \
  && make -j16 && make install && ldconfig \
  && printf '%s\n' '#include <sqlite3.h>' '#include <stdio.h>' \
     'int main(void) { sqlite3_snapshot *s = 0; sqlite3_snapshot_free(s);' \
-    '  printf("%d %d\n", sqlite3_libversion_number(), sqlite3_compileoption_used("ENABLE_SNAPSHOT")); }' \
+    '  printf("%d %d %d\n", sqlite3_libversion_number(), sqlite3_compileoption_used("ENABLE_SNAPSHOT"),' \
+    '         sqlite3_compileoption_used("DEFAULT_MEMSTATUS=0")); }' \
     > /tmp/sqlite-check.c \
  && cc /tmp/sqlite-check.c -lsqlite3 -o /tmp/sqlite-check \
- && test "$(/tmp/sqlite-check)" = "3050004 1" \
+ && test "$(/tmp/sqlite-check)" = "3050004 1 1" \
  && cd / && rm -rf /tmp/sqlite /tmp/sqlite.tar.gz /tmp/sqlite-check* \
  && rm -rf /var/lib/apt/lists/*
 
