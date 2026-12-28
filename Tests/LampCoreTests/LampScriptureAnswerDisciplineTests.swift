@@ -8,8 +8,8 @@ struct LampScriptureAnswerDisciplineTests {
     /// article, whoever makes it: the reader citing, sharing or suggesting
     /// it, a writing being assessed, or the agent about to. So a chat that
     /// never opens the sola-scriptura skill reads it too; and the article
-    /// never settles a difference, the passages do, and only where the
-    /// library holds it.
+    /// never settles a difference, the passages do, once its own reason has
+    /// been given and answered, and only where the library holds it.
     @Test func aDoctrinalClaimIsMeasuredAgainstBibleTeachingAndSettledFromThePassages() {
         let text = LampScriptureAnswerDiscipline.text
         for phrase in [
@@ -20,6 +20,7 @@ struct LampScriptureAnswerDisciplineTests {
             "read the matching Bible Teaching article (module bible_teaching)",
             "where the library holds one",
             "say where the claim and the article differ",
+            "briefly give and answer the article's own reason for each relevant point you dispute",
             "settle the difference from the passages, never from the article",
         ] {
             #expect(text.contains(phrase), "missing: \(phrase)")

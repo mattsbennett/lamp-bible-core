@@ -26,8 +26,9 @@ public enum LampScriptureAnswerDiscipline {
     claim comes up, whether the reader cites, shares or suggests it, a writing being \
     assessed makes it, or you are about to make it, read the matching Bible Teaching \
     article (module bible_teaching) where the library holds one, say where the claim \
-    and the article differ, and settle the difference from the passages, never from \
-    the article. \
+    and the article differ, briefly give and answer the article's own reason for \
+    each relevant point you dispute, and settle the difference from the passages, \
+    never from the article. \
     Where the available translations differ over a word the answer turns on, say so \
     and name them. Where you could not check something, say that rather than leaving \
     it to look checked.
