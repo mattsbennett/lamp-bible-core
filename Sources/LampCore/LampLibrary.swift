@@ -433,22 +433,30 @@ public actor LampLibrary {
     /// iOS keeps the source date. Other platforms stamp the choice now.
     /// Keep this platform default until the phone moves to explicit dating
     /// in stage 6.
+    ///
+    /// A caller that worked out the kind itself, as with
+    /// `LampPortableModuleInspector`, passes it as `expectedKind`. The two
+    /// can read a file with no `module_format` differently, so one read as
+    /// another kind here is refused (`InspectionError.wrongKind`) before
+    /// anything is stored.
     @discardableResult
-    public func installReporting(from sourceURL: URL) throws -> LampModuleInstallation {
-        try installReporting(from: sourceURL, dating: .localImport)
+    public func installReporting(
+        from sourceURL: URL, expectedKind: LampModuleKind? = nil
+    ) throws -> LampModuleInstallation {
+        try installReporting(from: sourceURL, dating: .localImport, expectedKind: expectedKind)
     }
 
-    /// Installs and reports media as `installReporting(from:)` does, with
+    /// Installs and reports media as `installReporting(from:expectedKind:)` does, with
     /// the caller's dating for the stored archive on every platform.
     @discardableResult
     public func installReporting(
-        from sourceURL: URL, dating: LampInstallDating
+        from sourceURL: URL, dating: LampInstallDating, expectedKind: LampModuleKind? = nil
     ) throws -> LampModuleInstallation {
         let archiveDating: InstallDating = switch dating {
         case .pickedNow: .choice
         case .keepSourceDate: .keep
         }
-        return try installReporting(from: sourceURL, dating: archiveDating)
+        return try installReporting(from: sourceURL, dating: archiveDating, expectedKind: expectedKind)
     }
 
     /// Sync supplies the ID from the filename and the kind from the
@@ -6833,12 +6841,13 @@ public actor LampLibrary {
     /// ledger first and set both flags, even if the client has already
     /// created the empty module. A hand import restores deleted items
     /// and stops on a tie with different content, as in the collections.
+    /// `expectedKind` is as for `installReporting(from:expectedKind:)`.
     @discardableResult
     public func importEditableModule(
-        from url: URL, forSync: Bool = false, firstConversion: Bool = false
+        from url: URL, forSync: Bool = false, firstConversion: Bool = false, expectedKind: LampModuleKind? = nil
     ) throws -> EditableModuleImportResult {
         try takeInEditableModule(from: url, forSync: forSync, creates: true, honoursReadOnly: true,
-                                 expectedID: nil, expectedKind: nil, firstConversion: firstConversion)
+                                 expectedID: nil, expectedKind: expectedKind, firstConversion: firstConversion)
     }
 
     /// When moving a client's own store, supply all sources' records and
@@ -11066,19 +11075,26 @@ public actor LampLibrary {
     }
 
     /// Imports notes or highlights from a file; `forSync` as for
-    /// `importPersonalDevotional(from:forSync:)`.
+    /// `importPersonalDevotional(from:forSync:)`. `expectedKind` is as for
+    /// `installReporting(from:expectedKind:)`: a file read here as the other
+    /// of the two is refused before anything is merged.
     public func importPersonalStudyData(
         from sourceURL: URL,
-        forSync: Bool = false
+        forSync: Bool = false,
+        expectedKind: LampModuleKind? = nil
     ) throws -> LampStudyImportResult {
-        try importPersonalStudyData(from: sourceURL, forSync: forSync, publishedModuleID: nil)
+        try importPersonalStudyData(
+            from: sourceURL, forSync: forSync, publishedModuleID: nil, expectedKind: expectedKind
+        )
     }
 
     func importPersonalStudyData(
-        from sourceURL: URL, forSync: Bool, publishedModuleID: String?, firstConversion: Bool = false
+        from sourceURL: URL, forSync: Bool, publishedModuleID: String?, firstConversion: Bool = false,
+        expectedKind: LampModuleKind? = nil
     ) throws -> LampStudyImportResult {
         try importStudyReporting(
-            from: sourceURL, forSync: forSync, publishedModuleID: publishedModuleID, firstConversion: firstConversion
+            from: sourceURL, forSync: forSync, publishedModuleID: publishedModuleID, firstConversion: firstConversion,
+            expectedKind: expectedKind
         ).result
     }
 
@@ -11089,7 +11105,8 @@ public actor LampLibrary {
     }
 
     private func importStudyReporting(
-        from sourceURL: URL, forSync: Bool, publishedModuleID: String?, firstConversion: Bool
+        from sourceURL: URL, forSync: Bool, publishedModuleID: String?, firstConversion: Bool,
+        expectedKind: LampModuleKind? = nil
     ) throws -> StudyMerge {
         let fileExtension = sourceURL.pathExtension.lowercased()
         guard fileExtension == "json" || fileExtension == "lamp" else {
@@ -11102,7 +11119,8 @@ public actor LampLibrary {
             return try importPersonalStudyArchive(
                 at: sourceURL,
                 fallbackModuleID: sourceURL.deletingPathExtension().lastPathComponent,
-                publishedModuleID: publishedModuleID, forSync: forSync, firstConversion: firstConversion
+                publishedModuleID: publishedModuleID, forSync: forSync, firstConversion: firstConversion,
+                expectedKind: expectedKind
             )
         }
 
@@ -11131,7 +11149,8 @@ public actor LampLibrary {
         return try importPersonalStudyArchive(
             at: moduleURL,
             fallbackModuleID: moduleID,
-            publishedModuleID: publishedModuleID, forSync: forSync, firstConversion: firstConversion
+            publishedModuleID: publishedModuleID, forSync: forSync, firstConversion: firstConversion,
+            expectedKind: expectedKind
         )
     }
 
@@ -11476,11 +11495,17 @@ public actor LampLibrary {
         at archiveURL: URL,
         fallbackModuleID: String,
         publishedModuleID: String?,
-        forSync: Bool, firstConversion: Bool
+        forSync: Bool, firstConversion: Bool,
+        expectedKind: LampModuleKind?
     ) throws -> StudyMerge {
-        try readStudyArchive(at: archiveURL, fallbackModuleID: fallbackModuleID) {
+        func check(_ kind: LampModuleKind) throws {
+            guard let expectedKind, kind != expectedKind else { return }
+            throw LampPortableModuleInspector.InspectionError.wrongKind(expected: expectedKind, actual: kind)
+        }
+        return try readStudyArchive(at: archiveURL, fallbackModuleID: fallbackModuleID) {
             db, databaseURL, tables, declaredKind, moduleID in
             if declaredKind == .notes || tables.contains("note_entries") {
+                try check(.notes)
                 let (notes, carriesMedia) = try archivedNotes(db, databaseURL: databaseURL, moduleID: moduleID)
                 return try mergeImportedNotes(
                     notes, moduleID: moduleID, forSync: forSync,
@@ -11490,6 +11515,7 @@ public actor LampLibrary {
             if declaredKind == .highlights
                 || (tables.contains("highlights")
                     && (tables.contains("highlight_meta") || tables.contains("highlight_sets"))) {
+                try check(.highlights)
                 try LampPortableModuleInspector.validateOwnership(
                     databaseURL: databaseURL,
                     expectedID: moduleID,
