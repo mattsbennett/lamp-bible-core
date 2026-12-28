@@ -442,10 +442,6 @@ folder ownership and how a reinstall recovers the pictures.
 0197 (one claim moves the phone’s sync history and files) covers why sync
 and the new folders start together and how the phone recovers ownership.
 
-0198 (the phone converts before sync) covers when a rebuild could replace
-a richer file, what happens to a module that can’t move and why queued
-deletions move one source at a time.
-
 0199 (a device can leave a module on the server) covers client choices
 and the revisions core withholds after a refused install.
 
@@ -499,3 +495,6 @@ can come back once.
 0216 (a deleted writing's folder goes to the Trash after 30 counted days)
 covers why it is one move made inside the daily check, why the server's copies
 stay, and what keeps a folder here.
+0217 (the phone moves its old library without the server) covers why a module
+rebuilt on the phone can stay in use, when a file record still stands, and why
+sync alone waits for a server that looks empty.

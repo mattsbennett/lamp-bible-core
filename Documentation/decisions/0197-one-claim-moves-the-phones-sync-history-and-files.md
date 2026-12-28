@@ -36,5 +36,8 @@ personal row is first copied to Set Aside and read back. From then on the
 marker is the only proof of the claims.
 
 With neither proof, the phone has to convert again before it can sync. It
-can take back personal data already in the library if the old store
-holds none. A read-only module it can’t prove it moved pauses that kind.
+claims a kind as the library has it if the old store holds none of it.
+Otherwise whatever this move didn’t put in the library stays there. A
+module whose place is taken goes to Set Aside, and so does a whole
+personal kind if the library already has notes, writing or highlights of its
+own in it.
