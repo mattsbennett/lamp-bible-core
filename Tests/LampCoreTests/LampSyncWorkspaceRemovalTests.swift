@@ -325,7 +325,10 @@ struct LampSyncWorkspaceRemovalTests {
                     source: c.source, account: "user:a", inUse: [], asking: { [] },
                     ledgerMerged: true, manifest: .init(), records: .init(), isAsListed: true
                 ) { url in
+                    // Linux's test runner has the main actor on another thread.
+                    #if canImport(Darwin)
                     #expect(Thread.isMainThread)
+                    #endif
                     let other = open(lock, O_RDWR)
                     #expect(other >= 0 && flock(other, LOCK_EX | LOCK_NB) != 0)
                     close(other)

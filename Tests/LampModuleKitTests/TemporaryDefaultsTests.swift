@@ -12,7 +12,8 @@ struct TemporaryDefaultsTests {
             ("date", Date(timeIntervalSinceReferenceDate: 5)),
         ]
         for owner in [saved, memory] {
-            #expect(owner.defaults.persistentDomain(forName: owner.name) == nil)
+            // Nil on Apple's systems, and empty on Linux.
+            #expect(owner.defaults.persistentDomain(forName: owner.name)?.isEmpty ?? true)
             for (key, value) in values { owner.defaults.set(value, forKey: key) }
             owner.defaults.set("gone", forKey: "gone")
             owner.defaults.removeObject(forKey: "gone")
