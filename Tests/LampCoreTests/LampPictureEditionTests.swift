@@ -147,6 +147,30 @@ struct LampPictureEditionTests {
         #expect(try installed(fixture) == before)
     }
 
+    /// Without its database it isn't listed, so the edition is offered, but
+    /// the file is still the reader's.
+    @Test func aCopyWhoseDatabaseIsLostIsLeftAsItIs() async throws {
+        let fixture = try Media.Fixture()
+        defer { fixture.remove() }
+        let library = try library(fixture, bundling: ["words"])
+        let own = try fixture.compiled(Data(#"""
+            {"meta":{"schemaVersion":"3.1","id":"words","name":"My Words","type":"dictionary","keyType":"headword","language":"english"},
+             "entries":[{"key":"own","lemma":"Own","blocks":[{"type":"paragraph","content":{"text":"The reader's own"}}]}]}
+            """#.utf8), id: "words", in: "own")
+        _ = try await library.install(from: own)
+        let databases = fixture.libraryRoot.appendingPathComponent("Databases")
+        for file in try FileManager.default.contentsOfDirectory(at: databases, includingPropertiesForKeys: nil) {
+            try FileManager.default.removeItem(at: file)
+        }
+        let before = try installed(fixture)
+        #expect(before.keys.contains { $0.hasSuffix(".lamp") } && !before.keys.contains { $0.hasSuffix(".sqlite") })
+        #expect(try await edition("words").isOffered(among: library.installedModules()))
+
+        #expect(try await library.installReporting(
+            pictureEdition: edition("words"), from: download("words", fixture)) == nil)
+        #expect(try installed(fixture) == before)
+    }
+
     /// Another library on the same folder, as another process has, installs
     /// one while the edition is being unpacked.
     @Test func aCopyInstalledMeanwhileFromElsewhereIsLeftAsItIs() async throws {

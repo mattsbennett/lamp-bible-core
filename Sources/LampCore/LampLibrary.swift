@@ -453,11 +453,11 @@ public actor LampLibrary {
 
     /// Sync supplies the ID from the filename and the kind from the
     /// folder. Inspect the staged copy that would replace the installed files.
-    /// `mayInstall` is asked under the lock every install takes, whichever
-    /// library or process makes it, and says no by throwing.
+    /// With `replaces` false, a module installed under the ID already stops
+    /// it with `AlreadyInstalled`, whichever library or process put it there.
     func installReporting(
         from sourceURL: URL, dating: InstallDating, expectedID: String? = nil, expectedKind: LampModuleKind? = nil,
-        mayInstall: () throws -> Void = {}
+        replaces: Bool = true
     ) throws -> LampModuleInstallation {
         // Installing replaces a database file that a cached connection may be
         // holding open, so no connection outlives this call.
@@ -497,7 +497,6 @@ public actor LampLibrary {
         try Self.beforeInstallLock?()
         let lock = try lockModuleIDs()
         defer { lock.unlock() }
-        try mayInstall()
         // Only damage to the incoming database says anything about the
         // download. Read the library's own IDs outside that check.
         let editable = try editableModuleIDs()
@@ -513,7 +512,7 @@ public actor LampLibrary {
         }
         return try installStaged(
             moduleURL: stagedModuleURL, databaseURL: stagedDatabaseURL, fallbackID: fallbackID,
-            staging: staging, verified: verified, dating: dating, sourceDate: sourceDate
+            staging: staging, verified: verified, dating: dating, sourceDate: sourceDate, replaces: replaces
         )
     }
 
@@ -608,6 +607,8 @@ public actor LampLibrary {
     /// Counts packs so a test can catch packing a module before its media is stripped.
     private(set) var stagedModulePacks = 0
 
+    struct AlreadyInstalled: Error {}
+
     /// Lets a test install from another library before this one has the lock.
     @TaskLocal static var beforeInstallLock: (@Sendable () throws -> Void)?
 
@@ -628,7 +629,7 @@ public actor LampLibrary {
     private func installStaged(
         moduleURL stagedModuleURL: URL, databaseURL stagedDatabaseURL: URL,
         fallbackID: String?, staging: URL, verified importable: Importable, dating: InstallDating,
-        sourceDate: Date?, sourceDatabase: LampFileIdentity? = nil
+        sourceDate: Date?, sourceDatabase: LampFileIdentity? = nil, replaces: Bool = true
     ) throws -> LampModuleInstallation {
         let module = importable.module
 
@@ -710,6 +711,7 @@ public actor LampLibrary {
         if let existing, existing.kind != module.kind {
             throw LampLibraryError.moduleKindConflict(id: module.id, installed: existing.kind, incoming: module.kind)
         }
+        if existing != nil, !replaces { throw AlreadyInstalled() }
 
         // Both files are on their destinations' volumes before either goes
         // in, so a folder mounted elsewhere fails the install before the

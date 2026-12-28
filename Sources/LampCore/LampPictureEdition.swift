@@ -82,8 +82,9 @@ public struct LampPictureEdition: Identifiable, Equatable, Sendable {
 
 extension LampLibrary {
     /// Installs a picture edition the reader downloaded. Nil, and nothing
-    /// changed, if an installed dictionary has exactly this ID already, even
-    /// one that another library or process put there a moment ago.
+    /// changed, if a dictionary is installed under exactly this ID already:
+    /// one another library or process put there a moment ago, or one whose
+    /// database is lost and whose file is all that is left.
     ///
     /// It doesn't ask for a bundled copy, since a library opened without the
     /// bundle, as the phone's is, knows of none. Whether to offer the edition
@@ -91,23 +92,19 @@ extension LampLibrary {
     public func installReporting(
         pictureEdition edition: LampPictureEdition, from url: URL
     ) throws -> LampModuleInstallation? {
-        struct IsInstalled: Error {}
-        func check() throws {
-            // Asked of the installed files, not of `installedModules`, which
-            // lists one of two IDs that differ only in their Unicode spelling.
-            let isInstalled = try installedDatabases().contains {
-                $0.module.kind == .dictionary && LampExactID.same($0.module.id, edition.moduleID)
-            }
-            if isInstalled { throw IsInstalled() }
+        // Asked before the file is unpacked, which takes a while, and of the
+        // installed files, not of `installedModules`, which lists one of two
+        // IDs that differ only in their Unicode spelling.
+        let isInstalled = try installedDatabases().contains {
+            $0.module.kind == .dictionary && LampExactID.same($0.module.id, edition.moduleID)
         }
+        guard !isInstalled else { return nil }
         do {
-            // Once before the file is unpacked, which takes a while.
-            try check()
             return try installReporting(
                 from: url, dating: .localImport, expectedID: edition.moduleID, expectedKind: .dictionary,
-                mayInstall: check
+                replaces: false
             )
-        } catch is IsInstalled {
+        } catch is AlreadyInstalled {
             return nil
         }
     }
