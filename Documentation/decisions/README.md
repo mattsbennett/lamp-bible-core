@@ -498,3 +498,6 @@ stay, and what keeps a folder here.
 0217 (the phone moves its old library without the server) covers why a module
 rebuilt on the phone can stay in use, when a file record still stands, and why
 sync alone waits for a server that looks empty.
+0218 (a picture edition is an ordinary installed module) covers why a
+downloaded dictionary's pictures sync, why its text stays when the app brings
+newer text, and why nothing records that it was downloaded.

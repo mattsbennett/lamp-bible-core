@@ -1,8 +1,8 @@
 import Foundation
 
-/// A translation Lamp offers as a download instead of shipping it inside the
-/// app. The size and hash are compiled in, so only the file Lamp published is
-/// ever taken for it.
+/// A module Lamp offers as a download instead of shipping it inside the app: a
+/// translation, or a bundled dictionary's edition with pictures. The size and
+/// hash are compiled in, so only the file Lamp published is ever taken for it.
 public struct LampOfferedModule: Identifiable, Equatable, Sendable {
     /// The module's own ID, which its file installs under.
     public let id: String

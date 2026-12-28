@@ -82,13 +82,22 @@ public struct LampPictureEdition: Identifiable, Equatable, Sendable {
 
 extension LampLibrary {
     /// Installs a picture edition the reader downloaded. Nil, and nothing
-    /// changed, unless the dictionary is here as the bundled copy alone. One
+    /// changed, if an installed dictionary has exactly this ID already. One
     /// call on the library, so no other install can come between the look and
     /// this one.
+    ///
+    /// It doesn't ask for a bundled copy, since a library opened without the
+    /// bundle, as the phone's is, knows of none. Whether to offer the edition
+    /// is the caller's question (`LampPictureEdition.isOffered`).
     public func installReporting(
         pictureEdition edition: LampPictureEdition, from url: URL
     ) throws -> LampModuleInstallation? {
-        guard try edition.isOffered(among: installedModules()) else { return nil }
+        // Asked of the installed files, not of `installedModules`, which lists
+        // one of two IDs that differ only in their Unicode spelling.
+        let isInstalled = try installedDatabases().contains {
+            $0.module.kind == .dictionary && LampExactID.same($0.module.id, edition.moduleID)
+        }
+        guard !isInstalled else { return nil }
         return try installReporting(
             from: url, dating: .localImport, expectedID: edition.moduleID, expectedKind: .dictionary
         )

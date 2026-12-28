@@ -114,10 +114,26 @@ struct LampModuleDownloadTests {
 
     @Test(.enabled(if: stubsCanRedirect)) func aRedirectToAWebPageIsRefused() async throws {
         let page = Data("<!DOCTYPE html><title>Coming soon</title>".utf8)
-        let result = try await fetch(offering: page, .init(type: "text/html", body: page, redirects: true))
+        let result = try await fetch(offering: page, .init(type: "text/html", body: page, redirect: 307))
         #expect(ModuleStubProtocol.requests == 2)
         #expect(result.outcome == .tryLater)
         #expect(result.left == 0)
+    }
+
+    /// As GitHub answers for a release's file: a redirect that calls itself a
+    /// page, to another host that has the file. Only the last answer counts.
+    /// The stub hands the session its redirect, so what is tested is that the
+    /// download lets it be followed, not how the system reads a 302.
+    @Test(.enabled(if: stubsCanRedirect)) func aRedirectToTheFileIsFollowedAndTheFileChecked() async throws {
+        let whole = try await fetch(.init(body: published, redirect: 302))
+        #expect(ModuleStubProtocol.requests == 2)
+        #expect(whole.file == published)
+        var changed = published
+        changed[100] ^= 1
+        let damaged = try await fetch(.init(body: changed, redirect: 302))
+        #expect(ModuleStubProtocol.requests == 2)
+        #expect(damaged.outcome == .damaged)
+        #expect(damaged.left == 0)
     }
 
     @Test func cancellingStopsItAndLeavesNothing() async throws {
@@ -164,7 +180,8 @@ private final class ModuleStubProtocol: URLProtocol, @unchecked Sendable {
         var type = "application/octet-stream"
         var body: Data
         var ending = Ending.finished
-        var redirects = false
+        /// The status of a redirect given first, to this answer elsewhere.
+        var redirect: Int?
     }
 
     nonisolated(unsafe) static var answer: Answer?
@@ -179,10 +196,11 @@ private final class ModuleStubProtocol: URLProtocol, @unchecked Sendable {
         func response(_ status: Int, _ headers: [String: String]) -> HTTPURLResponse {
             HTTPURLResponse(url: url, statusCode: status, httpVersion: nil, headerFields: headers)!
         }
-        if answer.redirects, url.path != "/soon" {
-            let page = URL(string: "https://lamp.example/soon")!
-            client?.urlProtocol(self, wasRedirectedTo: URLRequest(url: page),
-                                redirectResponse: response(307, ["Location": page.absoluteString]))
+        let elsewhere = URL(string: "https://files.example/there")!
+        if let status = answer.redirect, url != elsewhere {
+            let headers = ["Location": elsewhere.absoluteString, "Content-Type": "text/html; charset=utf-8"]
+            client?.urlProtocol(self, wasRedirectedTo: URLRequest(url: elsewhere),
+                                redirectResponse: response(status, headers))
             return
         }
         client?.urlProtocol(self, didReceive: response(answer.status, ["Content-Type": answer.type]),

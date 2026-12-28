@@ -162,6 +162,13 @@ where it is offered; not one of the **Bundled modules**.
 _Avoid_: optional module, store, catalogue
 _In code_: `LampOfferedModule`
 
+**Picture edition**:
+A bundled **Bible dictionary** with its pictures, which the reader can download
+while the bundled copy is the only one here. Installed, it is read in place of
+that copy.
+_Avoid_: picture pack, add-on, illustrated version
+_In code_: `LampPictureEdition`
+
 **Module bundle**:
 One `.lampbundle` file holding several **Modules** for sharing together.
 _Avoid_: bundle (alone), **Bundled modules**, sync settings bundle
