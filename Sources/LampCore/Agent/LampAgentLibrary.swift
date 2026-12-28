@@ -112,6 +112,13 @@ public actor LampAgentLibrary {
         }
     }
 
+    /// How many translations `readPassage` reads when none is named.
+    private static let defaultTranslationCount = 3
+
+    /// The passage in each translation named, or in the first three that have
+    /// it when none is: many hold part of the Bible, or number its chapters
+    /// their own way, and one of those must not cost the caller the others.
+    /// A named translation without the passage is an error.
     public func readPassage(
         reference: String,
         translationIDs: [String]? = nil,
@@ -122,93 +129,134 @@ public actor LampAgentLibrary {
         let range = try LampReferenceParser.parse(reference)
         let translations = try await selectedModules(
             kind: .translation,
-            requestedIDs: translationIDs.map(Set.init),
-            defaultLimit: 3
+            requestedIDs: translationIDs.map(Set.init)
         )
         guard !translations.isEmpty else { throw LampAgentError.noMatchingModule(.translation) }
 
-        var passages: [LampAgentTranslationPassage] = []
-        for translation in translations {
-            var books: [Int: LampTranslationBook] = [:]
-            for book in try await library.translationBooks(moduleID: translation.id) {
-                guard books.updateValue(book, forKey: book.id) == nil else {
-                    throw LampAgentError.repeatedBookNumber(moduleID: translation.id, book: book.id)
-                }
+        // All of them, as an allowlist's ID is read by which spellings are here.
+        let installed = try await library.installedModules().filter { $0.kind == .translation }.map(\.id)
+        func passage(in translation: LampInstalledModule) async throws -> LampAgentTranslationPassage {
+            // Asked again for each: the person can close one, or all, while
+            // another is being read.
+            try requireEnabled()
+            guard policy.allowedModuleIDs(holding: installed)?.contains(translation.id) ?? true else {
+                throw LampAgentError.moduleNotAllowed(translation.id)
             }
-            try validate(range, against: books, in: translation.id, source: reference)
-            var verses: [LampAgentVerse] = []
-            var headings: [LampAgentHeading] = []
-            var foundMore = false
-
-            passage: for bookNumber in range.start.book...range.end.book {
-                guard let book = books[bookNumber] else {
-                    throw LampAgentError.bookNotInModule(
-                        book: Self.bookName(bookNumber),
-                        moduleID: translation.id
-                    )
-                }
-                let firstChapter = bookNumber == range.start.book ? range.start.chapter : 1
-                let lastChapter = bookNumber == range.end.book ? range.end.chapter : book.chapterCount
-                for chapterNumber in firstChapter...lastChapter {
-                    let chapter = try await library.chapter(
-                        moduleID: translation.id,
-                        bookNumber: bookNumber,
-                        chapterNumber: chapterNumber
-                    )
-                    let firstVerse = bookNumber == range.start.book
-                            && chapterNumber == range.start.chapter
-                        ? range.start.verse ?? 1 : 1
-                    let lastVerse = bookNumber == range.end.book
-                            && chapterNumber == range.end.chapter
-                        ? range.end.verse ?? Int.max : Int.max
-                    let matching = chapter.verses.filter {
-                        $0.number >= firstVerse && $0.number <= lastVerse
-                    }
-                    for verse in matching {
-                        if verses.count == policy.maximumPassageVerses {
-                            foundMore = true
-                            break passage
-                        }
-                        verses.append(agentVerse(verse, includeAnnotations: includeAnnotations))
-                    }
-                    if includeHeadings {
-                        headings += chapter.headings.compactMap { heading in
-                            guard heading.beforeVerse >= firstVerse,
-                                  heading.beforeVerse <= lastVerse else { return nil }
-                            let headingReference = bookNumber * 1_000_000
-                                + chapterNumber * 1_000 + heading.beforeVerse
-                            return LampAgentHeading(
-                                beforeReference: LampBibleReferenceFormatter.describeRange(
-                                    from: headingReference,
-                                    to: headingReference
-                                ),
-                                level: heading.level,
-                                text: heading.text
-                            )
-                        }
-                    }
-                }
-            }
-
-            guard let first = verses.first?.referenceID,
-                  let last = verses.last?.referenceID else {
-                throw LampAgentError.itemNotFound(reference)
-            }
-            passages.append(LampAgentTranslationPassage(
-                translationID: translation.id,
-                translationName: translation.name,
-                translationAbbreviation: translation.abbreviation,
-                reference: LampBibleReferenceFormatter.describeRange(from: first, to: last),
-                verses: verses,
-                headings: headings.filter { heading in
-                    guard let parsed = try? LampReferenceParser.parse(heading.beforeReference),
-                          let value = parsed.start.reference else { return false }
-                    return value >= first && value <= last
-                },
-                wasTruncated: foundMore
-            ))
+            return try await self.passage(
+                range, in: translation, source: reference,
+                includeHeadings: includeHeadings, includeAnnotations: includeAnnotations
+            )
         }
+
+        var passages: [LampAgentTranslationPassage] = []
+        guard translationIDs == nil else {
+            for translation in translations { passages.append(try await passage(in: translation)) }
+            return passages
+        }
+        var firstMiss: (any Error)?
+        for translation in translations where passages.count < Self.defaultTranslationCount {
+            do {
+                passages.append(try await passage(in: translation))
+            } catch let miss as LampAgentError {
+                switch miss {
+                case .bookNotInModule, .invalidReference, .itemNotFound, .moduleNotAllowed, .repeatedBookNumber:
+                    firstMiss = firstMiss ?? miss
+                default: throw miss
+                }
+            } catch let miss as LampLibraryError {
+                guard case .emptyChapter = miss else { throw miss }
+                firstMiss = firstMiss ?? miss
+            }
+        }
+        if passages.isEmpty, let firstMiss { throw firstMiss }
         return passages
+    }
+
+    private func passage(
+        _ range: LampAgentReferenceRange,
+        in translation: LampInstalledModule,
+        source reference: String,
+        includeHeadings: Bool,
+        includeAnnotations: Bool
+    ) async throws -> LampAgentTranslationPassage {
+        var books: [Int: LampTranslationBook] = [:]
+        for book in try await library.translationBooks(moduleID: translation.id) {
+            guard books.updateValue(book, forKey: book.id) == nil else {
+                throw LampAgentError.repeatedBookNumber(moduleID: translation.id, book: book.id)
+            }
+        }
+        try validate(range, against: books, in: translation.id, source: reference)
+        var verses: [LampAgentVerse] = []
+        var headings: [LampAgentHeading] = []
+        var foundMore = false
+
+        passage: for bookNumber in range.start.book...range.end.book {
+            guard let book = books[bookNumber], book.chapterCount > 0 else {
+                throw LampAgentError.bookNotInModule(
+                    book: Self.bookName(bookNumber),
+                    moduleID: translation.id
+                )
+            }
+            let firstChapter = bookNumber == range.start.book ? range.start.chapter : 1
+            let lastChapter = bookNumber == range.end.book ? range.end.chapter : book.chapterCount
+            for chapterNumber in firstChapter...lastChapter {
+                let chapter = try await library.chapter(
+                    moduleID: translation.id,
+                    bookNumber: bookNumber,
+                    chapterNumber: chapterNumber
+                )
+                let firstVerse = bookNumber == range.start.book
+                        && chapterNumber == range.start.chapter
+                    ? range.start.verse ?? 1 : 1
+                let lastVerse = bookNumber == range.end.book
+                        && chapterNumber == range.end.chapter
+                    ? range.end.verse ?? Int.max : Int.max
+                let matching = chapter.verses.filter {
+                    $0.number >= firstVerse && $0.number <= lastVerse
+                }
+                for verse in matching {
+                    if verses.count >= policy.maximumPassageVerses {
+                        foundMore = true
+                        break passage
+                    }
+                    verses.append(agentVerse(verse, includeAnnotations: includeAnnotations))
+                }
+                if includeHeadings {
+                    headings += chapter.headings.compactMap { heading in
+                        guard heading.beforeVerse >= firstVerse,
+                              heading.beforeVerse <= lastVerse else { return nil }
+                        let headingReference = bookNumber * 1_000_000
+                            + chapterNumber * 1_000 + heading.beforeVerse
+                        return LampAgentHeading(
+                            beforeReference: LampBibleReferenceFormatter.describeRange(
+                                from: headingReference,
+                                to: headingReference
+                            ),
+                            level: heading.level,
+                            text: heading.text
+                        )
+                    }
+                }
+            }
+        }
+
+        guard let first = verses.first?.referenceID,
+              let last = verses.last?.referenceID else {
+            throw LampAgentError.itemNotFound(reference)
+        }
+        return LampAgentTranslationPassage(
+            translationID: translation.id,
+            translationName: translation.name,
+            translationAbbreviation: translation.abbreviation,
+            reference: LampBibleReferenceFormatter.describeRange(from: first, to: last),
+            verses: verses,
+            headings: headings.filter { heading in
+                guard let parsed = try? LampReferenceParser.parse(heading.beforeReference),
+                      let value = parsed.start.reference else { return false }
+                return value >= first && value <= last
+            },
+            wasTruncated: foundMore
+        )
     }
 
     /// What one `readCommentary` call returns at most, in characters of text.
@@ -246,8 +294,7 @@ public actor LampAgentLibrary {
         let range = try LampReferenceParser.parse(reference)
         let modules = try await selectedModules(
             kind: .commentary,
-            requestedIDs: moduleIDs,
-            defaultLimit: nil
+            requestedIDs: moduleIDs
         )
         guard !modules.isEmpty else { throw LampAgentError.noMatchingModule(.commentary) }
         let allowedIDs = Set(modules.map(\.id))
@@ -371,8 +418,7 @@ public actor LampAgentLibrary {
         try requireEnabled()
         let modules = try await selectedModules(
             kind: .dictionary,
-            requestedIDs: moduleIDs,
-            defaultLimit: nil
+            requestedIDs: moduleIDs
         )
         guard !modules.isEmpty else { throw LampAgentError.noMatchingModule(.dictionary) }
         let entries = try await library.searchDictionaries(
@@ -402,8 +448,7 @@ public actor LampAgentLibrary {
         try requireEnabled()
         let modules = try await selectedModules(
             kind: .dictionary,
-            requestedIDs: moduleIDs,
-            defaultLimit: nil
+            requestedIDs: moduleIDs
         )
         guard !modules.isEmpty else { throw LampAgentError.noMatchingModule(.dictionary) }
         let requested = Array(keys.prefix(50))
@@ -605,8 +650,7 @@ public actor LampAgentLibrary {
         }
         guard try await selectedModules(
             kind: .translation,
-            requestedIDs: [translationID],
-            defaultLimit: nil
+            requestedIDs: [translationID]
         ).contains(where: { LampTranslationID.held(translationID, among: [$0.id]) != nil }) else {
             throw LampAgentError.moduleNotAllowed(translationID)
         }
@@ -656,8 +700,7 @@ public actor LampAgentLibrary {
         try requireEnabled()
         let translations = try await selectedModules(
             kind: .translation,
-            requestedIDs: translationIDs.map(Set.init),
-            defaultLimit: nil
+            requestedIDs: translationIDs.map(Set.init)
         )
         guard !translations.isEmpty else { return [] }
         let analyses = try await library.strongsAnalyses(
@@ -829,8 +872,7 @@ public actor LampAgentLibrary {
 
     private func selectedModules(
         kind: LampModuleKind,
-        requestedIDs: Set<String>?,
-        defaultLimit: Int?
+        requestedIDs: Set<String>?
     ) async throws -> [LampInstalledModule] {
         let permitted = try await permittedInstalledModules(kinds: [kind])
         if let requestedIDs {
@@ -855,7 +897,7 @@ public actor LampAgentLibrary {
             let resolved = Set(requestedIDs.map { installedID($0, among: installed) })
             return permitted.filter { resolved.contains($0.id) }
         }
-        return defaultLimit.map { Array(permitted.prefix($0)) } ?? permitted
+        return permitted
     }
 
     private func permittedModuleIDs(
@@ -954,8 +996,8 @@ public actor LampAgentLibrary {
         }
         guard let startBook = books[range.start.book],
               let endBook = books[range.end.book],
-              (1...startBook.chapterCount).contains(range.start.chapter),
-              (1...endBook.chapterCount).contains(range.end.chapter) else {
+              range.start.chapter >= 1, range.start.chapter <= startBook.chapterCount,
+              range.end.chapter >= 1, range.end.chapter <= endBook.chapterCount else {
             throw LampAgentError.invalidReference(source)
         }
     }

@@ -135,6 +135,91 @@ struct LampAgentLibraryTests {
         }
     }
 
+    /// The bundle's third translation by name is Brenton's Septuagint, which
+    /// has no New Testament. With none named, a translation without the
+    /// passage is passed over, for want of the book, the chapter or the verse.
+    @Test func aPassageWithNoTranslationNamedIsReadWhereItIs() async throws {
+        let fixture = FileManager.default.temporaryDirectory
+            .appendingPathComponent("lamp-agent-default-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: fixture, withIntermediateDirectories: false)
+        defer { try? FileManager.default.removeItem(at: fixture) }
+        let library = LampLibrary(rootURL: fixture.appendingPathComponent("Library"))
+        // Read in name order, and none before D has John 2:2.
+        let texts: [(id: String, book: Int, chapters: [Int: [Int]])] = [
+            ("A_BOOK", 1, [1: [1]]), ("B_CHAPTER", 43, [1: [1]]), ("C_VERSE", 43, [1: [1], 2: [1]]),
+            ("C1_GAP", 43, [1: [1], 3: [1]]), ("C2_NO_CHAPTERS", 43, [:]),
+            ("D_ALL", 43, [1: [1], 2: [1, 2]]), ("E_ALL", 43, [1: [1], 2: [1, 2]]),
+            ("F_ALL", 43, [1: [1], 2: [1, 2]]), ("G_ALL", 43, [1: [1], 2: [1, 2]]),
+        ]
+        for text in texts {
+            let chapters = text.chapters.sorted { $0.key < $1.key }.map { chapter -> String in
+                let verses = chapter.value.map { verse -> String in
+                    #"{"v": \#(verse), "ref": \#(text.book * 1_000_000 + chapter.key * 1_000 + verse), "content": {"text": "Words"}}"#
+                }
+                return #"{"chapter": \#(chapter.key), "verses": [\#(verses.joined(separator: ","))]}"#
+            }
+            let name = text.book == 1 ? "Genesis" : "John", testament = text.book == 1 ? "OT" : "NT"
+            let moduleURL = fixture.appendingPathComponent("\(text.id).lamp")
+            _ = try LampModuleCompiler().compile(
+                data: Data(#"""
+                {
+                  "meta": {
+                    "schemaVersion": "1.0", "id": "\#(text.id)", "type": "translation",
+                    "name": "\#(text.id)", "abbreviation": "\#(text.id)", "language": "en"
+                  },
+                  "books": [{
+                    "id": "\#(name)", "name": "\#(name)", "number": \#(text.book),
+                    "testament": "\#(testament)", "chapters": [\#(chapters.joined(separator: ","))]
+                  }]
+                }
+                """#.utf8),
+                sourceFilename: "\(text.id).json",
+                destinationURL: moduleURL
+            )
+            _ = try await library.install(from: moduleURL)
+        }
+        let agent = LampAgentLibrary(library: library)
+
+        #expect(try await agent.readPassage(reference: "John 2:2").map(\.translationID)
+            == ["D_ALL", "E_ALL", "F_ALL"])
+        // One with nothing in a book the passage crosses has not the passage.
+        let crossing = fixture.appendingPathComponent("H_CROSSING.lamp")
+        _ = try LampModuleCompiler().compile(
+            data: Data(#"""
+            {
+              "meta": {
+                "schemaVersion": "1.0", "id": "H_CROSSING", "type": "translation",
+                "name": "Crossing", "abbreviation": "CR", "language": "en"
+              },
+              "books": [
+                {"id": "2John", "name": "2 John", "number": 63, "testament": "NT", "chapters": [
+                  {"chapter": 1, "verses": [{"v": 13, "ref": 63001013, "content": {"text": "Words"}}]}]},
+                {"id": "3John", "name": "3 John", "number": 64, "testament": "NT", "chapters": []},
+                {"id": "Jude", "name": "Jude", "number": 65, "testament": "NT", "chapters": [
+                  {"chapter": 1, "verses": [{"v": 1, "ref": 65001001, "content": {"text": "Words"}}]}]}
+              ]
+            }
+            """#.utf8),
+            sourceFilename: "H_CROSSING.json",
+            destinationURL: crossing
+        )
+        _ = try await library.install(from: crossing)
+        await #expect(throws: LampAgentError.bookNotInModule(book: "3 John", moduleID: "H_CROSSING")) {
+            try await agent.readPassage(reference: "2 John 1:13-Jude 1:1", translationIDs: ["H_CROSSING"])
+        }
+        // A named one that lacks it still says so, and so do all of them
+        // when none has it.
+        await #expect(throws: LampAgentError.bookNotInModule(book: "John", moduleID: "A_BOOK")) {
+            try await agent.readPassage(reference: "John 2:2", translationIDs: ["A_BOOK", "D_ALL"])
+        }
+        await #expect(throws: LampAgentError.invalidReference("John 2:2")) {
+            try await agent.readPassage(reference: "John 2:2", translationIDs: ["C2_NO_CHAPTERS"])
+        }
+        await #expect(throws: LampAgentError.bookNotInModule(book: "Romans", moduleID: "A_BOOK")) {
+            try await agent.readPassage(reference: "Romans 8:3")
+        }
+    }
+
     /// A module holding part of the Bible is the normal case — `TAHOT` is the
     /// Hebrew, `TAGNT` the Greek, the Septuagint modules have no Nehemiah — and
     /// asking one for a book it does not carry used to be reported as the
