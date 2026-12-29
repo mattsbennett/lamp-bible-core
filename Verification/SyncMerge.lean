@@ -657,8 +657,8 @@ theorem identityOnlyModuleInspectionKeepsLegacySchema (columns : List Bool) :
   simp [importSchemaAllows]
 
 -- Compiled plans carry content columns but omit local installation fields.
--- The iOS importer supplies path, revision, and timestamps itself, so those
--- source-only columns are not a preflight requirement.
+-- An installation keeps its path, revision and timestamps itself, so those
+-- columns are not an import requirement.
 def planSourceUsable (contentColumns _localInstallColumns : Bool) : Bool :=
   contentColumns
 
@@ -1013,33 +1013,6 @@ theorem wrongKindOrDamagedRemoteCannotFallBack
     remoteSQLiteImportAllowed canonical compactHighlight schemaMatches .damaged = false := by
   constructor <;> rfl
 
--- ATTACH happens outside the write transaction; retiring old rows and copying
--- replacements happen inside it. `none` represents a failed source copy.
-def sqliteReplacementResult (installed : Nat) (replacement : Option Nat) : Nat :=
-  replacement.getD installed
-
-theorem failedSQLiteCopyKeepsInstalledRows (installed : Nat) :
-    sqliteReplacementResult installed none = installed := by
-  rfl
-
--- Read-only row copy and dictionary/book registry metadata now commit in the
--- same SQLite transaction. A metadata error rolls the copied rows back too.
-def sqliteCopyWithMetadata
-    (installed : Nat) (copied : Option Nat) (metadataOK : Bool) : Nat :=
-  if metadataOK then copied.getD installed else installed
-
-theorem failedMetadataSaveKeepsInstalledRows
-    (installed copied : Nat) :
-    sqliteCopyWithMetadata installed (some copied) false = installed := by
-  rfl
-
-def oldSQLiteReplacementResult (_installed : Nat) (replacement : Option Nat) : Nat :=
-  replacement.getD 0
-
-theorem earlySQLiteDeleteLosesRows :
-    oldSQLiteReplacementResult 1 none ≠ 1 := by
-  decide
-
 -- A payload header alone cannot authorize copying rows with another owner.
 -- The importer checks all present owner columns before any local replacement.
 def ownedSQLiteRows (expected : Nat) (owners : List Nat) : Bool :=
@@ -1099,18 +1072,8 @@ theorem foreignPersonalStudyRowCannotMerge
     personalStudyArchiveImport expected [expected, foreign] installed incoming = installed := by
   simp [personalStudyArchiveImport, ownedSQLiteReplacement, ownedSQLiteRows, different]
 
--- A plain INSERT fails on a foreign primary-key collision. SQLite and JSON
--- import paths both roll back the enclosing replacement transaction.
-def collisionSafeReplacement
-    (installed incoming : Nat) (foreignKeyCollision : Bool) : Nat :=
-  sqliteReplacementResult installed (if foreignKeyCollision then none else some incoming)
-
-theorem foreignImportKeyCollisionKeepsInstalled (installed incoming : Nat) :
-    collisionSafeReplacement installed incoming true = installed := by
-  rfl
-
--- Editable SQLite and JSON reconciliation now save metadata, merged entries,
--- conflict records, and the publication marker in one database transaction.
+-- Reconciling an editable module saves its metadata, merged entries and
+-- conflict records in one database transaction.
 structure EditableSyncState where
   revision : Nat
   rows : Nat

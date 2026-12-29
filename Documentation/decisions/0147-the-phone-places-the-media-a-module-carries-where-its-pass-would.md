@@ -14,16 +14,14 @@ by `LampModuleMediaPreparationTests`, the phone's by
 C4a taught `LampLibrary.installReporting(from:)` to take in a `.lamp` that
 carries its pictures and recordings in a `module_media` table: checked,
 staged, placed where sync would put them and never over anything, and the
-module stored without the table. The phone has no `LampLibrary`. It keeps a
-module's rows in its own database and its pictures in its cache folders
-(`ModuleMediaStorage`, built by core's `cacheFolders`), and keeps no module
-file. Its import (0143) read a picked file once and copied the rows, and
-ignored the table: the pictures never arrived, and with the library in use
-the phone published the picked bytes, table and all, so every device would
-download each picture twice, once inside a module it holds in memory.
+module stored without the table. The phone installs a picked module
+in the same library, but reads its pictures through `ModuleMediaStorage`:
+from its cache folders until sync claims the library, and from the library's
+own folders after. An install that left the pictures to the library could
+put them where the phone's reader and its pass don't look.
 
-The plan's P2: place the pictures on a hand import and a sync import, and
-publish the stripped bytes. The owner's decisions stand: a table on a kind
+The plan's P2: place the pictures where the phone looks, and store and
+publish the module without them. The owner's decisions stand: a table on a kind
 that places none is dropped and reported, never refused; a picture of that
 name already here is kept and reported; a malformed table refuses the file.
 
@@ -57,34 +55,33 @@ tables and report each file the same way:
 
 The library moves onto these (core-55), so there is one mapping. Core d46e519f; iOS f74a264.
 
-**The phone's import** (`ModuleSyncManager.importModule(fromDatabaseAt:)`,
-the one body under a hand import and a sync download) runs `prepare` on the
-unpacked module after ownership is checked, then:
+**The phone's import by hand** (`ModuleSyncManager.importModule(fromDatabaseAt:)`)
+runs `prepare` on the unpacked module after its kind, identity and ownership
+are checked, then does the following. Highlights carry no pictures and are
+merged into the library's by core instead.
 
 1. Places the files where its own sync pass would put the same files
-   (`LibrarySyncPass.localURL(forMedia:)`), asking the functions the pass
+   (core's `LampSyncLibrarySide`), asking the functions the pass
    asks: a book's with `installURL(forRemotePath:folders:otherModules:)` over
    `bookFolders`, `otherModules` being every ID held here as another kind
    (`moduleIDs(otherThan:)`); a commentary's with
    `installURL(forCommentaryRemotePath:ids:folders:)` over its own folders,
-   told apart from the commentaries here and those the library names, and
+   told apart from the other commentaries here, and
    not where its folder holds the name in another case
-   (`PhonePassLibrary.otherSpelling`), which the pass refuses
-   (`mediaNameTaken`) and the reader shows as neither. What it places is
-   then what the pass gathers and sends, as members.
-2. Copies the rows. The table is gone from the unpacked file by then, and the
-   phone's copy names only the tables it lands anyway.
-3. If the rows fail, removes what it placed (`removeIfStillHere`). Once they
-   are in, the pictures are theirs.
+   (`ModuleSyncManager.otherSpelling`), which could show the wrong picture. A
+   dictionary's go by the same rules as a commentary's. What it places is
+   then what the pass gathers, and may send, as members.
+2. Installs the module in the library (`installReporting`): the stripped
+   database packed again, or, for a module that carried no table, the picked
+   file byte for byte.
+3. If the install fails, removes what it placed (`removeIfStillHere`). Once
+   the module is in, the pictures are its own.
 
-The pictures go in before the rows, as on the Mac, so a pass starting
+The pictures go in before the module, as on the Mac, so a pass starting
 meanwhile never finds the module with only some of them.
 
-**A hand import publishes the module without its table**
-(`ModuleSyncManager.libraryCopy`): the stripped database packed again, or,
-for a module that carried none, the picked file byte for byte as before.
-The pictures go up from where they were placed, in the pass the publish
-schedules. The plan's invariant holds on the phone: a `.lamp` in the library
+The next pass weighs the library's file against the server's as it does any
+other, and gathers the pictures from where they were placed. The plan's invariant holds on the phone: a `.lamp` in the library
 never holds `module_media`.
 
 **The confirmation says what became of the media**
@@ -100,30 +97,10 @@ confirmation is marked and stays longer, so it is seen.
 **Free space**: the phone refuses an import that would leave it under 64 MiB
 free (`requireFreeSpace`), as the library does.
 
-## A module arriving by sync
-
-The phone places its pictures and takes in its rows, as above, but does not
-republish it stripped. It keeps no file for a read-only module (`heldWithoutAFile`
-in its pass), so it has nothing to send, and returning a digest of its own
-would only tell the pass it holds something it can't produce. The Mac, which
-keeps the file, republishes it stripped (D7, M1). The pictures the phone
-placed go up as members in its next pass either way. Until a Mac has passed,
-the server keeps the heavy file, and a new phone downloads it whole into
-memory (`LampSyncRemoteFile.data`), which the plan leaves as a follow-up.
-
 ## Left
 
-- **A cross-volume placement's rollback.** Where the staging folder is on
-  another volume than a picture's folder, `LampExclusivePlacement` copies the
-  file beside its place first, and `Placed` takes what is there after the
-  move, so a replacement in that instant would be taken for it. Fixing it
-  means the placement returning the identity of the copy it moved, a change
-  to core's placement API. On the phone the temporary folder and the cache
-  share a volume, and the library stages at its own root. The window between
-  `isStillHere` and the removal stays, as in the library's own rollback.
-
 - **A pass running while an import that then fails.** The pictures go in
-  before the rows, so a pass gathering in between may send some of them up
+  before the module, so a pass gathering in between may send some of them up
   as members, and rolling back the import removes only the files here. The
   server then holds pictures for a module that didn't go in, which the next
   import of it finds already there. The order is the plan's, so a pass never
@@ -141,4 +118,3 @@ memory (`LampSyncRemoteFile.data`), which the plan leaves as a follow-up.
   are the ones the owner reads there. A first draft counted pictures and
   recordings by the module's declared types; it went for "media files", so
   the two apps say the same.
-- **Republishing a sync download stripped from the phone.** Above.

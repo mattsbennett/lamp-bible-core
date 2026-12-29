@@ -6,8 +6,7 @@ import LampModuleKit
 /// its place among the book's sections, without its blocks.
 ///
 /// A link and a search hit name a section by its book and `sectionID`, never
-/// by the row's `id`, which the phone renames per module on import. So the
-/// section above it is named by its `sectionID` too.
+/// by the row's `id`, which a rebuild can change. So the section above it is named by its `sectionID` too.
 ///
 /// A section id is compared byte for byte, as SQLite and the compiler
 /// compare it: composed `é` and `e` with a combining accent are two ids in

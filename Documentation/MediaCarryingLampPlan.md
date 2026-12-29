@@ -24,6 +24,10 @@ test:
 - The table is stripped with foreign keys off, so a cascade cannot take
   other rows; a path's and digest's lengths are asked of SQLite before
   either is read; a book's web address is never carried.
+- The phone installs a picked module in core's library, with the pictures
+  placed first, and its next sync pass gathers both. The row copy, combined
+  database and publishing step the plan describes on the phone are gone
+  (0147).
 - The free-space check counts the media once and the rest of the module
   twice, and reads the larger of the volume's two capacities.
 - Section 3.3's step 4 ("apply the import's own limits") was not enough:

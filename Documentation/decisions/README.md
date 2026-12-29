@@ -38,7 +38,7 @@ The terms records use are defined in core's `GLOSSARY.md`.
 
 ## Index
 
-Records 0001–0017 come out of the scalability pass of 2026-11-24, and 0018–0024 from the context-sync question it raised,
+Records 0001–0017 (0014 has since gone) come out of the scalability pass of 2026-11-24, and 0018–0024 from the context-sync question it raised,
 (`../ScalabilityPlan.md`), which holds the measurements and the sequencing.
 0025 on comes out of the animation runtime pass of 2026-11-26
 (`../AnimationRuntimePlan.md`).
@@ -294,7 +294,7 @@ stripped) is the Mac's M1 of the media-carrying lamp plan, on core's C4a.
 of the media-carrying lamp plan, on the phone: core's checks, staging and
 placement made public for a caller with its own library
 (`LampModuleMedia.prepare` and `place`), each file placed where the phone's
-pass would put it, and a hand import published without its table.
+pass would put it, and the module installed in the library without its table.
 
 0148 (a module is unpacked a chunk at a time, file to file) and 0149 (a
 shared `.lamp` may carry its pictures, in `module_media`) are core's part of
@@ -501,3 +501,6 @@ sync alone waits for a server that looks empty.
 0218 (a picture edition is an ordinary installed module) covers why a
 downloaded dictionary's pictures sync, why its text stays when the app brings
 newer text, and why nothing records that it was downloaded.
+0219 (the phone refuses a change to a kind it hasn't moved) covers why a
+person's import, removal or highlight can be refused, and why the old library
+isn't used in its place.

@@ -42,10 +42,6 @@ changes no inputs.
 - `LampSyncFilePlan.Local.digest` is an input to decisions the Lean model covers
   (`Verification/SyncMerge.lean`). Feeding it a cached value would mean a value
   the model's assumptions no longer describe.
-- iOS already avoids the work where it can without weakening anything:
-  read-only module files are listed as `heldWithoutAFile` from the hash stored
-  at install (`LibrarySyncPass`), because a module file is immutable at its
-  path. That is the shape to copy if another kind qualifies.
 
 ## Rejected
 

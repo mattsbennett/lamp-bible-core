@@ -702,10 +702,10 @@ whose contents now agree.
 Until the phone has converted a kind, an unresolved conflict stays in its
 module database across restarts. No pass runs before then. Conversion moves
 each conflict into the library with its item, or saves it in Files if the
-item can't move. A hand import into an unconverted kind marks the module for
-publication if it kept a newer row from here
+item can't move. Settling a module's last conflict marks it for publication
 (`locallyKeptRowRequiresPublication`). The mark doesn't stop conversion, and
-core's first pass compares the module itself.
+core's first pass compares the module itself. An unconverted kind takes no
+module by hand.
 
 **Deletion ledgers.** Personal content, decks and workspace files keep one
 ledger shape: per item, the latest save and the latest deletion, merged by
@@ -933,18 +933,13 @@ The inspector also checks every present owner column against the module ID,
 so a matching header over foreign rows is refused
 (`foreignSQLiteOwnerKeepsInstalled`, `foreignPersonalStudyRowCannotMerge`).
 
-A module opened by hand on the phone goes into the library once its kind is
-converted. Until then the phone replaces a read-only module by retiring old
-rows and copying new ones inside one write transaction, with its registry
-metadata; a failed copy or metadata save keeps what was installed
-(`failedSQLiteCopyKeepsInstalledRows`, `failedMetadataSaveKeepsInstalledRows`).
-Copied child rows use plain `INSERT`, so a key belonging to another module
-fails and rolls back (`foreignImportKeyCollisionKeepsInstalled`). Editable note
-and writing reconciliation reads, merges and saves rows, conflicts and
-publication markers in one transaction
-(`failedEditableMergePreservesWholeState`). The phone imports SQLite modules
-only. Core compiles a translation in another format into a module first, and
-it takes the same path. All of this relies on SQLite's transactions.
+A module opened by hand on the phone goes into the library, as on the Mac. A
+kind that the phone hasn't converted refuses it. An editable notes or writing
+module is installed first and adopted after, its rows and conflicts in one
+transaction (`failedEditableMergePreservesWholeState`), which relies on
+SQLite's. One that can't be adopted stays an installed module. The phone
+imports SQLite modules only. Core compiles a translation in another format into
+a module first, and it takes the same path.
 
 ### Writing content and media
 
@@ -1204,7 +1199,7 @@ and writes a literal leading U+FEFF behind one so it survives reopening.
 | Shared preferences | `LampSharedPreferenceLedger`, `LampSyncPreferenceState` | `choosePreference`, `preferenceMerge` (conformance), `disputedPreferenceKeepsTheServersValue`, `firstMeetingKeepsTheServersValue`, `failedPreferencePublishKeepsEveryBase`, `publishedPreferenceUpdatesItsSource`, `publishedPreferenceKeepsAnotherSource` | UserDefaults persistence and each app's local preference mapping |
 | Phone settings merge | `LampSyncSettingsPlanner`, `LampSyncThreeWaySet`, `LampSyncThreeWayValue` | `mergeMembership`, `chooseWholeValue`, `chooseReading`, `baselessReading` (conformance), `chooseWithoutBase` | SQLite serialisation of the settings database |
 | Mac settings journal | macOS `LampSyncSettingsCommit`, `LampSyncBundleSettings` | `stageMacSettings`, `aSettingChangedDuringThePassIsNeverReverted`, `recoverMacSettings`, `pendingMacSettingsReplayCompletesPull`, `distinctMacSettingsEditBlocksReplay`, `mixedMacSettingsReplayToWholePlan` | Property-list write, UserDefaults flush and journal removal surviving interruption |
-| Module files and import | `LampSyncModuleFiles`, `LampSyncModuleFolder`, `LampPortableModuleInspector` | `selectedCandidateIndex`, `needsImportByToken`, `moduleFolderListing` (conformance), `supersededCanonicalCannotHideActiveLegacy`, `missingRemoteRevisionRequiresImport`, `canonicalModuleRequiresEmbeddedIdentity`, `foreignSQLiteOwnerKeepsInstalled`, `sqliteImportAllowed`, `sqliteReplacementResult`, `failedEditableMergePreservesWholeState` | SQLite execution and JSON decoding |
+| Module files and import | `LampSyncModuleFiles`, `LampSyncModuleFolder`, `LampPortableModuleInspector` | `selectedCandidateIndex`, `needsImportByToken`, `moduleFolderListing` (conformance), `supersededCanonicalCannotHideActiveLegacy`, `missingRemoteRevisionRequiresImport`, `canonicalModuleRequiresEmbeddedIdentity`, `foreignSQLiteOwnerKeepsInstalled`, `sqliteImportAllowed`, `failedEditableMergePreservesWholeState` | SQLite execution and JSON decoding |
 | Writing content and media | `LampPortableDevotionalContent`, `LampDevotionalMediaReference`, `LampPortableDevotionalMedia`, `LampSyncReferencedMedia`, `LampSyncDevotionalMedia`, `LampSyncPersonalExport` | `richDevotionalBlocksKeepTheirContent`, `unchangedRichDevotionalBlockIsExact`, `movedRichSectionKeepsIdentity`, `iosRichEditStoresRevisedBlocks`, `bracketedMarkdownWithoutBlockSchemaKeepsMarkdown`, `existingMediaMetadataIsPreserved`, `mediaBatchComplete` and `referencedMediaPhaseComplete` (conformance), `failedMediaTransferBlocksCompletion`, `publishedWritingRow`, `repeatsServerRows`, `macHighlightAllowsPublish` (conformance), `emptyMacHighlightSetMayBeSkipped` | Media has no merge base; local media files and SQLite rows are separate writes |
 | Phone provider switching | `LampSyncBackendTransition`, `LampSyncEngine`, local recovery record | `deferredBackendWipe`, `backendActivationOccurs`, `backendTransition` and `cancellableRunTrace` (conformance), `pendingBackendMarker`, `newBackendAt` | The switch spans user.db, the old module store and the library, with no transaction across them; sync is suspended until a failed rollback can be recovered |
 | Personal deletions (notes, writing, highlights, themes, sets) | `LampPersonalDeletionLedger`, `LampLibrary` ledger merge and apply, `LampSyncBundleLedgers` | `tombstoneDeletes` and `mergeTombstone` (conformance: `tombstone`, `tombstoneMerge`), `mergeTombstone_comm`, `mergeTombstone_assoc`, `mergeTombstone_idem`, `exchangedLedgersAgree`, `editAfterDeletionSurvives`, `equalTimeFavoursDeletion` | Device clocks are assumed comparable; the SQL upsert is the Swift `merged(with:)` rule |

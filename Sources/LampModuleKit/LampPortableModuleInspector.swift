@@ -140,7 +140,7 @@ public enum LampPortableModuleInspector {
         }
     }
 
-    /// `requireImportSchema` checks columns read by the iOS archive importer.
+    /// `requireImportSchema` checks the tables and columns of the kind's layouts.
     /// Identity-only callers can still inspect older files.
     public static func inspect(
         compressedData: Data,
@@ -304,9 +304,9 @@ public enum LampPortableModuleInspector {
     private static func validateImportSchema(
         in db: Database, tables: Set<String>, kind: LampModuleKind
     ) throws {
-        // The variants match the branches in iOS copySQLiteModuleRows. Only
-        // columns read by the chosen branch are required; legacy optional
-        // tables and columns remain optional.
+        // Each kind's variants are the layouts its modules have been written
+        // in. Only what every module of a layout has is required, so older
+        // optional tables and columns stay optional.
         func require(_ table: String, _ columns: [String]) throws {
             guard tables.contains(table) else {
                 throw InspectionError.missingImportSchema(table)
@@ -365,15 +365,12 @@ public enum LampPortableModuleInspector {
             try require("book_sections", bookSectionColumns)
 
         case .devotional:
-            // Archive imports reconcile through DevotionalEntry.fetchAll,
-            // whose nonoptional fields need these source columns. The old
-            // month_day/content copy branch is not used by that path.
+            // What this check asks of a writing. An install asks for more.
             try require("devotional_entries", [
                 "id", "module_id", "title", "content_json", "created"
             ])
 
         case .notes:
-            // Archive imports likewise decode NoteEntry before merging.
             try require("note_entries", [
                 "id", "module_id", "verse_id", "book", "chapter", "verse", "content"
             ])

@@ -35,25 +35,24 @@ A picked file is read once into a `ModuleDocument`
 (`ModuleSyncManager.readDocument(at:)`, off the main actor). The file is
 copied once into the document's temporary folder, as a plain file whatever a
 link pointed at, and that copy is all that is read after: a book's JSON is
-decoded and compiled from it, and a `.lamp` is unpacked, digested and
-published from it. A file changed in Files while the overwrite question is
-open can't be installed or published in place of the one asked about. A
+decoded and compiled from it, and a `.lamp` is unpacked and installed
+from it. A file changed in Files while the overwrite question is
+open can't be installed in place of the one asked about. A
 `.lamp`'s copy is streamed to a temporary database with core's
 `LampZlib.decompress(fileAt:to:maximumBytes:)` (C1), capped at the plan's
 6 GiB, and named by core's identity rules over that file,
 `LampPortableModuleInspector.inspect(databaseAt:)` (made public for this, core
 be7b114c), with the phone's table-based kind agreeing, so a file declaring a
-kind whose tables it lacks is refused before anything is replaced. Its
-digest is taken from the copy, streamed. The kind, the duplicate question and the import
-all read the document. A document waiting on "already installed, overwrite?"
+kind whose tables it lacks is refused before anything is replaced. The kind,
+the duplicate question and the import all read the document. A document waiting on "already installed, overwrite?"
 holds its unpacked database until the answer, and removes it when it is let
 go.
 
 - The ID is the one the contents give. A renamed file imports under it, is
-  asked about by it, and is published to the library as `<id>.lamp`, not
+  asked about by it, and is kept in the library as `<id>.lamp`, not
   under the name it arrived with.
-- Ownership is still checked (`validateOwnership`), but without a second
-  `quick_check`: the inspection ran one on the same file.
+- Ownership is still checked (`validateOwnership`), after an inspection of
+  the same file, whose `quick_check` it doesn't repeat.
 - A `.lamp` that does not unpack (`LampZlib.DecompressionError.invalidData`)
   is not a module's. The screen then tries it as a shared writing, which the
   phone writes as plain JSON or a ZIP under the same extension, as the
@@ -67,11 +66,9 @@ go.
   with `quick_check`, since core's inspection didn't finish.
 - One question at a time: a file read while another waits on "overwrite?"
   is let go with a message, rather than taking the question's place.
-- When the library syncs, the publish reads the copy, mapped, and never
-  unpacks it. P2 replaces this with the stripped bytes.
-
-The sync download path (`importRemoteModuleSnapshot`) is unchanged: its body
-is already in memory from the server, as the plan leaves it.
+- The module goes into core's library, without the pictures it carried
+  (0147), and the next sync pass takes it from there. A module that arrives
+  by sync goes through core's pass, not this.
 
 A document's folder is named `lamp-module-import-<UUID>`, which the launch
 sweep (`TemporaryFileSweeper`) removes, so a copy left by an import the app

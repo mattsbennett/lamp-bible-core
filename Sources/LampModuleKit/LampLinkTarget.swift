@@ -2,8 +2,7 @@ import Foundation
 
 /// A place in an installed module that a link names: by the module's kind
 /// and declared ID, and a passage, a unit, a section or an entry in it —
-/// never a stored row ID, which the phone renames on import and a rebuild
-/// renumbers (`Documentation/RichModulesPlan.md`, "Link address").
+/// never a stored row ID, which a rebuild renumbers (`Documentation/RichModulesPlan.md`, "Link address").
 ///
 /// A target carries `data.target` on a `link` annotation, or on a `scripture`
 /// annotation that also opens a passage: a reader that knows targets opens the

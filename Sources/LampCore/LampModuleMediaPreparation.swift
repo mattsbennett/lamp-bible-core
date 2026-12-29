@@ -6,9 +6,8 @@ import GRDB
 import LampModuleKit
 
 /// The steps of taking in a module's carried media (`LampModuleMedia`) for
-/// a caller that keeps its own library: the phone, which holds rows in its
-/// own database and pictures in its cache folders, rather than a
-/// `LampLibrary`. The checks, the staging, the strip and what each placement
+/// a caller that places the files itself: the phone, whose pictures are in its
+/// own cache folders until sync claims the library. The checks, the staging, the strip and what each placement
 /// is reported as are core's, so both apps refuse and accept the same
 /// tables and say the same of each file. Where each file goes is the
 /// caller's: the place its own sync pass would put the same file.

@@ -35,9 +35,9 @@ public struct LampModuleRecord: Equatable, Sendable {
         /// bundle records them, its rows' own `file_path` and `file_hash` say
         /// what the module was built from.
         case bundled(database: File)
-        /// Installed into a database the app keeps for every module it
-        /// holds, in the bundle's layout, as the phone keeps them: no `.lamp`
-        /// file of its own.
+        /// In one database with other modules, in the bundle's layout, with
+        /// no `.lamp` file of its own, as the phone's old store holds one it
+        /// hasn't moved.
         case shared(database: File)
     }
 

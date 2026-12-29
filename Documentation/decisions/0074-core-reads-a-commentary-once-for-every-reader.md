@@ -109,7 +109,8 @@ id or an anchor at all.
   gives a module's front-matter books, a book's sections without blocks, one
   section with them, and its media, each scoped to the module and reading
   a file from before step 4 as none. A section names its parent by the
-  parent's section id, never by the row id the phone renames. 6.6's
+  parent's section id, never by the row id, which a rebuild can
+  change. 6.6's
   `LampModuleSearch.commentaryFrontMatter` searches the sections by their
   index, or in Swift with accents folded where the index can't answer: each
   term in the title or the text, and a quoted phrase whole within one of

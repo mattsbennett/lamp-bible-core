@@ -568,7 +568,8 @@ collection, and not before.
   notes and highlights. Held by
   `testNotesAndHighlightsAreCountedForTheirOwnCollection`.
 - ~~**3d. Drop and rebuild FTS around bulk imports**~~ **done**,
-  `decisions/0014`. A full Bible's 31 000 verses are **918–936 ms** with the
+  and since gone: the phone installs a module's own file in core's library,
+  so no import copies a module's rows into a shared index. A full Bible's 31 000 verses are **918–936 ms** with the
   index's per-row triggers attached against about **380 ms** without them,
   plus a rebuild of 23–280 ms depending on what is installed. All three
   triggers drop, not just the insert one — leaving the update trigger live

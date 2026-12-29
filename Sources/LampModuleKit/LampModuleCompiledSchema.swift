@@ -1,7 +1,7 @@
 import Foundation
 
-/// One table of a compiled module, as a client that copies it column by
-/// column has to handle it.
+/// One table of a compiled module, as code that copies it column by column
+/// has to handle it.
 public struct LampModuleTableShape: Sendable, Equatable {
     public let table: String
 
@@ -11,20 +11,15 @@ public struct LampModuleTableShape: Sendable, Equatable {
     /// Columns added after the format was in use, which a module built by an
     /// older Lamp will not have. Copy one only where the source carries it
     /// and the destination can hold it, and never require one, or an older
-    /// module stops importing. The iPhone's `copyCompiled` does that for
-    /// every kind declared here.
+    /// module can't be copied.
     public let mayBeAbsent: [String]
 
     /// Columns the compiler leaves NULL when the author supplies only what
     /// the published schema requires.
     ///
-    /// **A client's own column must allow NULL.** This is the quiz bug: the
-    /// iPhone declared `quiz_modules.questions_per_reading` NOT NULL DEFAULT
-    /// 0 and copied the column explicitly, and SQLite does not apply a
-    /// DEFAULT to an explicitly inserted NULL, so a quiz whose author left
-    /// `questionsPerReading` out rolled the whole import back — on a module
-    /// the Mac installs without complaint, because the Mac copies the file
-    /// and never names a column.
+    /// **A table it is copied into must allow NULL.** SQLite does not apply a
+    /// DEFAULT to an explicitly inserted NULL, so a NOT NULL DEFAULT 0 column
+    /// refuses a module whose author left the field out.
     public let mayBeNull: [String]
 
     /// Whether a module built by an older Lamp may lack the whole table, as
@@ -46,16 +41,10 @@ public struct LampModuleTableShape: Sendable, Equatable {
 /// What a compiled module holds, declared per kind, so the two apps stop
 /// describing the same shape by hand in three places.
 ///
-/// **Why this exists.** A module's shape is written by the compilers in this
-/// module, and read by two importers that could not be less alike: the Mac
-/// writes the whole decompressed archive into its library and never names a
-/// column, so a new column reaches it for free; the iPhone copies rows into
-/// one combined database through SQL that names every column, so a new
-/// column reaches it only if someone edits that SQL. Nothing tied the two
-/// together, and a Codex review of the interfaces against both import paths
-/// (2026-11-11) found a column dropped on the phone, a NULL that failed an
-/// import outright, and two fields a whitelist discarded before either app
-/// saw them.
+/// **Why this exists.** The library keeps a module's own database whole, so a
+/// new column reaches it for free. The phone also rebuilds a module from the
+/// rows of its old store as it moves into the library (`ModuleRebuild`), where a
+/// column nobody names is dropped. It takes its tables from here.
 ///
 /// Sharing a list was not enough on its own — `bookModuleColumns` was shared
 /// and went stale anyway, because nothing checked it against the compiler
@@ -66,9 +55,8 @@ public struct LampModuleTableShape: Sendable, Equatable {
 /// going quietly missing on one app.
 ///
 /// **Not declared here:**
-/// - `notes` and `devotional`, whose import reconciles through typed records
-///   (`NoteEntry`, `DevotionalEntry`) decoded by name rather than copying
-///   columns. Add them if that ever changes.
+/// - `notes` and `devotional`, whose rows are merged item by item, never
+///   copied as columns.
 /// - `search_words` and `search_word_lists`, which each client builds for
 ///   itself from the text it holds; copying a source's would describe
 ///   another database's indexes.
