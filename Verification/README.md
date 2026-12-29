@@ -700,12 +700,13 @@ the pair alone. The sweep still removes unreadable copies, missing rows and pair
 whose contents now agree.
 
 Until the phone has converted a kind, an unresolved conflict stays in its
-module database across restarts. No pass runs before then. Conversion moves
-each conflict into the library with its item, or saves it in Files if the
-item can't move. Settling a module's last conflict marks it for publication
+module database across restarts, and the app doesn't offer it. No pass runs
+before then. Conversion moves each conflict into the library with its item, or
+saves it in Files if the item can't move. A module whose last conflict was
+settled in the module database is marked for publication
 (`locallyKeptRowRequiresPublication`). The mark doesn't stop conversion, and
 core's first pass compares the module itself. An unconverted kind takes no
-module by hand.
+module by hand, and highlights, notes and writing take no save.
 
 **Deletion ledgers.** Personal content, decks and workspace files keep one
 ledger shape: per item, the latest save and the latest deletion, merged by

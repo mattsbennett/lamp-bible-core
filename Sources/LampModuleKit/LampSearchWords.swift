@@ -9,8 +9,7 @@ import GRDB
 /// list answers in a few milliseconds, and costs about 1.5 MB beside one.
 ///
 /// Each list is stamped with its index as it was when made. An index written
-/// since, as the phone's are when a module is installed or a note edited,
-/// has no list until one is made again, and a search reads the text.
+/// since has no list until one is made again, and a search reads the text.
 ///
 /// A list is kept in its index's own database, or, for a file that mustn't
 /// be written, as a Mac library's synced module files mustn't, in another

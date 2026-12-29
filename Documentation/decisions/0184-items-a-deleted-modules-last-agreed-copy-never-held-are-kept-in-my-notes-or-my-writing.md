@@ -66,9 +66,7 @@ agreed copy does not hold as it is now.
   is gone or the reader erases that kind of data. Dismissing the notice
   leaves the link in place.
 - An open editor saves into the rescued copy if the rescued copy's
-  save second is unchanged and the editor held the version rescued. The
-  iPhone's note editor can't say which version it held, so there the
-  unchanged second is enough
+  save second is unchanged and the editor held the version rescued
   ([0204](0204-an-automatic-note-save-is-checked.md)).
   A personal note replaces what the rescue appended by starting from
   the My Notes text and attachments held before the append. Otherwise
@@ -82,5 +80,5 @@ agreed copy does not hold as it is now.
   while the My Notes note is unchanged. Drafts from two modules on one
   verse, recovered in turn, each append.
 - When two note panes on the same module verse recover in turn, the
-  later draft replaces the earlier one if it was told of it, or can't say.
+  later draft replaces the earlier one if it was told of it.
   Otherwise both are kept.

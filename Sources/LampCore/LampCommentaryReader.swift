@@ -245,8 +245,8 @@ public enum LampCommentaryReader {
     /// which the importer does not require, 3 s for one chapter of NIC
     /// (found by Codex). Recorded edge: such a file still scans the table
     /// once a batch, about 681,000 instructions for a 151-unit page of NIC
-    /// (measured by Codex). Every volume core compiles has the index, and so
-    /// does the phone's shared database, so only an archive built elsewhere
+    /// (measured by Codex). Every volume core compiles has the index, so
+    /// only an archive built elsewhere
     /// without it is slow, and slow is all it is.
     private static func parents(
         among ids: [String], in db: Database, module: Module, scoped: Bool
@@ -266,7 +266,7 @@ public enum LampCommentaryReader {
 
     /// Which of `count` ids are parents, the module given last where
     /// `scoped`. The module filters the rows `parent_id`'s index finds and is
-    /// never itself the index read: on the phone's shared database, with an
+    /// never itself the index read: in a database of many modules, with an
     /// index on each and no `ANALYZE`, SQLite took `module_id`'s and visited
     /// every row of the module, 361,000 instructions for a 200-unit page
     /// (found by Codex).

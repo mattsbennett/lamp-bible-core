@@ -109,7 +109,7 @@ public struct LampNotesAndHighlights: Equatable, Sendable {
         }
     }
 
-    /// Reads a user database (personal_notes), the phone's shared database
+    /// Reads a user database (personal_notes), a database of many modules
     /// (note_entries), or one installed file. Supply the archive's identity
     /// separately because a highlight set's ID need not be its module's ID.
     /// A page holds at most 500 items. Call resolvingHighlights on the merged

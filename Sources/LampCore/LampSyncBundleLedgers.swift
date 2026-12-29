@@ -18,8 +18,7 @@ import LampModuleKit
 /// `update`'s read-merge-retry.
 ///
 /// Applying a ledger to a `LampLibrary`, and reading that library's back
-/// out, is the extension below; the phone does the same with its own
-/// database. Applying comes before the pass gathers what the library holds,
+/// out, is the extension below. Applying comes before the pass gathers what the library holds,
 /// or the client republishes what it was told was deleted.
 public enum LampSyncBundleLedgers {
     /// The bundle's record of deleted notes, writings and highlights, or nil

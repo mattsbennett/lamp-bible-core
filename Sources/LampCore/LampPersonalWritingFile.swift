@@ -130,14 +130,11 @@ public enum LampPersonalWritingFile {
     /// model of a writing. `LampDevotional` cannot carry everything this
     /// file holds — it flattens the summary and footnotes to plain strings,
     /// has no series id of its own, and knows nothing of `related_ids`,
-    /// `subscription_id` or `is_read_only`. Writing the phone's writings
-    /// through it would lose all of that between the reader's own iPhone
-    /// and iPad, which sync through this same file. ios-56 caught that
-    /// before adopting it.
+    /// `subscription_id` or `is_read_only`.
     ///
-    /// So each app maps its own record to a row: the Mac from
-    /// `LampDevotional`, exactly as it wrote before, and the phone from
-    /// what it holds, losing nothing.
+    /// A library writes its rows from `LampDevotional`, without those. The
+    /// phone maps what its old store held to a row, and turns that into a
+    /// `LampDevotional` as it moves. It says which fields the library drops.
     public struct Row: Equatable, Sendable {
         public var id: String
         public var moduleID: String
@@ -301,8 +298,7 @@ public enum LampPersonalWritingFile {
     /// reader's own has no separate id for its series — `LampDevotional`
     /// carries a name and an order and nothing else. It round-trips, which
     /// is what matters here, but a reader of this file should not take that
-    /// column for an identifier it can resolve elsewhere. The phone, whose
-    /// writings do have one, maps its own row and keeps it.
+    /// column for an identifier it can resolve elsewhere.
     public static func row(
         for writing: LampDevotional,
         moduleID: String = LampPersonalModule.writing.id,

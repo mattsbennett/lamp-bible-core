@@ -42,10 +42,9 @@ public struct LampSearchedPlan: Hashable, Sendable {
     }
 }
 
-/// Searches over module databases, whichever app holds them and however. The
-/// Mac's library keeps each module in a file of its own, and the bundled ones
-/// together; the phone keeps every module it installs in one database, with a
-/// `module_id` on each row. Each app chooses the databases and the modules in
+/// Searches over module databases, whichever app holds them. A library keeps
+/// each installed module in a file of its own, and the bundled ones are
+/// together in one, with a `module_id` on each row. Each app chooses the databases and the modules in
 /// them; what matches, which rows come first and how a result reads are
 /// decided here, once for both.
 public enum LampModuleSearch {
@@ -994,7 +993,7 @@ public enum LampModuleSearch {
         let source: String
         let order: String
         if usesIndex {
-            // The phone's index keeps its own copy, keyed by id; an index
+            // An index with an id keeps its own copy, keyed by it; an index
             // over the table's content is keyed by rowid.
             let key = ftsColumns.contains("id") ? "devotional_entries_fts.id = d.id" : "devotional_entries_fts.rowid = d.rowid"
             // Its id isn't text to rank by.
@@ -1085,7 +1084,7 @@ public enum LampModuleSearch {
         let kept = Array(found.prefix(limit))
         var together: Set<Int64> = []
         if usesIndex, ftsColumns.contains("id"), let phrase = query.phraseFTS5Query, !kept.isEmpty {
-            // The phone's index numbers its own rows: ask it by id.
+            // An index with an id numbers its own rows: ask it by id.
             let rowids = Dictionary(kept.map { ($0.entryID, $0.rowid) }, uniquingKeysWith: { first, _ in first })
             var phraseArguments: StatementArguments = [phrase]
             phraseArguments += StatementArguments(kept.map(\.entryID))

@@ -104,8 +104,8 @@ public struct LampModuleSearchRequest: Sendable {
 
 /// A database core searches for articles, commentary, books, notes,
 /// writing and quizzes, the modules of one kind in it, and how to
-/// read it. The Mac keeps a module in a file of its own and the bundled ones
-/// together; the phone keeps every module it installs in one database.
+/// read it. An installed module has a file of its own, and the bundled ones
+/// are together in one.
 public struct LampModuleSearchDatabase {
     /// Names the database to the app, as its results are made from it.
     public let id: String

@@ -5,8 +5,7 @@ import LampModuleKit
 /// The deletion ledger as a table, `personal_sync_ledger`: reading an item's
 /// entry, recording a save or a deletion of it, and the whole of a save of an
 /// item a device holds, inside the caller's transaction. Public because the
-/// phone keeps the same table, and its writings in a table of the same shape,
-/// in its own database, and saves into them the same way.
+/// phone's old store has the same table, which its move into the library reads.
 public enum LampPersonalLedgerStore {
     /// The item's entry, if the ledger has one.
     public static func entry(

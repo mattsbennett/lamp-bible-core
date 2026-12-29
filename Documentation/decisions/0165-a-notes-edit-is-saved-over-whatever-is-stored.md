@@ -22,7 +22,9 @@ own, which a note can't.
 
 The Mac now keeps a note's draft, so the save it makes by itself when a tab
 or window closes is checked ([0204](0204-an-automatic-note-save-is-checked.md)).
-Every other save of a note still works as described here.
+The iPhone won't move a note onto one its editor didn't show there, or delete
+one that changed after the editor read it, and it joins edits made in two of its
+own panes. Every other save of a note still works as described here.
 
 ## Considered options
 

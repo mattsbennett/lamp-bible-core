@@ -32,7 +32,7 @@ what it does and why, and take it out once it is mended.
 - Watch: `NotesAtCloseTests/theMeasuredNoteKeepsItsTab`, line 477
 
 ## iPhone and iPad
-- `testEditorServesOnlyRegisteredPicturesFromUnclaimedDocuments`
+- `testEditorServesOnlyRegisteredPictures`
 - `StrongsIndexTests/testTheAppsIndexIsBuiltAtLaunchAndMakesASearchALookup` (0.2 s limit, under load)
 - `NoteEditorPageTests/testAPageWhoseProcessEndsAnswersEveryRequestOnce` (10 s limit, under load: the page's process once took 11.9 s to launch)
 - iPad: `testALinkToAnOpenWritingGoesBackToItAsItWasLeft`

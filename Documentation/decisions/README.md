@@ -502,5 +502,5 @@ sync alone waits for a server that looks empty.
 downloaded dictionary's pictures sync, why its text stays when the app brings
 newer text, and why nothing records that it was downloaded.
 0219 (the phone refuses a change to a kind it hasn't moved) covers why a
-person's import, removal or highlight can be refused, and why the old library
-isn't used in its place.
+person's import, removal or save can be refused, and why the old library isn't
+used in its place.

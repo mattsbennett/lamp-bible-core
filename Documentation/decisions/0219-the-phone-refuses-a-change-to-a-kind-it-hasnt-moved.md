@@ -7,8 +7,9 @@ so every feature had two paths, and the old one was rarely run.
 
 A waiting kind now refuses an import or a removal by hand before anything is
 placed. Lamp says to close it and open it again, which tries the move once
-more. Highlights go further: they are read and saved only in the library, so
-until they have moved, none are shown and a new mark is refused.
+more. Highlights, notes and writing go further: they are read, searched and
+saved only in the library. Until one of them has moved, none of it is shown, no
+editor opens on it and a save is refused.
 
 ## Considered options
 
@@ -22,5 +23,5 @@ until they have moved, none are shown and a new mark is refused.
 A person's own save can be refused, which Lamp avoids elsewhere. The rows
 already in the old store aren't touched, and wait for the next opening.
 
-Notes and writing refuse imports and removals of their modules too, but until
-they have moved, their other saves still go to the old store.
+If an editor already holds words when its save is refused, Lamp keeps them on
+the page and says to copy them before closing it.
