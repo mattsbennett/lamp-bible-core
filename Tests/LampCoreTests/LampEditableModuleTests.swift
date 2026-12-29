@@ -581,6 +581,32 @@ struct LampEditableModuleTests {
         #expect(try await library.verseNotes(reference: verse + 1).map(\.content) == ["Legacy"])
     }
 
+    /// Notes share one table keyed by ID, and a legacy My Notes ID can be
+    /// spelled like another module's key.
+    @Test func aNoteNeverReplacesAnotherModulesNote() async throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let library = self.library
+        try await studyAndMine(library)
+        let refusal = LampLibraryError.invalidPersonalContent("This note belongs to another module.")
+
+        await #expect(throws: refusal) {
+            try await library.plantVerseNote(LampVerseNote(id: "study:1001001", reference: verse, content: "Over"))
+        }
+        #expect(try await library.verseNotes(reference: verse, moduleID: "study").map(\.content) == ["Study"])
+
+        try await library.plantVerseNote(LampVerseNote(id: "study:1001002", reference: verse + 1, content: "Legacy"))
+        for keepsTime in [false, true] {
+            await #expect(throws: refusal) {
+                try await library.saveVerseNote(
+                    LampVerseNote(id: "study:1001002", moduleID: "study", reference: verse + 1, content: "Over"),
+                    preserveLastModified: keepsTime
+                )
+            }
+        }
+        #expect(try await library.verseNotes(reference: verse + 1).map(\.content) == ["Legacy"])
+        #expect(try await library.verseNotes(reference: verse + 1, moduleID: "study").isEmpty)
+    }
+
     @Test func anEarlyClockStillAdvancesTheRename() async throws {
         defer { try? FileManager.default.removeItem(at: root) }
         let library = self.library
