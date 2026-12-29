@@ -20,8 +20,12 @@ editor opens on it and a save is refused.
 
 ## Consequences
 
-A person's own save can be refused, which Lamp avoids elsewhere. The rows
-already in the old store aren't touched, and wait for the next opening.
+A person's own save can be refused, which Lamp avoids elsewhere.
+
+By then the old store has nothing of the kind. Lamp doesn't open while it has,
+unless the person chooses to open without it, and then its rows go to Set Aside
+first. So the open app never looks in the old store for a module, and a row
+there holds no ID.
 
 If an editor already holds words when its save is refused, Lamp keeps them on
 the page and says to copy them before closing it.
