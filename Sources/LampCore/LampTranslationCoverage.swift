@@ -54,7 +54,7 @@ public enum LampTranslationCoverage {
         // The several-translation layout first: the bundle also has a
         // `books` table, the canonical list, which counts no chapters.
         if tables.contains("translation_books"), let translationID {
-            return counts(try Row.fetchAll(
+            return try counts(try Row.fetchAll(
                 db,
                 sql: "SELECT book_number AS book, chapter_count FROM translation_books WHERE translation_id = ?",
                 arguments: [try listedID(translationID, in: db)]
@@ -62,7 +62,7 @@ public enum LampTranslationCoverage {
         }
         if tables.contains("books"),
            try LampModuleText.columnNames(in: db, table: "books").contains("chapter_count") {
-            return counts(try Row.fetchAll(db, sql: "SELECT id AS book, chapter_count FROM books"))
+            return try counts(try Row.fetchAll(db, sql: "SELECT id AS book, chapter_count FROM books"))
         }
         return [:]
     }
@@ -145,10 +145,12 @@ public enum LampTranslationCoverage {
             ?? having.first
     }
 
-    private static func counts(_ rows: [Row]) -> [Int: Int] {
+    private static func counts(_ rows: [Row]) throws -> [Int: Int] {
         var counts: [Int: Int] = [:]
         for row in rows {
-            counts[row["book"]] = row["chapter_count"] ?? 0
+            // The readers need the number too, so a file without one is refused.
+            guard let book: Int = row["book"] else { throw LampLibraryError.unsupportedModuleSchema }
+            counts[book] = row["chapter_count"] ?? 0
         }
         return counts
     }

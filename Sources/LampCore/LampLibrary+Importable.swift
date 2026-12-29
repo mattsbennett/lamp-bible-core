@@ -81,6 +81,8 @@ extension LampLibrary {
         // Bump LampSyncModuleRefusals.rules if schema checks change what sync refuses.
         let table: String
         let required: [String]
+        // What the readers decode as a plain value, so never NULL.
+        let filled: [String]
         switch module.kind {
         case .notes:
             // The notes compiler omits media_json when there is no media.
@@ -89,6 +91,7 @@ extension LampLibrary {
                 "id", "module_id", "verse_id", "book", "chapter", "verse", "title", "content",
                 "verse_refs_json", "footnotes_json", "last_modified", "search_text"
             ]
+            filled = ["id", "module_id", "verse_id", "content"]
         case .devotional:
             table = "devotional_entries"
             required = [
@@ -96,6 +99,7 @@ extension LampLibrary {
                 "series_name", "series_order", "key_scriptures_json", "summary_json",
                 "content_json", "footnotes_json", "created", "last_modified", "search_text"
             ]
+            filled = ["id", "title", "content_json"]
         default:
             return
         }
@@ -127,6 +131,11 @@ extension LampLibrary {
             guard isRowIDTable,
                   !declared.contains(where: { aliases.contains(($0["name"] as String).lowercased()) }) else {
                 throw LampPortableModuleInspector.InspectionError.missingImportSchema("\(table).rowid")
+            }
+            if let empty = try filled.first(where: {
+                try Bool.fetchOne(db, sql: "SELECT EXISTS(SELECT 1 FROM \(table) WHERE \($0) IS NULL)") == true
+            }) {
+                throw LampPortableModuleInspector.InspectionError.missingImportSchema("\(table).\(empty)")
             }
         }
     }

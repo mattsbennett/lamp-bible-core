@@ -865,9 +865,9 @@ public enum LampModuleSearch {
                 if snippets { shown = texts.shown }
             }
             let moduleID: String = sharesDatabase ? row["module_id"] : modules[0].id
-            let reference: Int = row["verse_id"]
+            let reference: Int = row["verse_id"], entryID: String = row["id"] ?? ""
             found.append((row["note_rowid"], LampModuleSearchResult(
-                id: "notes:\(moduleID):\(row["id"] as String)",
+                id: "notes:\(moduleID):\(entryID)",
                 kind: .notes, moduleID: moduleID, moduleName: names[LampExactID(moduleID)] ?? moduleID,
                 title: title?.isEmpty == false
                     ? title! : LampBibleReferenceFormatter.describeRange(from: reference, to: reference),
@@ -1037,7 +1037,8 @@ public enum LampModuleSearch {
             let tags = (row["tags"] as String?)?.split(separator: ",")
                 .map { $0.trimmingCharacters(in: .whitespaces) } ?? []
             guard criteria.matches(date: row["date"], tags: tags, category: row["category"]) else { continue }
-            let title: String = row["title"]
+            // An older install can hold a row without these.
+            let entryID: String = row["id"] ?? "", title: String = row["title"] ?? "Untitled"
             let subtitle: String? = row["subtitle"]
             let author: String? = row["author"]
             var holdsPhrase = false
@@ -1055,9 +1056,9 @@ public enum LampModuleSearch {
             let scriptures = LampModuleText.scriptureLinks(fromJSONString: row["key_scriptures_json"])
             found.append(Found(
                 rowid: row["devotional_rowid"],
-                entryID: row["id"],
+                entryID: entryID,
                 result: LampModuleSearchResult(
-                    id: "devotional:\(moduleID):\(row["id"] as String)",
+                    id: "devotional:\(moduleID):\(entryID)",
                     kind: .devotional, moduleID: moduleID, moduleName: names[LampExactID(moduleID)] ?? moduleID,
                     title: title, subtitle: subtitle ?? author,
                     snippet: rankingSnippet(for: query),
@@ -1118,7 +1119,7 @@ public enum LampModuleSearch {
             let entry = String(result.id.dropFirst("devotional:\(result.moduleID):".count))
             let arguments: StatementArguments = byModule ? [entry, result.moduleID] : [entry]
             guard let row = try Row.fetchOne(db, sql: sql, arguments: arguments) else { return result }
-            let contentJSON: String = row["content_json"]
+            let contentJSON: String = row["content_json"] ?? ""
             let summary = LampModuleText.plainText(fromJSONString: row["summary_json"])
             let content = LampPortableDevotionalContent.plainText(from: contentJSON) ?? contentJSON
             let text = summary.flatMap { query.matches($0) ? $0 : nil } ?? content

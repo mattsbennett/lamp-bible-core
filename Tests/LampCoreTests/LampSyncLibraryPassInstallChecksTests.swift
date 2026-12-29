@@ -939,8 +939,15 @@ struct LampSyncLibraryPassInstallChecksTests {
     func anUnrepresentableEntryKeepsItsArchive(_ fixture: SyncModuleFixture, sql: String) async throws {
         let client = try Client()
         defer { client.remove() }
-        let file = try archive(fixture, in: client.root, changing: sql)
-        try await client.library.install(from: file)
+        let archive = try Data(contentsOf: archive(fixture, in: client.root, changing: sql))
+        // An install refuses some of these now. One made before it did is
+        // still in the library.
+        try await client.library.install(from: fixture.file(in: client.root, content: "Daybreak"))
+        for (folder, contents) in [("Modules", archive), ("Databases", try LampZlib.decompress(archive))] {
+            let url = client.library.rootURL.appendingPathComponent(folder)
+            let name = try #require(try FileManager.default.contentsOfDirectory(atPath: url.path).first)
+            try contents.write(to: url.appendingPathComponent(name))
+        }
         let result = try await client.library.makeInstalledModulesEditable()
         guard case .leftInstalled(.unreadable) = result.first?.verdict else {
             Issue.record("An entry would be lost or given a new ID")

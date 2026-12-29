@@ -172,7 +172,7 @@ public struct LampNotesAndHighlights: Equatable, Sendable {
         let owner = module == nil ? "n.module_id" : "?"
         if let module { arguments += [module.id] }
         db.add(function: Self.noteTitle)
-        let prose = "COALESCE(lampNoteTitle(\(title)) || char(10), '') || n.content"
+        let prose = "COALESCE(lampNoteTitle(\(title)) || char(10), '') || COALESCE(n.content, '')"
         let excerpt: String
         if needle.isEmpty {
             excerpt = "substr(\(prose), 1, 320)"
@@ -289,7 +289,7 @@ public struct LampNotesAndHighlights: Equatable, Sendable {
             let cursor = Cursor(rank: row["date_rank"], reference: reference, id: id)
             items.append(Item(
                 cursor: cursor, endReference: note ? max(reference, row["last_ref"] ?? reference) : reference,
-                moduleID: note ? owner : row["publication"] ?? owner, moduleName: row["name"],
+                moduleID: note ? owner : row["publication"] ?? owner, moduleName: row["name"] ?? owner,
                 setID: note ? nil : row["set_id"],
                 translationID: note ? nil : row["translation_id"], color: note ? nil : row["color"],
                 lastModified: changed.map { Date(timeIntervalSince1970: Double($0) / 1000) },

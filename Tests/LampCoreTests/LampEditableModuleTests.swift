@@ -1590,6 +1590,7 @@ struct LampEditableModuleTests {
             "LampVerseSearch": ["index", "table"], "LampModuleSearch": ["source", "index"],
             "LampModuleMedia": ["tablename"], "LampModuleMediaPreparation": ["tablename"],
             "LampModuleMediaExport": ["tablename"], "LampPortableModuleInspector": ["table"],
+            "LampLibrary+Importable": ["table"],
             "LampModuleCompiler": ["table"], "LampSearchWords": ["table"], "LampWebDAVCompatibility": ["table"]
         ]
         let tables = try NSRegularExpression(pattern: #"\b(?:from|join|into|update) \\\(([^)]*)\)"#)

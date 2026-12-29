@@ -11470,8 +11470,21 @@ public actor LampLibrary {
         }
     }
 
+    /// Refuses a file for a row its readers can't decode. GRDB stops the
+    /// app on a NULL read as a plain value. Merging the other rows would
+    /// publish the collection without this one.
+    private nonisolated static func requireValues(_ row: Row, text: [String], numbers: [String] = []) throws {
+        func value(_ column: String) -> DatabaseValue { (row[column] as DatabaseValue?) ?? .null }
+        guard text.allSatisfy({ String.fromDatabaseValue(value($0)) != nil }),
+              numbers.allSatisfy({ Int.fromDatabaseValue(value($0)) != nil })
+        else { throw LampLibraryError.unsupportedModuleSchema }
+    }
+
     private func archivedNotes(
-        _ db: Database, databaseURL: URL, moduleID: String, accepting: (Row) throws -> Bool = { _ in true }
+        _ db: Database, databaseURL: URL, moduleID: String, accepting: (Row) throws -> Bool = { row in
+            try requireValues(row, text: ["id", "module_id", "content"], numbers: ["verse_id"])
+            return true
+        }
     ) throws -> (notes: [LampVerseNote], carriesMedia: Bool) {
         try LampPortableModuleInspector.validateOwnership(
             databaseURL: databaseURL,
@@ -11542,6 +11555,10 @@ public actor LampLibrary {
                         }
                     }
                 }
+                // No range holds a NULL, so the read below would leave the
+                // mark out rather than refuse the file.
+                guard try Bool.fetchOne(db, sql: "SELECT EXISTS(SELECT 1 FROM highlights WHERE ref IS NULL)") == false
+                else { throw LampLibraryError.unsupportedModuleSchema }
                 let highlights = try readModuleHighlights(
                     in: db,
                     // Sync needs even the keys the importer will refuse.
@@ -11562,6 +11579,10 @@ public actor LampLibrary {
                         description: row["description"], created: row["created"], lastModified: row["last_modified"]
                     )
                 }
+                func importedTheme(_ row: Row) throws -> LampHighlightTheme? {
+                    try Self.requireValues(row, text: ["set_id", "color", "name"], numbers: ["style"])
+                    return makeHighlightTheme(row)
+                }
                 let themes: [LampHighlightTheme]
                 if tables.contains("highlight_themes") {
                     let themeColumns = try columnNames(in: db, table: "highlight_themes")
@@ -11569,7 +11590,7 @@ public actor LampLibrary {
                         themes = try Row.fetchAll(db, sql: """
                             SELECT set_id, color, style, name, description
                             FROM highlight_themes ORDER BY set_id, name, color, style
-                            """).compactMap(makeHighlightTheme)
+                            """).compactMap(importedTheme)
                     } else {
                         // The set's own id, as the highlights take it — not
                         // the module's. They were the same string until a
@@ -11581,7 +11602,7 @@ public actor LampLibrary {
                         themes = try Row.fetchAll(db, sql: """
                             SELECT ? AS set_id, color, style, name, description
                             FROM highlight_themes ORDER BY name, color, style
-                            """, arguments: [setID ?? moduleID]).compactMap(makeHighlightTheme)
+                            """, arguments: [setID ?? moduleID]).compactMap(importedTheme)
                     }
                 } else {
                     themes = []
@@ -13540,12 +13561,14 @@ public actor LampLibrary {
             .flatMap { try? JSONDecoder().decode([Int].self, from: $0) } ?? []
         let modifiedTimestamp: Int? = row["last_modified"]
         let footnotesJSON: String? = row["footnotes_json"]
+        // As for a writing's row below: an older install can lack these.
+        let id: String? = row["id"], content: String? = row["content"]
         return LampVerseNote(
-            id: row["id"],
+            id: id ?? "",
             moduleID: row["module_id"],
             reference: row["verse_id"],
             title: row["title"],
-            content: row["content"],
+            content: content ?? "",
             verseReferences: references,
             footnotes: Self.verseFootnotes(from: footnotesJSON),
             mediaJSON: row.hasColumn("media_json") ? row["media_json"] : nil,
@@ -13560,7 +13583,10 @@ public actor LampLibrary {
     private func makeModuleDevotional(
         _ row: Row, module: LampInstalledModule, columns: Set<String>
     ) -> LampDevotional {
-        let contentJSON: String = row["content_json"]
+        // An install refuses a row without these now. One made before it
+        // did can hold such a row, and sync reads it too.
+        let id: String? = row["id"], title: String? = row["title"], storedContent: String? = row["content_json"]
+        let contentJSON = storedContent ?? ""
         let summaryJSON: String? = row["summary_json"]
         let footnotesJSON: String? = row["footnotes_json"]
         let scripturesJSON: String? = row["key_scriptures_json"]
@@ -13568,10 +13594,10 @@ public actor LampLibrary {
         let modifiedTimestamp: Int? = row["last_modified"]
         let tags: String? = row["tags"]
         return LampDevotional(
-            id: row["id"],
+            id: id ?? "",
             moduleID: module.id,
             moduleName: module.name,
-            title: row["title"],
+            title: title ?? "Untitled",
             subtitle: row["subtitle"],
             author: row["author"],
             date: row["date"],
@@ -13667,6 +13693,12 @@ public actor LampLibrary {
         in db: Database,
         referenceRange: ClosedRange<Int>
     ) throws -> [LampVerseHighlight] {
+        func readable(_ row: Row) throws -> LampVerseHighlight {
+            try Self.requireValues(
+                row, text: ["set_id", "translation_id"], numbers: ["id", "ref", "sc", "ec", "style"]
+            )
+            return makeVerseHighlight(row)
+        }
         let tables = try tableNames(in: db)
         if tables.contains("highlight_meta") && tables.contains("highlights") {
             return try Row.fetchAll(db, sql: """
@@ -13677,7 +13709,7 @@ public actor LampLibrary {
                 WHERE h.ref BETWEEN ? AND ?
                 ORDER BY h.ref, h.sc, h.ec, h.id
                 """, arguments: [referenceRange.lowerBound, referenceRange.upperBound])
-                .map(makeVerseHighlight)
+                .map(readable)
         }
         if tables.contains("highlight_sets") && tables.contains("highlights") {
             return try Row.fetchAll(db, sql: """
@@ -13688,7 +13720,7 @@ public actor LampLibrary {
                 WHERE h.ref BETWEEN ? AND ?
                 ORDER BY h.ref, h.sc, h.ec, h.id
                 """, arguments: [referenceRange.lowerBound, referenceRange.upperBound])
-                .map(makeVerseHighlight)
+                .map(readable)
         }
         throw LampLibraryError.unsupportedModuleSchema
     }
@@ -13718,7 +13750,18 @@ public actor LampLibrary {
     private nonisolated static func inspectDatabase(
         queue: DatabaseQueue, fallbackID: String?, compressedByteCount: Int, verifyIntegrity: Bool
     ) throws -> LampInstalledModule {
-        try queue.read { db in
+        // GRDB stops the app on a NULL read as a plain String, and a file
+        // from outside can hold one anywhere.
+        func text(_ row: Row, _ column: String) -> String? {
+            String.fromDatabaseValue((row[column] as DatabaseValue?) ?? .null)
+        }
+        // The readers of these kinds need the name too, so a file without
+        // one is refused rather than named here by its ID.
+        func required(_ row: Row, _ column: String) throws -> String {
+            guard let value = text(row, column) else { throw LampLibraryError.missingModuleMetadata }
+            return value
+        }
+        return try queue.read { db in
             if verifyIntegrity {
                 let integrityResults = try String.fetchAll(db, sql: "PRAGMA quick_check")
                 guard integrityResults == ["ok"] else {
@@ -13730,72 +13773,68 @@ public actor LampLibrary {
             let formatRow = tables.contains("module_format")
                 ? try Row.fetchOne(db, sql: "SELECT module_id, module_type FROM module_format LIMIT 1")
                 : nil
-            let formatID: String? = formatRow?["module_id"]
-            let formatType: String? = formatRow?["module_type"]
+            let formatID = formatRow.flatMap { text($0, "module_id") }
+            let formatType = formatRow.flatMap { text($0, "module_type") }
             let declaredKind = formatType.flatMap(LampModuleKind.init(rawValue:))
 
             if tables.contains("translation_meta"),
                let row = try Row.fetchOne(db, sql: "SELECT * FROM translation_meta LIMIT 1") {
                 return LampInstalledModule(
-                    id: formatID ?? row["id"],
+                    id: try formatID ?? required(row, "id"),
                     kind: declaredKind ?? .translation,
-                    name: row["name"],
-                    abbreviation: row["abbreviation"],
-                    language: row["language"],
+                    name: try required(row, "name"),
+                    abbreviation: text(row, "abbreviation"),
+                    language: text(row, "language"),
                     compressedByteCount: compressedByteCount,
-                    tagsStrongs: LampInstalledModule.declaresStrongs(
-                        row.hasColumn("features_json") ? row["features_json"] : nil
-                    ),
+                    tagsStrongs: LampInstalledModule.declaresStrongs(text(row, "features_json")),
                     coveredBooks: try LampTranslationCoverage.chapterCounts(
-                        in: db, tables: tables, translationID: row["id"]
+                        in: db, tables: tables, translationID: text(row, "id")
                     )
                 )
             }
             if tables.contains("translations"),
                let row = try Row.fetchOne(db, sql: "SELECT * FROM translations LIMIT 1") {
                 return LampInstalledModule(
-                    id: formatID ?? row["id"],
+                    id: try formatID ?? required(row, "id"),
                     kind: declaredKind ?? .translation,
-                    name: row["name"],
-                    abbreviation: row["abbreviation"],
-                    language: row["language"],
+                    name: try required(row, "name"),
+                    abbreviation: text(row, "abbreviation"),
+                    language: text(row, "language"),
                     compressedByteCount: compressedByteCount,
-                    tagsStrongs: LampInstalledModule.declaresStrongs(
-                        row.hasColumn("features_json") ? row["features_json"] : nil
-                    ),
+                    tagsStrongs: LampInstalledModule.declaresStrongs(text(row, "features_json")),
                     coveredBooks: try LampTranslationCoverage.chapterCounts(
-                        in: db, tables: tables, translationID: row["id"]
+                        in: db, tables: tables, translationID: text(row, "id")
                     )
                 )
             }
             if tables.contains("module_metadata"),
                let row = try Row.fetchOne(db, sql: "SELECT id, name, language FROM module_metadata LIMIT 1") {
                 return LampInstalledModule(
-                    id: formatID ?? row["id"],
+                    id: try formatID ?? required(row, "id"),
                     kind: declaredKind ?? .dictionary,
-                    name: row["name"],
-                    language: row["language"],
+                    name: try required(row, "name"),
+                    language: text(row, "language"),
                     compressedByteCount: compressedByteCount
                 )
             }
             if tables.contains("series_meta"),
                let row = try Row.fetchOne(db, sql: "SELECT * FROM series_meta LIMIT 1") {
-                let id: String = formatID ?? row["id"]
+                let id = try formatID ?? required(row, "id")
                 return LampInstalledModule(
                     id: id,
                     kind: declaredKind ?? .commentary,
-                    name: row["name"],
-                    abbreviation: row["abbreviation"],
-                    language: row["language"],
+                    name: try required(row, "name"),
+                    abbreviation: text(row, "abbreviation"),
+                    language: text(row, "language"),
                     compressedByteCount: compressedByteCount,
                     commentary: try LampCommentaryMetadata.read(in: db, moduleID: id)
                 )
             }
             if tables.contains("commentary_books"),
                let row = try Row.fetchOne(db, sql: "SELECT * FROM commentary_books LIMIT 1") {
-                let moduleID: String? = row.hasColumn("module_id") ? row["module_id"] : nil
-                let title: String? = row["title"]
-                let seriesAbbreviation: String? = row.hasColumn("series_abbrev") ? row["series_abbrev"] : nil
+                let moduleID = text(row, "module_id")
+                let title = text(row, "title")
+                let seriesAbbreviation = text(row, "series_abbrev")
                 guard let id = formatID ?? moduleID ?? fallbackID else {
                     throw LampLibraryError.missingModuleMetadata
                 }
@@ -13811,19 +13850,19 @@ public actor LampLibrary {
             if tables.contains("book_modules"),
                let row = try Row.fetchOne(db, sql: "SELECT id, title, language FROM book_modules LIMIT 1") {
                 return LampInstalledModule(
-                    id: formatID ?? row["id"],
+                    id: try formatID ?? required(row, "id"),
                     kind: declaredKind ?? .book,
-                    name: row["title"],
-                    language: row["language"],
+                    name: try required(row, "title"),
+                    language: text(row, "language"),
                     compressedByteCount: compressedByteCount
                 )
             }
             if tables.contains("plans"),
                let row = try Row.fetchOne(db, sql: "SELECT id, name FROM plans LIMIT 1") {
                 return LampInstalledModule(
-                    id: formatID ?? row["id"],
+                    id: try formatID ?? required(row, "id"),
                     kind: declaredKind ?? .plan,
-                    name: row["name"],
+                    name: try required(row, "name"),
                     compressedByteCount: compressedByteCount
                 )
             }
@@ -13831,8 +13870,8 @@ public actor LampLibrary {
                 let row = tables.contains("module_meta")
                     ? try Row.fetchOne(db, sql: "SELECT id, name FROM module_meta LIMIT 1")
                     : nil
-                let metadataID: String? = row?["id"]
-                let metadataName: String? = row?["name"]
+                let metadataID = row.flatMap { text($0, "id") }
+                let metadataName = row.flatMap { text($0, "name") }
                 guard let id = formatID ?? metadataID ?? fallbackID else {
                     throw LampLibraryError.missingModuleMetadata
                 }
@@ -13846,9 +13885,9 @@ public actor LampLibrary {
             if tables.contains("quiz_modules"),
                let row = try Row.fetchOne(db, sql: "SELECT id, name FROM quiz_modules LIMIT 1") {
                 return LampInstalledModule(
-                    id: formatID ?? row["id"],
+                    id: try formatID ?? required(row, "id"),
                     kind: declaredKind ?? .quiz,
-                    name: row["name"],
+                    name: try required(row, "name"),
                     compressedByteCount: compressedByteCount
                 )
             }
@@ -13856,8 +13895,8 @@ public actor LampLibrary {
                 let row = tables.contains("module_meta")
                     ? try Row.fetchOne(db, sql: "SELECT id, name FROM module_meta LIMIT 1")
                     : nil
-                let metadataID: String? = row?["id"]
-                let metadataName: String? = row?["name"]
+                let metadataID = row.flatMap { text($0, "id") }
+                let metadataName = row.flatMap { text($0, "name") }
                 guard let id = formatID ?? metadataID ?? fallbackID else {
                     throw LampLibraryError.missingModuleMetadata
                 }
@@ -13879,14 +13918,14 @@ public actor LampLibrary {
                 return LampInstalledModule(
                     id: id,
                     kind: declaredKind ?? .highlights,
-                    name: row["name"],
+                    name: text(row, "name") ?? id,
                     compressedByteCount: compressedByteCount
                 )
             }
             if tables.contains("highlight_sets"),
                let row = try Row.fetchOne(db, sql: "SELECT * FROM highlight_sets LIMIT 1") {
-                let metadataModuleID: String? = row.hasColumn("module_id") ? row["module_id"] : nil
-                let name: String? = row["name"]
+                let metadataModuleID = text(row, "module_id")
+                let name = text(row, "name")
                 guard let id = formatID ?? highlightModuleID ?? metadataModuleID ?? fallbackID else {
                     throw LampLibraryError.missingModuleMetadata
                 }
@@ -15579,7 +15618,10 @@ public actor LampLibrary {
 
     private func devotionalsFromDatabase(
         at databaseURL: URL, destination: String = LampPersonalModule.writing.id,
-        accepting: (Row) throws -> Bool = { _ in true }
+        accepting: (Row) throws -> Bool = { row in
+            try requireValues(row, text: ["id", "title", "content_json"])
+            return true
+        }
     ) throws -> [LampDevotional] {
         let queue = try openReadOnlyDatabase(at: databaseURL)
         return try queue.read { db in
