@@ -10181,6 +10181,15 @@ public actor LampLibrary {
     /// Another device can name the same colour and style differently.
     @discardableResult
     public func deleteHighlightSet(id: String, keepingSetElsewhere: Bool = false) throws -> [String] {
+        try deleteHighlightSetUnlessFolded(id: id, keepingSetElsewhere: keepingSetElsewhere) ?? []
+    }
+
+    /// ``deleteHighlightSet(id:keepingSetElsewhere:)``, returning nil where the
+    /// set had folded into another, so nothing was deleted and its file must
+    /// not be queued for removal.
+    public func deleteHighlightSetUnlessFolded(
+        id: String, keepingSetElsewhere: Bool = false
+    ) throws -> [String]? {
         let queue = try openUserDatabase()
         let deleted: [String]? = try queue.write { db in
             guard LampExactID.same(try readerSetID(db, id), id) else { return nil }
@@ -10228,7 +10237,7 @@ public actor LampLibrary {
             try db.execute(sql: "DELETE FROM highlight_sets WHERE id = ?", arguments: [id])
             return retired
         }
-        guard let deleted else { return [] }
+        guard let deleted else { return nil }
         highlightRedirects[LampExactID(id)] = nil
         return deleted
     }
@@ -10670,6 +10679,51 @@ public actor LampLibrary {
                 try Self.recordHighlightPresence(db, target)
             } else {
                 _ = try Self.insertHighlight(db, target, translationID: translationID)
+            }
+            return true
+        }
+    }
+
+    /// Removes `old` and saves `new` in one transaction: every row and ledger
+    /// entry, or none. Every set named must exist, or this throws and changes
+    /// nothing.
+    ///
+    /// With `requiringOld`, returns false and changes nothing if any of `old`
+    /// has gone. Without it, those are passed over and `new` is still saved.
+    ///
+    /// New colours are spelled as in ``saveVerseHighlight(inExistingSet:)``;
+    /// old ones must be as stored. A key in both lists stays. A new mark that
+    /// is there already keeps its row and has its presence recorded, as in a
+    /// move, and any second copy of it goes without a deletion being recorded.
+    @discardableResult
+    public func replaceVerseHighlights(
+        _ old: [LampVerseHighlightKey], with new: [LampVerseHighlightKey], requiringOld: Bool
+    ) throws -> Bool {
+        try openUserDatabase().write { db in
+            let old = try old.map { try readerKey(db, $0) }
+            let new = try new.map { try readerKey(db, $0).normalized(color: normalizedHighlightColor($0.color)) }
+            var translations: [LampExactID: String] = [:]
+            for key in old + new where translations[LampExactID(key.setID)] == nil {
+                translations[LampExactID(key.setID)] = try Self.highlightSetTranslation(db, key.setID)
+            }
+            if requiringOld {
+                for key in old where try !key.exists(in: db) { return false }
+            }
+            let kept = Set(new)
+            for key in old where !kept.contains(key) { _ = try Self.deleteHighlight(db, key) }
+            for key in new {
+                try Self.touchHighlightSet(db, key.setID)
+                if try key.exists(in: db) {
+                    try db.execute(sql: """
+                        DELETE FROM highlights WHERE \(LampVerseHighlightKey.match)
+                        AND id > (SELECT MIN(id) FROM highlights WHERE \(LampVerseHighlightKey.match))
+                        """, arguments: key.arguments + key.arguments)
+                    try Self.recordHighlightPresence(db, key)
+                } else {
+                    _ = try Self.insertHighlight(
+                        db, key, translationID: translations[LampExactID(key.setID)] ?? ""
+                    )
+                }
             }
             return true
         }
