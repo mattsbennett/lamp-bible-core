@@ -485,10 +485,6 @@ deletion is set aside at some servers, and why an item can come back once.
 0213 (the Mac chat's place is a state with one writer) covers why Lamp draws
 the chat's list itself, what following a reply means, and why only one thing
 moves the view.
-0214 (a doctrinal claim is measured against Bible Teaching) covers when an
-agent reads the matching article, why a difference is settled from the
-passages and never from the article, and why the rule is in the always-on
-discipline as well as the skill.
 0215 (a server's deletion takes only a file it shared with this device) covers
 why a file with a deleted one's name stays and goes up, and why a deleted file
 can come back once.
@@ -504,3 +500,8 @@ newer text, and why nothing records that it was downloaded.
 0219 (the phone refuses a change to a kind it hasn't moved) covers why a
 person's import, removal or save can be refused, and why the old library isn't
 used in its place.
+0220 (a Bible Teaching article stands until a better reading replaces it)
+covers why an article's conclusion is the starting reading, what an agent must
+offer before disputing it, why a remark about one passage stays allowed, and
+why the passages, never the article's name, are the reason given. It replaces
+0214, which measured a claim and the article alike.
