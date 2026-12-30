@@ -15,6 +15,23 @@ struct LampScriptureAnswerDisciplineTests {
         #expect(text.contains("or you, read the matching Bible Teaching article (bible_teaching) if installed"))
     }
 
+    /// The Summary of Bible Teaching, opened by its fixed key where the module
+    /// has it, serves only to find the articles that bear on a claim; the
+    /// articles are what an answer cites and weighs, and where a summary line
+    /// differs from its article, the agent follows the article and reports the
+    /// difference. Each clause runs on from the words before it, so an added
+    /// "not" or a dropped "only" fails here.
+    @Test func theSummaryFindsTheArticlesAndTheArticlesGovern() {
+        let text = LampScriptureAnswerDiscipline.text
+        for clause in [
+            "If the module has the Summary of Bible Teaching (key summary-of-bible-teaching), use it only to find the articles that bear on the claim.",
+            "the claim. Cite and weigh the articles themselves.",
+            "Where a summary line and its article differ, follow the article and report the difference.",
+        ] {
+            #expect(text.contains(clause), "missing: \(clause)")
+        }
+    }
+
     /// An article's conclusion is where every answer starts, and it stands
     /// until the agent gives a reading that meets every condition together;
     /// a weaker verse is a remark about that verse, and the reasons given are

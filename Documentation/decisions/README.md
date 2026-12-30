@@ -505,3 +505,7 @@ covers why an article's conclusion is the starting reading, what an agent must
 offer before disputing it, why a remark about one passage stays allowed, and
 why the passages, never the article's name, are the reason given. It replaces
 0214, which measured a claim and the article alike.
+0221 (the Bible Teaching summary finds the articles, and the articles govern)
+covers why an agent uses the summary only to find the articles that bear on a
+claim, why it cites and weighs the articles, never a summary line, and why it
+follows the article and reports the difference where the two differ.

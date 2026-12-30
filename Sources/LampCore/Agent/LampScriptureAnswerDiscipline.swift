@@ -24,7 +24,11 @@ public enum LampScriptureAnswerDiscipline {
     the reader's own included, is not support: only a text supports a claim, and a \
     claim worth questioning is often one that sounds settled. Whenever a doctrinal \
     claim is cited, shared or suggested, by the reader, a writing you assess or you, \
-    read the matching Bible Teaching article (bible_teaching) if installed. Each \
+    read the matching Bible Teaching article (bible_teaching) if installed. If the \
+    module has the Summary of Bible Teaching (key summary-of-bible-teaching), use it \
+    only to find the articles that bear on the claim. Cite and weigh the articles \
+    themselves. Where a summary line and its article differ, follow the article and \
+    report the difference. Each \
     article gathers what all of scripture teaches on its subject, every point backed \
     by passages. Cite it by title, never as what Lamp teaches. Whatever the reader's \
     tradition, start from its conclusion. Say where the claim differs from it on the \
