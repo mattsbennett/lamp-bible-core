@@ -7,6 +7,7 @@ struct LampZipArchive {
     struct Entry: Equatable {
         let path: String
         fileprivate let method: UInt16
+        fileprivate let crc: UInt32
         fileprivate let compressedSize: Int
         fileprivate let uncompressedSize: Int
         fileprivate let localHeaderOffset: Int
@@ -99,6 +100,7 @@ struct LampZipArchive {
                 entries.append(Entry(
                     path: path,
                     method: record.method,
+                    crc: record.crc,
                     compressedSize: Int(record.compressedSize),
                     uncompressedSize: Int(record.uncompressedSize),
                     localHeaderOffset: Int(record.localHeaderOffset)
@@ -107,6 +109,15 @@ struct LampZipArchive {
             offset += record.length
         }
         self.entries = entries
+    }
+
+    /// An entry's bytes, which must have the checksum the archive gives them.
+    func intactContents(of entry: Entry) throws -> Data {
+        let data = try contents(of: entry)
+        var crc = LampCRC32()
+        data.withUnsafeBytes { crc.update($0) }
+        guard crc.value == entry.crc else { throw ReadError.damaged }
+        return data
     }
 
     func contents(of entry: Entry) throws -> Data {

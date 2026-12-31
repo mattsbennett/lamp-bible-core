@@ -3,6 +3,33 @@ import Foundation
 @testable import LampModuleKit
 import Testing
 
+private extension LampLibrary {
+    func addSharedWriting(
+        from url: URL, newID: @Sendable () -> String = { UUID().uuidString }
+    ) throws -> SharedWritingAddition {
+        let file = try #require(try LampWritingShareFile.open(url))
+        return try addSharedWriting(file, newID: newID)
+    }
+
+    /// As the Mac exports one of My Writing.
+    @discardableResult
+    func exportSharedWriting(
+        id: String, to url: URL, replacing: Bool = false, now: Date = Date()
+    ) throws -> SharedWritingOffer {
+        let writing = try #require(try personalDevotional(id: id))
+        let offer = try sharedWritingOffer(writing)
+        try exportSharedWriting(writing, as: offer, to: url, replacing: replacing, now: now)
+        return offer
+    }
+}
+
+private extension LampWritingShareFile {
+    /// One it refuses is still one, and is said to be damaged or too large.
+    static func isOne(_ url: URL) -> Bool {
+        do { return try open(url) != nil } catch { return true }
+    }
+}
+
 /// One writing shared as a file: opening what the phone writes, or what a
 /// stranger wrote, and writing what the phone opens.
 struct LampWritingShareFileTests {
@@ -42,10 +69,12 @@ struct LampWritingShareFileTests {
             }.sorted()
         }
 
-        /// Everything outside the library, which no file may add to.
+        /// Everything beside the library, which no file may add to.
         func outside() throws -> [String] {
             try FileManager.default.contentsOfDirectory(atPath: root.path).sorted()
         }
+
+        func everything() -> Set<String> { Set(FileManager.default.subpaths(atPath: root.path) ?? []) }
 
         @discardableResult
         func save(
@@ -69,6 +98,8 @@ struct LampWritingShareFileTests {
         var encrypted = false
         var method: Int?
         var declared: Int?
+        /// What it held when its checksum was made.
+        var once: Data?
 
         init(_ path: String, _ words: String) { (self.path, data) = (path, Data(words.utf8)) }
         init(_ path: String, _ data: Data) { (self.path, self.data) = (path, data) }
@@ -84,9 +115,11 @@ struct LampWritingShareFileTests {
         for entry in entries {
             let stored = entry.deflate ? try LampZlib.compress(entry.data) : entry.data
             let name = Data(entry.path.utf8), offset = archive.count
+            var crc = LampCRC32()
+            (entry.once ?? entry.data).withUnsafeBytes { crc.update($0) }
             func fields(_ data: inout Data) {
                 put(20, 2, &data); put(entry.encrypted ? 1 : 0, 2, &data)
-                put(entry.method ?? (entry.deflate ? 8 : 0), 2, &data); put(0, 8, &data)
+                put(entry.method ?? (entry.deflate ? 8 : 0), 2, &data); put(0, 4, &data); put(Int(crc.value), 4, &data)
                 put(stored.count, 4, &data); put(entry.declared ?? entry.data.count, 4, &data)
                 put(name.count, 2, &data); put(0, 2, &data)
             }
@@ -190,27 +223,30 @@ struct LampWritingShareFileTests {
 
     /// The names are the file's own, so each is looked up and never followed.
     @Test(arguments: [
-        ("../x.png", "../x.png"), ("../../../../x.png", "../../../../x.png"), ("/tmp/lamp-x.png", "/tmp/lamp-x.png"),
-        ("a/b.png", "a/b.png"), (".hidden", ".hidden"), ("..", ".."), ("a\\b.png", "a\\b.png"),
-        (String(repeating: "x", count: 256), String(repeating: "x", count: 256)),
+        "../x.png", "../../../../x.png", "ROOT/x.png", "a/b.png", ".hidden", "..", "a\\b.png",
+        String(repeating: "x", count: 256),
     ])
-    func leavesOutAFileWhoseNameIsAPath(name: String, path: String) async throws {
+    func leavesOutAFileWhoseNameIsAPath(name: String) async throws {
         let fixture = try Fixture()
         defer { fixture.remove() }
+        let name = name.replacingOccurrences(of: "ROOT", with: fixture.root.path)
         let words = try document("![Bad](media/bad) ![Good](media/good)",
                                  media: [picture("bad", name), picture("good", "good.png")])
         let file = try fixture.file(zip([
-            Entry("devotional.json", words), Entry("media/" + path, "bad"), Entry(path, "bad"),
+            Entry("devotional.json", words), Entry("media/" + name, "bad"), Entry(name, "bad"),
             Entry("media/good.png", "good"),
         ]))
-        let before = try fixture.outside()
+        // The library's own files are there once it holds a writing.
+        _ = try await fixture.library.addSharedWriting(from: phoneFile("plain.lamp"))
+        let before = fixture.everything()
         let added = try await fixture.library.addSharedWriting(from: file)
+        let folder = "Library/Media/Devotionals/\(added.writing.id)"
+        #expect(fixture.everything().subtracting(before).subtracting(["Library/Media", "Library/Media/Devotionals"])
+            == [folder, folder + "/good.png"])
         #expect(added.mediaAdded == 1 && added.mediaLeftOut == 1)
         #expect(added.writing.content == "Bad ![Good](media/good)")
         #expect(added.writing.mediaReferences.map(\.id) == ["good"])
         #expect(try fixture.mediaFiles() == ["Devotionals/\(added.writing.id)/good.png"])
-        #expect(try Set(fixture.outside()).subtracting(["Library"]) == Set(before).subtracting(["Library"]))
-        #expect(!FileManager.default.fileExists(atPath: "/tmp/lamp-x.png"))
     }
 
     @Test func takesTheFirstOfTwoFilesWithOneNameAndNothingUnnamed() async throws {
@@ -252,7 +288,7 @@ struct LampWritingShareFileTests {
 
     private enum Refused: String, CaseIterable, Sendable {
         case oversizeFile, oversizeTogether, tooManyFiles, longDocument, longWords
-        case truncated, unreadableWords, unreadablePicture, noWriting, nothingWritten
+        case truncated, unreadableWords, unreadablePicture, changedPicture, changedWords, noWriting, nothingWritten
     }
 
     @Test(arguments: Refused.allCases) private func refusesAndAddsNothing(_ refused: Refused) async throws {
@@ -276,12 +312,14 @@ struct LampWritingShareFileTests {
             Entry("devotional.json", document("", media: [self.picture("a", "a.png"), self.picture("p", "p.png")])),
             Entry("media/a.png", "a"), picture.with { $0.method = 12 },
         ])
+        case .changedPicture: try zip([words, picture.with { $0.once = Data("pictures".utf8) }])
+        case .changedWords: try zip([words.with { $0.once = Data("{}".utf8) }, picture])
         case .noWriting: try zip([picture])
         case .nothingWritten: try document(" ", extra: ["meta": ["id": "x", "title": ""]])
         }
         let expected: LampWritingShareFile.ReadError = switch refused {
         case .oversizeFile, .oversizeTogether, .tooManyFiles, .longDocument, .longWords: .tooLarge
-        case .truncated, .unreadableWords, .unreadablePicture: .damaged
+        case .truncated, .unreadableWords, .unreadablePicture, .changedPicture, .changedWords: .damaged
         case .noWriting, .nothingWritten: .notAWriting
         }
         let file = try fixture.file(data)
@@ -341,8 +379,8 @@ struct LampWritingShareFileTests {
         ]))
         let added = try await library.addSharedWriting(from: file)
         #expect(added.alreadyHere && added.writing.id != "theirs")
-        #expect(added.writing.content == "Shared ![P](lamp-media://\(added.writing.id)/p.png)")
-        #expect(added.writing.mediaReferences.map(\.id) == ["lamp-media://\(added.writing.id)/p.png"])
+        #expect(added.writing.content == "Shared ![P](media/media-1)")
+        #expect(added.writing.mediaReferences.map(\.id) == ["media-1"])
         #expect(try await library.heldWriting(id: "theirs") == before)
         #expect(try await library.personalDeletionLedger().entry(.devotional, "theirs") == ledger)
         #expect(try Data(contentsOf: fixture.media("theirs").appendingPathComponent("p.png")) == Data("mine".utf8))
@@ -418,7 +456,7 @@ struct LampWritingShareFileTests {
         #expect(added.writing.content == """
             Gone [Picture unavailable] Unlisted Theirs
             Broken Voice ![Kept](media/kept "A title")
-            ![Titled](lamp-media://\(id)/kept.png) [A page](https://example.org/media/x)
+            ![Titled](media/kept "A title") [A page](https://example.org/media/x)
             """)
         #expect(added.writing.summary == "See Sum")
         #expect(added.writing.mediaReferences.map(\.id) == ["kept"])
@@ -448,14 +486,18 @@ struct LampWritingShareFileTests {
         let added = try await fixture.library.addSharedWriting(from: file)
         let json = try #require(added.writing.contentJSON)
         let blocks = try #require(JSONSerialization.jsonObject(with: Data(json.utf8)) as? [[String: Any]])
-        let new = "lamp-media://\(added.writing.id)/kept.png"
         #expect(blocks.map { $0["type"] as? String } == ["image", "paragraph", "paragraph", "image", "paragraph"])
-        #expect(blocks.map { $0["mediaId"] as? String } == ["kept", nil, nil, new, nil])
+        #expect(blocks.map { $0["mediaId"] as? String } == ["kept", nil, nil, "kept", nil])
         #expect(blocks.map { ($0["content"] as? [String: Any])?["text"] as? String }
             == [nil, "Lost", "[Picture unavailable]", nil, "Here and there"])
         let annotations = (blocks[4]["content"] as? [String: Any])?["annotations"] as? [[String: Any]]
-        #expect(annotations?.map { ($0["data"] as? [String: Any])?["url"] as? String } == [new, "https://a.b"])
+        #expect(annotations?.map { ($0["data"] as? [String: Any])?["url"] as? String } == ["media/kept", "https://a.b"])
         #expect(added.mediaLeftOut == 2)
+        // The words kept beside the blocks are what sync reads from them.
+        #expect(added.writing.content == LampPortableDevotionalContent.plainText(from: json))
+        let synced = LampPersonalWritingFile.writing(
+            from: try LampPersonalWritingFile.row(for: added.writing, normalizingMediaIn: fixture.libraryRoot))
+        #expect(synced.differingAuthoredFields(from: added.writing).isEmpty && !synced.content.contains("gone"))
     }
 
     @Test func thePhonesOwnTextIsTheBody() async throws {
@@ -467,6 +509,76 @@ struct LampWritingShareFileTests {
         let writing = try await fixture.library.addSharedWriting(from: fixture.file(data)).writing
         #expect(writing.content == "# As *written*[^1]\n\n[^1]: Why.")
         #expect(writing.contentJSON == nil && writing.footnotes == nil)
+    }
+
+    /// A writing the phone keeps as blocks has its footnotes in a list.
+    @Test func footnotesKeepTheirLabels() async throws {
+        let fixture = try Fixture()
+        defer { fixture.remove() }
+        let notes: [[String: Any]] = [
+            ["id": "lewis", "content": "In *Mere Christianity*.\nPage 4."],
+            ["id": "2", "content": ["text": "See the hill", "annotations": [
+                ["type": "link", "start": 8, "end": 12, "data": ["url": "https://a.b"]],
+            ]]],
+        ]
+        let blocks: [[String: Any]] = [
+            ["type": "heading", "level": 1, "content": ["text": "Dawn"]],
+            ["type": "paragraph", "content": ["text": "Light[^2] and joy[^lewis]"]],
+        ]
+        let writing = try await fixture.library.addSharedWriting(
+            from: fixture.file(document("", content: blocks, extra: ["footnotes": notes]))).writing
+        #expect(writing.footnotes
+            == "[^lewis]: In *Mere Christianity*.\n    Page 4.\n\n[^2]: See the [hill](https://a.b)")
+        let read = LampDevotionalFootnotes.numbered(content: writing.displayMarkdown, footnotes: writing.footnotes)
+        #expect(read.preamble.isEmpty && read.footnotes.map(\.label) == ["2", "lewis"])
+
+        // Beside Markdown, only those it doesn't define itself.
+        let own = try await fixture.library.addSharedWriting(from: fixture.file(document("", content: blocks, extra: [
+            "footnotes": notes, "markdownContent": "Light[^2] and joy[^lewis]\n\n[^2]: Here.",
+        ]))).writing
+        #expect(own.footnotes == "[^lewis]: In *Mere Christianity*.\n    Page 4.")
+    }
+
+    @Test func saysWhenSyncWillHoldItBack() async throws {
+        let fixture = try Fixture()
+        defer { fixture.remove() }
+        let text = "[Open](lamp-media://other/a.png\nMore (words)"
+        let added = try await fixture.library.addSharedWriting(from: fixture.file(document(text)))
+        #expect(added.writing.content == text && added.mediaLeftOut == 1)
+        #expect(added.fault?.reason == .anotherWriting)
+        #expect(added.fault == (try await fixture.library.pictureFault(ofWriting: added.writing.id, inModule: added.writing.moduleID)))
+        // One file as a picture and as a link once held a writing back.
+        let words = try document("![P](lamp-media://theirs/p.png) [P](lamp-media://theirs/p.png)")
+        let both = try await fixture.library.addSharedWriting(
+            from: fixture.file(zip([Entry("devotional.json", words), Entry("media/p.png", "p")])))
+        #expect(both.fault == nil && both.writing.content == "![P](media/media-1) [P](media/media-1)")
+    }
+
+    @Test func aCancelledOneAddsAndWritesNothing() async throws {
+        let fixture = try Fixture()
+        defer { fixture.remove() }
+        let library = fixture.library
+        func cancelled(_ work: @escaping @Sendable () async throws -> Void) async {
+            let task = Task {
+                withUnsafeCurrentTask { $0?.cancel() }
+                try await work()
+            }
+            await #expect(throws: CancellationError.self) { try await task.value }
+        }
+        let words = try fixture.file(document("Words"))
+        await cancelled { _ = try await library.addSharedWriting(from: words) }
+        #expect(try await library.personalDevotionals().isEmpty)
+
+        try await fixture.save("w", "Words")
+        try await fixture.save("p", "![P](lamp-media://p/p.png)")
+        try fixture.attach("p.png", "p", to: "p")
+        let out = fixture.root.appendingPathComponent("Dawn.lamp")
+        for id in ["w", "p"] {
+            for replacing in [false, true] {
+                await cancelled { try await library.exportSharedWriting(id: id, to: out, replacing: replacing) }
+            }
+        }
+        #expect(try fixture.outside() == ["Library", "Shared.lamp"])
     }
 
     // MARK: Telling one from a module
@@ -492,6 +604,18 @@ struct LampWritingShareFileTests {
         #expect(!LampWritingShareFile.isOne(fixture.root.appendingPathComponent("absent.lamp")))
         let module = try fixture.file(LampZlib.compress(Data("SQLite format 3".utf8)), "Module.lamp")
         #expect(!LampWritingShareFile.isOne(module))
+    }
+
+    /// Neither is read to find that out.
+    @Test(arguments: [("PK\u{3}\u{4}", (1 << 30) + 1), ("{", (16 << 20) + 1)])
+    func refusesAFileTooLongForItsKind(start: String, length: UInt64) throws {
+        let fixture = try Fixture()
+        defer { fixture.remove() }
+        let url = try fixture.file(Data(start.utf8))
+        let file = try FileHandle(forWritingTo: url)
+        try file.truncate(atOffset: length)
+        try file.close()
+        #expect(throws: LampWritingShareFile.ReadError.tooLarge) { try LampWritingShareFile.open(url) }
     }
 
     @Test func namesTheFileByItsTitle() {
@@ -614,17 +738,23 @@ struct LampWritingShareFileTests {
         }
         let before = try await fixture.library.personalDevotional(id: "w")
         let out = try fixture.file(Data("An older file".utf8), "Dawn.lamp")
-        let offer = try await fixture.library.exportSharedWriting(id: "w", to: out)
+        let offer = try await fixture.library.exportSharedWriting(id: "w", to: out, replacing: true)
         #expect(offer == .init(mediaCount: 4, mediaBytes: 29, missing: 0, suggestedFilename: "Dawn.lamp"))
-        #expect(try await fixture.library.sharedWritingOffer(id: "w") == offer)
         let (file, media) = try phoneReads(out)
         #expect(file.version == 2)
+        // As long as the limits were asked about.
+        let sizes = media.map { ($0.key, Int64($0.value.count)) }
+        let words = LampZipArchive.uint32([UInt8](try Data(contentsOf: out)), 18)
+        #expect(try Int64(Data(contentsOf: out).count)
+            == LampModuleBundle.storedLength(sizes + [("devotional.json", Int64(words)), ("manifest.json", 40)]))
         #expect(media == [
             "media/h.png": Data("h.png".utf8), "media/v.m4a": Data("v.m4a".utf8),
             "media/Ölberg.png": Data("Ölberg.png".utf8), "media/note.png": Data("note.png".utf8),
         ])
         #expect(file.devotional.media?.map(\.id)
-            == ["h", "lamp-media://w/v.m4a", "lamp-media://w/Ölberg.png", "lamp-media://w/note.png"])
+            == ["h", "media-1", "media-2", "media-3"])
+        #expect(file.devotional.content.first?.content?.text
+            == "![Hill](media/h) [Voice](media/media-1) ![Sky](media/media-2 \"Sky\")")
         #expect(file.devotional.media?.map(\.type) == [.image, .audio, .image, .image])
         #expect(try fixture.outside() == ["Dawn.lamp", "Library"])
         #expect(try await fixture.library.personalDevotional(id: "w") == before)
@@ -633,8 +763,8 @@ struct LampWritingShareFileTests {
         let id = back.writing.id
         #expect(back.mediaAdded == 4 && back.mediaLeftOut == 0)
         #expect(back.writing.content
-            == "![Hill](media/h) [Voice](lamp-media://\(id)/v.m4a) ![Sky](lamp-media://\(id)/Ölberg.png)")
-        #expect(back.writing.footnotes == "[^1]: ![Note](lamp-media://\(id)/note.png)")
+            == "![Hill](media/h) [Voice](media/media-1) ![Sky](media/media-2 \"Sky\")")
+        #expect(back.writing.footnotes == "[^1]: ![Note](media/media-3)")
         #expect(try Data(contentsOf: fixture.media(id).appendingPathComponent("v.m4a")) == Data("v.m4a".utf8))
         #expect(try await fixture.library.pictureFault(ofWriting: id, inModule: back.writing.moduleID) == nil)
     }
@@ -678,14 +808,262 @@ struct LampWritingShareFileTests {
         #expect(file.devotional.content.map(\.type) == [.paragraph, .image, .paragraph, .audio])
         #expect(file.devotional.content.first?.content?.annotations?.count == 1)
         #expect(media.keys.sorted() == ["media/h.png", "media/v.m4a"])
-        #expect(file.devotional.media?.map(\.id) == ["h", "lamp-media://w/v.m4a"])
+        #expect(file.devotional.media?.map(\.id) == ["h", "media-1"])
+    }
+
+    private enum TooLarge: CaseIterable, Sendable { case oneFile, together, files, words }
+
+    /// By the reader's own limits (`refusesAndAddsNothing`).
+    @Test(arguments: TooLarge.allCases) private func neverWritesWhatItWouldRefuseToOpen(_ kind: TooLarge) async throws {
+        let fixture = try Fixture()
+        defer { fixture.remove() }
+        let names = switch kind {
+        case .oneFile: ["0.png"]
+        case .together: (0..<5).map { "\($0).png" }
+        case .files: (0...1_000).map { "\($0).png" }
+        case .words: [String]()
+        }
+        try await fixture.save("w", kind == .words ? String(repeating: "x", count: 17 << 20)
+            : names.map { "![P](lamp-media://w/\($0))" }.joined(separator: "\n"))
+        for name in names {
+            try fixture.attach(name, "", to: "w")
+            let file = try FileHandle(forWritingTo: fixture.media("w").appendingPathComponent(name))
+            // Sparse, so it takes no room.
+            try file.truncate(atOffset: kind == .oneFile ? 257 << 20 : kind == .together ? 250 << 20 : 0)
+            try file.close()
+        }
+        let out = try fixture.file(Data("An older file".utf8), "Dawn.lamp")
+        let writing = try #require(try await fixture.library.personalDevotional(id: "w"))
+        await #expect(throws: LampWritingShareFile.ReadError.tooLarge) { try await fixture.library.sharedWritingOffer(writing) }
+        let offer = LampLibrary.SharedWritingOffer(mediaCount: 0, mediaBytes: 0, missing: 0, suggestedFilename: "")
+        await #expect(throws: LampWritingShareFile.ReadError.tooLarge) {
+            try await fixture.library.exportSharedWriting(writing, as: offer, to: out, replacing: true)
+        }
+        #expect(try Data(contentsOf: out) == Data("An older file".utf8))
+        #expect(try fixture.outside() == ["Dawn.lamp", "Library"])
+    }
+
+    @Test func aFileUpToTheLimitIsWrittenAndOneOverIsNot() throws {
+        func fits(_ document: Int64, _ media: [Int64]) -> Bool {
+            (try? LampWritingShareArchive.checkSize(document: document, media: media.map { ("m", $0) })) != nil
+        }
+        #expect(fits(16 << 20, []) && !fits((16 << 20) + 1, []))
+        #expect(fits(1, [256 << 20]) && !fits(1, [(256 << 20) + 1]))
+        #expect(fits(1, Array(repeating: 1, count: 1_000)) && !fits(1, Array(repeating: 1, count: 1_001)))
+        // The whole file: its records, the manifest and the words count too.
+        let records: Int64 = 22 + 2 * (76 + 2 * 15) - 4 + 40 + 1 + 4 * (76 + 2 * 7)
+        let quarter: Int64 = 256 << 20
+        #expect(fits(1, [quarter, quarter, quarter, quarter - records]))
+        #expect(!fits(1, [quarter, quarter, quarter, quarter - records + 1]))
+    }
+
+    @Test func holdsAsManyFilesAsItMay() throws {
+        let fixture = try Fixture()
+        defer { fixture.remove() }
+        let picture = try fixture.file(Data("p".utf8), "p.png")
+        let staging = fixture.root.appendingPathComponent("Staging")
+        try FileManager.default.createDirectory(at: staging, withIntermediateDirectories: false)
+        let out = fixture.root.appendingPathComponent("Full.lamp")
+        try LampWritingShareArchive.write(
+            document: Data("{}".utf8), media: (0..<1_000).map { (picture, "\($0).png") }, to: out, stagingIn: staging)
+        let archive = try LampWritingShareArchive(data: Data(contentsOf: out))
+        #expect(archive.size(ofMedia: "0.png") == 1 && archive.size(ofMedia: "999.png") == 1)
     }
 
     @Test func onlyMyWritingIsExported() async throws {
         let fixture = try Fixture()
         defer { fixture.remove() }
-        await #expect(throws: LampLibraryError.moduleNotFound("absent")) {
-            try await fixture.library.sharedWritingOffer(id: "absent")
+        let library = fixture.library
+        let module = try await library.createEditableModule(kind: .devotional, name: "Study", id: "study")
+        let theirs = try await library.savePersonalDevotional(LampDevotional(
+            id: "s", moduleID: module.id, moduleName: "Study", title: "Study", content: "Words"))
+        await #expect(throws: LampLibraryError.moduleNotFound("s")) { try await library.sharedWritingOffer(theirs) }
+        try await fixture.save("w", "Words")
+        let gone = try #require(try await library.personalDevotional(id: "w"))
+        let offer = try await library.sharedWritingOffer(gone)
+        try await library.deletePersonalDevotional(id: "w")
+        let out = fixture.root.appendingPathComponent("Dawn.lamp")
+        for writing in [theirs, gone] {
+            await #expect(throws: LampWritingShareFile.WriteError.changed) {
+                try await library.exportSharedWriting(writing, as: offer, to: out, replacing: false)
+            }
         }
+        #expect(try fixture.outside() == ["Library"])
+    }
+
+    @Test func exportsTheWritingItWasGivenOrNothing() async throws {
+        let fixture = try Fixture()
+        defer { fixture.remove() }
+        let library = fixture.library
+        try fixture.attach("p.png", "p", to: "w")
+        try fixture.attach("q.png", "q", to: "w")
+        // As the Mac has one: read from the library, whose dates are to the second.
+        func saved(_ word: String) async throws -> LampDevotional {
+            try await fixture.save("w", word + " ![P](lamp-media://w/p.png) ![Q](lamp-media://w/q.png)")
+            return try #require(try await library.personalDevotional(id: "w"))
+        }
+        let given = try await saved("One")
+        let offer = try await library.sharedWritingOffer(given)
+        let out = fixture.root.appendingPathComponent("Dawn.lamp")
+        func refused(_ writing: LampDevotional) async {
+            await #expect(throws: LampWritingShareFile.WriteError.changed) {
+                try await library.exportSharedWriting(writing, as: offer, to: out, replacing: false)
+            }
+        }
+        // Its words alone, which changes nothing the offer says.
+        let edited = try await saved("Two")
+        #expect(try await library.sharedWritingOffer(edited) == offer)
+        await refused(given)
+        // A picture gone since it was offered.
+        try FileManager.default.removeItem(at: fixture.media("w").appendingPathComponent("q.png"))
+        await refused(edited)
+        #expect(try fixture.outside() == ["Library"])
+        try await library.exportSharedWriting(id: "w", to: out)
+        #expect(LampWritingShareFile.isOne(out))
+    }
+
+    /// A name that was free when the person chose it may not be by now.
+    @Test(arguments: ["Words", "![P](lamp-media://w/p.png)"]) func replacesOnlyWhatThePersonAgreedTo(words: String) async throws {
+        let fixture = try Fixture()
+        defer { fixture.remove() }
+        try fixture.attach("p.png", "p", to: "w")
+        try await fixture.save("w", words)
+        let out = try fixture.file(Data("Theirs".utf8), "Dawn.lamp")
+        await #expect(throws: LampWritingShareFile.WriteError.taken) {
+            try await fixture.library.exportSharedWriting(id: "w", to: out, replacing: false)
+        }
+        #expect(try Data(contentsOf: out) == Data("Theirs".utf8))
+        #expect(try fixture.outside() == ["Dawn.lamp", "Library"])
+        try await fixture.library.exportSharedWriting(id: "w", to: out, replacing: true)
+        #expect(LampWritingShareFile.isOne(out))
+        #expect(try fixture.outside() == ["Dawn.lamp", "Library"])
+    }
+
+    // MARK: The phone's links
+
+    /// The forms its editor finds a file by, and those it doesn't, from its
+    /// own `testASharedWritingLeavesOutPicturesNothingLinksTo`.
+    @Test func readsEveryLinkThePhoneDoes() async throws {
+        let fixture = try Fixture()
+        defer { fixture.remove() }
+        let text = """
+            50% done ![A](media/kept) ![B](media/by%20file) ![C](lamp-media://abc/a'b'c'd'e'f'g.png)
+            ![D](media/roadmap.png "map.png, title and all") ![E](<media/e e>) [Talk](media/spoken)
+            ![H](lamp-media://abc/plan.png 'public'.png) ![I](media/lamp-media://abc/block.png "Shown")
+            ![J](lamp-media://abc/quoted.png 'Its title') [Source](https://example.org/gone) media/prose gone.png
+            [Open](media/unfinished ![K](media/beside) ![a [b] c](media/nested) taken out: ](media/bare)
+            [Open](media/unfinished
+            ![L](media/below) ![Photo](media/photo "A map (north)") ![x [y] z](lamp-media://abc/alone.png)
+            """
+        let linked = [
+            "kept": "1.png", "by file": "2.png", "lamp-media://abc/a'b'c'd'e'f'g.png": "a'b'c'd'e'f'g.png",
+            "roadmap.png": "3.png", "e e": "4.png", "spoken": "5.m4a",
+            "lamp-media://abc/plan.png 'public'.png": "plan.png 'public'.png",
+            "lamp-media://abc/block.png": "block.png", "lamp-media://abc/quoted.png": "quoted.png", "noted": "6.png",
+            "beside": "13.png", "nested": "14.png", "below": "15.png", "photo": "18.png",
+            // Unfinished, so perhaps meant: they go, and their words stay.
+            "bare": "16.png", "unfinished": "17.png",
+        ]
+        let others = [
+            "private": "kept", "map.png": "7.png", #"roadmap.png "map.png, title and all""#: "8.png", "title": "9.png",
+            "gone": "gone.png", "prose": "10.png", "kep": "11.png", "heard": "12.m4a", "lamp-media://abc/plan.png": "plan.png",
+        ]
+        let list = linked.merging(others) { one, _ in one }.sorted { $0.key < $1.key }
+            .map { picture($0.key, $0.value, type: $0.value.hasSuffix("m4a") ? "audio" : "image") }
+        try await fixture.save(
+            "abc", text, footnotes: "[^1]: ![G](media/noted)",
+            mediaJSON: String(decoding: JSONSerialization.data(withJSONObject: list), as: UTF8.self))
+        for name in Array(linked.values) + others.values + ["alone.png"] { try fixture.attach(name, name, to: "abc") }
+        let out = fixture.root.appendingPathComponent("Dawn.lamp")
+        #expect(try await fixture.library.exportSharedWriting(id: "abc", to: out).missing == 0)
+        let (file, media) = try phoneReads(out)
+        #expect(Set(media.keys) == Set((linked.values + ["alone.png"]).map { "media/" + $0 }))
+        let id = { (name: String) in file.devotional.media?.first { $0.filename == name }?.id ?? "none" }
+        #expect(file.devotional.content.first?.content?.text == """
+            50% done ![A](media/kept) ![B](media/by file) ![C](media/\(id("a'b'c'd'e'f'g.png")))
+            ![D](media/roadmap.png "map.png, title and all") ![E](<media/e e>) [Talk](media/spoken)
+            ![H](media/\(id("plan.png 'public'.png"))) ![I](media/\(id("block.png")) "Shown")
+            ![J](media/\(id("quoted.png"))) [Source](https://example.org/gone) media/prose gone.png
+            [Open](media/unfinished ![K](media/beside) ![a [b] c](media/nested) taken out: ](media/bare)
+            [Open](media/unfinished
+            ![L](media/below) ![Photo](media/photo "A map (north)") ![x [y] z](media/\(id("alone.png")))
+            """)
+        try expectAllShown(onThePhoneFrom: out)
+
+        let back = try await fixture.library.addSharedWriting(from: out)
+        #expect(back.mediaAdded == 17 && back.mediaLeftOut == 0 && back.fault == nil)
+        #expect(back.writing.content == file.devotional.content.first?.content?.text)
+    }
+
+    /// Opening a file, the phone's 2.0.0 gives the writing a new ID
+    /// (`giveCopyIdentity`). It mends the entries that hold the old one, and
+    /// the links in the Markdown, but none in blocks or footnotes.
+    private func expectAllShown(onThePhoneFrom url: URL, sourceLocation: SourceLocation = #_sourceLocation) throws {
+        let data = try Data(contentsOf: url)
+        let words = LampWritingShareArchive.isZip(data) ? try LampWritingShareArchive(data: data).document : data
+        let file = try #require(try JSONSerialization.jsonObject(with: words) as? [String: Any])
+        var writing = try #require(file["devotional"] as? [String: Any])
+        let old = try #require((writing["meta"] as? [String: Any])?["id"] as? String)
+        var ids = Set<String>(), moved: [String: String] = [:]
+        for entry in writing["media"] as? [[String: Any]] ?? [] {
+            let id = try #require(entry["id"] as? String), filename = try #require(entry["filename"] as? String)
+            if id == "lamp-media://\(old)/\(filename)" { moved[id] = "lamp-media://new/\(filename)" }
+            ids.insert(moved[id] ?? id)
+        }
+        var texts: [String] = []
+        let blocks = try LampMediaLinks.encode(#require(writing["content"]))
+        writing["content"] = nil
+        if let markdown = LampPortableDevotionalMedia.plainMarkdown(from: blocks) {
+            texts.append(moved.reduce(markdown) { $0.replacingOccurrences(of: "](\($1.key)", with: "](\($1.value)") })
+        }
+        func gather(_ value: Any, key: String = "") {
+            if let text = value as? String { texts.append(key == "mediaId" ? "[](media/\(text))" : key == "url" ? "[](\(text))" : text) }
+            (value as? [Any])?.forEach { gather($0) }
+            (value as? [String: Any])?.forEach { gather($1, key: $0) }
+        }
+        if texts.isEmpty { gather(try JSONSerialization.jsonObject(with: Data(blocks.utf8))) }
+        writing["media"] = nil
+        gather(writing)
+        var seen = 0
+        for text in texts {
+            _ = LampWritingImport.replacing(LampWritingImport.mediaLink, in: text) { _, _, target in
+                seen += 1
+                let id = target.hasPrefix("media/") ? String(target.dropFirst(6)) : target
+                #expect(ids.contains(id), "\(target)", sourceLocation: sourceLocation)
+                return nil
+            }
+        }
+        #expect(seen > 0, sourceLocation: sourceLocation)
+    }
+
+    @Test func thePhoneShowsEveryPictureUnderItsNewID() async throws {
+        let fixture = try Fixture()
+        defer { fixture.remove() }
+        for name in ["h.png", "v.m4a", "note.png"] { try fixture.attach(name, name, to: "w") }
+        let note = "[^1]: ![Note](lamp-media://w/note.png)"
+        let list = #"[{"id":"lamp-media://w/h.png","type":"image","filename":"h.png","mimeType":"image/png","alt":"Hill"}]"#
+        let blocks = #"[{"type":"image","mediaId":"lamp-media://w/h.png"},{"type":"audio","mediaId":"lamp-media://w/v.m4a"},{"type":"paragraph","content":{"text":"Hear","annotations":[{"type":"link","start":0,"end":4,"data":{"url":"lamp-media://w/v.m4a"}}]}}]"#
+        for json in [nil, blocks] {
+            try await fixture.save("w", "![Hill](lamp-media://w/h.png) [Voice](lamp-media://w/v.m4a)",
+                                   footnotes: note, mediaJSON: list, contentJSON: json)
+            let out = fixture.root.appendingPathComponent("Dawn.lamp")
+            #expect(try await fixture.library.exportSharedWriting(id: "w", to: out, replacing: json != nil).mediaCount == 3)
+            try expectAllShown(onThePhoneFrom: out)
+        }
+    }
+
+    @Test(arguments: [
+        ("![Hill](media/h)", true), ("Words", false), ("[Voice](lamp-media://w/v.m4a)", true),
+        ("![Sky](lamp-media://other/s.png)", false), ("![Unlisted](media/x)", false), ("![E](<media/h> \"H\")", true),
+    ])
+    func aWritingShowsMediaItsWordsLinkTo(words: String, shows: Bool) {
+        let mine = LampPersonalModule.writing
+        func writing(_ content: String, blocks: String? = nil) -> LampDevotional {
+            LampDevotional(
+                id: "w", moduleID: mine.id, moduleName: mine.name, title: "Dawn", content: content, contentJSON: blocks,
+                mediaJSON: #"[{"id":"h","type":"image","filename":"h.png","mimeType":"image/png"}]"#)
+        }
+        #expect(writing(words).showsMedia == shows)
+        #expect(writing("Hill", blocks: #"[{"type":"image","mediaId":"h","caption":{"text":"Hill"}}]"#).showsMedia)
     }
 }

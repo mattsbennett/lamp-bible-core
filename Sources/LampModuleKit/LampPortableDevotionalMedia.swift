@@ -18,7 +18,9 @@ public enum LampPortableDevotionalMedia {
             "Media/\(scope.folder)/\(devotionalID)/\(filename)"
         }
 
-        public var mimeType: String {
+        public var mimeType: String { Self.mimeType(of: filename) }
+
+        package static func mimeType(of filename: String) -> String {
             switch filename.lowercased().split(separator: ".").last.map(String.init) {
             case "png": "image/png"
             case "jpg", "jpeg": "image/jpeg"

@@ -115,7 +115,7 @@ public actor LampLibrary {
     public nonisolated let rootURL: URL
     nonisolated let workspaceInventory = LampSyncWorkspaceInventory.Walk()
 
-    private let fileManager: FileManager
+    let fileManager: FileManager
     private let movesWritingFiles: Bool
     private let bundledModulesArchiveURL: URL?
     private var cachedBundledDatabaseURL: URL?
@@ -461,11 +461,11 @@ public actor LampLibrary {
 
     /// Sync supplies the ID from the filename and the kind from the
     /// folder. Inspect the staged copy that would replace the installed files.
-    /// With `replaces` false, a module installed under the ID already stops
-    /// it with `AlreadyInstalled`, whichever library or process put it there.
+    /// `replacing` says what a module installed under the ID already does to
+    /// it, whichever library or process put it there.
     func installReporting(
         from sourceURL: URL, dating: InstallDating, expectedID: String? = nil, expectedKind: LampModuleKind? = nil,
-        replaces: Bool = true
+        replacing: Replacing = .always
     ) throws -> LampModuleInstallation {
         // Installing replaces a database file that a cached connection may be
         // holding open, so no connection outlives this call.
@@ -520,7 +520,7 @@ public actor LampLibrary {
         }
         return try installStaged(
             moduleURL: stagedModuleURL, databaseURL: stagedDatabaseURL, fallbackID: fallbackID,
-            staging: staging, verified: verified, dating: dating, sourceDate: sourceDate, replaces: replaces
+            staging: staging, verified: verified, dating: dating, sourceDate: sourceDate, replacing: replacing
         )
     }
 
@@ -637,7 +637,7 @@ public actor LampLibrary {
     private func installStaged(
         moduleURL stagedModuleURL: URL, databaseURL stagedDatabaseURL: URL,
         fallbackID: String?, staging: URL, verified importable: Importable, dating: InstallDating,
-        sourceDate: Date?, sourceDatabase: LampFileIdentity? = nil, replaces: Bool = true
+        sourceDate: Date?, sourceDatabase: LampFileIdentity? = nil, replacing: Replacing = .always
     ) throws -> LampModuleInstallation {
         let module = importable.module
 
@@ -714,12 +714,21 @@ public actor LampLibrary {
                 return nil
             }
         }
+        let unpackedURL = staging.appendingPathComponent("existing.sqlite")
         let existing = try inspectExisting(installedDatabaseURL)
-            ?? inspectExisting(installedModuleURL, unpackTo: staging.appendingPathComponent("existing.sqlite"))
+            ?? inspectExisting(installedModuleURL, unpackTo: unpackedURL)
         if let existing, existing.kind != module.kind {
             throw LampLibraryError.moduleKindConflict(id: module.id, installed: existing.kind, incoming: module.kind)
         }
-        if existing != nil, !replaces { throw AlreadyInstalled() }
+        switch replacing {
+        case .always: break
+        case .never: if existing != nil { throw AlreadyInstalled() }
+        case .asking(let answer):
+            if let question = try Self.replacementQuestion(
+                for: installed, database: databaseToStore, picked: stagedModuleURL, stored: moduleToStore,
+                over: existing, installed: (installedDatabaseURL, installedModuleURL), unpacked: unpackedURL
+            ), answer?.answers(question) != true { throw question }
+        }
 
         // Both files are on their destinations' volumes before either goes
         // in, so a folder mounted elsewhere fails the install before the
@@ -6558,7 +6567,7 @@ public actor LampLibrary {
         )
     }
 
-    private enum EditableItems: Sendable {
+    enum EditableItems: Sendable {
         case notes([LampVerseNote], carriesMedia: Bool)
         case writings([LampDevotional])
     }
@@ -6566,7 +6575,7 @@ public actor LampLibrary {
     private static let moduleNoteKeyMatches = "id = module_id || ':' || verse_id"
 
     /// Read the name and entries in one snapshot, in the phone writer's order.
-    private func editableContents(id: String) throws -> (LampEditableModule, EditableItems) {
+    func editableContents(id: String) throws -> (LampEditableModule, EditableItems) {
         let (module, items, _) = try editableContents(id: id, forSync: false)
         return (module, items)
     }
@@ -13803,7 +13812,7 @@ public actor LampLibrary {
         )
     }
 
-    private nonisolated static func inspectionQueue(at url: URL) throws -> DatabaseQueue {
+    nonisolated static func inspectionQueue(at url: URL) throws -> DatabaseQueue {
         var configuration = Configuration()
         configuration.readonly = true
         return try DatabaseQueue(path: url.path, configuration: configuration)
@@ -14058,7 +14067,7 @@ public actor LampLibrary {
         }
     }
 
-    private func installedModuleForExport(moduleID: String) throws -> LampInstalledModule {
+    func installedModuleForExport(moduleID: String) throws -> LampInstalledModule {
         guard let module = try installedModules().first(where: { $0.id == moduleID }) else {
             throw LampLibraryError.moduleNotFound(moduleID)
         }
@@ -14135,7 +14144,7 @@ public actor LampLibrary {
         return devotionalMarkdown(title: module.name, entries: entries)
     }
 
-    private func devotionalMarkdown(title: String, entries: [LampDevotional]) -> String {
+    func devotionalMarkdown(title: String, entries: [LampDevotional]) -> String {
         var blocks = ["# \(markdownHeading(title, fallback: "Writing"))"]
         for devotional in entries {
             blocks.append(LampPersonalMarkdownWriter.devotionalEntry(

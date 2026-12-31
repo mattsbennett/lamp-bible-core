@@ -102,7 +102,7 @@ extension LampLibrary {
         do {
             return try installReporting(
                 from: url, dating: .localImport, expectedID: edition.moduleID, expectedKind: .dictionary,
-                replaces: false
+                replacing: .never
             )
         } catch is AlreadyInstalled {
             return nil

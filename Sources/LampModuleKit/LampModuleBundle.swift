@@ -121,15 +121,17 @@ public enum LampModuleBundle {
         try withSource(file) { _, size in size }
     }
 
+    /// How long `writeStored` makes the zip.
+    static func storedLength(_ members: [(name: String, size: Int64)]) -> Int64 {
+        members.reduce(22) { $0 + 76 + 2 * Int64($1.name.utf8.count) + $1.size }
+    }
+
     /// Writes a stored zip of whole files where nothing is yet. The names are
-    /// unique, and each is short enough for its field.
+    /// unique, and the caller has checked that everything fits its field.
     static func writeStored(
         _ members: [(file: URL, name: String, size: Int64)], to url: URL,
         afterEach: (Int) throws -> Void = { _ in }
     ) throws {
-        let length = members.reduce(Int64(22)) { $0 + 76 + 2 * Int64($1.name.utf8.count) + $1.size }
-        guard length <= UInt32.max, members.count < UInt16.max else { throw WriteError.tooLarge }
-
         let output = open(url.path, O_WRONLY | O_CREAT | O_EXCL, 0o644)
         guard output >= 0 else { throw posixError(errno, url) }
         var finished = false

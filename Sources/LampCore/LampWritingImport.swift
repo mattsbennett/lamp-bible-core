@@ -1003,6 +1003,53 @@ public enum LampWritingImport {
         pattern: #"(!?)\[([^\]]*)\]\(([^)\s]+)\)"#
     )
 
+    /// A link to one of a writing's own files, in every form the phone's
+    /// editor finds one: brackets in its words, angle brackets about its
+    /// address, a title. One left unfinished ends with its line, or where
+    /// another link begins.
+    static let mediaLink = try! NSRegularExpression(
+        pattern: #"(!?)\[((?:[^\[\]]++|\[[^\[\]]*+\])*+)\]\(\s*<?((?:media/|lamp-media://)(?:(?!\]\()[^)\n])+?)>?(?:[ \t]+"(?:\\.|[^"\\\n])*")?\)"#
+    )
+
+    enum LinkReplacement {
+        case target(String), whole(String)
+    }
+
+    /// Calls `transform` with each `link` in `text` that is outside `code`, in
+    /// reading order, and puts what it returns in the place of the target or
+    /// of the whole link. `between` is given the text around the links.
+    static func replacing(
+        _ link: NSRegularExpression, in text: String, outside code: [NSRange] = [], between: (String) -> Void = { _ in },
+        _ transform: (_ isImage: Bool, _ label: String, _ target: String) -> LinkReplacement?
+    ) -> String {
+        let source = text as NSString
+        var result = ""
+        var end = 0
+        func pass(to next: Int) {
+            let skipped = source.substring(with: NSRange(location: end, length: next - end))
+            between(skipped)
+            result += skipped
+        }
+        for match in link.matches(in: text, range: NSRange(location: 0, length: source.length))
+        where !code.contains(where: { NSIntersectionRange($0, match.range).length > 0 }) {
+            pass(to: match.range.location)
+            let whole = source.substring(with: match.range)
+            let target = match.range(at: 3)
+            switch transform(
+                match.range(at: 1).length > 0, source.substring(with: match.range(at: 2)), source.substring(with: target)
+            ) {
+            case .whole(let words): result += words
+            case .target(let address):
+                let inside = NSRange(location: target.location - match.range.location, length: target.length)
+                result += (whole as NSString).replacingCharacters(in: inside, with: address)
+            case nil: result += whole
+            }
+            end = NSMaxRange(match.range)
+        }
+        pass(to: source.length)
+        return result
+    }
+
     /// Calls `transform` with each link outside code — whether it is a
     /// picture, its text, and its target — and puts any target it returns in
     /// the link's place. Fenced blocks are left whole, and so is inline code,
@@ -1025,28 +1072,9 @@ public enum LampWritingImport {
         }
         return runs.map { run -> String in
             guard !run.isCode, run.text.contains("](") else { return run.text }
-            let text = run.text as NSString
-            let whole = NSRange(location: 0, length: text.length)
+            let whole = NSRange(location: 0, length: (run.text as NSString).length)
             let code = inlineCode.matches(in: run.text, range: whole).map(\.range)
-            // Asked in reading order, so the first of two links to one file
-            // is the one heard first; replaced from the end, so the earlier
-            // ranges still hold.
-            var replacements: [(NSRange, String)] = []
-            for match in markdownLink.matches(in: run.text, range: whole)
-            where !code.contains(where: { NSIntersectionRange($0, match.range).length > 0 }) {
-                let target = text.substring(with: match.range(at: 3))
-                if let replacement = transform(
-                    match.range(at: 1).length > 0, text.substring(with: match.range(at: 2)), target
-                ) {
-                    replacements.append((match.range(at: 3), replacement))
-                }
-            }
-            var result = run.text
-            for (range, replacement) in replacements.reversed() {
-                guard let range = Range(range, in: result) else { continue }
-                result.replaceSubrange(range, with: replacement)
-            }
-            return result
+            return replacing(markdownLink, in: run.text, outside: code) { transform($0, $1, $2).map(LinkReplacement.target) }
         }.joined(separator: "\n")
     }
 

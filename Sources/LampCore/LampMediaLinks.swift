@@ -14,23 +14,31 @@ struct LampMediaLinks {
     var copied: [LampExactID: Bool] = [:]
     var missing = Set<LampExactID>()
     var dropped = false
-    /// With `alone`, the file each entry of the list names, by the entry's ID.
-    private var filenames: [LampExactID: String] = [:]
+    /// With `alone`, each entry of the list by its ID as it came: its ID in
+    /// the new list, and its file where that can be read.
+    private var entries: [LampExactID: (id: String, filename: String?)] = [:]
+    /// With `alone`, the new list, and an ID in it for each of its files.
+    private var kept: [[String: Any]] = []
+    private var ids: [LampExactID: String] = [:]
+    private var made = 0
     /// With `alone`, the IDs the words link to, as they are in the new list,
-    /// and the files or IDs whose links became their captions.
+    /// and the files or IDs whose links lead nowhere.
     private(set) var linked = Set<LampExactID>()
     private(set) var unlinked = Set<LampExactID>()
     /// The files, or IDs without one, whose entries left the list.
     private(set) var unlisted = Set<LampExactID>()
+    /// With `alone`, the ID to list each file under, where not a plain one.
+    private let naming: ((String) -> String)?
     /// Puts a file with the new owner. Asked once for each name.
     private let place: (String) -> Bool
 
     init(
         scope: LampMediaScope, old: String, new: String, alone: Bool = false,
-        copied: [LampExactID: Bool] = [:], missing: Set<LampExactID> = [], place: @escaping (String) -> Bool
+        copied: [LampExactID: Bool] = [:], missing: Set<LampExactID> = [],
+        naming: ((String) -> String)? = nil, place: @escaping (String) -> Bool
     ) {
         (self.scope, self.old, self.new, self.alone) = (scope, old, new, alone)
-        (self.copied, self.missing, self.place) = (copied, missing, place)
+        (self.copied, self.missing, self.naming, self.place) = (copied, missing, naming, place)
     }
 
     /// The writing as its new owner has it.
@@ -39,14 +47,22 @@ struct LampMediaLinks {
     ) throws -> LampDevotional {
         // The list first: the words are read by what it kept.
         let json = try copyMetadata(writing.mediaJSON)
+        var (content, blocks) = (writing.content, try cleanBlocks(writing.contentJSON))
+        if alone, let cleaned = blocks {
+            // As sync reads the two back.
+            content = LampPortableDevotionalContent.plainText(from: cleaned) ?? ""
+            if !LampPortableDevotionalContent.isStructured(cleaned) { blocks = nil }
+        } else {
+            content = clean(content)
+        }
         return LampDevotional(
             id: new, moduleID: moduleID, moduleName: moduleName,
             title: title ?? clean(writing.title), subtitle: writing.subtitle.map { clean($0) },
             author: writing.author, date: writing.date, tags: writing.tags, category: writing.category,
             seriesName: writing.seriesName, seriesOrder: writing.seriesOrder, keyScriptures: writing.keyScriptures,
-            summary: writing.summary.map { clean($0) }, content: clean(writing.content),
-            contentJSON: try cleanBlocks(writing.contentJSON),
-            footnotes: writing.footnotes.map { clean($0) }, mediaJSON: json,
+            summary: writing.summary.map { clean($0) }, content: content, contentJSON: blocks,
+            // The list last: with `alone`, reading the words can add to it.
+            footnotes: writing.footnotes.map { clean($0) }, mediaJSON: try alone && !kept.isEmpty ? Self.encode(kept) : json,
             created: created, isEditable: true)
     }
 
@@ -78,9 +94,11 @@ struct LampMediaLinks {
     // itself as the metadata ID.
     mutating func copyMetadata(_ json: String?) throws -> String? {
         guard let json else { return nil }
-        guard let entries = try? Self.entries(json) else { dropped = true; return nil }
+        guard let listed = try? Self.entries(json) else { dropped = true; return nil }
+        // Before any is made, so none is made twice.
+        if alone { for id in listed.compactMap({ $0["id"] as? String }) { entries[LampExactID(id)] = (id, nil) } }
         var kept: [[String: Any]] = []
-        for var entry in entries {
+        for var entry in listed {
             let id = entry["id"] as? String
             // A phone refuses a whole writing for one entry it can't read.
             let isRead = try !alone || !LampMediaReference.list(fromJSON: Self.encode([entry])).isEmpty
@@ -88,16 +106,22 @@ struct LampMediaLinks {
                 dropped = true
                 if let id { missing.insert(LampExactID(id)) }
                 let filename = isRead ? entry["filename"] as? String : nil
-                if let id { filenames[LampExactID(id)] = filename }
+                if let id { entries[LampExactID(id)] = (id, filename) }
                 unlisted.insert(LampExactID(filename ?? id ?? ""))
                 continue
             }
-            if let id { filenames[LampExactID(id)] = filename }
-            if scope == .devotional, LampExactID.same(id, "lamp-media://\(old)/\(filename)") {
+            if alone, let id {
+                let listedAs = naming?(filename)
+                    ?? (LampPath.removingPrefix("lamp-media://", from: id) == nil ? id : newID())
+                entry["id"] = listedAs
+                entries[LampExactID(id)] = (listedAs, filename)
+                if ids[LampExactID(filename)] == nil { ids[LampExactID(filename)] = listedAs }
+            } else if scope == .devotional, LampExactID.same(id, "lamp-media://\(old)/\(filename)") {
                 entry["id"] = "lamp-media://\(new)/\(filename)"
             }
             kept.append(entry)
         }
+        if alone { self.kept = kept }
         return try Self.encode(kept)
     }
 
@@ -147,42 +171,70 @@ struct LampMediaLinks {
     // MARK: A writing on its own
 
     private mutating func cleanAlone(_ text: String) -> String {
-        // By scalar: a filename can begin with a mark that joins the slash.
-        let link = #/(!?)\[([^\]]*)\]\(((?:media/|lamp-media://)[^)]*)\)/#.matchingSemantics(.unicodeScalar)
-        return text.replacing(link) { match in
-            follow(String(match.3)).map { "\(match.1)[\(match.2)](\($0))" } ?? Self.fallback(match.2)
+        guard text.contains("](") else { return text }
+        var unread: [String] = []
+        let cleaned = LampWritingImport.replacing(LampWritingImport.mediaLink, in: text, between: { unread.append($0) }) {
+            isImage, label, target in
+            guard let address = follow(target, isImage: isImage) else { return .whole(Self.fallback(label[...])) }
+            return address == target ? nil : .target(address)
         }
+        // A link left unfinished keeps its words. Its file goes with them, or
+        // counts as missing.
+        for words in unread {
+            for rest in words.components(separatedBy: "](").dropFirst() {
+                let address = rest.drop { $0.isWhitespace || $0 == "<" }.prefix { !$0.isWhitespace && !")>\"".contains($0) }
+                if ["media/", "lamp-media://"].contains(where: { LampPath.removingPrefix($0, from: String(address)) != nil }) {
+                    _ = follow(String(address), isImage: true)
+                }
+            }
+        }
+        return cleaned
     }
 
     /// Where a link leads once its file is with the new owner, or nil where
-    /// the file isn't.
-    private mutating func follow(_ link: String) -> String? {
-        let address = LampPortableDevotionalMedia.withoutTitle(link)
-        let id = LampPath.removingPrefix("media/", from: address)
-        guard let file = LampPath.removingPrefix("lamp-media://", from: id ?? address) else {
-            let key = LampExactID(id ?? address)
-            guard let filename = filenames[key], copy(filename) else {
-                unlinked.insert(filenames[key].map(LampExactID.init) ?? key)
+    /// the file isn't. Always by an ID in the list: a phone up to 2.0.0 gives
+    /// a writing it opens a new ID, and mends the addresses that hold the old
+    /// one in its Markdown alone.
+    private mutating func follow(_ link: String, isImage: Bool) -> String? {
+        let written = LampPath.removingPrefix("media/", from: link) ?? link
+        let untitled = LampPortableDevotionalMedia.withoutTitle(written)
+        let readings = [written, untitled, untitled.removingPercentEncoding ?? untitled]
+        for reading in readings {
+            guard let entry = entries[LampExactID(reading)] else { continue }
+            guard let filename = entry.filename, copy(filename) else {
+                unlinked.insert(LampExactID(entry.filename ?? reading))
                 return nil
             }
-            linked.insert(key)
-            return link
+            linked.insert(LampExactID(entry.id))
+            // As written, where that is how the ID is spelled.
+            return LampExactID.same(entry.id, written) ? link : "media/" + entry.id
         }
-        let parts = LampPath.components(file)
-        guard parts.count == 2, LampExactID.same(parts[0], old) else {
-            unlinked.insert(LampExactID(address))
-            return nil
+        let names = readings.compactMap { reading -> String? in
+            let parts = LampPath.removingPrefix("lamp-media://", from: reading).map(LampPath.components) ?? []
+            return parts.count == 2 && LampExactID.same(parts[0], old) ? parts[1] : nil
         }
-        // Sync and the phone take a name as it is written, so that is tried
-        // first and that is how it is left. A title would hold the writing
-        // back from sync.
-        for name in [parts[1], parts[1].removingPercentEncoding ?? parts[1]] where copy(name) {
-            let address = "lamp-media://\(new)/\(name)"
-            linked.insert(LampExactID(address))
-            return (id == nil ? "" : "media/") + address
+        for name in names where copy(name) {
+            let id = ids[LampExactID(name)] ?? list(name, isImage: isImage)
+            linked.insert(LampExactID(id))
+            return "media/" + id
         }
-        unlinked.insert(LampExactID(parts[1]))
+        unlinked.insert(LampExactID(names.last ?? untitled))
         return nil
+    }
+
+    /// Lists a file the words name by its address alone.
+    private mutating func list(_ filename: String, isImage: Bool) -> String {
+        let id = naming?(filename) ?? newID()
+        let mimeType = LampPortableDevotionalMedia.Reference.mimeType(of: filename)
+        let isImage = mimeType.hasPrefix("image/") || isImage && !mimeType.hasPrefix("audio/")
+        ids[LampExactID(filename)] = id
+        kept.append(["id": id, "type": isImage ? "image" : "audio", "filename": filename, "mimeType": mimeType])
+        return id
+    }
+
+    private mutating func newID() -> String {
+        repeat { made += 1 } while entries[LampExactID("media-\(made)")] != nil
+        return "media-\(made)"
     }
 
     /// A picture's or recording's block, or its caption as a paragraph where
@@ -191,7 +243,7 @@ struct LampMediaLinks {
     private mutating func cleanAlone(_ object: [String: Any]) -> [String: Any]? {
         var object = object
         if let id = object["mediaId"] as? String {
-            guard let link = follow("media/" + id) else {
+            guard let link = follow("media/" + id, isImage: object["type"] as? String != "audio") else {
                 let caption = object["caption"]
                 let words = (caption as? [String: Any])?["text"] as? String ?? caption as? String ?? ""
                 let shown: [String: Any] = ["text": Self.fallback(words[...])]
@@ -202,7 +254,7 @@ struct LampMediaLinks {
         }
         if var data = object["data"] as? [String: Any], let url = data["url"] as? String,
            ["media/", "lamp-media://"].contains(where: { LampPath.removingPrefix($0, from: url) != nil }) {
-            guard let link = follow(url) else { return nil }
+            guard let link = follow(url, isImage: false) else { return nil }
             data["url"] = link
             object["data"] = data
         }
