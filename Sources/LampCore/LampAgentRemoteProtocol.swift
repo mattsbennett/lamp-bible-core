@@ -326,6 +326,11 @@ public enum LampAgentRemoteFailure {
     /// which an OpenCode chat doesn't start beside (`decisions/0043`); the
     /// words name them, for the person to remove on the Mac.
     public static let writingSettings = "writing-settings"
+    /// The writing already has a chat, with another provider than a
+    /// `start-chat` named: nothing was asked, and the list of chats follows,
+    /// so the question can be sent to the provider the chat has. A device
+    /// older than this shows the words.
+    public static let otherProvider = "other-provider"
 }
 
 /// Whether a host takes a device's turn, and if not, the failure it answers
@@ -498,11 +503,12 @@ public struct LampAgentRemoteChatSnapshot: Codable, Equatable, Sendable {
     /// not two: a host's other lines about a chat are not sent in this
     /// version.
     public var notice: String?
-    /// The questions in `messages` that a device sent through this host, by
-    /// the request each came with, as far as the host still remembers: so a
-    /// device that lost its connection before it heard back can tell, from
-    /// the snapshot it is sent on coming back, whether its question was
-    /// taken. Nil from a host older than this.
+    /// The latest questions in `messages`, by the request each came with, and
+    /// the one a device sent again, if it did, though `messages` no longer
+    /// has it: so a device that lost its connection before it heard back can
+    /// tell, from the snapshot it is sent on coming back, whether its
+    /// question was taken. One asked on the host names a request no device
+    /// made. Nil from a host older than this.
     public var askedBy: [Asked]?
     /// What the running turn is waiting on the person for, oldest first;
     /// empty while nothing waits. Nil from a host older than this, which
@@ -558,9 +564,9 @@ public struct LampAgentRemoteChatEvent: Codable, Equatable, Sendable {
     public var activity: LampAgentRemoteActivity?
     /// On an event that carries a question: the `requestID` of the `send` or
     /// `start-chat` it came from, so the device that sent it knows it for its
-    /// own by more than its words. Nil for a question asked anywhere else,
-    /// and from a host older than this field, where a device falls back on
-    /// the words.
+    /// own by more than its words. A question asked on the host names a
+    /// request no device made, or none. Nil from a host older than this
+    /// field, where a device falls back on the words.
     public var requestID: UUID?
     /// `approvals`: everything the turn now waits on the person for, whole,
     /// replacing what was shown before; empty once nothing waits.

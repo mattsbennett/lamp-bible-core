@@ -11,8 +11,8 @@ public struct LampAgentRemoteChatState: Equatable, Sendable {
     public var isRunning: Bool
     public var failure: String?
     /// The request each question was sent by, by the question's id, for the
-    /// questions a device sent through this host: what lets that device know
-    /// its own question from the same words sent elsewhere.
+    /// questions the host names one for: what lets the device that sent one
+    /// know it from the same words sent elsewhere.
     public var askedBy: [UUID: UUID]
     /// What the running turn waits on the person for, oldest first, as a
     /// device is sent it and the host judges an answer against it: the
