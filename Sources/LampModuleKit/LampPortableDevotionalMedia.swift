@@ -300,7 +300,7 @@ public enum LampPortableDevotionalMedia {
         }
     }
 
-    private static func withoutTitle(_ link: String) -> String {
+    package static func withoutTitle(_ link: String) -> String {
         linkTitle.stringByReplacingMatches(
             in: link, range: NSRange(location: 0, length: (link as NSString).length), withTemplate: ""
         )

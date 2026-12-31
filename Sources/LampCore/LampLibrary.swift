@@ -863,7 +863,7 @@ public actor LampLibrary {
     /// Asked of a URL made for the question. A URL keeps the answers it has
     /// given, so `rootURL`, held as long as the library is, can go on saying
     /// how much was free some time ago.
-    private func requireSpace(_ bytes: Int64) throws {
+    func requireSpace(_ bytes: Int64) throws {
         let free = Self.freeSpace(URL(fileURLWithPath: rootURL.path, isDirectory: true))
         guard free.important != nil || free.plain != nil else { return }
         if max(free.important ?? 0, free.plain ?? 0) < bytes + (64 << 20) {
@@ -4232,6 +4232,20 @@ public actor LampLibrary {
         guard let devotional = try personalDevotional(id: id) else {
             throw LampLibraryError.moduleNotFound(id)
         }
+        let root = try Self.portableDevotional(devotional, leavingOutUnreadableMedia: leavingOutUnreadableMedia)
+        let data = try JSONSerialization.data(withJSONObject: root, options: [.prettyPrinted, .sortedKeys])
+        return LampPortableStudyDocument(
+            moduleID: devotional.id,
+            kind: .devotional,
+            name: devotional.title,
+            jsonData: data
+        )
+    }
+
+    /// A writing as the portable JSON has it, which can be written.
+    static func portableDevotional(
+        _ devotional: LampDevotional, leavingOutUnreadableMedia: Bool
+    ) throws -> [String: Any] {
         var meta: [String: Any] = [
             "schemaVersion": "1.1",
             "id": devotional.id,
@@ -4277,13 +4291,7 @@ public actor LampLibrary {
         guard JSONSerialization.isValidJSONObject(root) else {
             throw LampLibraryError.invalidPersonalContent("A number in this writing is out of range.")
         }
-        let data = try JSONSerialization.data(withJSONObject: root, options: [.prettyPrinted, .sortedKeys])
-        return LampPortableStudyDocument(
-            moduleID: devotional.id,
-            kind: .devotional,
-            name: devotional.title,
-            jsonData: data
-        )
+        return root
     }
 
     public func personalDevotionalCandidates(from sourceURL: URL) throws -> [LampDevotional] {
@@ -15602,7 +15610,7 @@ public actor LampLibrary {
         return (try? JSONDecoder().decode([Int].self, from: data)) ?? []
     }
 
-    private func personalDevotional(fromJSONData data: Data) throws -> LampDevotional {
+    func personalDevotional(fromJSONData data: Data) throws -> LampDevotional {
         guard let root = try JSONSerialization.jsonObject(with: data) as? [String: Any],
               let meta = root["meta"] as? [String: Any],
               let identifier = stringValue(meta["id"]),

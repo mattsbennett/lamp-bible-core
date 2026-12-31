@@ -1,0 +1,82 @@
+{
+  "devotional" : {
+    "content" : [
+      {
+        "content" : {
+          "text" : "The road"
+        },
+        "level" : 2,
+        "type" : "heading"
+      },
+      {
+        "content" : {
+          "annotations" : [
+            {
+              "data" : {
+                "sv" : 43003016
+              },
+              "end" : 15,
+              "start" : 6,
+              "text" : "John 3:16",
+              "type" : "scripture"
+            }
+          ],
+          "text" : "Read: John 3:16 first."
+        },
+        "type" : "paragraph"
+      },
+      {
+        "items" : [
+          {
+            "content" : {
+              "text" : "Wait"
+            }
+          },
+          {
+            "content" : {
+              "text" : "Walk"
+            }
+          }
+        ],
+        "listType" : "bullet",
+        "type" : "list"
+      },
+      {
+        "content" : {
+          "text" : "Be still."
+        },
+        "type" : "blockquote"
+      }
+    ],
+    "meta" : {
+      "author" : "John Smith",
+      "category" : "reflection",
+      "created" : 1766000000,
+      "date" : "2026-12-30",
+      "id" : "5B1C7E0A-6D0F-4B57-9F0B-3E4A1C2D5E6F",
+      "keyScriptures" : [
+        {
+          "ev" : 43003017,
+          "label" : "John 3:16-17",
+          "sv" : 43003016
+        }
+      ],
+      "lastModified" : 1766000100,
+      "schemaVersion" : "1.0",
+      "series" : {
+        "name" : "Advent",
+        "order" : 2
+      },
+      "subtitle" : "A morning reflection",
+      "tags" : [
+        "faith",
+        "prayer"
+      ],
+      "title" : "Walking by Faith",
+      "type" : "devotional"
+    },
+    "summary" : "Trust before sight."
+  },
+  "exportDate" : 820416764.410451,
+  "version" : 1
+}

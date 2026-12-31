@@ -23,11 +23,16 @@ public enum LampModuleBundle {
     }
 
     public static func filename(titled title: String) -> String {
+        filename(titled: title, orElse: "Modules", suffix: "." + filenameExtension)
+    }
+
+    /// A title as a filename, without what a filename can't hold.
+    package static func filename(titled title: String, orElse untitled: String, suffix: String) -> String {
         let separators = CharacterSet(charactersIn: "/:\\").union(.controlCharacters)
         let trim = CharacterSet.whitespacesAndNewlines.union(CharacterSet(charactersIn: "."))
         let cleaned = title.components(separatedBy: separators).joined(separator: "-")
             .trimmingCharacters(in: trim)
-        return filename(stem: cleaned.isEmpty ? "Modules" : cleaned, suffix: "." + filenameExtension)
+        return filename(stem: cleaned.isEmpty ? untitled : cleaned, suffix: suffix)
     }
 
     public static func isMemberName(_ name: String) -> Bool {
@@ -104,10 +109,26 @@ public enum LampModuleBundle {
         guard members.count <= mostMembers else { throw WriteError.tooLarge }
         let names = try uniqueNames(members.map(\.name))
         // A bundle can have more members than the process can hold open.
-        let sizes = try members.map { member in
-            try withSource(member.file) { _, size in size }
-        }
+        let sizes = try members.map { try size(of: $0.file) }
         guard holds(byteCounts: sizes) else { throw WriteError.tooLarge }
+        try writeStored(
+            members.indices.map { (members[$0].file, names[$0], sizes[$0]) }, to: url, afterEach: afterEach
+        )
+        return names
+    }
+
+    static func size(of file: URL) throws -> Int64 {
+        try withSource(file) { _, size in size }
+    }
+
+    /// Writes a stored zip of whole files where nothing is yet. The names are
+    /// unique, and each is short enough for its field.
+    static func writeStored(
+        _ members: [(file: URL, name: String, size: Int64)], to url: URL,
+        afterEach: (Int) throws -> Void = { _ in }
+    ) throws {
+        let length = members.reduce(Int64(22)) { $0 + 76 + 2 * Int64($1.name.utf8.count) + $1.size }
+        guard length <= UInt32.max, members.count < UInt16.max else { throw WriteError.tooLarge }
 
         let output = open(url.path, O_WRONLY | O_CREAT | O_EXCL, 0o644)
         guard output >= 0 else { throw posixError(errno, url) }
@@ -118,16 +139,15 @@ public enum LampModuleBundle {
             defer { buffer.deallocate() }
             var directory = Data()
             var offset: UInt32 = 0
-            for i in members.indices {
-                let size = UInt32(sizes[i])
-                let name = names[i]
-                let header = localHeader(name: name, size: size)
+            for (i, member) in members.enumerated() {
+                let size = UInt32(member.size)
+                let header = localHeader(name: member.name, size: size)
                 try header.withUnsafeBytes { try writeAll($0, to: output, url) }
-                let crc = try copy(members[i].file, name: name, size: sizes[i], buffer: buffer, to: output, url)
+                let crc = try copy(member.file, name: member.name, size: member.size, buffer: buffer, to: output, url)
                 try withUnsafeBytes(of: crc.littleEndian) {
                     try writeAll($0, to: output, url, at: off_t(offset) + 14)
                 }
-                directory.appendCentralRecord(name: name, size: size, crc: crc, offset: offset)
+                directory.appendCentralRecord(name: member.name, size: size, crc: crc, offset: offset)
                 offset += UInt32(header.count) + size
                 try afterEach(i)
             }
@@ -139,7 +159,6 @@ public enum LampModuleBundle {
         }
         guard close(output) == 0 else { throw posixError(errno, url) }
         finished = true
-        return names
     }
 
     private static func withSource<T>(_ url: URL, _ body: (Int32, Int64) throws -> T) throws -> T {

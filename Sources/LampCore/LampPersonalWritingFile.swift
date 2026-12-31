@@ -484,7 +484,7 @@ public enum LampPersonalWritingFile {
         return (markdown, try listing(references, beside: existing, in: writing.mediaJSON))
     }
 
-    private static func entries(in mediaJSON: String?) throws -> [[String: Any]] {
+    static func entries(in mediaJSON: String?) throws -> [[String: Any]] {
         guard let mediaJSON else { return [] }
         guard let decoded = try JSONSerialization.jsonObject(with: Data(mediaJSON.utf8)) as? [[String: Any]] else {
             throw LampWebDAVCompatibilityError.archiveConversionFailed
@@ -492,7 +492,8 @@ public enum LampPersonalWritingFile {
         return decoded
     }
 
-    private static func listing(
+    /// The list with an entry for each of these it lacks.
+    static func listing(
         _ references: [LampPortableDevotionalMedia.Reference], beside existing: [[String: Any]], in mediaJSON: String?
     ) throws -> String? {
         guard !references.isEmpty else { return mediaJSON }

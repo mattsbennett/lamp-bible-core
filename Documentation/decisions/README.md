@@ -509,3 +509,7 @@ why the passages, never the article's name, are the reason given. It replaces
 covers why an agent uses the summary only to find the articles that bear on a
 claim, why it cites and weighs the articles, never a summary line, and why it
 follows the article and reports the difference where the two differ.
+0222 (a shared writing is the phone's file, and opening one makes a copy) covers
+why the Mac exports and opens a single writing as the phone's `.lamp` and not as
+a module, why the file's ID and dates never touch a writing already here, and why
+a link to a file that isn't carried becomes its caption.

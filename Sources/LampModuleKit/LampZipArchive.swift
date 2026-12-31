@@ -1,7 +1,8 @@
 import Foundation
 
 /// Reads the files in a zip archive — enough for the archives Bibles are
-/// downloaded in: stored or deflated entries, no encryption, no ZIP64.
+/// downloaded in and writings are shared as: stored or deflated entries, no
+/// encryption, no ZIP64.
 struct LampZipArchive {
     struct Entry: Equatable {
         let path: String
@@ -11,6 +12,8 @@ struct LampZipArchive {
         fileprivate let localHeaderOffset: Int
 
         var isDirectory: Bool { path.hasSuffix("/") }
+        /// The most the entry says it holds, packed or not.
+        var declaredSize: Int { max(compressedSize, uncompressedSize) }
     }
 
     struct CentralRecord {
@@ -70,7 +73,9 @@ struct LampZipArchive {
         data.starts(with: [0x50, 0x4B, 0x03, 0x04]) || data.starts(with: [0x50, 0x4B, 0x05, 0x06])
     }
 
-    init(data: Data) throws {
+    /// `namesAreUTF8` is for an archive whose writer names files in UTF-8
+    /// without marking them so.
+    init(data: Data, namesAreUTF8: Bool = false) throws {
         let bytes = [UInt8](data)
         self.bytes = bytes
         guard let end = Self.endOfCentralDirectory(in: bytes) else { throw ReadError.notAZipArchive }
@@ -87,7 +92,7 @@ struct LampZipArchive {
             let nameBytes = record.nameBytes
             // Bit 11 marks a UTF-8 name; older tools wrote code page 437,
             // which matches Latin-1 for the ASCII names Bible archives use.
-            let path = record.flags & 0x0800 != 0
+            let path = namesAreUTF8 || record.flags & 0x0800 != 0
                 ? String(decoding: nameBytes, as: UTF8.self)
                 : String(bytes: nameBytes, encoding: .isoLatin1) ?? String(decoding: nameBytes, as: UTF8.self)
             if record.flags & 0x0001 == 0 {

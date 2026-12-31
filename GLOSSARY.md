@@ -223,6 +223,12 @@ a prayer — kept in their **Library**.
 _Avoid_: devotional (in anything a reader sees; it is one category)
 _In code_: devotional
 
+**Shared writing**:
+One **Writing** as a `.lamp` file, with the pictures and recordings its words
+show. It isn't a **Module**: opening one adds a new **Writing** to My Writing.
+_Avoid_: writing module, exported devotional
+_In code_: `LampWritingShareFile`
+
 **Category**:
 The kind of a **Writing**, from suggestions or typed by the writer; open, not a
 fixed list.
