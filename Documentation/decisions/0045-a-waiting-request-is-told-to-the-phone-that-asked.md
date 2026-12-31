@@ -52,10 +52,10 @@ Mac says nothing waits, and when Lamp comes to the front), so **the Mac's
 delete is part of the contract**: never a record left for a wait that ended.
 Every record is on a list, kept across launches, from before it is saved until
 a delete of it succeeds: one that fails (offline, signed out) or is cut short
-by a quit is tried again, in batches, with every push, a change of settings
-and the next launch, and one already gone counts as done. Once a day the
-records of this Mac's devices are looked up too, and any not on the list goes.
-A wait still lasting in this launch is left alone, so an older
+by a quit is tried again, in batches, with every push, a change of settings,
+the next time anything is due and the next launch, and one already gone counts
+as done. Once a day the records of this Mac's devices are looked up too, and
+any not on the list goes. A wait still lasting in this launch is left alone, so an older
 delete can't take a new record of the same name. Each wait's `turnID` is
 fresh, which the phone also uses to clear an answered wait's alert behind a
 later one.
