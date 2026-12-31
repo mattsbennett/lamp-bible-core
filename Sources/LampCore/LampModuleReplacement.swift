@@ -25,6 +25,11 @@ public struct LampModuleReplacementQuestion: Error, Equatable, Sendable {
     let installedDigest: String
     let fileDigest: String
 
+    /// Whether `file` is, byte for byte, the one asked about.
+    public func isAbout(_ file: URL) throws -> Bool {
+        try LampSyncContentRevision.digest(forFileAt: file) == fileDigest
+    }
+
     func answers(_ question: Self) -> Bool {
         LampExactID.same(moduleID, question.moduleID)
             && installedDigest == question.installedDigest && fileDigest == question.fileDigest
@@ -58,20 +63,21 @@ extension LampLibrary {
         case always
         /// Throws `AlreadyInstalled`.
         case never
-        /// Asks, unless this is the answer to the same question, or what is
-        /// installed is the same.
-        case asking(LampModuleReplacementQuestion?)
+        /// Asks, unless this is the answer to the same question, what is
+        /// installed is the same, or it is the edition agreed to already.
+        case asking(LampModuleReplacementQuestion?, agreed: LampModuleRevision?)
     }
 
     /// Installs a module file the person chose, as `installReporting(from:)`
     /// does, but asks before it replaces a module that isn't the same. The
     /// question given back as `answering` is a yes. It is asked again if
-    /// either file has changed since.
+    /// either file has changed since. `agreed` is an installed edition the
+    /// person has said may go.
     public func installAsking(
-        from url: URL, answering answer: LampModuleReplacementQuestion? = nil
+        from url: URL, answering answer: LampModuleReplacementQuestion? = nil, replacing agreed: LampModuleRevision? = nil
     ) throws -> LampModuleInstallOutcome {
         do {
-            return .installed(try installReporting(from: url, dating: .localImport, replacing: .asking(answer)))
+            return .installed(try installReporting(from: url, dating: .localImport, replacing: .asking(answer, agreed: agreed)))
         } catch let question as LampModuleReplacementQuestion {
             return .asks(question)
         }

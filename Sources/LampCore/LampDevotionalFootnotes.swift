@@ -245,7 +245,10 @@ public enum LampDevotionalFootnotes {
     public static func exportedFootnotes(_ numbered: Numbered) -> String {
         guard !numbered.footnotes.isEmpty else { return numbered.preamble }
         let definitions = LampPersonalMarkdownWriter.footnoteDefinitions(
-            numbered.footnotes.map { (id: String($0.number), content: $0.content) }
+            numbered.footnotes.map {
+                // Its later lines are indented again as they are written.
+                (id: String($0.number), content: $0.content.components(separatedBy: "\n").map(unindented).joined(separator: "\n"))
+            }
         )
         guard !numbered.preamble.isEmpty else { return definitions }
         return "\(numbered.preamble)\n\n\(definitions)"
@@ -402,7 +405,7 @@ public enum LampDevotionalFootnotes {
 
     /// The label and the first line of the definition `line` opens, if it
     /// opens one.
-    private static func definition(openedBy line: String) -> (label: String, content: String)? {
+    static func definition(openedBy line: String) -> (label: String, content: String)? {
         let range = NSRange(line.startIndex..., in: line)
         guard let match = definitionPattern.firstMatch(in: line, range: range),
               let label = Range(match.range(at: 1), in: line).map({ String(line[$0]) }),
@@ -448,6 +451,11 @@ public enum LampDevotionalFootnotes {
             while lines.count > 1, lines[lines.count - 1].allSatisfy(\.isWhitespace) { lines.removeLast() }
             return lines.joined(separator: "\n")
         }
+    }
+
+    /// A later line of a note without the indent that makes it one.
+    static func unindented(_ line: String) -> String {
+        String(line.hasPrefix("\t") ? line.dropFirst() : line.hasPrefix("    ") ? line.dropFirst(4) : line[...])
     }
 
     /// Which lines are a note's and which are prose. `keepingCode` leaves a

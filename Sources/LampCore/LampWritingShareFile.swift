@@ -12,13 +12,6 @@ public enum LampWritingShareFile {
         case notAWriting, damaged, tooLarge
     }
 
-    public enum WriteError: Error, Equatable, Sendable {
-        /// The writing, or what the offer said of its media, isn't as it was.
-        case changed
-        /// Something is where nothing was.
-        case taken
-    }
-
     /// A shared writing that has been read, for `addSharedWriting`. Its JSON is
     /// only read from, wherever it goes.
     public struct Opened: @unchecked Sendable {
@@ -42,7 +35,11 @@ public enum LampWritingShareFile {
         return try ReadError.of {
             try LampWritingShareArchive.checkSize(file: size, document: isZip ? 0 : size, media: [])
             let data = try Data(contentsOf: url, options: .mappedIfSafe)
-            guard isZip else { return devotional(in: data).map { Opened(devotional: $0, archive: nil) } }
+            guard isZip else {
+                // It can have grown since its size was asked.
+                try LampWritingShareArchive.checkSize(file: Int64(data.count), document: Int64(data.count), media: [])
+                return devotional(in: data).map { Opened(devotional: $0, archive: nil) }
+            }
             let archive = try LampWritingShareArchive(data: data)
             guard let devotional = devotional(in: archive.document) else { throw ReadError.damaged }
             return Opened(devotional: devotional, archive: archive)
@@ -113,25 +110,31 @@ extension LampLibrary {
         while try heldWriting(id: id) != nil { id = newID() }
         // Two names a disk can take for one: the second counts as missing.
         var taken = Set<String>()
-        var links = LampMediaLinks(scope: .devotional, old: shared.id, new: id, alone: true) {
+        let mine = LampPersonalModule.writing
+        let portable = try LampPortableWriting(
+            shared, id: id, moduleID: mine.id, moduleName: mine.name, created: nil
+        ) {
             Self.isMediaFilename($0) && file.archive?.size(ofMedia: $0) != nil
                 && taken.insert($0.lowercased()).inserted
         }
-        let mine = LampPersonalModule.writing
-        let copy = try links.copy(of: shared, moduleID: mine.id, moduleName: mine.name, created: nil)
+        let copy = portable.writing
         guard Self.hasAuthoredContent(copy) else { throw LampWritingShareFile.ReadError.notAWriting }
+        // Its links can have grown.
+        try LampWritingShareFile.ReadError.of {
+            let body = max(copy.content.utf8.count, copy.contentJSON?.utf8.count ?? 0) + (copy.footnotes?.utf8.count ?? 0)
+            try LampWritingShareArchive.checkSize(file: 0, document: Int64(body), media: [])
+        }
 
         let alreadyHere = try holdsWriting(id: shared.id)
         let hold = UUID()
         defer { LampWritingImportHolds.release(hold) }
-        let filenames = links.copied.filter(\.value).keys.map(\.string).sorted()
         let saved = try LampWritingImportHolds.$item.withValue(hold) {
-            try placingSharedMedia(filenames, from: file.archive, for: id) {
+            try placingSharedMedia(portable.files, from: file.archive, for: id) {
                 try savePersonalDevotional(copy, preserveLastModified: false, onlyOver: nil)
             }
         }
         return SharedWritingAddition(
-            writing: saved, mediaAdded: filenames.count, mediaLeftOut: links.unlinked.union(links.unlisted).count,
+            writing: saved, mediaAdded: portable.files.count, mediaLeftOut: portable.missing.count,
             alreadyHere: alreadyHere, fault: (try? pictureFault(ofWriting: saved.id, inModule: mine.id)) ?? nil
         )
     }
@@ -200,115 +203,63 @@ extension LampLibrary {
 
     // MARK: - Exporting
 
-    /// What a writing's shared file will carry, for saying so first.
-    public struct SharedWritingOffer: Equatable, Sendable {
-        public let mediaCount: Int
-        public let mediaBytes: Int64
-        /// Pictures and recordings its words link to that aren't here. Each
-        /// link to one becomes its caption in the file.
-        public let missing: Int
-        public let suggestedFilename: String
-    }
-
-    public func sharedWritingOffer(_ writing: LampDevotional) throws -> SharedWritingOffer {
-        try sharedWriting(writing, now: Date()).offer
-    }
-
-    /// Writes one of My Writing as a file the phone opens too. Refused where
-    /// it isn't stored as `writing`, or no longer has what `offer` said.
-    /// `replacing` is whether the person agreed to replace a file at `url`;
-    /// otherwise nothing there is ever replaced.
-    public func exportSharedWriting(
-        _ writing: LampDevotional, as offer: SharedWritingOffer, to url: URL, replacing: Bool, now: Date = Date()
-    ) throws {
-        guard let stored = try personalDevotional(id: writing.id), stored == writing else {
-            throw LampWritingShareFile.WriteError.changed
-        }
-        let (document, media, current) = try sharedWriting(stored, now: now)
-        guard current == offer else { throw LampWritingShareFile.WriteError.changed }
-        let scope = LampSecurityScope(url)
-        defer { scope.end() }
-        // Beside the destination, so a finished file takes its place in one
-        // step and one cut short leaves what was there.
-        let staging = url.deletingLastPathComponent()
-            .appendingPathComponent(".lamp-export-\(UUID().uuidString)", isDirectory: true)
-        try FileManager.default.createDirectory(at: staging, withIntermediateDirectories: false)
-        defer { try? FileManager.default.removeItem(at: staging) }
-        let file = staging.appendingPathComponent("file")
-        if media.isEmpty {
-            try document.write(to: file)
-        } else {
-            try LampWritingShareFile.ReadError.of {
-                try LampWritingShareArchive.write(document: document, media: media, to: file, stagingIn: staging)
-            }
-        }
-        try Task.checkCancellation()
-        if replacing {
-            try Self.replace(url, withFileAt: file)
-        } else if case .leftAlone = try LampExclusivePlacement(stagingFolder: staging).place(staged: file, at: url) {
-            throw LampWritingShareFile.WriteError.taken
-        }
-    }
-
-    /// Each picture or recording in the writing's own folder, by its name.
-    func mediaHeld(forWriting id: String) -> (String) -> (file: URL, size: Int64)? {
-        guard let folder = LampPortableDevotionalMedia.folderURL(rootURL: rootURL, scope: .devotional, ownerID: id),
-              LampSyncLocalWork.isReachedWithoutALink(folder, from: rootURL.standardizedFileURL, fileManager: .default)
-        else { return { _ in nil } }
-        return { filename in
-            guard Self.isMediaFilename(filename) else { return nil }
-            let file = folder.appendingPathComponent(filename)
-            return (try? LampFileIdentity(regularFileAt: file).size).map { (file, $0) }
-        }
-    }
-
-    /// The writing as its file holds it: listing what its words link to and
-    /// nothing else, since a picture taken out of the words stays listed.
-    /// Refused where Lamp wouldn't open the file.
-    private func sharedWriting(
-        _ stored: LampDevotional, now: Date
-    ) throws -> (document: Data, media: [(file: URL, filename: String)], offer: SharedWritingOffer) {
-        let id = stored.id
-        // Another module's pictures aren't in the folder read here.
-        guard LampExactID.same(stored.moduleID, LampPersonalModule.writing.id) else { throw LampLibraryError.moduleNotFound(id) }
-        let held = mediaHeld(forWriting: id)
-        var links = LampMediaLinks(scope: .devotional, old: id, new: id, alone: true) { held($0) != nil }
-        var writing = try links.copy(of: stored, moduleID: stored.moduleID, moduleName: stored.moduleName, created: stored.created)
-            .withLastModified(stored.lastModified ?? Date())
-        let listed = try LampPersonalWritingFile.entries(in: writing.mediaJSON).filter {
-            ($0["id"] as? String).map { links.linked.contains(LampExactID($0)) } == true
-        }
-        writing.mediaJSON = listed.isEmpty ? nil : try LampMediaLinks.encode(listed)
-
-        var seen = Set<LampExactID>()
-        let media = try LampPortableDevotionalMedia.filenames(in: writing.mediaJSON)
-            .filter { seen.insert(LampExactID($0)).inserted }
-            .compactMap { name in held(name).map { (filename: name, file: $0.file, size: $0.size) } }
+    /// Makes the file of `writing`, one of My Writing, as it is given. Refused
+    /// where Lamp wouldn't open the file.
+    public func buildSharedWriting(
+        _ writing: LampDevotional, in temporary: URL = FileManager.default.temporaryDirectory, now: Date = Date()
+    ) throws -> LampBuiltExport {
+        let (portable, held) = try portable(writing)
+        let media = portable.files.compactMap { name in held(name).map { (file: $0, filename: name) } }
+        guard media.count == portable.files.count else { throw CocoaError(.fileNoSuchFile) }
+        let going = portable.writing.withLastModified(writing.lastModified ?? now)
         // On one line. A brace, a newline and a space are a whole DEFLATE
         // stream, so a phone up to 2.0.0 takes indented JSON for a module it
         // can't read, and never for a writing.
         let document = try JSONSerialization.data(withJSONObject: [
             "version": media.isEmpty ? 1 : 2,
             "exportDate": now.timeIntervalSinceReferenceDate,
-            "devotional": Self.portableDevotional(writing, leavingOutUnreadableMedia: false),
+            "devotional": Self.portableDevotional(going, leavingOutUnreadableMedia: false),
         ] as [String: Any], options: [.sortedKeys])
-        try LampWritingShareFile.ReadError.of {
-            try LampWritingShareArchive.checkSize(document: Int64(document.count), media: media.map { ($0.filename, $0.size) })
+        return try LampBuiltExport.build(in: temporary) { folder in
+            let file = folder.appendingPathComponent(LampWritingShareFile.filename(titled: going.title))
+            try LampWritingShareFile.ReadError.of {
+                if media.isEmpty {
+                    try LampWritingShareArchive.checkSize(file: Int64(document.count), document: Int64(document.count), media: [])
+                    try document.write(to: file)
+                } else {
+                    try LampWritingShareArchive.write(document: document, media: media, to: file, stagingIn: folder)
+                }
+            }
+            return (file, false, media.count, portable.missing.count)
         }
-        return (document, media.map { ($0.file, $0.filename) }, .init(
-            mediaCount: media.count, mediaBytes: media.reduce(0) { $0 + $1.size }, missing: links.unlinked.count,
-            suggestedFilename: LampWritingShareFile.filename(titled: writing.title)
-        ))
     }
-}
 
-extension LampDevotional {
-    /// Whether its words show pictures or recordings of its own, which
-    /// Markdown leaves behind. Its list alone doesn't say: a picture taken
-    /// out of the words stays listed.
-    public var showsMedia: Bool {
-        var links = LampMediaLinks(scope: .devotional, old: id, new: id, alone: true) { _ in true }
-        _ = try? links.copy(of: self, moduleID: moduleID, moduleName: moduleName, created: created)
-        return !links.linked.isEmpty
+    /// Whether a shared file would hold every picture and recording that
+    /// `writing`, one of My Writing, shows.
+    public func canShareAllMedia(of writing: LampDevotional) -> Bool {
+        (try? portable(writing)).map { !$0.0.files.isEmpty && $0.0.missing.isEmpty } == true
+    }
+
+    private func portable(_ writing: LampDevotional) throws -> (LampPortableWriting, held: (String) -> URL?) {
+        // Another module's pictures aren't in the folder read here.
+        guard LampExactID.same(writing.moduleID, LampPersonalModule.writing.id) else {
+            throw LampLibraryError.moduleNotFound(writing.id)
+        }
+        let held = mediaHeld(forWriting: writing.id)
+        return (try LampPortableWriting(
+            writing, id: writing.id, moduleID: writing.moduleID, moduleName: writing.moduleName, created: writing.created
+        ) { held($0) != nil }, held)
+    }
+
+    /// Each picture or recording in the writing's own folder, by its name.
+    func mediaHeld(forWriting id: String) -> (String) -> URL? {
+        guard let folder = LampPortableDevotionalMedia.folderURL(rootURL: rootURL, scope: .devotional, ownerID: id),
+              LampSyncLocalWork.isReachedWithoutALink(folder, from: rootURL.standardizedFileURL, fileManager: .default)
+        else { return { _ in nil } }
+        return { filename in
+            guard Self.isMediaFilename(filename) else { return nil }
+            let file = folder.appendingPathComponent(filename)
+            return (try? LampFileIdentity(regularFileAt: file)) == nil ? nil : file
+        }
     }
 }

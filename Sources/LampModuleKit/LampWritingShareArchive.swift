@@ -15,15 +15,8 @@ package struct LampWritingShareArchive {
     package static func checkSize(file: Int64, document: Int64, media: [Int64]) throws {
         let most: Int64 = 1 << 30
         guard file <= most, document <= largestDocument, media.count <= 1_000,
-              media.allSatisfy({ $0 <= LampZipArchive.maximumEntrySize }), media.reduce(0, +) <= most
+              media.allSatisfy({ $0 <= LampZipArchive.maximumEntrySize }), media.reduce(document, +) <= most
         else { throw ReadError.tooLarge }
-    }
-
-    /// The same, of an archive to be written.
-    package static func checkSize(document: Int64, media: [(filename: String, size: Int64)]) throws {
-        let members = [("devotional.json", document), ("manifest.json", Int64(manifest.count))]
-            + media.map { (path(ofMedia: $0.filename), $0.size) }
-        try checkSize(file: LampModuleBundle.storedLength(members), document: document, media: media.map(\.size))
     }
 
     private static func path(ofMedia filename: String) -> String { "media/" + filename }
@@ -99,8 +92,9 @@ package struct LampWritingShareArchive {
         let members = [(words, "devotional.json"), (manifest, "manifest.json")]
             + media.map { ($0.file, path(ofMedia: $0.filename)) }
         let sizes = try members.map { try LampModuleBundle.size(of: $0.0) }
-        // A file can have grown since its size was asked.
-        try checkSize(document: sizes[0], media: Swift.zip(media, sizes.dropFirst(2)).map { ($0.filename, $1) })
+        try checkSize(
+            file: LampModuleBundle.storedLength(Swift.zip(members, sizes).map { ($0.1, $1) }),
+            document: sizes[0], media: Array(sizes.dropFirst(2)))
         try LampModuleBundle.writeStored(Swift.zip(members, sizes).map { ($0.0, $0.1, $1) }, to: url)
     }
 }

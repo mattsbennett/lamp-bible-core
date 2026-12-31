@@ -723,7 +723,8 @@ public actor LampLibrary {
         switch replacing {
         case .always: break
         case .never: if existing != nil { throw AlreadyInstalled() }
-        case .asking(let answer):
+        case .asking(_, let agreed?) where LampModuleRevision(fileAt: installedModuleURL) == agreed: break
+        case .asking(let answer, _):
             if let question = try Self.replacementQuestion(
                 for: installed, database: databaseToStore, picked: stagedModuleURL, stored: moduleToStore,
                 over: existing, installed: (installedDatabaseURL, installedModuleURL), unpacked: unpackedURL

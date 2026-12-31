@@ -35,11 +35,29 @@ struct LampWritingMarkdownFolderTests {
                 contentJSON: blocks, footnotes: footnotes, mediaJSON: mediaJSON))
         }
 
+        func install(_ writings: [LampDevotional], name: String = "Daily") async throws {
+            let file = root.appendingPathComponent("daily.lamp")
+            defer { try? FileManager.default.removeItem(at: file) }
+            try LampPersonalWritingFile.archive(rows: writings.map {
+                try LampPersonalWritingFile.rowAsWritten(for: $0, moduleID: "daily")
+            }, moduleID: "daily", name: name).write(to: file)
+            try await library.install(from: file)
+        }
+
         func listed(_ files: [(id: String, filename: String)]) throws -> String {
             try LampMediaLinks.encode(files.map {
                 ["id": $0.id, "type": "image", "filename": $0.filename, "mimeType": "image/png"]
             })
         }
+
+        /// As the Mac exports a collection.
+        func export(_ moduleID: String = LampPersonalModule.writing.id) async throws -> (url: URL, built: LampBuiltExport) {
+            let built = try await library.buildMarkdown(ofWritingsIn: moduleID, in: root)
+            defer { built.remove() }
+            return (try built.place(in: parent), built)
+        }
+
+        func left() throws -> [String] { try FileManager.default.contentsOfDirectory(atPath: root.path).sorted() }
 
         /// Everything beside the library, by path.
         func exports() throws -> [String: Data] {
@@ -52,7 +70,9 @@ struct LampWritingMarkdownFolderTests {
 
         /// What each link to a file in the folder's Markdown leads to.
         func linked(_ markdown: String, in folder: URL) throws -> [String] {
-            try markdown.matches(of: #/\]\((media/[^)]*)\)/#).map { match in
+            let links = markdown.matches(of: #/\]\(<?(media/[^)>\s]*)/#)
+            #expect(links.count == markdown.components(separatedBy: "](media/").count + markdown.components(separatedBy: "](<media/").count - 2)
+            return try links.map { match in
                 let path = try #require(String(match.1).removingPercentEncoding)
                 return try String(contentsOf: folder.appendingPathComponent(path), encoding: .utf8)
             }
@@ -79,11 +99,8 @@ struct LampWritingMarkdownFolderTests {
             mediaJSON: fixture.listed([("p ] (1)", "photo.png")]))
         try await fixture.save("c", "No pictures, but [a site](https://example.org/media/x)")
 
-        let offer = try await fixture.library.markdownFolder(ofWritingsIn: mine)
-        #expect(offer == .init(name: "My Writing", mediaCount: 4, missing: 2))
-        #expect(try fixture.exports().isEmpty)
-        let made = try await fixture.library.exportMarkdownFolder(ofWritingsIn: mine, into: fixture.parent)
-        #expect(made.folder == offer)
+        let made = try await fixture.export()
+        #expect(made.built.isFolder && made.built.mediaCount == 4 && made.built.missing == 2)
         #expect(made.url.lastPathComponent == "My Writing")
 
         let markdown = try String(contentsOf: made.url.appendingPathComponent("My Writing.md"), encoding: .utf8)
@@ -98,20 +115,44 @@ struct LampWritingMarkdownFolderTests {
         ])
     }
 
-    /// Lamp's own import takes the folder back, pictures and all.
+    /// Lamp's own import takes the folder back, each picture in its place.
     @Test func theFolderComesBackIn() async throws {
         let fixture = try Fixture()
         defer { fixture.remove() }
+        let names = ["photo (1).png", "b.png", "c.png", "d.png", "e.png"]
         for id in ["a", "b"] {
-            try fixture.put("photo (1).png", for: id, id)
-            try await fixture.save(
-                id, "Words ![P](media/p)", mediaJSON: fixture.listed([("p", "photo (1).png")]))
+            for name in names { try fixture.put(name, for: id, id + name) }
+            try await fixture.save(id, """
+                ![P](media/p "A title") ![Q [r] s](<media/q>)
+
+                1. One
+                    ![R](lamp-media://\(id)/c.png)
+
+                Note[^1]
+
+                [^1]: Words.
+
+                    ![S](lamp-media://\(id)/d.png)
+
+                `![Example](media/p)`
+                """, footnotes: "[^2]: ![T](lamp-media://\(id)/e.png)", mediaJSON: fixture.listed([("p", names[0]), ("q", names[1])]))
         }
-        let made = try await fixture.library.exportMarkdownFolder(ofWritingsIn: mine, into: fixture.parent)
+        let made = try await fixture.export()
+        #expect(made.built.mediaCount == 10 && made.built.missing == 0)
         let other = LampLibrary(rootURL: fixture.root.appendingPathComponent("Other"))
-        let plan = try await other.planWritingImport(LampWritingImport.files(at: made.url))
+        let files = try LampWritingImport.files(at: made.url)
+        let plan = try await other.planWritingImport(files)
         #expect(plan.items.map(\.action) == [.create, .create] && plan.items.allSatisfy(\.errors.isEmpty))
-        #expect(plan.media.values.map(\.count) == [1, 1])
+        for item in plan.items {
+            let writing = try #require(plan.writings[item.id])
+            let id = writing.title == "Writing a" ? "a" : "b"
+            let media = Dictionary(uniqueKeysWithValues: (plan.media[item.id] ?? []).map { ($0.id, $0.url) })
+            #expect(media.count == 5)
+            let shown = (writing.content + (writing.footnotes ?? "")).matches(of: #/\]\(<?media/([^)>\s]*)/#).map { String($0.1) }
+            #expect(shown.last == "p" || shown.contains("p"))
+            #expect(try shown.filter { $0 != "p" }.map { try String(contentsOf: #require(media[$0]), encoding: .utf8) }.sorted()
+                == names.map { id + $0 }.sorted())
+        }
     }
 
     /// But for its links, the Markdown is what the single file holds.
@@ -124,14 +165,19 @@ struct LampWritingMarkdownFolderTests {
             return try String(contentsOf: url, encoding: .utf8)
         }
         func folder() async throws -> String {
-            let made = try await fixture.library.exportMarkdownFolder(ofWritingsIn: mine, into: fixture.parent)
+            let made = try await fixture.export()
             return try String(contentsOf: made.url.appendingPathComponent("My Writing.md"), encoding: .utf8)
         }
         let blocks = #"[{"type":"heading","level":2,"content":{"text":"H"}},{"type":"list","listType":"numbered","items":[{"content":{"text":"One"}}]}"#
         try await fixture.save("a", "x", blocks: blocks + "]")
         try await fixture.save("b", "Plain  \nwords[^n]\n", footnotes: "[^n]: A note")
-        #expect(try await fixture.library.markdownFolder(ofWritingsIn: mine).mediaCount == 0)
-        #expect(try await folder() == single())
+        // As the single file read before there was a folder.
+        let before = "# My Writing\n\n---\n\n## Writing a\n\n## H\n\n1. One\n\n---\n\n## Writing b\n\nPlain  \nwords[^1]\n\n### Footnotes\n\n[^1]: A note\n"
+        #expect(try await single() == before)
+        let plain = try await fixture.library.buildMarkdown(ofWritingsIn: mine, in: fixture.root)
+        #expect(!plain.isFolder && plain.url.lastPathComponent == "My Writing.md")
+        #expect(try String(contentsOf: plain.url, encoding: .utf8) == before)
+        plain.remove()
 
         try fixture.put("p.png", for: "c", "p")
         try fixture.put("p.png", for: "d", "p")
@@ -155,8 +201,8 @@ struct LampWritingMarkdownFolderTests {
         let link = fixture.parent.appendingPathComponent("My Writing 3").path
         try manager.createSymbolicLink(atPath: link, withDestinationPath: "nowhere")
 
-        let made = try await fixture.library.exportMarkdownFolder(ofWritingsIn: mine, into: fixture.parent)
-        #expect(made.url.lastPathComponent == "My Writing 4" && made.folder.name == "My Writing")
+        let made = try await fixture.export()
+        #expect(made.url.lastPathComponent == "My Writing 4" && made.built.url.lastPathComponent == "My Writing")
         #expect(try manager.contentsOfDirectory(atPath: fixture.parent.appendingPathComponent("My Writing").path).isEmpty)
         #expect(try Data(contentsOf: fixture.parent.appendingPathComponent("My Writing 2")) == Data("theirs".utf8))
         #expect(try manager.destinationOfSymbolicLink(atPath: link) == "nowhere")
@@ -168,13 +214,59 @@ struct LampWritingMarkdownFolderTests {
         defer { fixture.remove() }
         try fixture.put("p.png", for: "a", "p")
         try await fixture.save("a", "![P](lamp-media://a/p.png)")
-        let (library, parent, mine) = (fixture.library, fixture.parent, mine)
-        let task = Task {
-            withUnsafeCurrentTask { $0?.cancel() }
-            _ = try await library.exportMarkdownFolder(ofWritingsIn: mine, into: parent)
+        let (library, root, parent, mine) = (fixture.library, fixture.root, fixture.parent, mine)
+        func cancelled(_ work: @escaping @Sendable () async throws -> Void) async {
+            let task = Task {
+                withUnsafeCurrentTask { $0?.cancel() }
+                try await work()
+            }
+            await #expect(throws: CancellationError.self) { try await task.value }
         }
-        await #expect(throws: CancellationError.self) { try await task.value }
-        #expect(try fixture.exports().isEmpty)
+        // Its Markdown is written by then, and then the whole copy of it.
+        await cancelled { _ = try await library.buildMarkdown(ofWritingsIn: mine, in: root) }
+        let built = try await library.buildMarkdown(ofWritingsIn: mine, in: root)
+        await cancelled { _ = try built.place(in: parent) }
+        built.remove()
+        #expect(try fixture.exports().isEmpty && fixture.left() == ["Exports", "Library"])
+    }
+
+    /// Root can read any.
+    @Test(.enabled(if: getuid() != 0)) func aFileThatCannotBeCopiedFailsTheExport() async throws {
+        let fixture = try Fixture()
+        defer { fixture.remove() }
+        try fixture.put("p.png", for: "a", "p")
+        try await fixture.save("a", "![P](lamp-media://a/p.png)")
+        // Found, and can't be read.
+        let file = fixture.root.appendingPathComponent("Library/Media/Devotionals/a/p.png")
+        try FileManager.default.setAttributes([.posixPermissions: 0], ofItemAtPath: file.path)
+        await #expect(throws: (any Error).self) { try await fixture.export() }
+        #expect(try fixture.exports().isEmpty && fixture.left() == ["Exports", "Library"])
+    }
+
+    /// The pictures under an ID both have are the person's own.
+    @Test func anInstalledWritingTakesNoneOfThePersonsPictures() async throws {
+        let fixture = try Fixture()
+        defer { fixture.remove() }
+        try fixture.put("p.png", for: "same", "mine")
+        try await fixture.save("same", "![P](lamp-media://same/p.png)")
+        try await fixture.install([LampDevotional(
+            id: "same", moduleID: "daily", moduleName: "Daily", title: "Theirs", content: "![P](lamp-media://same/p.png)")])
+        let built = try await fixture.library.buildMarkdown(ofWritingsIn: "daily", in: fixture.root)
+        #expect(!built.isFolder && built.mediaCount == 0 && built.missing == 1)
+        #expect(try String(contentsOf: built.url, encoding: .utf8).hasSuffix("\nP\n"))
+        built.remove()
+        #expect(try await fixture.export().built.mediaCount == 1)
+    }
+
+    /// The first of two with one ID is the one the Mac shows.
+    @Test func theFirstOfTwoEntriesWithOneIDIsTheOne() async throws {
+        let fixture = try Fixture()
+        defer { fixture.remove() }
+        for name in ["one.png", "two.png"] { try fixture.put(name, for: "a", name) }
+        try await fixture.save("a", "![P](media/p)", mediaJSON: fixture.listed([("p", "one.png"), ("p", "two.png")]))
+        let made = try await fixture.export()
+        let markdown = try String(contentsOf: made.url.appendingPathComponent("My Writing.md"), encoding: .utf8)
+        #expect(try fixture.linked(markdown, in: made.url) == ["one.png"] && made.built.mediaCount == 1)
     }
 
     /// Nothing an installed module says of itself or its writings leaves the
@@ -190,15 +282,11 @@ struct LampWritingMarkdownFolderTests {
                 content: "![P](lamp-media://good/p.png) ![S](media/s) ![T](lamp-media://\(id)/\(filename))",
                 mediaJSON: try fixture.listed([("s", filename)]))
         }
-        let file = fixture.root.appendingPathComponent("daily.lamp")
-        try LampPersonalWritingFile.archive(rows: writings.map {
-            try LampPersonalWritingFile.rowAsWritten(for: $0, moduleID: "daily")
-        }, moduleID: "daily", name: "../../Daily").write(to: file)
-        try await fixture.library.install(from: file)
+        try await fixture.install(writings, name: "../../Daily")
 
-        let made = try await fixture.library.exportMarkdownFolder(ofWritingsIn: "daily", into: fixture.parent)
-        #expect(made.folder.mediaCount == 1)
-        let name = made.folder.name
+        let made = try await fixture.export("daily")
+        #expect(made.built.mediaCount == 1)
+        let name = made.url.lastPathComponent
         #expect(!name.contains("/") && !name.hasPrefix(".") && name.hasSuffix("Daily"))
         #expect(try Set(fixture.exports().keys) == [
             name, "\(name)/\(name).md", "\(name)/media", "\(name)/media/good", "\(name)/media/good/p.png",
@@ -212,9 +300,9 @@ struct LampWritingMarkdownFolderTests {
         let module = try await fixture.library.createEditableModule(kind: .devotional, name: "Study", id: "study")
         try fixture.put("p.png", for: "a", "p")
         try await fixture.save("a", "![P](lamp-media://a/p.png)", in: module.id)
-        #expect(try await fixture.library.markdownFolder(ofWritingsIn: "study")
-            == .init(name: "Study", mediaCount: 1, missing: 0))
+        let built = try await fixture.export("study").built
+        #expect(built.url.lastPathComponent == "Study" && built.mediaCount == 1 && built.missing == 0)
         _ = try await fixture.library.createEditableModule(kind: .notes, name: "Notes", id: "notes2")
-        await #expect(throws: LampLibraryError.self) { try await fixture.library.markdownFolder(ofWritingsIn: "notes2") }
+        await #expect(throws: LampLibraryError.self) { try await fixture.library.buildMarkdown(ofWritingsIn: "notes2") }
     }
 }

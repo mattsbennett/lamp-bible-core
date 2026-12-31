@@ -15,6 +15,18 @@ public struct LampModuleRevision: Hashable, Sendable {
         self.modified = modified
         self.fileNumber = fileNumber
     }
+
+    /// The file at `url` as it stands now, read by `stat` rather than from a
+    /// URL's cached resource values; nil where it cannot be read.
+    public init?(fileAt url: URL) {
+        guard let attributes = try? FileManager.default.attributesOfItem(atPath: url.path),
+              let modified = attributes[.modificationDate] as? Date else { return nil }
+        self.init(
+            size: (attributes[.size] as? NSNumber)?.uint64Value ?? 0,
+            modified: modified,
+            fileNumber: (attributes[.systemFileNumber] as? NSNumber)?.uint64Value ?? 0
+        )
+    }
 }
 
 /// The apparatus the reader holds for the passage it draws, and the

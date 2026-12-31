@@ -994,88 +994,14 @@ public enum LampWritingImport {
         return parts.joined(separator: "/")
     }
 
-    /// A code span: a run of backticks, then anything up to the same run,
-    /// across a line break but not a blank line.
-    private static let inlineCode = try! NSRegularExpression(
-        pattern: #"(`+)(?:(?!\n[ \t]*\n)[\s\S])+?\1"#
-    )
-    private static let markdownLink = try! NSRegularExpression(
-        pattern: #"(!?)\[([^\]]*)\]\(([^)\s]+)\)"#
-    )
-
-    /// A link to one of a writing's own files, in every form the phone's
-    /// editor finds one: brackets in its words, angle brackets about its
-    /// address, a title. One left unfinished ends with its line, or where
-    /// another link begins.
-    static let mediaLink = try! NSRegularExpression(
-        pattern: #"(!?)\[((?:[^\[\]]++|\[[^\[\]]*+\])*+)\]\(\s*<?((?:media/|lamp-media://)(?:(?!\]\()[^)\n])+?)>?(?:[ \t]+"(?:\\.|[^"\\\n])*")?\)"#
-    )
-
-    enum LinkReplacement {
-        case target(String), whole(String)
-    }
-
-    /// Calls `transform` with each `link` in `text` that is outside `code`, in
-    /// reading order, and puts what it returns in the place of the target or
-    /// of the whole link. `between` is given the text around the links.
-    static func replacing(
-        _ link: NSRegularExpression, in text: String, outside code: [NSRange] = [], between: (String) -> Void = { _ in },
-        _ transform: (_ isImage: Bool, _ label: String, _ target: String) -> LinkReplacement?
-    ) -> String {
-        let source = text as NSString
-        var result = ""
-        var end = 0
-        func pass(to next: Int) {
-            let skipped = source.substring(with: NSRange(location: end, length: next - end))
-            between(skipped)
-            result += skipped
-        }
-        for match in link.matches(in: text, range: NSRange(location: 0, length: source.length))
-        where !code.contains(where: { NSIntersectionRange($0, match.range).length > 0 }) {
-            pass(to: match.range.location)
-            let whole = source.substring(with: match.range)
-            let target = match.range(at: 3)
-            switch transform(
-                match.range(at: 1).length > 0, source.substring(with: match.range(at: 2)), source.substring(with: target)
-            ) {
-            case .whole(let words): result += words
-            case .target(let address):
-                let inside = NSRange(location: target.location - match.range.location, length: target.length)
-                result += (whole as NSString).replacingCharacters(in: inside, with: address)
-            case nil: result += whole
-            }
-            end = NSMaxRange(match.range)
-        }
-        pass(to: source.length)
-        return result
-    }
-
     /// Calls `transform` with each link outside code — whether it is a
     /// picture, its text, and its target — and puts any target it returns in
-    /// the link's place. Fenced blocks are left whole, and so is inline code,
-    /// which may run across a line break within its paragraph.
+    /// the link's place.
     static func rewritingLinks(
         in content: String,
         _ transform: (_ isImage: Bool, _ label: String, _ target: String) -> String?
     ) -> String {
-        guard content.contains("](") else { return content }
-        // The text in runs: fenced code kept apart from the prose around it.
-        var runs: [(text: String, isCode: Bool)] = []
-        var fence = LampMarkdownCodeFence()
-        for line in content.components(separatedBy: "\n") {
-            let isCode = fence.contains(line)
-            if let last = runs.last, last.isCode == isCode {
-                runs[runs.count - 1].text += "\n" + line
-            } else {
-                runs.append((line, isCode))
-            }
-        }
-        return runs.map { run -> String in
-            guard !run.isCode, run.text.contains("](") else { return run.text }
-            let whole = NSRange(location: 0, length: (run.text as NSString).length)
-            let code = inlineCode.matches(in: run.text, range: whole).map(\.range)
-            return replacing(markdownLink, in: run.text, outside: code) { transform($0, $1, $2).map(LinkReplacement.target) }
-        }.joined(separator: "\n")
+        LampMarkdownLinks.replacing(in: content) { transform($0, $1, $2).map(LampMarkdownLinks.Replacement.address) }
     }
 
     /// The pictures and recordings a writing's text links to, found in the
@@ -1084,7 +1010,7 @@ public enum LampWritingImport {
         guard let writing = candidate.writing else { return }
         var found: [FoundMedia] = []
         var missing: [String] = []
-        _ = rewritingLinks(in: writing.content) { _, label, target in
+        func look(isImage: Bool, label: String, target: String) -> String? {
             guard isRelativeLink(target) else { return nil }
             let type = mediaType(of: target)
             guard type != nil || target.hasPrefix("media/") else { return nil }
@@ -1098,6 +1024,7 @@ public enum LampWritingImport {
             }
             return nil
         }
+        for text in [writing.content, writing.footnotes ?? ""] { _ = rewritingLinks(in: text, look) }
         if !missing.isEmpty {
             candidate.errors.append("Pictures or recordings not found in the folder: \(missing.joined(separator: ", ")). A document passed in, rather than a folder, cannot bring them.")
         }
@@ -1125,11 +1052,12 @@ public enum LampWritingImport {
             )
         }
         candidate.media = candidate.found.compactMap { names[$0.target] }
-        let content = rewritingLinks(in: writing.content) { _, _, target in
-            names[target].map { "media/\($0.id)" }
+        func named(_ text: String) -> String {
+            rewritingLinks(in: text) { _, _, target in names[target].map { "media/\($0.id)" } }
         }
-        if content != writing.content {
-            candidate.writing = writing.withContent(content)
+        let (content, footnotes) = (named(writing.content), writing.footnotes.map(named))
+        if content != writing.content || footnotes != writing.footnotes {
+            candidate.writing = writing.withBody(content: content, contentJSON: nil, footnotes: footnotes)
         }
     }
 

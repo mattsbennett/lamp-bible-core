@@ -61,10 +61,25 @@ struct LampModuleReplacementTests {
         #expect(asked.file == .init(name: "Second", version: "1"))
         #expect(asked.fileAge == .older)
         #expect(try kept(fixture) == before)
+        #expect(try asked.isAbout(file) && !asked.isAbout(book("Third", version: "1", in: fixture)))
 
         let installed = try installation(try await fixture.library.installAsking(from: file, answering: asked))
         #expect(installed.module.name == "Second")
         #expect(installed.media.files.map(\.outcome) == [.placed])
+        #expect(try await fixture.library.installedModules().map(\.name) == ["Second"])
+    }
+
+    @Test func anEditionAgreedToGoesWithoutAQuestionAndNoOtherDoes() async throws {
+        let fixture = try Fixture()
+        defer { fixture.remove() }
+        func revision() async throws -> LampModuleRevision? {
+            try await LampModuleRevision(fileAt: #require(try fixture.library.installedModuleFiles().first).fileURL)
+        }
+        try await fixture.library.install(from: book("First", in: fixture))
+        let first = try #require(try await revision())
+        let file = try book("Second", in: fixture)
+        #expect(try installation(try await fixture.library.installAsking(from: file, replacing: first)).module.name == "Second")
+        _ = try question(try await fixture.library.installAsking(from: book("Third", in: fixture), replacing: first))
         #expect(try await fixture.library.installedModules().map(\.name) == ["Second"])
     }
 
