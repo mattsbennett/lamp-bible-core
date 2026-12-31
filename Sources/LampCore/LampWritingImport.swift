@@ -523,16 +523,17 @@ public enum LampWritingImport {
         // the folder chosen. One outside it is not looked for: an import
         // brings in what was chosen.
         var attachments: [String: URL] = [:]
-        _ = rewritingLinks(in: text) { _, _, target in
+        _ = rewritingLinks(in: text) { _, _, target, written in
             guard isRelativeLink(target), mediaType(of: target) != nil || target.hasPrefix("media/"),
-                  attachments[target] == nil else { return nil }
-            let decoded = target.removingPercentEncoding ?? target
-            let candidate = folder.appendingPathComponent(decoded).resolvingSymlinksInPath().standardizedFileURL
+                  attachments[written] == nil else { return nil }
             let rootPath = root.resolvingSymlinksInPath().standardizedFileURL.path
-            guard candidate.path.hasPrefix(rootPath + "/"),
-                  (try? candidate.resourceValues(forKeys: [.isRegularFileKey]))?.isRegularFile == true
-            else { return nil }
-            attachments[target] = candidate
+            attachments[written] = [written, target].lazy.map { address in
+                folder.appendingPathComponent(address.removingPercentEncoding ?? address)
+                    .resolvingSymlinksInPath().standardizedFileURL
+            }.first { candidate in
+                candidate.path.hasPrefix(rootPath + "/")
+                    && (try? candidate.resourceValues(forKeys: [.isRegularFileKey]))?.isRegularFile == true
+            }
             return nil
         }
 
@@ -995,13 +996,13 @@ public enum LampWritingImport {
     }
 
     /// Calls `transform` with each link outside code — whether it is a
-    /// picture, its text, and its target — and puts any target it returns in
-    /// the link's place.
+    /// picture, its text, and its target as read and as written — and puts
+    /// any target it returns in the link's place.
     static func rewritingLinks(
         in content: String,
-        _ transform: (_ isImage: Bool, _ label: String, _ target: String) -> String?
+        _ transform: (_ isImage: Bool, _ label: String, _ target: String, _ written: String) -> String?
     ) -> String {
-        LampMarkdownLinks.replacing(in: content) { transform($0, $1, $2).map(LampMarkdownLinks.Replacement.address) }
+        LampMarkdownLinks.replacing(in: content) { transform($0, $1, $2, $3).map(LampMarkdownLinks.Replacement.address) }
     }
 
     /// The pictures and recordings a writing's text links to, found in the
@@ -1010,18 +1011,17 @@ public enum LampWritingImport {
         guard let writing = candidate.writing else { return }
         var found: [FoundMedia] = []
         var missing: [String] = []
-        func look(isImage: Bool, label: String, target: String) -> String? {
+        var seen = Set<String>()
+        func look(isImage: Bool, label: String, target: String, written: String) -> String? {
             guard isRelativeLink(target) else { return nil }
             let type = mediaType(of: target)
-            guard type != nil || target.hasPrefix("media/") else { return nil }
-            guard let url = file.attachments[target], let kind = type ?? mediaType(of: url.lastPathComponent) else {
-                if !missing.contains(target) { missing.append(target) }
+            guard type != nil || target.hasPrefix("media/"), seen.insert(written).inserted else { return nil }
+            guard let url = file.attachments[written], let kind = type ?? mediaType(of: url.lastPathComponent) else {
+                missing.append(written)
                 return nil
             }
-            if !found.contains(where: { $0.target == target }) {
-                let alt = label.trimmingCharacters(in: .whitespaces)
-                found.append(FoundMedia(target: target, url: url, type: kind, alt: alt.isEmpty ? nil : alt))
-            }
+            let alt = label.trimmingCharacters(in: .whitespaces)
+            found.append(FoundMedia(target: written, url: url, type: kind, alt: alt.isEmpty ? nil : alt))
             return nil
         }
         for text in [writing.content, writing.footnotes ?? ""] { _ = rewritingLinks(in: text, look) }
@@ -1053,7 +1053,7 @@ public enum LampWritingImport {
         }
         candidate.media = candidate.found.compactMap { names[$0.target] }
         func named(_ text: String) -> String {
-            rewritingLinks(in: text) { _, _, target in names[target].map { "media/\($0.id)" } }
+            rewritingLinks(in: text) { _, _, _, written in names[written].map { "media/\($0.id)" } }
         }
         let (content, footnotes) = (named(writing.content), writing.footnotes.map(named))
         if content != writing.content || footnotes != writing.footnotes {

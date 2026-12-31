@@ -7,7 +7,7 @@ struct LampMarkdownLinksTests {
     /// address made `X`.
     private func read(_ text: String) -> (links: [String], text: String) {
         var links: [String] = []
-        let result = LampMarkdownLinks.replacing(in: text) { isImage, label, target in
+        let result = LampMarkdownLinks.replacing(in: text) { isImage, label, target, _ in
             links.append((isImage ? "!" : "") + label + "→" + target)
             return .address("X")
         }
@@ -40,6 +40,12 @@ struct LampMarkdownLinksTests {
          ["!a→media/p", "!b→media/q", "c→media/r"], "x[^1]\n\n[^1]: ![a](X)\n\n    ![b](X)\n\n[^a:b]: See [c](X)"),
         ("[^1]: One.\n\t![a](media/p)\nx ![b](media/q)", ["!a→media/p", "!b→media/q"], "[^1]: One.\n\t![a](X)\nx ![b](X)"),
         ("> [^1]: ![a](media/p)", ["!a→media/p"], "> [^1]: ![a](X)"),
+        // A line at a time, none of them a block.
+        ("[^1]: ```\n    ![a](media/p)\n\n        [b](media/q)", ["!a→media/p", "b→media/q"],
+         "[^1]: ```\n    ![a](X)\n\n        [b](X)"),
+        // Shown by its caption, which is words.
+        ("![a ![b](media/q) [c](media/r)](media/p) [d](media/s)", ["!a ![b](media/q) [c](media/r)→media/p", "d→media/s"],
+         "![a ![b](media/q) [c](media/r)](X) [d](X)"),
     ])
     func readsALinkWhereItIs(text: String, links: [String], replaced: String) {
         let read = read(text)
@@ -50,10 +56,15 @@ struct LampMarkdownLinksTests {
     /// Words, whatever they look like, and so left alone.
     @Test(arguments: [
         "`![a](media/p)`", "``x\n![a](media/p)``", "```\n![a](media/p)\n[^1]: ![a](media/p)\n```", "~~~md\n[a](media/p)\n~~~",
-        "x\n\n    ![a](media/p)", "[^1]: x\n\n        ![a](media/p)", "<div>\n![a](media/p)\n</div>",
+        "x\n\n    ![a](media/p)", "[^1]: ![a\n    b](media/p)", "<div>\n![a](media/p)\n</div>",
         #"\[a](media/p) \![b\](media/q)"#, "[a](media/my p.png) [b](media/q(1 [c](media/r and (more) words",
         "](media/p) [ ](", "![a][r]\n\n[r]: media/p", "[a]\n\n[a]: media/p", "<lamp-media://w/p.png>", "<a title=\"[x](y)\">",
         "", "[", "](", "[a](", "[^1]:", "words",
+        // The footnote parts what is above it from what is below.
+        "![a](media/p \"first\n[^n]: words\nlast\")", "![a\n[^n]: words\nb](media/p)",
+        // The character the marks are of, by its number.
+        "![a](media/p&#xE000;tail)", "![a](&#xE000;1&#xE000;media/p)",
+        "`](x)` [a][r]\n\n[r]: &#xE000;0&#xE000;media/p",
     ])
     func leavesWordsAlone(text: String) {
         #expect(read(text).links == [])
@@ -62,10 +73,15 @@ struct LampMarkdownLinksTests {
 
     @Test func aLinkCanLoseAllButItsWords() {
         let text = #"a ![b *c*](media/p "T (1)") [![d](<media/q>)](media/p) ![ ](media/r) [](media/r)."#
-        let left = LampMarkdownLinks.replacing(in: text) { _, _, _ in .words(ifBlank: "None") }
+        let left = LampMarkdownLinks.replacing(in: text) { _, _, _, _ in .words(ifBlank: "None") }
         #expect(left == "a b *c* d None  None.")
-        let some = LampMarkdownLinks.replacing(in: text) { $2 == "media/q" ? .words(ifBlank: "None") : nil }
+        let some = LampMarkdownLinks.replacing(in: text) { _, _, target, _ in target == "media/q" ? .words(ifBlank: "None") : nil }
         #expect(some == #"a ![b *c*](media/p "T (1)") [d](media/p) ![ ](media/r) [](media/r)."#)
+        // And its caption's links, which were never shown.
+        let nested = LampMarkdownLinks.replacing(in: "![a ![b](media/q) [c](media/r)](media/p) ![d](media/s)") { _, _, target, _ in
+            target == "media/p" ? .words(ifBlank: "None") : nil
+        }
+        #expect(nested == "a b c ![d](media/s)")
     }
 
     /// The marks it reads by are of a character the text hasn't.
@@ -83,7 +99,7 @@ struct LampMarkdownLinksTests {
     @Test func anAddressIsWrittenSoThatItReadsBack() {
         for address in ["a(1).md", "a)b (c.md", #"a\b<c>.md"#] {
             for text in ["[x](y)", "[x](<y>)"] {
-                let new = LampMarkdownLinks.replacing(in: text) { _, _, _ in .address(address) }
+                let new = LampMarkdownLinks.replacing(in: text) { _, _, _, _ in .address(address) }
                 #expect(read(new).links == ["x→" + (text == "[x](y)" ? address.replacingOccurrences(of: " ", with: "%20") : address)])
             }
         }

@@ -826,10 +826,11 @@ public extension LampWritingImport {
         for index in candidates.indices {
             guard let writing = candidates[index].writing else { continue }
             var unresolved: [String] = []
+            var passed = Set<String>()
             var made: [LampExactID: [Int: String]] = [:]
             var seen: [LampExactID: Int] = [:]
             let candidate = candidates[index]
-            let content = rewritingLinks(in: writing.content) { isImage, _, target in
+            let content = rewritingLinks(in: writing.content) { isImage, _, target, written in
                 // A link the writer wrote to a writing counts in the places,
                 // so putting links back never takes one of theirs.
                 if let id = writingID(inLink: target) {
@@ -837,19 +838,22 @@ public extension LampWritingImport {
                     return nil
                 }
                 guard !isImage, isRelativeLink(target) else { return nil }
-                let file = target.split(separator: "#", maxSplits: 1).first.map(String.init) ?? target
-                guard ["md", "markdown"].contains((file as NSString).pathExtension.lowercased()) else {
+                var isWriting = false
+                let id = [written, target].lazy.compactMap { address -> String? in
+                    let file = address.split(separator: "#", maxSplits: 1).first.map(String.init) ?? address
+                    guard ["md", "markdown"].contains((file as NSString).pathExtension.lowercased()) else { return nil }
+                    isWriting = true
+                    let resolved = resolve(file, from: candidate.path)
+                    let earlier = ([resolved] + earlierPaths(of: resolved, ancestry: candidate.ancestry))
+                        .map { derivedID(path: $0) }
+                        .first { existing.contains(LampExactID($0)) }
+                    return byPath[resolved.precomposedStringWithCanonicalMapping.lowercased()]?.string ?? earlier
+                }.first
+                guard let id else {
+                    if isWriting, passed.insert(written).inserted { unresolved.append(written) }
                     return nil
                 }
-                let resolved = resolve(file, from: candidate.path)
-                let earlier = ([resolved] + earlierPaths(of: resolved, ancestry: candidate.ancestry))
-                    .map { derivedID(path: $0) }
-                    .first { existing.contains(LampExactID($0)) }
-                guard let id = byPath[resolved.precomposedStringWithCanonicalMapping.lowercased()]?.string ?? earlier else {
-                    if !unresolved.contains(target) { unresolved.append(target) }
-                    return nil
-                }
-                made[LampExactID(id), default: [:]][seen[LampExactID(id), default: 0]] = target
+                made[LampExactID(id), default: [:]][seen[LampExactID(id), default: 0]] = written
                 seen[LampExactID(id), default: 0] += 1
                 return LampApplicationLink.writingURL(id: id).absoluteString
             }
@@ -905,7 +909,7 @@ public extension LampWritingImport {
         let missing = made.filter { !available.contains($0.key) }
         guard !missing.isEmpty else { return content }
         var seen: [LampExactID: Int] = [:]
-        return rewritingLinks(in: content) { _, _, target in
+        return rewritingLinks(in: content) { _, _, target, _ in
             guard let id = writingID(inLink: target) else { return nil }
             defer { seen[LampExactID(id), default: 0] += 1 }
             return missing[LampExactID(id)]?[seen[LampExactID(id), default: 0]]

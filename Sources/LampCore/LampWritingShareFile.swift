@@ -121,7 +121,8 @@ extension LampLibrary {
         guard Self.hasAuthoredContent(copy) else { throw LampWritingShareFile.ReadError.notAWriting }
         // Its links can have grown.
         try LampWritingShareFile.ReadError.of {
-            let body = max(copy.content.utf8.count, copy.contentJSON?.utf8.count ?? 0) + (copy.footnotes?.utf8.count ?? 0)
+            let body = [copy.title, copy.subtitle, copy.summary, copy.footnotes].reduce(
+                max(copy.content.utf8.count, copy.contentJSON?.utf8.count ?? 0)) { $0 + ($1?.utf8.count ?? 0) }
             try LampWritingShareArchive.checkSize(file: 0, document: Int64(body), media: [])
         }
 

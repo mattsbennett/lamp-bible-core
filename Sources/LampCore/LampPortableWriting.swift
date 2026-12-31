@@ -8,6 +8,7 @@ struct LampPortableWriting {
     private(set) var writing: LampDevotional
     /// The files it leads to, by name, in reading order.
     private(set) var files: [String] = []
+    private var went = Set<LampExactID>()
     /// The files it names and can't have, or their IDs or links.
     private(set) var missing = Set<LampExactID>()
 
@@ -42,7 +43,8 @@ struct LampPortableWriting {
                 if entries[key] == nil { entries[key] = .some(nil) }
                 continue
             }
-            if entries[key] ?? nil == nil { entries[key] = entry }
+            guard entries[key] ?? nil == nil else { continue }
+            entries[key] = entry
             if byName[LampExactID(name)] == nil { byName[LampExactID(name)] = entry }
         }
         var (content, blocks) = (writing.content, try clean(blocks: writing.contentJSON))
@@ -65,7 +67,7 @@ struct LampPortableWriting {
     }
 
     private mutating func clean(_ text: String) -> String {
-        LampMarkdownLinks.replacing(in: text) { isImage, _, target in
+        LampMarkdownLinks.replacing(in: text) { isImage, _, target, _ in
             guard Self.isMedia(target) else { return nil }
             return follow(target, isImage: isImage).map(LampMarkdownLinks.Replacement.address)
                 ?? .words(ifBlank: LampMediaLinks.fallback(""))
@@ -106,12 +108,12 @@ struct LampPortableWriting {
             return nil
         }
         if let id = listed[LampExactID(id)] { return "media/" + id }
-        let isPlain = id.wholeMatch(of: #/[A-Za-z0-9._\-]+/#) != nil
+        let isPlain = id.utf8.count <= 128 && id.wholeMatch(of: #/[A-Za-z0-9._\-]+/#) != nil
         let new = naming?(name) ?? (isPlain ? id : newID())
         entry["id"] = new
         listed[LampExactID(id)] = new
         list.append(entry)
-        if !files.contains(where: { LampExactID.same($0, name) }) { files.append(name) }
+        if went.insert(LampExactID(name)).inserted { files.append(name) }
         return "media/" + new
     }
 

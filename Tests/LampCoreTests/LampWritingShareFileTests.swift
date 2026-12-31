@@ -647,7 +647,8 @@ struct LampWritingShareFileTests {
                 enum Kind: String, Decodable { case paragraph, list, blockquote, heading, image, audio, table }
                 enum List: String, Decodable { case bullet, numbered }
                 let type: Kind, content: Text?, level: Int?, listType: List?, items: [Item]?
-                let mediaId: String?, caption: Text?
+                struct Table: Decodable { let headers: [String], rows: [[String]] }
+                let mediaId: String?, caption: Text?, tableData: Table?
             }
             struct Media: Decodable {
                 enum Kind: String, Decodable { case image, audio }
@@ -793,7 +794,7 @@ struct LampWritingShareFileTests {
     @Test func aWritingKeptAsBlocksGoesAsBlocks() async throws {
         let fixture = try Fixture()
         defer { fixture.remove() }
-        let blocks = #"[{"content":{"annotations":[{"data":{"sv":43003016},"end":4,"start":0,"type":"scripture"}],"text":"Read"},"type":"paragraph"},{"caption":{"text":"Hill"},"mediaId":"h","type":"image"},{"mediaId":"g","type":"audio"},{"mediaId":"lamp-media://w/v.m4a","type":"audio"}]"#
+        let blocks = #"[{"content":{"annotations":[{"data":{"sv":43003016},"end":4,"start":0,"type":"scripture"}],"text":"Read"},"type":"paragraph"},{"caption":{"text":"Hill"},"mediaId":"h","type":"image"},{"mediaId":"g","type":"audio"},{"mediaId":"lamp-media://w/v.m4a","type":"audio"},{"tableData":{"headers":["A"],"rows":[["1"]]},"type":"table"}]"#
         try await fixture.save(
             "w", "Read", mediaJSON: #"[{"id":"h","type":"image","filename":"h.png","mimeType":"image/png"},{"id":"g","type":"audio","filename":"g.m4a","mimeType":"audio/mp4"}]"#,
             contentJSON: blocks
@@ -803,7 +804,7 @@ struct LampWritingShareFileTests {
         let out = fixture.root.appendingPathComponent("Dawn.lamp")
         #expect(try await fixture.library.exportSharedWriting(id: "w", to: out).missing == 1)
         let (file, media) = try phoneReads(out)
-        #expect(file.devotional.content.map(\.type) == [.paragraph, .image, .paragraph, .audio])
+        #expect(file.devotional.content.map(\.type) == [.paragraph, .image, .paragraph, .audio, .table])
         #expect(file.devotional.content.first?.content?.annotations?.count == 1)
         #expect(media.keys.sorted() == ["media/h.png", "media/v.m4a"])
         #expect(file.devotional.media?.map(\.id) == ["h", "media-1"])
@@ -836,6 +837,13 @@ struct LampWritingShareFileTests {
         let out = fixture.root.appendingPathComponent("Dawn.lamp")
         try await fixture.library.exportSharedWriting(id: "w", to: out)
         #expect(try phoneReads(out).media == ["media/one.png": Data("one.png".utf8)])
+
+        // The other's file has a link of its own.
+        try await fixture.save("w", "![Two](lamp-media://w/two.png) ![One](media/p)", mediaJSON: String(decoding: list, as: UTF8.self))
+        try await fixture.library.exportSharedWriting(id: "w", to: out)
+        let both = try phoneReads(out).file.devotional
+        #expect(both.content.first?.content?.text == "![Two](media/media-1) ![One](media/p)")
+        #expect(both.media?.map { $0.id + " " + $0.filename } == ["media-1 two.png", "p one.png"])
     }
 
     /// Share says so only then.
@@ -893,17 +901,32 @@ struct LampWritingShareFileTests {
         #expect(fits(1, [], file: 1 << 30) && !fits(1, [], file: (1 << 30) + 1))
     }
 
-    /// Links to files by their names can come back longer.
-    @Test func refusesWordsThatGrowTooLong() async throws {
+    /// Links to files by their names can come back longer, wherever they are.
+    @Test(arguments: [false, true]) func refusesWordsThatGrowTooLong(inTheBody: Bool) async throws {
         let fixture = try Fixture()
         defer { fixture.remove() }
-        let link = "![](lamp-media://t/p)"
-        let text = String(repeating: link, count: 90_000)
-        let long = String(repeating: "i", count: 200)
-        let words = try document(id: "t", text, media: [picture(long, "p")])
+        func text(_ count: Int) -> String { String(repeating: "![](lamp-media://t/p)", count: count) }
+        let long = String(repeating: "i", count: 128)
+        // As much again in the title and the summary, neither too long alone.
+        let extra: [String: Any] = [
+            "meta": ["schemaVersion": "1.0", "id": "t", "type": "devotional", "title": text(65_000)], "summary": text(65_000)]
+        let words = try document(
+            id: "t", inTheBody ? text(125_000) : "x", media: [picture(long, "p")], extra: inTheBody ? [:] : extra)
         let file = try fixture.file(zip([Entry("devotional.json", words), Entry("media/p", "p")]))
         await #expect(throws: LampWritingShareFile.ReadError.tooLarge) { try await fixture.library.addSharedWriting(from: file) }
         #expect(try await fixture.library.personalDevotionals().isEmpty)
+    }
+
+    /// So links to it can't grow without end.
+    @Test(arguments: [(128, true), (129, false)]) func aLongIDIsNotKept(length: Int, isKept: Bool) async throws {
+        let fixture = try Fixture()
+        defer { fixture.remove() }
+        let id = String(repeating: "i", count: length)
+        let words = try document("![P](media/\(id))", media: [picture(id, "p.png")])
+        let file = try fixture.file(zip([Entry("devotional.json", words), Entry("media/p.png", "p")]))
+        let writing = try await fixture.library.addSharedWriting(from: file).writing
+        #expect(writing.content == "![P](media/\(isKept ? id : "media-1"))")
+        #expect(writing.mediaReferences.map(\.id) == [isKept ? id : "media-1"])
     }
 
     @Test func holdsAsManyFilesAsItMay() throws {

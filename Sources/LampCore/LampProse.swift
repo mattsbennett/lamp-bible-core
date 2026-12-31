@@ -285,12 +285,16 @@ public enum LampProse {
 
     /// One line read as inline text alone. Led by a no-break space, which is
     /// no indentation to the parser, the line opens no block of any kind,
-    /// and is whitespace before it for emphasis as a line's start is; the
-    /// space is taken off again, as a scalar, so a combining mark that
-    /// begins the line is not taken with it.
+    /// and is whitespace before it for emphasis as a line's start is.
+    static func paragraph(ofLine line: String) -> Paragraph? {
+        document("\u{A0}" + line).children.first(where: { _ in true }) as? Paragraph
+    }
+
+    /// That line's words. The space is taken off again, as a scalar, so a
+    /// combining mark that begins the line is not taken with it.
     private static func inlineLine(_ line: String, options: LampProseOptions) -> AttributedString {
         guard !line.isEmpty else { return AttributedString() }
-        guard let paragraph = document("\u{A0}" + line).children.first(where: { _ in true }) as? Paragraph else {
+        guard let paragraph = paragraph(ofLine: line) else {
             return AttributedString(restored(line))
         }
         var text = Self.text(of: paragraph, options: options).text
@@ -303,7 +307,7 @@ public enum LampProse {
     /// off. No `.parseBlockDirectives`: `@someone **word**` is a DocC
     /// directive to swift-markdown and loses its inline content, where the
     /// editor gives a plain paragraph.
-    private static func document(_ source: String) -> Document {
+    static func document(_ source: String) -> Document {
         Document(parsing: source, options: [.disableSmartOpts])
     }
 
@@ -823,7 +827,7 @@ public enum LampProse {
     /// the rule the editor reads them by and the one that was lost when a
     /// definition and the body after it became a single paragraph. Not
     /// looked for inside code or a comment.
-    private static func footnotesTakenOut(
+    static func footnotesTakenOut(
         of text: String
     ) -> (body: String, notes: [(label: String, source: String)]) {
         let lines = LampMarkdownModel.linesWithEndings(of: text)
@@ -858,7 +862,7 @@ public enum LampProse {
     }
 
     /// `[^label]: text`, at the start of a line.
-    private static func footnoteOpening(_ written: String) -> (label: String, text: String)? {
+    static func footnoteOpening(_ written: String) -> (label: String, text: String)? {
         // After up to three spaces or tabs, as the editor reads one
         // (`DEFINITION` in its footnote numbering). Found by Codex.
         let indent = written.prefix(3).prefix { $0 == " " || $0 == "\t" }.count

@@ -909,6 +909,24 @@ struct LampWritingImportTests {
         #expect(again.items.map(\.action) == [.rejected, .unchanged])
     }
 
+    /// As written first, and else as Markdown reads it.
+    @Test func aPictureIsFoundByItsAddressAsWritten() async throws {
+        let root = try scratch()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let folder = root.appendingPathComponent("talks")
+        try write("# Map\n\n![P](A&amp;B.png) ![Q](A&B.png) ![R](C&amp;D.png)", to: "map.md", in: folder)
+        for name in ["A&amp;B.png", "A&B.png", "C&D.png"] {
+            try Data(name.utf8).write(to: folder.appendingPathComponent(name))
+        }
+        let plan = try await LampLibrary(rootURL: root.appendingPathComponent("Library"))
+            .planWritingImport(LampWritingImport.files(at: folder))
+        let item = try #require(plan.items.first), media = try #require(plan.media[item.id])
+        #expect(plan.items.count == 1 && item.errors.isEmpty)
+        try #require(media.map(\.url.lastPathComponent) == ["A&amp;B.png", "A&B.png", "C&D.png"])
+        #expect(plan.writings[item.id]?.content
+            == "![P](media/\(media[0].id)) ![Q](media/\(media[1].id)) ![R](media/\(media[2].id))")
+    }
+
     private func deckJSON(id: String, title: String, asset: String? = nil) throws -> String {
         var blocks: [LampPresentationBlock] = [.init(kind: .title, text: title)]
         if let asset { blocks.append(.init(kind: .image, assetPath: asset, altText: "Cover")) }
@@ -1540,6 +1558,22 @@ struct LampWritingImportTests {
         #expect(alone.items.map(\.action) == [.unchanged])
         #expect(try await library.personalDevotionals().first { $0.id == one.writingID }?.content
             == "See [two](lampbible://writing/\(two.writingID)) and `[code](two.md)`.")
+    }
+
+    @Test func aLinkGoesBackInTheSpellingItHad() async throws {
+        let root = try scratch()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let folder = root.appendingPathComponent("study")
+        let words = #"See [two](A&amp;B.md), [it](<A&B.md>) and [again](A\&B.md#x "T")."#
+        try write("# One\n\n" + words, to: "one.md", in: folder)
+        try write("# Two\n\nText.", to: "A&B.md", in: folder)
+        let library = LampLibrary(rootURL: root.appendingPathComponent("Library"))
+        let plan = try await library.planWritingImport(LampWritingImport.files(at: folder))
+        let one = try #require(plan.items.first { $0.path == "study/one.md" })
+        #expect(plan.writings[one.id]?.content.components(separatedBy: "](lampbible://writing/").count == 3)
+        #expect(plan.writings[one.id]?.content.components(separatedBy: "lampbible://writing/").count == 4)
+        try await library.applyWritingImport(plan, selecting: [one.id])
+        #expect(try await library.personalDevotionals().first?.content == words)
     }
 
     @Test func aFileThatIsNotTextIsItsOwnRejectedRow() async throws {

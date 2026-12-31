@@ -148,10 +148,16 @@ struct LampWritingMarkdownFolderTests {
             let id = writing.title == "Writing a" ? "a" : "b"
             let media = Dictionary(uniqueKeysWithValues: (plan.media[item.id] ?? []).map { ($0.id, $0.url) })
             #expect(media.count == 5)
-            let shown = (writing.content + (writing.footnotes ?? "")).matches(of: #/\]\(<?media/([^)>\s]*)/#).map { String($0.1) }
-            #expect(shown.last == "p" || shown.contains("p"))
-            #expect(try shown.filter { $0 != "p" }.map { try String(contentsOf: #require(media[$0]), encoding: .utf8) }.sorted()
-                == names.map { id + $0 }.sorted())
+            /// What each picture leads to, after its caption.
+            func shown(_ text: String?) throws -> [String] {
+                try (text ?? "").matches(of: #/!\[((?:[^\[\]]|\[[^\]]*\])*)\]\(<?media/([^)>\s]*)/#).map { match in
+                    let file = try media[String(match.2)].map { try String(contentsOf: $0, encoding: .utf8) }
+                    return "\(match.1): " + (file ?? String(match.2))
+                }
+            }
+            #expect(try shown(writing.content)
+                == ["P: \(id)photo (1).png", "Q [r] s: \(id)b.png", "R: \(id)c.png", "Example: p"])
+            #expect(try shown(writing.footnotes) == ["S: \(id)d.png", "T: \(id)e.png"])
         }
     }
 
@@ -170,9 +176,9 @@ struct LampWritingMarkdownFolderTests {
         }
         let blocks = #"[{"type":"heading","level":2,"content":{"text":"H"}},{"type":"list","listType":"numbered","items":[{"content":{"text":"One"}}]}"#
         try await fixture.save("a", "x", blocks: blocks + "]")
-        try await fixture.save("b", "Plain  \nwords[^n]\n", footnotes: "[^n]: A note")
+        try await fixture.save("b", "Plain  \nwords[^n]\n", footnotes: "[^n]: A note\n    of two lines")
         // As the single file read before there was a folder.
-        let before = "# My Writing\n\n---\n\n## Writing a\n\n## H\n\n1. One\n\n---\n\n## Writing b\n\nPlain  \nwords[^1]\n\n### Footnotes\n\n[^1]: A note\n"
+        let before = "# My Writing\n\n---\n\n## Writing a\n\n## H\n\n1. One\n\n---\n\n## Writing b\n\nPlain  \nwords[^1]\n\n### Footnotes\n\n[^1]: A note\n    of two lines\n"
         #expect(try await single() == before)
         let plain = try await fixture.library.buildMarkdown(ofWritingsIn: mine, in: fixture.root)
         #expect(!plain.isFolder && plain.url.lastPathComponent == "My Writing.md")
@@ -244,13 +250,14 @@ struct LampWritingMarkdownFolderTests {
     }
 
     /// The pictures under an ID both have are the person's own.
-    @Test func anInstalledWritingTakesNoneOfThePersonsPictures() async throws {
+    /// Nor where the disk takes its ID for that of one of theirs.
+    @Test(arguments: ["same", "Same"]) func anInstalledWritingTakesNoneOfThePersonsPictures(id: String) async throws {
         let fixture = try Fixture()
         defer { fixture.remove() }
         try fixture.put("p.png", for: "same", "mine")
         try await fixture.save("same", "![P](lamp-media://same/p.png)")
         try await fixture.install([LampDevotional(
-            id: "same", moduleID: "daily", moduleName: "Daily", title: "Theirs", content: "![P](lamp-media://same/p.png)")])
+            id: id, moduleID: "daily", moduleName: "Daily", title: "Theirs", content: "![P](lamp-media://\(id)/p.png)")])
         let built = try await fixture.library.buildMarkdown(ofWritingsIn: "daily", in: fixture.root)
         #expect(!built.isFolder && built.mediaCount == 0 && built.missing == 1)
         #expect(try String(contentsOf: built.url, encoding: .utf8).hasSuffix("\nP\n"))

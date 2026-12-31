@@ -24,10 +24,11 @@ extension LampLibrary {
         }
         var media: [(file: URL, writing: String, filename: String)] = []
         var missing = 0
+        // The person's own folders, by the names the disk may give them.
+        let own = Set(isInstalled ? try heldWritingIDs().map(LampBookMediaFiles.fileSystemKey) : [])
         let entries = try writings.map { writing in
             let id = writing.id
-            // Under an ID the person's own writing has, the folder is that one's.
-            let held = try isInstalled && heldWriting(id: id) != nil ? { _ in nil } : mediaHeld(forWriting: id)
+            let held = own.contains(LampBookMediaFiles.fileSystemKey(id)) ? { _ in nil } : mediaHeld(forWriting: id)
             // Listed under its path, a file is linked as `media/` and it.
             let portable = try LampPortableWriting(
                 writing, id: id, moduleID: writing.moduleID, moduleName: writing.moduleName, created: writing.created,
