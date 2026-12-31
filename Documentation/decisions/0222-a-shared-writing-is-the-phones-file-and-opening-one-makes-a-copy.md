@@ -18,6 +18,10 @@ writing made from one: the link becomes its caption, and the person is told how
 many were left out. A link that leads nowhere would keep the writing from syncing
 (0210).
 
+What a file carries is what the Markdown parser takes for a picture or a recording
+in the writing. That is what the readers show, except where one picture is written
+inside another's caption, or a code example in a footnote runs over two lines.
+
 ## Considered options
 
 - **The compiled module the Mac exported before.** Rejected: a module can't carry
