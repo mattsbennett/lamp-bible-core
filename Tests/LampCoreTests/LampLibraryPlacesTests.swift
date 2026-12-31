@@ -50,7 +50,7 @@ struct LampLibraryPlacesTests {
         })
         #expect(subtitles == [
             .bibles: "Translations & original texts", .plans: "Installed and your own",
-            .quizzes: "Installed and your own", .chats: "Reader chats",
+            .quizzes: "Installed and your own", .chats: "Reader and writing chats",
         ])
     }
 

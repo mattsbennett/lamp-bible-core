@@ -56,7 +56,7 @@ public enum LampLibraryPlace: String, CaseIterable, Identifiable, Sendable {
         switch self {
         case .bibles: "Translations & original texts"
         case .plans, .quizzes: "Installed and your own"
-        case .chats: "Reader chats"
+        case .chats: "Reader and writing chats"
         default: nil
         }
     }

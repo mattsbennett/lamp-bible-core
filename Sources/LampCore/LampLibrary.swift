@@ -3552,6 +3552,27 @@ public actor LampLibrary {
         return try installedWriting(module: module, id: id)
     }
 
+    /// The writing with this ID in an installed module that can only be read.
+    /// None in an editable module, whose installed file can linger, nor in one
+    /// with the personal collection's ID, which would be taken for it. A module
+    /// that can't be read is told of only where no other has the writing.
+    public func installedWriting(id: String) throws -> LampDevotional? {
+        let held = Set(([LampSyncLocalDeletion.writingCollectionID] + (try editableModules(kind: .devotional).map(\.id)))
+            .map(LampBookMediaFiles.fileSystemKey))
+        var failure: Error?
+        for module in try installedModules()
+        where module.kind == .devotional && !held.contains(LampBookMediaFiles.fileSystemKey(module.id)) {
+            try Task.checkCancellation()
+            do {
+                if let writing = try installedWriting(module: module, id: id) { return writing }
+            } catch {
+                failure = failure ?? error
+            }
+        }
+        if let failure { throw failure }
+        return nil
+    }
+
     // An installed-only permission cannot follow a conversion into UserData.
     func installedWriting(module: LampInstalledModule, id: String) throws -> LampDevotional? {
         let moduleID = module.id
@@ -3559,7 +3580,8 @@ public actor LampLibrary {
         return try queue.read { db -> LampDevotional? in
             guard try tableNames(in: db).contains("devotional_entries") else { return nil }
             let columns = try columnNames(in: db, table: "devotional_entries")
-            var conditions = ["id = ?"]
+            // An imported file can compare its IDs without case.
+            var conditions = ["id = ? COLLATE BINARY"]
             var arguments = StatementArguments([id])
             if columns.contains("module_id") {
                 conditions.append("module_id = ?")
