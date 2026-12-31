@@ -18,15 +18,16 @@ by the iOS session).
 ## Decision
 
 When a turn a phone asked for begins to wait on the person, the Mac writes a
-record for that phone, once per wait, and takes it away once nothing waits.
+record for that phone, once per wait, while the phone has notifications on, and
+takes it away once nothing waits.
 
 - **The same record type and fields as a turn's end,** so no schema changes
   and a shipped phone alerts: type `AgentTurnEnded`, named
   `wait.<deviceID>.<chatID>`, which is how the phone tells it from an end
   (`turn.…`). `turnID` is the wait's own fresh id, never the turn's, so a phone
   that matches it against an end it heard doesn't take one for the other.
-  `outcome` is `waiting`, `endedAt` when it began to wait (which the daily
-  sweep reads), `subtitle` empty, `summary` and `body` both
+  `outcome` is `waiting`, `endedAt` when it began to wait, `subtitle` empty,
+  `summary` and `body` both
   "<Provider> is waiting for your answer."
 - **Who waits, never on what:** the command, its folder and the agent's reason
   are left out, since an alert can show on a locked phone. The phone shows
@@ -49,11 +50,12 @@ opens the chat; no Allow or Deny on the alert. The phone takes a delivered
 alert away only once it finds the record gone (asked of CloudKit when the
 Mac says nothing waits, and when Lamp comes to the front), so **the Mac's
 delete is part of the contract**: never a record left for a wait that ended.
-A delete that fails (offline, signed out) or is cut short by a quit is kept
-on a list across launches and tried again, in batches, with every push and
-as remote chats start; one already gone counts as done. A wait is put on that list before
-it is saved, so one saved just before a crash is deleted on the next launch;
-the retries leave alone a wait still lasting in this launch, so an older
+Every record is on a list, kept across launches, from before it is saved until
+a delete of it succeeds: one that fails (offline, signed out) or is cut short
+by a quit is tried again, in batches, with every push, a change of settings
+and the next launch, and one already gone counts as done. Once a day the
+records of this Mac's devices are looked up too, and any not on the list goes.
+A wait still lasting in this launch is left alone, so an older
 delete can't take a new record of the same name. Each wait's `turnID` is
 fresh, which the phone also uses to clear an answered wait's alert behind a
 later one.
@@ -81,10 +83,10 @@ later one.
   ran shows its card only once the pane is moved back to it. Raised by Codex
   as a P2; rare, and choosing for the person on a click would change the
   writing's provider.
-- **Left, an edge case:** the list of deletes to retry isn't kept per iCloud
-  account; one left pending when the Mac changes account is tried in the new
-  account, found gone there, and dropped, leaving the record in the old one
-  until its daily sweep. Raised by Codex as a P3.
+- **Left, an edge case:** the list isn't kept per iCloud account; a record left
+  when the Mac changes account is tried in the new account, found gone there,
+  and dropped, leaving it in the old one until the daily lookup there, once the
+  Mac is signed in to it again. Raised by Codex as a P3.
 - A wait in a chat its pane keeps drawn behind the Terminal is told as
   unwatched: the card can't be seen there.
 - A click on a wait's notice shows that writing's chat, where the card is,

@@ -331,6 +331,10 @@ public enum LampAgentRemoteFailure {
     /// so the question can be sent to the provider the chat has. A device
     /// older than this shows the words.
     public static let otherProvider = "other-provider"
+    /// Another provider can't be chosen for the chat while words typed in it
+    /// on the host wait to be sent, which the change would lose. A device
+    /// older than this shows the words the failure comes with.
+    public static let unsentWords = "unsent-words"
 }
 
 /// Whether a host takes a device's turn, and if not, the failure it answers
