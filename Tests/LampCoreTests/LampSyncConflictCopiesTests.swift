@@ -224,7 +224,7 @@ struct LampSyncConflictCopiesTests {
         let path = try LampSyncFolderLayout.deckPath(deckID: LampPresentationDeckStore.storageKey(for: what.deck))
         try saveDeck(what.deck, in: saver, at: 10)
         try await run(saver, in: here, at: 11_000)
-        for time in [12_000, 13_000] as [Int64] { try await run(mac, in: here, at: time) }
+        try await run(mac, in: here, at: 12_000)
         let file = try #require(here.body(path)), agreed = try #require(here.bundle().manifest.entry(at: path)?.revision)
         let held = LampPresentationDeckStore(rootURL: mac.library.rootURL).deckFileURL(for: what.deck)
         let records = LampSyncFileRecords.load(fromLibraryAt: mac.library.rootURL)
@@ -241,41 +241,6 @@ struct LampSyncConflictCopiesTests {
         #expect(here.body(path) == (isGone ? nil : file))
         #expect(try here.bundle().manifest.entry(at: path)?.isMember == !isGone)
         #expect(LampExactID.same(LampPresentationDeckSync.statedID(at: held), isGone ? nil : what.deck))
-    }
-
-    /// Deleted here while another device deleted it too and saved a deck of
-    /// the same file name, of which iCloud has brought the bundle alone. The
-    /// deleted deck's file is still there, or nothing is.
-    @Test(arguments: [true, false])
-    func aDecksFileYetToArriveIsNotTakenForTheDeletedOne(oldFileIsThere: Bool) async throws {
-        let world = try World()
-        defer { world.remove() }
-        let here = try world.folder(), mac = try world.client(), other = try world.client()
-        let path = "Workspaces/Presentations/a_b.lampdeck"
-        try saveDeck("a_b", in: other, at: 10)
-        try await run(other, in: here, at: 11_000)
-        for time in [12_000, 13_000] as [Int64] { try await run(mac, in: here, at: time) }
-        let theirs = try world.copy(of: here)
-        #expect(try LampPresentationDeckStore(rootURL: other.library.rootURL)
-            .deleteEverywhere(id: "a_b", at: Date(timeIntervalSince1970: 20)))
-        try await run(other, in: theirs, at: 21_000)
-        try saveDeck("a/b", in: other, at: 22)
-        try await run(other, in: theirs, at: 23_000)
-        let file = try #require(theirs.body(path))
-
-        #expect(try LampPresentationDeckStore(rootURL: mac.library.rootURL)
-            .deleteEverywhere(id: "a_b", at: Date(timeIntervalSince1970: 30)))
-        try here.bring(Folder.bundlePath, from: theirs)
-        if !oldFileIsThere { try FileManager.default.removeItem(at: here.url(path)) }
-        for time in [31_000, 32_000] as [Int64] {
-            let result = try await run(mac, in: here, at: time)
-            #expect(try here.bundle().manifest.entry(at: path)?.isMember == true)
-            #expect(result.outcome.deferred == (oldFileIsThere ? [path] : []))
-        }
-        try here.bring(path, from: theirs)
-        for time in [33_000, 34_000] as [Int64] { try await run(mac, in: here, at: time) }
-        #expect(here.body(path) == file)
-        #expect(try LampPresentationDeckStore(rootURL: mac.library.rootURL).decks().map(\.id) == ["a/b"])
     }
 
     private static let notes = "Notes/notes.lamp"

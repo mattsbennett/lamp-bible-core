@@ -109,7 +109,12 @@ struct LampSyncDeckRefusals {
         read: [(path: String, revision: String, deck: LampPresentationDeckStore.StatedDeck?)] = [],
         into files: inout LampSyncBundlePass.Gathered
     ) {
-        for copy in read { note(copy.path, at: copy.revision, stating: copy.deck, in: source) }
+        let looked = read.map {
+            Entry(source: source, path: $0.path, revision: $0.revision, deck: $0.deck?.id, title: $0.deck?.title,
+                  pending: $0.deck == nil && !cameUnreadable($0.path, at: $0.revision, in: source) ? true : nil)
+        }
+        previous.removeAll { entry in read.contains { entry.isAt($0.path, in: source) } }
+        previous += looked
         for entry in previous where LampExactID.same(entry.source, source) && entry.pending != true {
             do {
                 _ = try LampSyncDeckRefusal.action(
@@ -123,19 +128,6 @@ struct LampSyncDeckRefusals {
                 if files.refused[entry.path] == nil { standing.append((entry.path, error.localizedDescription)) }
             }
         }
-    }
-
-    /// Remembers which deck the server's copy at this path stated, or that it
-    /// stated none.
-    mutating func note(
-        _ path: String, at revision: String, stating deck: LampPresentationDeckStore.StatedDeck?, in source: String
-    ) {
-        let entry = Entry(
-            source: source, path: path, revision: revision, deck: deck?.id, title: deck?.title,
-            pending: deck == nil && !cameUnreadable(path, at: revision, in: source) ? true : nil
-        )
-        previous.removeAll { $0.isAt(path, in: source) }
-        previous.append(entry)
     }
 
     /// Whether the server's copy at this path was looked at, at this

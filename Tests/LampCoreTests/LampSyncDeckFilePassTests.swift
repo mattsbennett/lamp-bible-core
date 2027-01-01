@@ -410,29 +410,67 @@ struct LampSyncDeckFilePassTests {
         try LampSyncFolderLayout.deckPath(deckID: LampPresentationDeckStore.storageKey(for: id))
     }
 
-    /// A server that knows a file only by the bytes of its name.
+    /// A server that knows a file only by the bytes of its name, and can be
+    /// made to refuse what is asked of its decks.
     private final class ExactServer: LampSyncLibraryPassInstallChecksTests.MemoryStore, @unchecked Sendable {
+        var refusesReads = false
+        var refusesWrites = false
+
+        private func holds(_ path: String) -> Bool { paths.contains { LampExactID.same($0, path) } }
+        private func isDeck(_ path: String) -> Bool { LampSyncFolderLayout.kind(of: path) == .deck }
+
         override func read(path: String) async throws -> LampSyncRemoteFile? {
-            guard paths.contains(where: { LampExactID.same($0, path) }) else { return nil }
-            return try await super.read(path: path)
+            if refusesReads, isDeck(path) { throw URLError(.timedOut) }
+            return holds(path) ? try await super.read(path: path) : nil
+        }
+
+        override func write(fileAt url: URL, to path: String, condition: LampSyncWriteCondition) async throws -> String? {
+            if refusesWrites, isDeck(path) { throw URLError(.timedOut) }
+            return try await super.write(fileAt: url, to: path, condition: condition)
         }
 
         override func delete(path: String, condition: LampSyncWriteCondition) async throws {
-            guard paths.contains(where: { LampExactID.same($0, path) }) else { return }
-            try await super.delete(path: path, condition: condition)
+            if holds(path) { try await super.delete(path: path, condition: condition) }
         }
     }
 
-    /// The server's copy is the one this Mac last had, which says nothing of
-    /// which deck it is.
-    @Test(arguments: twins)
-    func aDeletionLeavesAnotherDeckThisMacHadAgreedOn(ids: [String]) async throws {
+    private func record(_ path: String, of client: Client) -> LampSyncFileRecords.Record? {
+        LampSyncFileRecords.load(fromLibraryAt: client.library.rootURL).record(path, in: client.source)
+    }
+
+    private func recordsFile(_ client: Client) -> URL { LampSyncFileRecords.url(inLibraryAt: client.library.rootURL) }
+
+    /// The records as a Lamp that doesn't keep which deck it was leaves them.
+    private func forgetStatedDecks(_ client: Client) throws {
+        let before = try #require(String(data: Data(contentsOf: recordsFile(client)), encoding: .utf8))
+        let after = before
+            .replacingOccurrences(of: #""statedDeck":"([^"\\]|\\.)*",?"#, with: "", options: .regularExpression)
+            .replacingOccurrences(of: ",}", with: "}")
+        try #require(after != before)
+        try Data(after.utf8).write(to: recordsFile(client))
+    }
+
+    enum Exchange: CaseIterable, Sendable { case sent, taken, agreedBefore }
+
+    /// The server's copy is the one this Mac last had, which its path and its
+    /// revision don't say is another deck's.
+    @Test(arguments: twins, Exchange.allCases)
+    func aDeletionLeavesAnotherDeckThisMacHadAgreedOn(ids: [String], by exchange: Exchange) async throws {
         let mac = try Client(sharing: ExactServer())
         defer { mac.remove() }
+        let other = try Client(sharing: mac.store)
+        defer { other.remove() }
         let path = try path(ids[0])
-        let file = try save(deck(ids[0], title: "Kept"), in: mac, at: 1_000)
-        for _ in 0..<2 { _ = try await mac.pass() }
-        let there = try #require(mac.store.body(at: path))
+        try save(deck(ids[0], title: "Kept"), in: exchange == .sent ? mac : other, at: 1_000)
+        if exchange != .sent { _ = try await other.pass() }
+        _ = try await mac.pass()
+        if exchange == .agreedBefore {
+            try forgetStatedDecks(mac)
+            try #require(record(path, of: mac)?.uploadedDigest != nil && record(path, of: mac)?.statedDeck == nil)
+            try await mac.expectQuietPass()
+        }
+        #expect(LampExactID.same(record(path, of: mac)?.statedDeck, ids[0]))
+        let there = try #require(mac.store.body(at: path)), file = store(mac).deckFileURL(for: ids[0])
         try FileManager.default.removeItem(at: file)
         try LampPresentationDeckSync.recordDeletion(
             of: ids[1], in: mac.library.rootURL, at: Date(timeIntervalSince1970: 4_000_000_000)
@@ -441,117 +479,89 @@ struct LampSyncDeckFilePassTests {
         #expect(mac.store.body(at: path) == there)
         #expect(try await manifest(mac.store).entry(at: path)?.isMember == true)
         #expect(LampExactID.same(LampPresentationDeckSync.statedID(at: file), ids[0]))
-        let read = mac.store.reads(of: path)
-        try await mac.expectQuietPass()
-        #expect(mac.store.reads(of: path) == read)
     }
 
-    /// The server's copy is read once for its ID, as the deletion goes out,
-    /// and neither before nor after.
-    @Test(arguments: ["sunday", "a_b", "Caf\u{e9}"], [false, true])
-    func aDeletionOfAnAgreedDeckReadsTheServersCopyOnce(id: String, folder: Bool) async throws {
-        let mac = try Client(sharing: ExactServer(listsRevisions: !folder, revisionsAreDigests: folder))
+    /// Nothing is asked of the server's copy, so a server that can't give it
+    /// holds no deletion up.
+    @Test(arguments: ["sunday", "a_b"], [false, true])
+    func aDeletionOfAnAgreedDeckGoesAtOnceUnread(id: String, folder: Bool) async throws {
+        let server = ExactServer(listsRevisions: !folder, revisionsAreDigests: folder)
+        let mac = try Client(sharing: server)
         defer { mac.remove() }
-        let other = try Client(sharing: mac.store)
-        defer { other.remove() }
         let path = try path(id)
         try save(deck(id, title: "Talk"), in: mac, at: 1_000)
-        for client in [mac, other, mac] { _ = try await client.pass() }
-        let read = mac.store.reads(of: path)
-        try await mac.expectQuietPass()
-        #expect(mac.store.reads(of: path) == read)
-
-        try delete(id, in: mac, at: 4_000_000_000)
         _ = try await mac.pass()
-        #expect(mac.store.body(at: path) == nil)
-        #expect(mac.lastOutcome?.tombstoned == [path])
-        #expect(mac.store.reads(of: path) == read + 1)
-        for client in [mac, other, mac] { _ = try await client.pass() }
-        #expect(mac.store.reads(of: path) == read + 1)
-        #expect(try store(other).decks().isEmpty)
+        server.refusesReads = true
+        try delete(id, in: mac, at: 4_000_000_000)
+        server.forgetAsked()
+        _ = try await mac.pass()
+        #expect(server.body(at: path) == nil)
+        #expect(mac.lastOutcome?.tombstoned == [path] && mac.lastOutcome?.deferred == [])
+        #expect(server.reads(of: path) == 0)
+        try await mac.expectQuietPass()
     }
 
-    /// A deletion the server's deck was saved after takes nothing, so the deck
-    /// is only downloaded.
-    @Test func aDeckSavedSinceItsDeletionIsReadOnce() async throws {
+    /// The deck here was swapped since the exchange, and couldn't be sent.
+    @Test func aFileSwappedSinceTheExchangeSaysNothingOfTheServersCopy() async throws {
+        let server = ExactServer(), mac = try Client(sharing: server)
+        defer { mac.remove() }
+        try save(deck("a_b", title: "Agreed"), in: mac, at: 1_000)
+        _ = try await mac.pass()
+        try forgetStatedDecks(mac)
+        let file = store(mac).deckFileURL(for: "a_b")
+        try FileManager.default.removeItem(at: file)
+        try save(deck("a/b", title: "Swapped"), in: mac, at: 2_000)
+        server.refusesWrites = true
+        _ = try await mac.pass()
+        let agreed = try #require(record(shared, of: mac))
+        #expect(agreed.uploadedDigest != nil && agreed.statedDeck == nil)
+        try FileManager.default.removeItem(at: file)
+        try LampPresentationDeckSync.recordDeletion(
+            of: "a_b", in: mac.library.rootURL, at: Date(timeIntervalSince1970: 4_000_000_000)
+        )
+        _ = try await mac.pass()
+        #expect(server.body(at: shared) == nil)
+    }
+
+    /// What the copy before stated says nothing of the one there now.
+    @Test func aCopyChangedSinceIsAskedWhichDeckItIs() async throws {
         let mac = try Client()
         defer { mac.remove() }
         let other = try Client(sharing: mac.store)
         defer { other.remove() }
-        try save(deck("sunday", title: "Again"), in: other, at: 1_000)
+        try save(deck("a/b", title: "Before"), in: mac, at: 1_000)
+        for client in [mac, other] { _ = try await client.pass() }
+        try #require(record(shared, of: mac)?.statedDeck == "a/b")
+        for client in [mac, other] { try FileManager.default.removeItem(at: store(client).deckFileURL(for: "a/b")) }
+        try save(deck("a_b", title: "After"), in: other, at: 3_000_000_000)
         _ = try await other.pass()
-        try await LampSyncSettingsStore.update(in: mac.store) { bundle in
-            try bundle.mergeDeckDeletions(.init(deletedAt: ["sunday": Date(timeIntervalSince1970: 500)]))
-        }
-        let read = mac.store.reads(of: sunday)
+        try LampPresentationDeckSync.recordDeletion(
+            of: "a_b", in: mac.library.rootURL, at: Date(timeIntervalSince1970: 4_000_000_000)
+        )
         _ = try await mac.pass()
-        #expect(try store(mac).deck(id: "sunday")?.title == "Again")
-        #expect(mac.store.reads(of: sunday) == read + 1)
+        #expect(mac.store.body(at: shared) == nil)
     }
 
-    /// A file sent by a pass that ended before its bundle said so, found at a
-    /// path whose deck the server's record deletes.
-    @Test(arguments: ["a/b", "a_b"])
-    func aDeletionTakesAnUnnamedFileOnlyOfTheDeckItNames(id: String) async throws {
-        let mac = try Client()
-        defer { mac.remove() }
-        _ = try await mac.pass()
-        let body = try LampPresentationDeckStore.encodedUnvalidated(deck(id, title: "Sent"))
-        _ = try await mac.store.write(body, to: shared, condition: .ifAbsent)
-        try await LampSyncSettingsStore.update(in: mac.store) { bundle in
-            try bundle.mergeDeckDeletions(.init(deletedAt: ["a_b": Date(timeIntervalSince1970: 4_000_000_000)]))
-        }
-        for _ in 0..<2 { _ = try await mac.pass() }
-        #expect(mac.store.body(at: shared) == (id == "a/b" ? body : nil))
-        #expect(try store(mac).decks().map(\.id) == (id == "a/b" ? ["a/b"] : []))
-    }
-
-    /// The server names the file with its accents written the other way.
-    @Test(arguments: twins[1], twins[1])
-    func aDeletionFindsItsDeckUnderAnotherSpellingOfItsPath(name: String, id: String) async throws {
-        let mac = try Client(sharing: ExactServer())
-        defer { mac.remove() }
-        _ = try await mac.pass()
-        let path = "Workspaces/Presentations/\(name).lampdeck"
-        let body = try LampPresentationDeckStore.encodedUnvalidated(deck(id, title: "Sent"))
-        _ = try await mac.store.write(body, to: path, condition: .ifAbsent)
-        try await LampSyncSettingsStore.update(in: mac.store) { bundle in
-            try bundle.mergeDeckDeletions(.init(deletedAt: [Self.twins[1][0]: Date(timeIntervalSince1970: 4_000_000_000)]))
-        }
-        for _ in 0..<2 { _ = try await mac.pass() }
-        let isTheDeck = LampExactID.same(id, Self.twins[1][0])
-        #expect(mac.store.body(at: path) == (isTheDeck ? nil : body))
-        #expect(try store(mac).decks().count == (isTheDeck ? 0 : 1))
-    }
-
-    /// A copy that states no ID can be a short read, or what is left of
-    /// another deck. It is read twice and then left, and the person is told.
-    @Test func aDeletionLeavesAServersCopyThatStatesNoDeck() async throws {
+    /// Noted once, for a deck agreed on before, and then left alone.
+    @Test func aQuietPassAsksAndWritesNothingMore() async throws {
         let mac = try Client()
         defer { mac.remove() }
         try save(deck("sunday", title: "Sunday"), in: mac, at: 1_000)
         for _ in 0..<2 { _ = try await mac.pass() }
-        let damaged = Data("{".utf8), whole = try #require(mac.store.body(at: sunday))
-        func put(_ body: Data) async throws {
-            let revision = try #require(try await mac.store.revision(path: sunday))
-            _ = try await mac.store.write(body, to: sunday, condition: .ifRevision(revision))
+        let noted = try Data(contentsOf: recordsFile(mac))
+        mac.store.forgetAsked()
+        try await mac.expectQuietPass()
+        let asked = mac.store.asked
+        try forgetStatedDecks(mac)
+        for _ in 0..<2 {
+            mac.store.forgetAsked()
+            try await mac.expectQuietPass()
+            #expect(mac.store.asked == asked)
+            #expect(try Data(contentsOf: recordsFile(mac)) == noted)
+            #expect(mac.store.reads(of: sunday) == 0 && mac.store.downloads(of: sunday) == 0)
         }
-        try await put(damaged)
-        try delete("sunday", in: mac, at: 4_000_000_000)
-        let read = mac.store.reads(of: sunday)
-        for turn in 1...4 {
-            _ = try await mac.pass()
-            #expect(mac.store.body(at: sunday) == damaged)
-            #expect(try await manifest(mac.store).entry(at: sunday)?.isMember == true)
-            #expect(mac.store.reads(of: sunday) == read + min(turn, 2))
-            #expect(mac.lastOutcome?.deferred == (turn < 3 ? [sunday] : []))
-            #expect(said(mac, about: sunday).count == (turn < 3 ? 0 : 1))
-        }
-        try await put(whole)
-        _ = try await mac.pass()
-        #expect(mac.store.body(at: sunday) == nil)
-        #expect(said(mac, about: sunday) == [])
     }
+
 
     /// A deletion here that isn't the server's, beside one there of an ID
     /// that only looks the same.

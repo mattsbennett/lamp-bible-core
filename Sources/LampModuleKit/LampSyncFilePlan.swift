@@ -282,18 +282,6 @@ public enum LampSyncFilePlan {
         return Action(deleteLocally: carriedOutHere && local != nil, reap: listed)
     }
 
-    /// Whether a deletion made here would end a file's membership, or take a
-    /// copy on the server that no deletion in the manifest is of. Not where
-    /// the file was written after it, nor where the manifest carries it.
-    static func deletionTakesAMember(
-        entry: LampSyncLibraryManifest.Entry?, deletedHere: Int64, listed: String?, isThere: Bool, deletedRecord: String?
-    ) -> Bool {
-        guard let entry, entry.isMember || entry.deletedAt != nil else { return isThere }
-        if entry.isMember { return entry.presentSince.map { $0 <= deletedHere } ?? true }
-        guard let listed, !entry.deletes(revision: listed) else { return false }
-        return LampSyncConditionalWrite.namesSameRevision(listed, deletedRecord)
-    }
-
     /// Whether a pass leaves a file of a writing's workspace, other than a
     /// document, out of its plan: not sent, not fetched, and not deleted here.
     ///

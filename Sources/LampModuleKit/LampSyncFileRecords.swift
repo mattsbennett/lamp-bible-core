@@ -47,6 +47,10 @@ public struct LampSyncFileRecords: Codable, Equatable, Sendable {
         /// none, and dropped by an older Lamp, which then has to take that
         /// copy for another device's.
         public var unanswered: [String]?
+        /// Which deck the copy agreed with the server says it is, for a deck's
+        /// path. Several IDs are given one path, so the path doesn't say.
+        /// Absent where it isn't known, and dropped by an older Lamp.
+        package fileprivate(set) var statedDeck: String?
         public init(
             uploadedDigest: String? = nil,
             installedRevision: String? = nil,
@@ -60,6 +64,11 @@ public struct LampSyncFileRecords: Codable, Equatable, Sendable {
         /// The revision to plan against: a pending write is the newest thing
         /// this client knows, even though no manifest names it.
         public var effectiveRevision: String? { pendingRevision ?? installedRevision }
+
+        /// What another copy stated says nothing of this one.
+        fileprivate mutating func forgetStatedDeck(unlessStill digest: String?, at revision: String?) {
+            if uploadedDigest != digest || !LampExactID.same(effectiveRevision, revision) { statedDeck = nil }
+        }
 
         /// The server gave this device the file, or took it from here. A
         /// digest without a revision counts: a download can be answered with
@@ -335,6 +344,7 @@ public struct LampSyncFileRecords: Codable, Equatable, Sendable {
         revision: String?
     ) {
         var record = sources[source, default: Source()].files[path] ?? Record()
+        record.forgetStatedDeck(unlessStill: digest, at: revision)
         record.uploadedDigest = digest
         record.pendingRevision = revision
         record.unanswered = nil
@@ -360,11 +370,19 @@ public struct LampSyncFileRecords: Codable, Equatable, Sendable {
         digest: String? = nil
     ) {
         var record = sources[source, default: Source()].files[path] ?? Record()
+        record.forgetStatedDeck(unlessStill: digest, at: revision)
         record.installedRevision = revision
         record.pendingRevision = nil
         record.uploadedDigest = digest
         record.unanswered = nil
         sources[source, default: Source()].files[path] = record
+    }
+
+    /// Notes which deck a file of these bytes states, where they are those of
+    /// the copy agreed with the server. Any other file says nothing of it.
+    package mutating func noteDeck(_ id: String, statedAt path: String, in source: String, digest: String) {
+        guard sources[source]?.files[path]?.uploadedDigest == digest else { return }
+        sources[source]?.files[path]?.statedDeck = id
     }
 
     /// Moves each pending revision into place, once a bundle this client wrote

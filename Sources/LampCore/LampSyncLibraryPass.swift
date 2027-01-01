@@ -909,6 +909,8 @@ public struct LampSyncLibraryPass {
         // only those, not one made again while it ran.
         var carriedDeletions: [String: Int64] = [:]
         var repicked: [String: Int64] = [:]
+        // The digest of each deck the gather found here, by its path.
+        var heldDecks: [String: String] = [:]
         var personal = LampSyncServersMet.Gathered()
 
         var installedWithoutAgreement = Set<LampExactID>()
@@ -985,6 +987,7 @@ public struct LampSyncLibraryPass {
                 workspaceGate = gathered.workspaceGate
                 moreWritingsToMove = gathered.moreWritingsToMove
                 carriedDeletions = gathered.gathered.deletedLocally
+                for file in gathered.gathered.local where file.kind == .deck { heldDecks[file.path] = file.digest }
                 repicked = gathered.repicked
                 personal = .init(exported: gathered.gathered.local.map(\.path), kept: gathered.editablePaths, manifest: manifest)
                 // A module can be deleted after preparation and before
@@ -997,22 +1000,6 @@ public struct LampSyncLibraryPass {
                         source: source, store: .init(rootURL: library.rootURL), here: here,
                         read: gathered.readDecks, into: &files
                     )
-                }
-                files.deckThere = { path, listed in
-                    let known = deckRefusals.remembered(path, at: listed, in: source)
-                    if known.seen { return known.id }
-                    guard let copy = try await store.read(path: path) else { return nil }
-                    // Another copy can have taken its place since the listing.
-                    // Some servers give the two requests different tags.
-                    if let listed, !LampSyncConditionalWrite.namesSameRevision(copy.revision, listed) {
-                        let now = try await store.revision(path: path)
-                        guard LampSyncConditionalWrite.namesSameRevision(now, listed) else { return nil }
-                    }
-                    let stated = LampPresentationDeckStore.stated(in: copy.data)
-                    if stated == nil, let revision = listed ?? copy.revision {
-                        deckRefusals.note(path, at: revision, stating: nil, in: source)
-                    }
-                    return stated?.id
                 }
                 files.takingTheirs = { [members = manifest] path, revision in
                     guard LampSyncFolderLayout.kind(of: path) == .deck else { return }
@@ -1165,12 +1152,16 @@ public struct LampSyncLibraryPass {
             // another device can publish under it first.
             rememberNames { hasHighlightFile($0, in: records) }
             records.stopPass(in: source, since: agreedAtStart)
+            // No outcome on a throw. Only records this pass moved count, and
+            // noting a deck moves none.
+            let changed = records.sources[source]?.files.compactMap { path, record in
+                agreedAtStart.record(path, in: source) == record ? nil : path
+            }
+            records = await Self.notingStatedDecks(
+                records, since: agreedAtStart, in: source, held: heldDecks, inLibraryAt: recordsRoot
+            )
             do {
                 try await Self.saveRecords(records, inLibraryAt: recordsRoot, fileManager: recordsFiles, holding: holdWhileSavingRecords)
-                // No outcome on a throw. Only records this pass moved count.
-                let changed = records.sources[source]?.files.compactMap { path, record in
-                    agreedAtStart.record(path, in: source) == record ? nil : path
-                }
                 await saveAgreements(changed ?? [])
                 try await library.clearPendingErasure(erased)
             } catch { /* Keep the original pass error. */ }
@@ -1204,6 +1195,9 @@ public struct LampSyncLibraryPass {
         records.endPass(
             in: source, as: workspaceAccount, since: agreedAtStart,
             manifest: outcome.written?.bundle.manifest ?? manifest, listing: outcome.listing
+        )
+        records = await Self.notingStatedDecks(
+            records, since: agreedAtStart, in: source, held: heldDecks, inLibraryAt: recordsRoot
         )
         try await Self.saveRecords(records, inLibraryAt: recordsRoot, fileManager: recordsFiles, holding: holdWhileSavingRecords)
         await saveAgreements(outcome.uploaded + outcome.installed + outcome.alreadyInStep)
@@ -2269,9 +2263,8 @@ public struct LampSyncLibraryPass {
             learned.note(deckDeletionsNotTheirs: notTheirs)
             for (deckID, deletedAt) in removals {
                 // Any other ID's deck was published under a name that several
-                // IDs are given, so the path could be any of theirs. So can
-                // this one, so the pass reads which deck the server's copy is
-                // before the deletion takes it.
+                // IDs are given, so the path could be any of theirs. So could
+                // this one, where the file under it now states another ID.
                 guard LampPresentationDeckStore.isItsOwnFilename(deckID),
                       let ownPath = try? LampSyncFolderLayout.deckPath(deckID: deckID) else { continue }
                 // A damaged file here can be the deck's own, saved since the
@@ -2288,15 +2281,43 @@ public struct LampSyncLibraryPass {
                 let otherCase = (liveDecks[key] ?? []).filter { !LampExactID.same($0, ownPath) }
                 for path in (otherCase.isEmpty || manifest.entry(at: ownPath) != nil ? [ownPath] : []) + otherCase
                 where !result.gathered.isWithheld(path) && result.gathered.refused[path] == nil {
-                    if let here = decks.ids[path], !LampExactID.same(here, deckID) { continue }
+                    // The copy agreed on with the server, lost here since, and
+                    // known to be another deck's. It is planned as any file is.
+                    if decks.ids[path] == nil, let member = manifest.entry(at: path), member.isMember,
+                       let record = agreed.record(path, in: source), let stated = record.statedDeck,
+                       LampSyncConditionalWrite.namesSameRevision(record.effectiveRevision, member.revision),
+                       !LampExactID.same(stated, deckID) { continue }
+                    if let here = decks.ids[path] {
+                        guard LampExactID.same(here, deckID) else { continue }
+                    } else if let member = manifest.entry(at: path), member.isMember,
+                              !LampExactID.same(path, ownPath) || !LampSyncConditionalWrite.namesSameRevision(
+                                  agreed.record(path, in: source)?.effectiveRevision, member.revision
+                              ) {
+                        // Not the copy this device last had, so it can be
+                        // another deck's. Nothing here holds this path, so
+                        // one that is would come down on this pass anyway.
+                        do {
+                            var stated = deckRefusals.remembered(path, at: member.revision, in: source)
+                            if !stated.seen, let file = try await store.read(path: path) {
+                                stated.id = LampPresentationDeckSync.statedID(in: file.data)
+                            }
+                            guard stated.id.map({ LampExactID.same($0, deckID) }) ?? LampExactID.same(path, ownPath)
+                            else { continue }
+                        } catch {
+                            try Task.checkCancellation()
+                            // The deletion waits, rather than let the deck
+                            // come back for want of an answer.
+                            result.gathered.withheld.insert(path)
+                            result.unansweredDecks.append(path)
+                            continue
+                        }
+                    }
                     // The deck ledger is capped at the clock for local edits.
                     // A swept path must also beat a late manifest write.
                     let date = LampSyncSavedAt.milliseconds(deletedAt)
-                    let time = sweptDecks[deckID].map {
+                    result.gathered.deletedLocally[path] = sweptDecks[deckID].map {
                         LampWritingDocumentStore.deletionTime(of: path, members: manifestTimes, now: max($0, date))
                     } ?? date
-                    result.gathered.deletedDecks[path, default: [:]][LampExactID(deckID)] = time
-                    result.gathered.deletedLocally[path] = max(result.gathered.deletedLocally[path] ?? .min, time)
                 }
             }
         }
@@ -2727,6 +2748,29 @@ public struct LampSyncLibraryPass {
         defer { hold.end() }
         try await Task.detached {
             try records.save(toLibraryAt: root, fileManager: fileManager)
+        }.value
+    }
+
+    /// The records with which deck each deck's agreed copy states, where that
+    /// wasn't noted: one exchanged since the `start`, or agreed on before this
+    /// was kept and still `held`, by its digest. The file here says so only
+    /// while it is that copy, so its ID and digest are of the same read.
+    private static func notingStatedDecks(
+        _ records: LampSyncFileRecords, since start: LampSyncFileRecords, in source: String,
+        held: [String: String], inLibraryAt root: URL
+    ) async -> LampSyncFileRecords {
+        await Task.detached {
+            var noted = records
+            let folder = LampPresentationDeckStore(rootURL: root).decksDirectoryURL
+            for (path, record) in records.sources[source]?.files ?? [:] {
+                guard record.statedDeck == nil, let agreed = record.uploadedDigest,
+                      held[path] == agreed || record != start.record(path, in: source),
+                      LampSyncFolderLayout.kind(of: path) == .deck,
+                      let data = try? Data(contentsOf: folder.appendingPathComponent(LampPath.splitLast(path).name)),
+                      let stated = LampPresentationDeckStore.stated(in: data) else { continue }
+                noted.noteDeck(stated.id, statedAt: path, in: source, digest: LampSyncContentRevision.digest(for: data))
+            }
+            return noted
         }.value
     }
 }

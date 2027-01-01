@@ -19,6 +19,38 @@ struct LampSyncFileRecordsTests {
         URL(string: "https://dav.example.com/sync/")!
     )
 
+    /// Which deck the agreed copy states is known of that copy alone.
+    @Test func aStatedDeckGoesWithTheCopyItIsOf() throws {
+        let source = "webdav:one", path = "Workspaces/Presentations/a_b.lampdeck"
+        var agreed = LampSyncFileRecords()
+        agreed.noteDeck("a/b", statedAt: path, in: source, digest: "a")
+        #expect(agreed.record(path, in: source) == nil)
+        agreed.recordUpload(path, in: source, digest: "a", revision: "1")
+        agreed.noteDeck("other", statedAt: path, in: source, digest: "b")
+        #expect(agreed.record(path, in: source)?.statedDeck == nil)
+        for id in ["Cafe\u{301}", "Caf\u{e9}"] {
+            agreed.noteDeck(id, statedAt: path, in: source, digest: "a")
+            let read = try JSONDecoder().decode(LampSyncFileRecords.self, from: JSONEncoder().encode(agreed))
+            #expect(LampExactID.same(read.record(path, in: source)?.statedDeck, id))
+        }
+        agreed.noteDeck("a/b", statedAt: path, in: source, digest: "a")
+
+        func after(_ change: (inout LampSyncFileRecords) -> Void) -> String? {
+            var records = agreed
+            change(&records)
+            return records.record(path, in: source)?.statedDeck
+        }
+        #expect(after { $0.confirmRecorded([path: "1"], in: source) } == "a/b")
+        #expect(after { $0.recordSending(path, in: source, digest: "b") } == "a/b")
+        #expect(after { $0.recordUpload(path, in: source, digest: "a", revision: "1") } == "a/b")
+        #expect(after { $0.recordInstall(path, in: source, revision: "1", digest: "a") } == "a/b")
+        #expect(after { $0.recordUpload(path, in: source, digest: "b", revision: "1") } == nil)
+        #expect(after { $0.recordUpload(path, in: source, digest: "a", revision: "2") } == nil)
+        #expect(after { $0.recordInstall(path, in: source, revision: "1", digest: "b") } == nil)
+        #expect(after { $0.recordInstall(path, in: source, revision: "2", digest: "a") } == nil)
+        #expect(after { $0.recordInstall(path, in: source, revision: "1") } == nil)
+    }
+
     /// Unanswered uploads are told from what the server is known to have.
     @Test func anUnansweredUploadIsKeptUntilOneIsAnswered() throws {
         let source = "webdav:one", path = "Workspaces/Presentations/sunday.lampdeck"

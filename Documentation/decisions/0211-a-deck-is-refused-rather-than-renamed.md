@@ -45,12 +45,15 @@ same agent would make another.
   server's copy may be the older. A file that can't be read at all is left.
 - A path deleted on another device names no deck, so it takes a file here
   only when the deck ledger names the deck inside.
-- A deletion is sent for a path only once the server's copy there states the
-  deleted deck's ID. Having agreed on that copy before doesn't say which deck
-  it is. That costs one read for each deck deleted. A copy that states no ID
-  stays, and the person is told. So does a file the library names that hasn't
-  arrived, until it has. A damaged file here that was saved after the deletion
-  holds it off.
+- A deletion made here is sent for a path only when the server's copy there is
+  the one this device last had, or states the deleted deck's ID, or states no ID
+  at the deck's own path. That can cost one download. The copy this device last
+  had is left where it is known to be another deck's: its ID is kept with this
+  device's record of it, so nothing is read. A damaged file here that was saved
+  after the deletion holds it off.
+- Of two decks given one file name, a deletion of one can still take the other's
+  file from the server: where a read answers with an older copy than the one
+  listed, or where another device replaces the file as the deletion is sent.
 - A deck the server has under both spellings isn't synced, and the person is
   told. Either copy can hold words the other lacks. Exporting the newest
   version, deleting the deck, syncing and importing it again leaves one, and

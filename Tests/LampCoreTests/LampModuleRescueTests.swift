@@ -2020,6 +2020,8 @@ struct LampModuleRescueTests {
         }
     }
 
+    /// The deck's file here is gone once swept, so the time is known only on
+    /// this pass: it can't wait for the server to give its copy.
     @Test func aSweptDeckPathBeatsAnUploadAfterTheWritingWent() async throws {
         try await withClients { a, _ in
             let deck = try draftDeck(a)
@@ -2027,6 +2029,7 @@ struct LampModuleRescueTests {
             try await a.library.savePersonalDevotional(myDraft())
             _ = try await LampLibrary.$fixedMilliseconds.withValue(deletion + 5_000) { try await a.pass() }
             try #require(a.lastOutcome?.written?.bundle.manifest.entry(at: path)?.presentSince == deletion + 5_000)
+            a.store.beforeRead(path) { throw URLError(.timedOut) }
             try await LampLibrary.$fixedMilliseconds.withValue(deletion) {
                 try await a.library.deletePersonalDevotional(id: "original")
                 _ = try await a.pass()
