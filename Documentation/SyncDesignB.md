@@ -302,9 +302,10 @@ overrides (`stampSet`, `stampCleared`), seeds what it already holds with
 2.0.1 or earlier that has synced before records a plan arriving at 0 as chosen
 then), and applies a joined ledger with `changes(toApplyTo:selected:)`
 (`planApply`), which takes nothing away without a clearing later than the
-app's own copy. The phone raises a followed plan at 0 to 1 before it sends it,
-and applying a ledger never moves the time of its settings row, which decides
-between two devices' settings.
+app's own copy. The phone raises a followed plan at 0 to 1 before it sends its
+ledger. It sends none while it can't read its own, and a 0 in the library's
+then stays. Applying a ledger never moves the time of its settings row, which
+decides between two devices' settings.
 
 **Book reading** is `LampSyncBookReading`, in LampCore, a join for the same
 reason: for each book, where it was left (section, first block in view, the
