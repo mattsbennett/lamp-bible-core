@@ -338,7 +338,7 @@ public struct LampPresentationDeckDeletionLedger: Codable, Equatable, Sendable {
     /// A deck is deleted only when the deletion is at least as new as the copy
     /// in hand. Equal timestamps favour the deletion, matching folder sync.
     public func deletes(_ deckID: String, modifiedAt: Date) -> Bool {
-        guard let deleted = deletedAt[deckID] else { return false }
+        guard names(deckID), let deleted = deletedAt[deckID] else { return false }
         return deleted >= modifiedAt
     }
 }

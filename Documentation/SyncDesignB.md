@@ -417,7 +417,8 @@ public protocol LampSyncVersionedStore: LampSyncRemoteStore {
   it in the same way, with no bundle written. Nothing in the library's revisions
   need change to prompt that next run, so a client asks for it itself. The phone
   goes straight on to it once it has combined the copies. Where copies come
-  again, or went before they could be combined, its poll makes another pass,
+  again, or went before they could be combined, its poll makes another pass:
+  at its next look where the bundle has moved or has copies, and otherwise
   after a wait that grows.
 - A client prepares its merge from the current copy with the versions merged
   in, in the update's own order, and the update goes ahead only where its

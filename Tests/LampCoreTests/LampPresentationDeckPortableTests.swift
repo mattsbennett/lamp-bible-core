@@ -174,6 +174,24 @@ struct LampPresentationDeckPortableTests {
         #expect(plan.decksToSave.map(\.deck.title) == ["Revised"])
     }
 
+    /// Swift's `String` takes the two spellings for one, and a library
+    /// doesn't.
+    @Test("A deletion is of the deck with exactly its ID", arguments: [
+        ("\u{212A}", "K"), ("Caf\u{e9}", "Cafe\u{301}"),
+    ])
+    func aDeletionLeavesADeckWhoseIDOnlyLooksTheSame(here: String, deleted: String) throws {
+        try #require(here == deleted)
+        var deck = LampPresentationDeck.starter(title: "Kept")
+        deck.id = here
+        let local = [try revision(deck, modifiedAt: Date(timeIntervalSince1970: 100))]
+        for (id, goes) in [(deleted, false), (here, true)] {
+            var ledger = LampPresentationDeckDeletionLedger()
+            ledger.record(id, at: Date(timeIntervalSince1970: 500))
+            let plan = LampPresentationDeckPortablePull.plan(incoming: [], deletions: ledger, local: local)
+            #expect(plan.deckIDsToDelete.count == (goes ? 1 : 0))
+        }
+    }
+
     @Test("A deletion stops a stale copy from coming back")
     func pullHonoursDeletions() throws {
         var deck = LampPresentationDeck.starter(title: "Deleted Elsewhere")
