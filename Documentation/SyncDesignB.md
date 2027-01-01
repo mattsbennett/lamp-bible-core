@@ -418,8 +418,11 @@ public protocol LampSyncVersionedStore: LampSyncRemoteStore {
   need change to prompt that next run, so a client asks for it itself. The phone
   goes straight on to it in the same call once it has combined the copies, so
   nobody is told. Where copies come again, or went before they could be
-  combined, its poll makes another pass: at its next look where the bundle has
-  moved or has copies, and otherwise after a wait that grows.
+  combined, its poll makes another pass after a wait, and asks the server
+  nothing until then. The wait is 30 seconds at first and doubles each time the
+  poll's pass ends there again, up to eight minutes, until a pass finishes. An
+  edit's own pass, or one the person asks for, doesn't wait. The poll also does
+  nothing while a pass is running.
 - A client prepares its merge from the current copy with the versions merged
   in, in the update's own order, and the update goes ahead only where its
   result and its versions are the same (`foldVersions`, `preparationStands`).
