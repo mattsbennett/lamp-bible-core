@@ -6,7 +6,10 @@ from the one bundle. The Mac does both in one run. A phone's run ends at the
 merge, because its settings part prepares for one write, and the phone starts the
 next in the same call, so nobody is told. The part of the merging run joins the
 copies and leaves the phone's own settings as they were. The next run brings them
-in. A copy that arrives while a pass runs ends that pass.
+in as it does any bundle, so it gets wrong what an ordinary pass still does: it can
+take what an unfinished pass brought for a change made here, or what an older bundle
+lacks for a removal, and two phones can hand an old value back and forth. A copy that
+arrives while a pass runs ends that pass.
 
 The merge stops, and leaves every copy, where a deletion ledger, plan progress or
 book reading can't be read in one of them and another doesn't hold the same bytes,

@@ -429,7 +429,10 @@ public protocol LampSyncVersionedStore: LampSyncRemoteStore {
   The part joins the copies alone and leaves its own store as it was. One of
   them can be discarded before the write, and what was taken in from it would
   then go out as the device's own. The ordinary pass that follows brings the
-  result in.
+  result in, as it does any bundle, but leaves a shared preference that isn't as
+  the phone last agreed to the preferences' own merge. An ordinary pass can still take what an
+  unfinished one brought from the library for a change made here, or what an older
+  bundle lacks for a removal, and two phones can hand an old value back and forth.
 - Three things stop the merge with no bundle written and every copy left
   (`copyMerge`). They are looked for before a client's part hears of the
   versions, and again in the update, where the copies can have changed:
@@ -454,12 +457,16 @@ public protocol LampSyncVersionedStore: LampSyncRemoteStore {
 - Each app merges its own settings from `Snapshot.versions` before the write,
   **without a base**: after a lost write, a device has recorded its own write
   as the base, which the current copy never saw, so a three-way merge undoes
-  its edit. The phone folds the copies into a scratch database that starts from
-  the current copy's settings (union of readings, settings field by field), and
-  joins the shared preferences by the time each was set. Its own database is
-  neither read nor written. The Mac doesn't, by design: every synced
-  `settings.plist` key is a preference with no join (a font size, a chosen
-  module), and a union of
+  its edit. The phone folds the copies into a scratch database, oldest row first
+  and rows of one date by their bytes (union of readings, settings field by
+  field), and joins the shared preferences by the time each was set. The row it
+  writes says what they say. Its own settings are neither read nor written. A
+  phone in dispute over a shared preference has its choice in the row alone. A
+  phone that has yet to take one has an old value there, and the two look the
+  same, so combining copies on another phone, or stopping before the pass that
+  follows, can lose a choice the preferences don't have yet. The
+  Mac doesn't merge its own settings, by design: every synced `settings.plist`
+  key is a preference with no join (a font size, a chosen module), and a union of
   `modules.hiddenIDs` would make un-hiding impossible. So the current copy's
   `macSettings` stands, and a setting changed on the losing Mac may need
   setting again. Don't add a plist union. An app whose participants are prepared before `update` must check,
