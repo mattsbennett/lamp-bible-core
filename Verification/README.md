@@ -496,8 +496,10 @@ A version stays, and the run stops with no bundle written, where merging it
 would lose something (`copyMerge`, `aMergedCopyLosesNothing`): a ledger of its own
 that the merged copy doesn't hold as it is, where either can't be read; a name
 the two spell in different bytes that are equal as text; or, on the Mac, a phone's
-settings that differ. The model takes these as given. That Swift finds them
-in the bundles is held by tests.
+settings that differ. A path that both record the same deletion of, equal in all
+four stamps, doesn't count, because the join leaves the current copy's entry as it
+was (`respellingStops`, `theSameDeletionRespelledChangesNothing`). The model takes
+these as given. That Swift finds them in the bundles is held by tests.
 
 A client prepares from the current copy with its versions merged
 (`foldVersions`), so the update finds its preparation standing unless the

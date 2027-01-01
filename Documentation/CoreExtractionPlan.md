@@ -72,8 +72,9 @@ reached the items that wait for a real app.
   client prepares again when the merged bundle or its versions differ from
   those it received. A version that comes during the pass ends it with no
   bundle written. An unreadable ledger that differs between the copies, a
-  name they spell two ways, or with `.macDefaults` different `userSettings`,
-  stops the run with no bundle written. With decks off, the merge leaves out
+  name they spell two ways (unless it is a file both record the same deletion
+  of), or with `.macDefaults` different `userSettings`, stops the run with no
+  bundle written. With decks off, the merge leaves out
   the versions' deck deletions and joins them after the check, so the merge
   itself changes the current ledger's bytes only where one advances it. A
   client's part can still write the ledger again as it contributes.

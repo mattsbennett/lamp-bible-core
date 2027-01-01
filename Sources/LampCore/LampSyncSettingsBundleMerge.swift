@@ -59,7 +59,8 @@ extension LampSyncSettingsBundle {
     /// Whether the two hold one name in two spellings that are equal as
     /// `String`s and not by their bytes. Lamp keeps two items so named apart,
     /// and `merge(version:)` would join their entries: a deletion of one, or a
-    /// reading or bookmark cleared, would be the other's too. The shared
+    /// reading or bookmark cleared, would be the other's too. A file path
+    /// both record the same deletion of isn't counted. The shared
     /// preferences have a fixed set of names, and are left out.
     func respells(_ other: LampSyncSettingsBundle) -> Bool {
         if manifest.respells(other.manifest) { return true }

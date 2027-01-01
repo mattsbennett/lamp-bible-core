@@ -3,16 +3,18 @@
 When two devices write the settings bundle at once, iCloud keeps both copies.
 `LampSyncLibraryPass` merges them in a write of their own and only then syncs,
 from the one bundle. The Mac does both in one run. A phone's run ends at the
-merge, with an error the person can see, because its settings part prepares for
-one write; its next run syncs. A copy that arrives while a pass runs ends that
-pass.
+merge, because its settings part prepares for one write, and the phone starts the
+next in the same call, so nobody is told. The part of the merging run joins the
+copies and leaves the phone's own settings as they were. The next run brings them
+in. A copy that arrives while a pass runs ends that pass.
 
 The merge stops, and leaves every copy, where a deletion ledger, plan progress or
 book reading can't be read in one of them and another doesn't hold the same bytes,
 where they hold one name in two spellings that only look the same, and on the Mac
-where a copy holds other phone settings, which only a phone can merge. A Mac whose phone
-never syncs again stays stopped. Staying stopped loses nothing, and a wrong
-deletion can't be taken back.
+where a copy holds other phone settings, which only a phone can merge. A file path
+in two spellings doesn't stop it where both record the very same deletion, which
+joining can't change. A Mac whose phone never syncs again stays stopped. Staying
+stopped loses nothing, and a wrong deletion can't be taken back.
 
 ## Considered options
 

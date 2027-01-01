@@ -321,6 +321,14 @@ public struct LampSyncBundlePass {
         package var sourceAttachments: [String: LampSyncSourceAttachment]?
         /// What this client has deleted since its last pass, by remote path.
         public var deletedLocally: [String: Int64] = [:]
+        /// The decks those deletions are of, where they are of decks: each ID
+        /// deleted here that is given this path, and when. Several IDs can be
+        /// given one path, so it doesn't say which deck the file there is.
+        package var deletedDecks: [String: [LampExactID: Int64]] = [:]
+        /// Which deck the server's copy at a path says it is, at the revision
+        /// listed. Nil where the copy gives no answer. Asked before one of
+        /// `deletedDecks` takes the copy.
+        package var deckThere: ((_ path: String, _ listed: String?) async throws -> String?)?
         /// A library sweeping by owner confirms which folders are gone.
         /// Clients deleting individual files leave this nil.
         package var sweptPictures: (() throws -> Set<String>)?
@@ -699,6 +707,46 @@ public struct LampSyncBundlePass {
         for (path, reason) in gathered.refused.sorted(by: { $0.key < $1.key }) {
             if case .module = LampSyncFolderLayout.kind(of: path), withheldSpellings.contains(folded(path)) { continue }
             outcome.failures.append("\(path): \(reason)")
+        }
+
+        // A deck's deletion is of an ID, and takes the file at its path only
+        // once the file says it is that deck. Having agreed on the file before
+        // doesn't say which deck it is.
+        for (path, decks) in gathered.deletedDecks.sorted(by: { $0.key < $1.key }) {
+            guard let deletedAt = deletedLocally[path], isPlanned(path) else { continue }
+            let isThere = listed.found.contains(path) || listing[path] != nil
+            guard LampSyncFilePlan.deletionTakesAMember(
+                entry: manifest.entry(at: path), deletedHere: deletedAt, listed: listing[path], isThere: isThere,
+                deletedRecord: records.record(path, in: source)?.effectiveRevision
+            ) else { continue }
+            // By the name the server gives it, whose accents can be written
+            // another way than the deleted ID's.
+            let file = listed.found.firstIndex(of: path).map { listed.found[$0] } ?? path
+            var stated: String?
+            if isThere {
+                do {
+                    stated = try await gathered.deckThere?(file, listing[path])
+                } catch {
+                    try Task.checkCancellation()
+                }
+                // A file yet to arrive is asked about once it is listed, and
+                // needs no other pass until then.
+                if stated == nil { outcome.deferred.append(path) }
+            }
+            if let stated {
+                // Another deck's file is planned as any other is. Emptied
+                // first, since a dictionary keeps the key it has.
+                deletedLocally[path] = nil
+                deletedLocally[file] = decks[LampExactID(stated)]
+                gathered.deletedLocally[path] = decks[LampExactID(stated)]
+            } else {
+                // Left out of the pass, or the deck would come back for want
+                // of an answer.
+                deletedLocally[path] = nil
+                gathered.withheld.insert(path)
+                outcome.withheld.insert(path)
+                withheldSpellings.insert(folded(path))
+            }
         }
 
         var plan = LampSyncFilePlan.plan(

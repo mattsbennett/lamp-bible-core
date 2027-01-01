@@ -205,6 +205,79 @@ struct LampSyncConflictCopiesTests {
         }
     }
 
+    /// The deck deleted in another copy, by the one in the file here.
+    enum Deleted: CaseIterable, Sendable {
+        case sharesTheName, looksTheSame, isTheDeck
+
+        var deck: String { self == .sharesTheName ? "a/b" : self == .looksTheSame ? "Caf\u{e9}" : "a_b" }
+        var deleted: String { self == .looksTheSame ? "Cafe\u{301}" : "a_b" }
+    }
+
+    /// This Mac had agreed on the deck with the folder and then lost its own
+    /// file. Another copy's record deletes an ID given the same file name,
+    /// and no copy's file list says so.
+    @Test(arguments: Deleted.allCases)
+    func aLostDecksFileGoesOnlyByItsOwnDeletion(_ what: Deleted) async throws {
+        let world = try World()
+        defer { world.remove() }
+        let here = try world.folder(), mac = try world.client(), saver = try world.client()
+        let path = try LampSyncFolderLayout.deckPath(deckID: LampPresentationDeckStore.storageKey(for: what.deck))
+        try saveDeck(what.deck, in: saver, at: 10)
+        try await run(saver, in: here, at: 11_000)
+        for time in [12_000, 13_000] as [Int64] { try await run(mac, in: here, at: time) }
+        let file = try #require(here.body(path)), agreed = try #require(here.bundle().manifest.entry(at: path)?.revision)
+        let held = LampPresentationDeckStore(rootURL: mac.library.rootURL).deckFileURL(for: what.deck)
+        let records = LampSyncFileRecords.load(fromLibraryAt: mac.library.rootURL)
+        try #require(records.record(path, in: mac.source)?.effectiveRevision == agreed)
+        try FileManager.default.removeItem(at: held)
+
+        var deletion = try here.bundle()
+        deletion.deckDeletions = try LampPresentationDeckDeletionLedger(
+            deletedAt: [what.deleted: Date(timeIntervalSince1970: 20)]
+        ).encoded()
+        try here.keep(deletion.encoded())
+        try await settle(mac, in: here, from: 30_000, macDefaults: true)
+        let isGone = what == .isTheDeck
+        #expect(here.body(path) == (isGone ? nil : file))
+        #expect(try here.bundle().manifest.entry(at: path)?.isMember == !isGone)
+        #expect(LampExactID.same(LampPresentationDeckSync.statedID(at: held), isGone ? nil : what.deck))
+    }
+
+    /// Deleted here while another device deleted it too and saved a deck of
+    /// the same file name, of which iCloud has brought the bundle alone. The
+    /// deleted deck's file is still there, or nothing is.
+    @Test(arguments: [true, false])
+    func aDecksFileYetToArriveIsNotTakenForTheDeletedOne(oldFileIsThere: Bool) async throws {
+        let world = try World()
+        defer { world.remove() }
+        let here = try world.folder(), mac = try world.client(), other = try world.client()
+        let path = "Workspaces/Presentations/a_b.lampdeck"
+        try saveDeck("a_b", in: other, at: 10)
+        try await run(other, in: here, at: 11_000)
+        for time in [12_000, 13_000] as [Int64] { try await run(mac, in: here, at: time) }
+        let theirs = try world.copy(of: here)
+        #expect(try LampPresentationDeckStore(rootURL: other.library.rootURL)
+            .deleteEverywhere(id: "a_b", at: Date(timeIntervalSince1970: 20)))
+        try await run(other, in: theirs, at: 21_000)
+        try saveDeck("a/b", in: other, at: 22)
+        try await run(other, in: theirs, at: 23_000)
+        let file = try #require(theirs.body(path))
+
+        #expect(try LampPresentationDeckStore(rootURL: mac.library.rootURL)
+            .deleteEverywhere(id: "a_b", at: Date(timeIntervalSince1970: 30)))
+        try here.bring(Folder.bundlePath, from: theirs)
+        if !oldFileIsThere { try FileManager.default.removeItem(at: here.url(path)) }
+        for time in [31_000, 32_000] as [Int64] {
+            let result = try await run(mac, in: here, at: time)
+            #expect(try here.bundle().manifest.entry(at: path)?.isMember == true)
+            #expect(result.outcome.deferred == (oldFileIsThere ? [path] : []))
+        }
+        try here.bring(path, from: theirs)
+        for time in [33_000, 34_000] as [Int64] { try await run(mac, in: here, at: time) }
+        #expect(here.body(path) == file)
+        #expect(try LampPresentationDeckStore(rootURL: mac.library.rootURL).decks().map(\.id) == ["a/b"])
+    }
+
     private static let notes = "Notes/notes.lamp"
 
     /// Another device deleted one note and edited the next. `arrived` is
@@ -533,6 +606,108 @@ struct LampSyncConflictCopiesTests {
                 #expect(here.body(book) == body)
             }
         }
+    }
+
+    typealias Entry = LampSyncLibraryManifest.Entry
+
+    private func add(_ entry: Entry, to bundle: inout LampSyncSettingsBundle) throws {
+        bundle.manifest = try bundle.manifest.merged(with: JSONDecoder().decode(
+            LampSyncLibraryManifest.self, from: JSONEncoder().encode(["entries": [entry]])
+        ))
+    }
+
+    private func entries(_ bundle: LampSyncSettingsBundle, like path: String) throws -> [Entry] {
+        struct Listed: Decodable { var entries: [Entry] }
+        return try JSONDecoder().decode(Listed.self, from: JSONEncoder().encode(bundle.manifest))
+            .entries.filter { $0.path == path }
+    }
+
+    /// One deletion, in the two spellings. A path that isn't safe to walk is
+    /// kept apart from the others.
+    private func deletion(_ name: String, safe: Bool) -> Entry {
+        var entry = Entry(path: safe ? "Books/\(name).lamp" : "BookMedia/\(name)/../\u{301}photo.jpg")
+        (entry.presentSince, entry.revision) = (5_000, "\"1\"")
+        (entry.deletedAt, entry.deletedRevision) = (20_000, "\"2\"")
+        return entry
+    }
+
+    /// Joined, it is the current copy's entry, so nothing is lost by it.
+    @Test(arguments: [true, false], [true, false])
+    func oneDeletionSpelledTwoWaysIsMerged(macDefaults: Bool, safe: Bool) async throws {
+        for names in [[Self.composed, Self.decomposed], [Self.decomposed, Self.composed]] {
+            let world = try World()
+            defer { world.remove() }
+            let here = try world.folder(), device = try world.client()
+            try await run(device, in: here, at: 1_000)
+            var current = try here.bundle(), copy = current
+            let kept = deletion(names[0], safe: safe)
+            try add(kept, to: &current)
+            try add(deletion(names[1], safe: safe), to: &copy)
+            copy.preferences = .init(fields: [Self.font: .init(value: .number(24), modifiedAt: 20_000)])
+            try current.encoded().write(to: here.url(Folder.bundlePath))
+            try here.keep(copy.encoded())
+            if !macDefaults {
+                try await merges(device, in: here, at: 50_000, Part())
+                #expect(here.staged.all.isEmpty)
+            }
+            for time in [60_000, 70_000] as [Int64] {
+                try await run(device, in: here, at: time, macDefaults ? .macDefaults : .client(Part()))
+                #expect(here.staged.all.isEmpty)
+                let merged = try entries(here.bundle(), like: kept.path)
+                #expect(merged == [kept])
+                #expect(merged.allSatisfy { LampExactID.same($0.path, kept.path) })
+                // A client joins the preferences in its own part.
+                if macDefaults { #expect(try here.bundle().preferences.fields[Self.font]?.value == .number(24)) }
+            }
+        }
+    }
+
+    /// What keeps two entries from being the same deletion.
+    enum Apart: CaseIterable, Sendable {
+        case presentSince, revision, deletedAt, deletedRevision, oneIsAMember, bothAreMembers
+    }
+
+    @Test(arguments: [true, false], Apart.allCases)
+    func anythingButOneDeletionSpelledTwoWaysStops(macDefaults: Bool, apart: Apart) async throws {
+        for safe in [true, false] {
+            let world = try World()
+            defer { world.remove() }
+            let here = try world.folder(), device = try world.client()
+            try await run(device, in: here, at: 1_000)
+            var ours = deletion(Self.composed, safe: safe), theirs = deletion(Self.decomposed, safe: safe)
+            switch apart {
+            case .presentSince: theirs.presentSince = 5_001
+            case .revision: theirs.revision = "\"3\""
+            case .deletedAt: theirs.deletedAt = 20_001
+            case .deletedRevision: theirs.deletedRevision = nil
+            case .oneIsAMember: (theirs.deletedAt, theirs.deletedRevision) = (nil, nil)
+            case .bothAreMembers:
+                (theirs.deletedAt, theirs.deletedRevision) = (nil, nil)
+                (ours.deletedAt, ours.deletedRevision) = (nil, nil)
+            }
+            var current = try here.bundle(), copy = current
+            try add(ours, to: &current)
+            try add(theirs, to: &copy)
+            try current.encoded().write(to: here.url(Folder.bundlePath))
+            try here.keep(copy.encoded())
+            try await stops(device, in: here, macDefaults: macDefaults, with: Pass.PassError.copiesSpellANameTwoWays)
+        }
+    }
+
+    /// A ledger's two IDs are two items, so dropping one spelling would
+    /// drop the other item's deletion.
+    @Test(arguments: [true, false], Spelled.allCases.filter { ![.book, .unsafePath].contains($0) })
+    func oneDeletionOfALedgersNameSpelledTwoWaysStops(macDefaults: Bool, what: Spelled) async throws {
+        let world = try World()
+        defer { world.remove() }
+        let here = try world.folder(), device = try world.client()
+        try await run(device, in: here, at: 1_000)
+        var current = try here.bundle(), copy = current
+        try spell(what, Self.composed, deletedAt: 20_000, in: &current)
+        try spell(what, Self.decomposed, deletedAt: 20_000, in: &copy)
+        try current.encoded().write(to: here.url(Folder.bundlePath))
+        try here.keep(copy.encoded())
+        try await stops(device, in: here, macDefaults: macDefaults, with: Pass.PassError.copiesSpellANameTwoWays)
     }
 
     /// With decks off the copies' deleted decks wait outside the bundle, and

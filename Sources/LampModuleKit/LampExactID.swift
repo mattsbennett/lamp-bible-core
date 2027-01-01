@@ -46,10 +46,13 @@ public struct LampExactID: Hashable, Comparable, Sendable, CustomStringConvertib
     }
 
     /// Whether a key of one is a key of the other in other bytes: two ids
-    /// that a join of the dictionaries would make one entry of.
-    package static func respells<Ours, Theirs>(_ ours: [String: Ours], _ theirs: [String: Theirs]) -> Bool {
-        theirs.keys.contains { key in
-            ours.index(forKey: key).map { !same(ours[$0].key, key) } == true
+    /// that a join of the dictionaries would make one entry of. Two values
+    /// that are `harmless` to join don't count.
+    package static func respells<Ours, Theirs>(
+        _ ours: [String: Ours], _ theirs: [String: Theirs], unless harmless: (Ours, Theirs) -> Bool = { _, _ in false }
+    ) -> Bool {
+        theirs.contains { key, theirs in
+            ours.index(forKey: key).map { !same(ours[$0].key, key) && !harmless(ours[$0].value, theirs) } == true
         }
     }
 }

@@ -214,13 +214,16 @@ public struct LampSyncLibraryPass {
     /// Where iCloud kept versions of the bundle, that run only merges them:
     /// it calls `receive`, `contribute` and `committed` for that one write and
     /// ends with `PassError.mergingCopies`. The next run, with a part of its
-    /// own, syncs the library.
+    /// own, syncs the library. The part of a merging run joins the copies, and
+    /// leaves its own store and what it agreed on as they were. The copies can
+    /// change before the write, and something taken in from one that was then
+    /// discarded would go out as this device's own.
     ///
-    /// The part must join incoming plan progress with its own ledger and
-    /// apply the join locally. Contribute the whole joined ledger on every
-    /// pass, even when nothing changed here. This restores progress after
-    /// an older client writes a bundle without it. Core leaves that work
-    /// to the part and does not add the library’s plan ledger.
+    /// In a run that syncs, the part must join incoming plan progress with its
+    /// own ledger and apply the join locally. Contribute the whole joined
+    /// ledger on every pass, even when nothing changed here. This restores
+    /// progress after an older client writes a bundle without it. Core leaves
+    /// that work to the part and does not add the library’s plan ledger.
     ///
     /// Three things the pass does that a part must allow for:
     /// - It blanks each conflict version's shared preferences before merging
@@ -250,6 +253,7 @@ public struct LampSyncLibraryPass {
         func contribute(_ bundle: inout LampSyncSettingsBundle) throws
 
         /// Record local changes once the update succeeds, using its revision.
+        /// After a merging run there are none.
         @MainActor func committed(_ written: LampSyncSettingsStore.Snapshot) throws
     }
 
@@ -522,8 +526,9 @@ public struct LampSyncLibraryPass {
     /// ledgers the merge keeps the readable one, which would end the doubt the
     /// other left about what was deleted, and a client writes its own over one
     /// it can't read. Two spellings of a name are two items whose entries the
-    /// merge would join. And only a phone can merge a phone's settings:
-    /// resolved by the Mac, the version's would be lost.
+    /// merge would join, unless both are one deletion of a file. And only a
+    /// phone can merge a phone's settings: resolved by the Mac, the version's
+    /// would be lost.
     /// (`Verification/SyncMerge.lean`: `copyMerge`.)
     nonisolated static func copyMerge(
         client: Bool, settingsDiffer: Bool, unreadableLedger: Bool, twoSpellings: Bool
@@ -992,6 +997,22 @@ public struct LampSyncLibraryPass {
                         source: source, store: .init(rootURL: library.rootURL), here: here,
                         read: gathered.readDecks, into: &files
                     )
+                }
+                files.deckThere = { path, listed in
+                    let known = deckRefusals.remembered(path, at: listed, in: source)
+                    if known.seen { return known.id }
+                    guard let copy = try await store.read(path: path) else { return nil }
+                    // Another copy can have taken its place since the listing.
+                    // Some servers give the two requests different tags.
+                    if let listed, !LampSyncConditionalWrite.namesSameRevision(copy.revision, listed) {
+                        let now = try await store.revision(path: path)
+                        guard LampSyncConditionalWrite.namesSameRevision(now, listed) else { return nil }
+                    }
+                    let stated = LampPresentationDeckStore.stated(in: copy.data)
+                    if stated == nil, let revision = listed ?? copy.revision {
+                        deckRefusals.note(path, at: revision, stating: nil, in: source)
+                    }
+                    return stated?.id
                 }
                 files.takingTheirs = { [members = manifest] path, revision in
                     guard LampSyncFolderLayout.kind(of: path) == .deck else { return }
@@ -2241,15 +2262,16 @@ public struct LampSyncLibraryPass {
                 if sending == .goes {
                     result.deckDeletions.record(deckID, at: deletedAt)
                 } else {
-                    removals[deckID] = deckDeletionsThere.deletedAt[deckID]
+                    removals[deckID] = deckDeletionsThere.names(deckID) ? deckDeletionsThere.deletedAt[deckID] : nil
                     notTheirs.record(deckID, at: deletedAt)
                 }
             }
             learned.note(deckDeletionsNotTheirs: notTheirs)
             for (deckID, deletedAt) in removals {
                 // Any other ID's deck was published under a name that several
-                // IDs are given, so the path could be any of theirs. So could
-                // this one, where the file under it now states another ID.
+                // IDs are given, so the path could be any of theirs. So can
+                // this one, so the pass reads which deck the server's copy is
+                // before the deletion takes it.
                 guard LampPresentationDeckStore.isItsOwnFilename(deckID),
                       let ownPath = try? LampSyncFolderLayout.deckPath(deckID: deckID) else { continue }
                 // A damaged file here can be the deck's own, saved since the
@@ -2266,37 +2288,15 @@ public struct LampSyncLibraryPass {
                 let otherCase = (liveDecks[key] ?? []).filter { !LampExactID.same($0, ownPath) }
                 for path in (otherCase.isEmpty || manifest.entry(at: ownPath) != nil ? [ownPath] : []) + otherCase
                 where !result.gathered.isWithheld(path) && result.gathered.refused[path] == nil {
-                    if let here = decks.ids[path] {
-                        guard LampExactID.same(here, deckID) else { continue }
-                    } else if let member = manifest.entry(at: path), member.isMember,
-                              !LampExactID.same(path, ownPath) || !LampSyncConditionalWrite.namesSameRevision(
-                                  agreed.record(path, in: source)?.effectiveRevision, member.revision
-                              ) {
-                        // Not the copy this device last had, so it can be
-                        // another deck's. Nothing here holds this path, so
-                        // one that is would come down on this pass anyway.
-                        do {
-                            var stated = deckRefusals.remembered(path, at: member.revision, in: source)
-                            if !stated.seen, let file = try await store.read(path: path) {
-                                stated.id = LampPresentationDeckSync.statedID(in: file.data)
-                            }
-                            guard stated.id.map({ LampExactID.same($0, deckID) }) ?? LampExactID.same(path, ownPath)
-                            else { continue }
-                        } catch {
-                            try Task.checkCancellation()
-                            // The deletion waits, rather than let the deck
-                            // come back for want of an answer.
-                            result.gathered.withheld.insert(path)
-                            result.unansweredDecks.append(path)
-                            continue
-                        }
-                    }
+                    if let here = decks.ids[path], !LampExactID.same(here, deckID) { continue }
                     // The deck ledger is capped at the clock for local edits.
                     // A swept path must also beat a late manifest write.
                     let date = LampSyncSavedAt.milliseconds(deletedAt)
-                    result.gathered.deletedLocally[path] = sweptDecks[deckID].map {
+                    let time = sweptDecks[deckID].map {
                         LampWritingDocumentStore.deletionTime(of: path, members: manifestTimes, now: max($0, date))
                     } ?? date
+                    result.gathered.deletedDecks[path, default: [:]][LampExactID(deckID)] = time
+                    result.gathered.deletedLocally[path] = max(result.gathered.deletedLocally[path] ?? .min, time)
                 }
             }
         }

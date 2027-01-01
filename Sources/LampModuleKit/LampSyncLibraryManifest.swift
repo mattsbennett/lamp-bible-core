@@ -49,6 +49,14 @@ public struct LampSyncLibraryManifest: Codable, Equatable, Sendable {
                 || recorded.contains { LampSyncConditionalWrite.namesSameRevision($0, revision) }
         }
 
+        /// Whether both are deletions, stamped alike in every part. The path
+        /// is not compared.
+        func isTheSameDeletion(as other: Entry) -> Bool {
+            !isMember && deletedAt != nil
+                && presentSince == other.presentSince && deletedAt == other.deletedAt
+                && LampExactID.same(revision, other.revision) && LampExactID.same(deletedRevision, other.deletedRevision)
+        }
+
         func merged(with other: Entry) -> Entry {
             var merged = self
             (merged.presentSince, merged.revision) = Self.later(
@@ -222,10 +230,14 @@ public struct LampSyncLibraryManifest: Codable, Equatable, Sendable {
 
     /// Whether `other` has one of these paths in other bytes. Joined, the two
     /// files would share an entry, and a deletion of one would take the other.
+    /// Not where both record the very same deletion: joined, the entry here
+    /// stays as it is.
     /// A path unsafe to walk has no such spelling that is safe, so the two
     /// sets are compared apart.
+    /// (`Verification/SyncMerge.lean`: `respellingStops`.)
     package func respells(_ other: Self) -> Bool {
-        LampExactID.respells(entries, other.entries) || LampExactID.respells(inert, other.inert)
+        LampExactID.respells(entries, other.entries) { $0.isTheSameDeletion(as: $1) }
+            || LampExactID.respells(inert, other.inert) { $0.isTheSameDeletion(as: $1) }
     }
 
     /// Per path, the later of each stamp: commutative, associative and

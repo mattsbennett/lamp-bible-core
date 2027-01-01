@@ -3631,6 +3631,21 @@ def entryIsMember (e : ManifestEntry) : Bool :=
   | some _, none => true
   | some p, some d => Decidable.decide (d < p)
 
+-- Two copies of the manifest can record one path in bytes that differ and are
+-- equal as text. Joined, they are one entry, so the merge stops, unless both
+-- are the same deletion, equal in all four stamps.
+def respellingStops (ours theirs : ManifestEntry) : Bool :=
+  entryIsMember ours || ours.deletedAt.isNone || Decidable.decide (ours ≠ theirs)
+
+-- Then the join is the entry the current copy has, and nothing is deleted
+-- that this copy alone would have left.
+theorem theSameDeletionRespelledChangesNothing (ours theirs : ManifestEntry)
+    (h : respellingStops ours theirs = false) :
+    mergeManifestEntry ours theirs = ours ∧ entryIsMember ours = false := by
+  simp only [respellingStops, Bool.or_eq_false_iff, decide_eq_false_iff_not, Decidable.not_not] at h
+  obtain ⟨⟨member, _⟩, same⟩ := h
+  exact ⟨by rw [← same, mergeManifestEntry_idem], member⟩
+
 theorem equalTimeDeletesAFile (t : Nat) (r d : Option Nat) :
     entryIsMember ⟨some t, r, some t, d⟩ = false := by
   simp [entryIsMember]
@@ -8199,7 +8214,8 @@ inductive CopyMerge where
 -- Whether a version may be merged and resolved. `unreadableLedger` is one the
 -- version has that the merged copy doesn't hold as it is, where either can't
 -- be read. `twoSpellings` is a name both hold, equal as text and not by its
--- bytes.
+-- bytes, other than a path where both record the same deletion
+-- (`respellingStops`).
 def copyMerge (client settingsDiffer unreadableLedger twoSpellings : Bool) : CopyMerge :=
   if unreadableLedger then .unreadable
   else if twoSpellings then .twoSpellings

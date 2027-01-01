@@ -416,17 +416,20 @@ public protocol LampSyncVersionedStore: LampSyncRemoteStore {
   and the next is the ordinary pass. A version that comes during the pass ends
   it in the same way, with no bundle written. Nothing in the library's revisions
   need change to prompt that next run, so a client asks for it itself. The phone
-  goes straight on to it once it has combined the copies. Where copies come
-  again, or went before they could be combined, its poll makes another pass:
-  at its next look where the bundle has moved or has copies, and otherwise
-  after a wait that grows.
+  goes straight on to it in the same call once it has combined the copies, so
+  nobody is told. Where copies come again, or went before they could be
+  combined, its poll makes another pass: at its next look where the bundle has
+  moved or has copies, and otherwise after a wait that grows.
 - A client prepares its merge from the current copy with the versions merged
   in, in the update's own order, and the update goes ahead only where its
   result and its versions are the same (`foldVersions`, `preparationStands`).
+  The part joins the copies alone and leaves its own store as it was. One of
+  them can be discarded before the write, and what was taken in from it would
+  then go out as the device's own. The ordinary pass that follows brings the
+  result in.
 - Three things stop the merge with no bundle written and every copy left
   (`copyMerge`). They are looked for before a client's part hears of the
-  versions. Where the copies change after that, one can also be found when the
-  part has already merged settings into its own database:
+  versions, and again in the update, where the copies can have changed:
   - A version's ledger that can't be read, unless the current copy holds the
     same bytes, and an unreadable ledger of the current copy's where the version
     has a different one (`unreadableVersion`, with the revision of the copy it
@@ -437,6 +440,9 @@ public protocol LampSyncVersionedStore: LampSyncRemoteStore {
     bytes (`PassError.copiesSpellANameTwoWays`), in the manifest or in any of
     the four ledgers. Lamp keeps two items so named apart, and a dictionary
     doesn't, so the joined entry would put the deletion of one on the other.
+    One case is let through: a manifest path both record the same deletion of,
+    with all four stamps equal. The joined entry is then the current copy's,
+    unchanged (`theSameDeletionRespelledChangesNothing`).
   - On the Mac, a version whose `userSettings` differ from the current copy's
     (`PassError.copiesNeedThePhone`). Only a phone can merge those, so the Mac
     waits for one that has this merge. If none ever syncs, it stays stopped.
@@ -445,11 +451,12 @@ public protocol LampSyncVersionedStore: LampSyncRemoteStore {
 - Each app merges its own settings from `Snapshot.versions` before the write,
   **without a base**: after a lost write, a device has recorded its own write
   as the base, which the current copy never saw, so a three-way merge undoes
-  its edit. The phone does this already (union of readings, settings field by
-  field), but for the shared preferences the copies have. Those it keeps as its
-  own until they are joined by the time each was set, or an older copy's value
-  would go out as an edit made on the phone. The Mac doesn't, by design: every synced `settings.plist` key is a
-  preference with no join (a font size, a chosen module), and a union of
+  its edit. The phone folds the copies into a scratch database that starts from
+  the current copy's settings (union of readings, settings field by field), and
+  joins the shared preferences by the time each was set. Its own database is
+  neither read nor written. The Mac doesn't, by design: every synced
+  `settings.plist` key is a preference with no join (a font size, a chosen
+  module), and a union of
   `modules.hiddenIDs` would make un-hiding impossible. So the current copy's
   `macSettings` stands, and a setting changed on the losing Mac may need
   setting again. Don't add a plist union. An app whose participants are prepared before `update` must check,
