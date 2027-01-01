@@ -513,3 +513,6 @@ follows the article and reports the difference where the two differ.
 why the Mac exports and opens a single writing as the phone's `.lamp` and not as
 a module, why the file's ID and dates never touch a writing already here, and why
 a link to a file that isn't carried becomes its caption.
+0223 (copies of the bundle are merged before the library syncs) covers why a run
+that finds iCloud's copies of the bundle writes them together first, why a
+phone's run ends there, and when the merge stops and leaves every copy.

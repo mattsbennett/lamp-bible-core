@@ -166,7 +166,8 @@ in a fixed order (`aPassKeepsTheOrder`).
   (`aPublishPassesTheGate`).
 - Media goes before the modules that name it.
 - The pass writes the bundle once, after every upload and local deletion
-  (`oneBundleWriteAtMost`).
+  (`oneBundleWriteAtMost`). On iCloud, versions of the bundle are merged
+  before the pass, in a write of their own.
 - It reaps bytes only with the bundle write that records their deletion
   (`aReapComesWithItsBundleWrite`).
 
@@ -473,15 +474,9 @@ the one file whose versions are merged. The store accepts format 4 and
 moves format 3 before merging (`anArchiveVersionIsNeverMerged`). Versions
 require a merge (`aVersionIsMergedOrStops`). The write resolves every
 merged version even when the bundle is unchanged
-(`mergedVersionsAreAlwaysResolved`). With decks off, the pass still joins
+(`mergedVersionsAreAlwaysResolved`). With decks off, the merge still joins
 each new or later deck deletion from the versions (`deckDeletionAdvances`).
 If none advances the ledger, Swift keeps its exact bytes or leaves it absent.
-Two edges aren't joined: when the current ledger can't be read, the versions'
-new deletions aren't joined though the versions resolve; and a version ledger
-that can't be read, or is in a future format, decodes as empty, so with no
-current ledger it's dropped. A ledger format change travels with a bundle format
-older clients refuse, and the deleting device contributes its ledger again on
-its next pass.
 
 Core leaves each app to merge its own settings. The parts core joins come
 out the same whichever copy iCloud kept as current, and fold in any order
@@ -491,13 +486,25 @@ write as its base. So the shared preferences carry a time per field, raised
 past the field it replaced, and the later edit survives the join either way
 (`aLaterEditSurvivesEitherWay`, `aSetFieldBeatsWhatItReplaced`).
 
-A pass prepares from the current copy with its versions merged
+The library is synced only from one bundle (`thePassRunsOnlyFromOneBundle`). A
+run that finds versions first merges them in a write of their own, and one that
+meets a version later ends (`copiesStep`, `aMergeComesOnlyBeforeThePass`). After
+merging, the Mac goes on to the pass and a client's run ends.
+
+A version stays, and the run stops with nothing written, where merging it would
+lose something (`copyMerge`, `aMergedCopyLosesNothing`): a ledger that differs
+between the two copies and can't be read in one of them, or, on the Mac, a
+phone's settings that differ.
+
+A client prepares from the current copy with its versions merged
 (`foldVersions`), so the update finds its preparation standing unless the
 copies changed meanwhile (`preparationStands`, `aPreparationFromTheFoldStands`).
-Prepared from the current copy alone, a pass would never finish beside a
-version that adds something (`theCurrentCopyAloneNeverStands`). The model
-doesn't cover what both merges leave out: shared preferences where a client
-part joins them, and deck deletions with decks off.
+Prepared from the current copy alone, it would never finish beside a version
+that adds something (`theCurrentCopyAloneNeverStands`).
+
+The model covers these decisions. It doesn't prove that the Swift runs beside
+versions converge, and doesn't cover what both merges leave out: shared
+preferences where a client part joins them, and deck deletions with decks off.
 
 iCloud offers no server-side precondition, so a later device upload can
 supersede a locally checked write (`stableICloudReadDoesNotProtectLaterWrite`).

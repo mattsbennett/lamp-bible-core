@@ -8138,12 +8138,13 @@ theorem versionsFoldInAnyOrder (a b c : BundleCopy) :
   · rw [laterStamp_assoc, laterStamp_comm b.preference, ← laterStamp_assoc]
 
 -- The current copy with each of its versions merged in, in the order the
--- store lists them: what a pass prepares from, and what the update changes.
+-- store lists them: what a client prepares its merge from, and what the
+-- update changes.
 def foldVersions (current : BundleCopy) (versions : List BundleCopy) : BundleCopy :=
   versions.foldl mergeVersion current
 
--- Whether what a pass prepared from is what the update merged. If it isn't,
--- the pass prepares again.
+-- Whether what a client prepared from is what the update merged. If it isn't,
+-- the client prepares again.
 def preparationStands (prepared merged : BundleCopy) : Bool := prepared == merged
 
 -- With the same copies there, the first comparison passes.
@@ -8151,12 +8152,49 @@ theorem aPreparationFromTheFoldStands (current : BundleCopy) (versions : List Bu
     preparationStands (foldVersions current versions) (foldVersions current versions) = true := by
   simp [preparationStands]
 
--- Prepared from the current copy alone, a pass would never finish beside a
+-- Prepared from the current copy alone, a run would never finish beside a
 -- version that adds something, however often it prepared.
 theorem theCurrentCopyAloneNeverStands (current version : BundleCopy)
     (h : mergeVersion current version ≠ current) :
     preparationStands current (foldVersions current [version]) = false := by
   simpa [preparationStands, foldVersions] using Ne.symm h
+
+inductive CopiesStep where
+  | pass | merge | stop
+  deriving DecidableEq, Repr
+
+-- What a run does next. Before the pass it merges the versions in a write of
+-- their own. In the pass, which read the bundle without them, it ends. A
+-- client that began to merge ends too, since its part prepares for one write.
+def copiesStep (versions inPass client began : Bool) : CopiesStep :=
+  if inPass then (if versions then .stop else .pass)
+  else if versions then .merge
+  else if client && began then .stop else .pass
+
+-- The library is never synced beside a version.
+theorem thePassRunsOnlyFromOneBundle (versions inPass client began : Bool)
+    (h : copiesStep versions inPass client began = .pass) : versions = false := by
+  cases versions <;> cases inPass <;> cases client <;> cases began <;> simp_all [copiesStep]
+
+theorem aMergeComesOnlyBeforeThePass (versions inPass client began : Bool)
+    (h : copiesStep versions inPass client began = .merge) : inPass = false := by
+  cases versions <;> cases inPass <;> cases client <;> cases began <;> simp_all [copiesStep]
+
+inductive CopyMerge where
+  | merges | unreadable | needsThePhone
+  deriving DecidableEq, Repr
+
+-- Whether a version may be merged and resolved.
+def copyMerge (client settingsDiffer unreadableLedger : Bool) : CopyMerge :=
+  if unreadableLedger then .unreadable
+  else if settingsDiffer && !client then .needsThePhone else .merges
+
+-- Merged, a version leaves no doubt about what was deleted, and takes no
+-- phone's settings with it that only a phone can merge.
+theorem aMergedCopyLosesNothing (client settingsDiffer unreadableLedger : Bool)
+    (h : copyMerge client settingsDiffer unreadableLedger = .merges) :
+    unreadableLedger = false ∧ (client = true ∨ settingsDiffer = false) := by
+  cases client <;> cases settingsDiffer <;> cases unreadableLedger <;> simp_all [copyMerge]
 
 /-! ### A write the server took
 
@@ -8646,7 +8684,8 @@ theorem aReapComesWithItsBundleWrite (w : PassWork) (h : PassStep.reap ∈ passT
   | mk d m um u l x => cases d <;> cases m <;> cases um <;> cases u <;> cases l <;> cases x <;>
       simp_all [passTrace, passOrder, PassWork.does, List.filter]
 
--- Never more than one bundle write in a pass.
+-- Never more than one bundle write in a pass. A Mac's run that first merges
+-- versions of the bundle (`copiesStep`) makes two, the merge's and the pass's.
 theorem oneBundleWriteAtMost (w : PassWork) : (passTrace w).count .writeBundle ≤ 1 := by
   cases w with
   | mk d m um u l x => cases d <;> cases m <;> cases um <;> cases u <;> cases l <;> cases x <;> decide
@@ -10852,6 +10891,12 @@ def settingsWriteName : SettingsWrite → String
   | .needsMerge => "needsMerge" | .resolve => "resolve" | .create => "create"
   | .replace => "replace" | .nothing => "nothing"
 
+def copiesStepName : CopiesStep → String
+  | .pass => "pass" | .merge => "merge" | .stop => "stop"
+
+def copyMergeName : CopyMerge → String
+  | .merges => "merges" | .unreadable => "unreadable" | .needsThePhone => "needsThePhone"
+
 def stampCode (s : Stamp) : String := optNat s.1 ++ ":" ++ optNat s.2
 
 def passStepName (s : PassStep) : String := ((reprStr s).splitOn ".").getLast!
@@ -10991,6 +11036,14 @@ def bundleCopies : List BundleCopy :=
           IO.println <| conformanceLine "settingsWrite"
             [toString current, toString versions, toString merges, toString changed,
              settingsWriteName (settingsWrite current versions merges changed)]
+  for a in [true, false] do
+    for b in [true, false] do
+      for c in [true, false] do
+        IO.println <| conformanceLine "copyMerge"
+          [toString a, toString b, toString c, copyMergeName (copyMerge a b c)]
+        for d in [true, false] do
+          IO.println <| conformanceLine "copiesStep"
+            [toString a, toString b, toString c, toString d, copiesStepName (copiesStep a b c d)]
   for now in [3, 9] do
     for replaced in [none, some 2, some 9] do
       IO.println <| conformanceLine "preferenceStamp"

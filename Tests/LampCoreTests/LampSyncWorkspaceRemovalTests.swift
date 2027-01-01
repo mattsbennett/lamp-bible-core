@@ -1248,8 +1248,10 @@ extension LampDeletedWritingFilesSyncTests {
                 try await at(day + oneDay) { for _ in 1...2 { try await dailyPass(deleter, trash) } }
                 try await lastDayIsNext(deleter, after: day + oneDay)
                 try await at(day + 2 * oneDay) {
-                    try await LampSyncWorkspaceGate.$afterModules.withValue({ store.arrive(other) }) {
-                        try await dailyPass(deleter, trash)
+                    await #expect(throws: LampSyncLibraryPass.PassError.mergingCopies(combined: false)) {
+                        try await LampSyncWorkspaceGate.$afterModules.withValue({ store.arrive(other) }) {
+                            try await dailyPass(deleter, trash)
+                        }
                     }
                     #expect(trash.tried == [])
                     for _ in 1...2 { try await dailyPass(deleter, trash) }

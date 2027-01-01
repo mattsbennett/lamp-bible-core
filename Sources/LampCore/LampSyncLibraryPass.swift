@@ -153,6 +153,13 @@ public struct LampSyncLibraryPass {
         case noSettingsDomain
         /// Another pass over the same library has not finished.
         case alreadyRunning
+        /// iCloud kept more than one copy of the bundle, so nothing was
+        /// synced beside them. `combined` is whether this run wrote them
+        /// together; the next run syncs, or combines them first.
+        case mergingCopies(combined: Bool)
+        /// The Mac can't combine the copies: one has settings from a phone
+        /// that the current one doesn't, which only a phone can merge.
+        case copiesNeedThePhone
 
         public var errorDescription: String? {
             switch self {
@@ -164,6 +171,12 @@ public struct LampSyncLibraryPass {
                 "Sync stopped before reading the server: this app named nowhere for its settings to be kept. Nothing was changed."
             case .alreadyRunning:
                 "Sync is already running for this library. Nothing was changed."
+            case .mergingCopies(combined: true):
+                "iCloud kept two copies of Lamp's sync file. Lamp has combined them and will sync again."
+            case .mergingCopies(combined: false):
+                "iCloud kept two copies of Lamp's sync file. Lamp will combine them at the next sync."
+            case .copiesNeedThePhone:
+                "iCloud kept two copies of Lamp's sync file, and one has settings from your iPhone or iPad. Open Lamp there to combine them."
             }
         }
     }
@@ -190,7 +203,12 @@ public struct LampSyncLibraryPass {
         case client(any SettingsPart)
     }
 
-    /// A client's part of the bundle for one pass.
+    /// A client's part of the bundle for one run of the pass.
+    ///
+    /// Where iCloud kept versions of the bundle, that run only merges them:
+    /// it calls `receive`, `contribute` and `committed` for that one write and
+    /// ends with `PassError.mergingCopies`. The next run, with a part of its
+    /// own, syncs the library.
     ///
     /// The part must join incoming plan progress with its own ledger and
     /// apply the join locally. Contribute the whole joined ledger on every
@@ -202,9 +220,9 @@ public struct LampSyncLibraryPass {
     /// - It blanks each conflict version's shared preferences before merging
     ///   the versions into the bundle, and hands the part the current copy and
     ///   its versions apart, as they were read. So the part must join
-    ///   preferences from `snapshot.versions` itself; merging only against the
-    ///   current copy would resolve away another device's change that iCloud
-    ///   kept as a version.
+    ///   preferences, and its own settings, from `snapshot.versions` itself;
+    ///   merging only against the current copy would resolve away another
+    ///   device's change that iCloud kept as a version.
     /// - It calls `contribute` off the main actor, inside the store's update,
     ///   while `receive` and `committed` run on it. A part that's a
     ///   `@MainActor` type must not read main-actor state in `contribute`
@@ -468,28 +486,159 @@ public struct LampSyncLibraryPass {
         return (agreed || met ? rooted.requiringRoot() : try rooted.makingRoot()) as! Store
     }
 
-    /// Merges a version of the bundle into it, for preparation and for the
-    /// update alike: the update's result has to equal what was prepared from.
+    /// What a run does next, from whether iCloud holds versions of the bundle.
+    enum CopiesStep: Equatable {
+        /// Sync the library from the one bundle.
+        case pass
+        /// Write the versions into the bundle, and nothing else.
+        case merge
+        /// End the run, for the next to start from what is there.
+        case stop
+    }
+
+    /// The pass reads two views of the library beside a version: the files one
+    /// copy names, and the deletions of them all. Between them it could delete
+    /// another deck's file or bring a deleted module back, so it runs only
+    /// where there is one bundle.
+    ///
+    /// `began` is whether this run has handed versions to a client part. The
+    /// part prepares for one write, so the run ends there.
+    /// (`Verification/SyncMerge.lean`: `copiesStep`.)
+    nonisolated static func copiesStep(versions: Bool, inPass: Bool, client: Bool, began: Bool) -> CopiesStep {
+        if inPass { return versions ? .stop : .pass }
+        if versions { return .merge }
+        return client && began ? .stop : .pass
+    }
+
+    enum CopyMerge: Equatable { case merges, unreadable, needsThePhone }
+
+    /// Whether a version may be merged into the bundle and resolved. Of two
+    /// ledgers the merge keeps the readable one, which would end the doubt the
+    /// other left about what was deleted. And only a phone can merge a phone's
+    /// settings: resolved by the Mac, the version's would be lost.
+    /// (`Verification/SyncMerge.lean`: `copyMerge`.)
+    nonisolated static func copyMerge(client: Bool, settingsDiffer: Bool, unreadableLedger: Bool) -> CopyMerge {
+        if unreadableLedger { return .unreadable }
+        return settingsDiffer && !client ? .needsThePhone : .merges
+    }
+
+    /// Merges a version of the bundle into it, or throws where it has to stay
+    /// (`copyMerge`). A client prepares from the result and the update makes
+    /// it again, and the two have to be equal.
     ///
     /// With decks off the version's deck deletions go to `deckDeletions`
     /// instead, and the bundle keeps its own deck ledger as it is, byte for
     /// byte. The update joins them once its result has been compared.
     ///
-    /// With `clientJoinsPreferences` the version's shared preferences are left
-    /// out, for the client part to join.
+    /// For a `client` the version's shared preferences are left out, for its
+    /// part to join.
     /// (`Verification/SyncMerge.lean`: `foldVersions`.)
     nonisolated static func merge(
-        _ version: LampSyncSettingsBundle, into bundle: inout LampSyncSettingsBundle,
-        syncsDecks: Bool, clientJoinsPreferences: Bool,
-        deferring deckDeletions: inout LampPresentationDeckDeletionLedger
+        _ version: LampSyncSettingsStore.Version, into bundle: inout LampSyncSettingsBundle,
+        syncsDecks: Bool, client: Bool, deferring deckDeletions: inout LampPresentationDeckDeletionLedger
     ) throws {
-        var other = version
+        var other = version.bundle
+        /// `leftOut` is for a ledger the merge never sees, which is lost if it
+        /// can't be read even where the bundle has none.
+        func inDoubt(_ ours: Data?, _ theirs: Data?, leftOut: Bool = false, reads: (Data) -> Bool) -> Bool {
+            guard let theirs, ours != theirs else { return false }
+            return !reads(theirs) && (ours != nil || leftOut) || ours.map { !reads($0) } == true
+        }
+        let unreadable = inDoubt(bundle.personalDeletions, other.personalDeletions) {
+            (try? LampPersonalDeletionLedger.decode($0)) != nil
+        } || inDoubt(bundle.deckDeletions, other.deckDeletions, leftOut: !syncsDecks) {
+            LampPresentationDeckDeletionLedger.readable($0) != nil
+        } || inDoubt(bundle.planProgress, other.planProgress) {
+            (try? LampSyncPlanProgress.decode($0)) != nil
+        } || inDoubt(bundle.bookReading, other.bookReading) {
+            (try? LampSyncBookReading.decode($0)) != nil
+        }
+        switch copyMerge(
+            client: client,
+            settingsDiffer: other.userSettings != nil && other.userSettings != bundle.userSettings,
+            unreadableLedger: unreadable
+        ) {
+        case .merges: break
+        case .unreadable: throw LampSyncSettingsStore.StoreError.unreadableVersion(version.revision)
+        case .needsThePhone: throw PassError.copiesNeedThePhone
+        }
         if !syncsDecks, let incoming = LampSyncBundleLedgers.deckDeletions(in: other) {
             deckDeletions.merge(incoming)
             other.deckDeletions = nil
         }
-        if clientJoinsPreferences { other.preferences = .init() }
+        if client { other.preferences = .init() }
         try bundle.merge(version: other)
+    }
+
+    /// Writes the versions iCloud kept of the bundle into it and resolves
+    /// them, before anything of the library is read or changed. Returns
+    /// whether there were any, for the pass to go on from the one bundle.
+    /// Throws `PassError.mergingCopies` once a client's are written.
+    ///
+    /// The Mac's settings and defaults play no part: the ordinary pass merges
+    /// those, against the preferences joined here.
+    private func mergeCopies(in store: any LampSyncRemoteStore) async throws -> Bool {
+        guard let versioned = store as? any LampSyncVersionedStore,
+              try await versioned.hasVersions(path: LampSyncSettingsStore.path) else { return false }
+        var part: (any SettingsPart)?
+        if case .client(let clients) = settings { part = clients }
+        let client = part != nil
+        for attempt in 0..<3 {
+            try Task.checkCancellation()
+            let snapshot = try await LampSyncSettingsStore.read(from: store, patience: patience)
+            let versions = snapshot?.versions ?? []
+            switch Self.copiesStep(versions: !versions.isEmpty, inPass: false, client: client, began: attempt > 0) {
+            case .pass: return false
+            case .stop: throw PassError.mergingCopies(combined: false)
+            case .merge: break
+            }
+            guard let snapshot else { return false }
+            // Before the part hears of them: a version that has to stay stops
+            // the run with nothing changed here either.
+            var merged = snapshot.bundle
+            var deferred = LampPresentationDeckDeletionLedger()
+            for version in versions {
+                try Self.merge(version, into: &merged, syncsDecks: syncsDecks, client: client, deferring: &deferred)
+            }
+            if let part {
+                try await part.receive(snapshot)
+                try Task.checkCancellation()
+            }
+            let received = Set(versions.map(\.revision))
+            var resolving: Set<String> = []
+            deferred = .init()
+            do {
+                let written = try await LampSyncSettingsStore.update(
+                    in: store, patience: patience,
+                    mergingVersion: { bundle, version in
+                        resolving.insert(version.revision)
+                        try Self.merge(version, into: &bundle, syncsDecks: syncsDecks, client: client, deferring: &deferred)
+                    }
+                ) { bundle in
+                    // The store merges afresh on each write attempt.
+                    defer {
+                        resolving.removeAll()
+                        deferred = .init()
+                    }
+                    if let part {
+                        // What the part prepared is right for these copies
+                        // alone. One can change only settings the part merges
+                        // itself, leaving the bundle compared here as it was.
+                        // (`Verification/SyncMerge.lean`: `preparationStands`.)
+                        guard bundle == merged, resolving == received else { throw LampSyncBundlePass.PrepareAgain() }
+                        try part.contribute(&bundle)
+                    }
+                    if !deferred.isEmpty { try bundle.mergeDeckDeletions(deferred) }
+                }
+                log(.info, "Combined the copies iCloud kept of the sync file", nil)
+                guard let part else { return true }
+                try part.committed(written)
+                throw PassError.mergingCopies(combined: true)
+            } catch is LampSyncBundlePass.PrepareAgain {
+                continue
+            }
+        }
+        throw LampSyncSettingsStore.StoreError.tooManyAttempts
     }
 
     public func run() async throws -> Result {
@@ -506,11 +655,9 @@ public struct LampSyncLibraryPass {
         try await library.beganPass(at: source, account: workspaceAccount)
         let macSettings: LampSyncBundleSettings?
         let libraryOwnsPlans: Bool
-        let clientJoinsPreferences: Bool
         switch settings {
         case .macDefaults:
             libraryOwnsPlans = true
-            clientJoinsPreferences = false
             #if !canImport(Darwin)
             // Apple reads the whole of the defaults without one; elsewhere there
             // is nothing to read without a name, and a settings read stops.
@@ -527,7 +674,6 @@ public struct LampSyncLibraryPass {
             )
         case .client:
             libraryOwnsPlans = false
-            clientJoinsPreferences = true
             macSettings = nil
         }
         // Before the server is touched, and before another device's deletions
@@ -570,6 +716,33 @@ public struct LampSyncLibraryPass {
         // has synced with it: taken for a new library, it would be sent
         // everything, and forgotten with all that was recorded of it.
         let store = try await Self.requiringItsFolder(self.store, at: source, of: library, records: loaded)
+
+        // What the server sent, when it sent something unusable.
+        //
+        // Both requests, labelled, because they can disagree: the read that
+        // failed used the **GET's** ETag, while a PROPFIND is a different
+        // request and some WebDAV servers answer only one of them. Reporting
+        // the PROPFIND alone could show a perfectly good value for a GET that
+        // carried none, and send the next day's work in the wrong direction.
+        func reportingWeakRevision<T>(_ work: () async throws -> T) async throws -> T {
+            do {
+                return try await work()
+            } catch LampSyncSettingsStore.StoreError.unversioned {
+                let path = LampSyncFolderLayout.bundlePath
+                let onGet = try? await store.read(path: path)?.revision
+                let onPropfind = try? await store.revision(path: path)
+                func shown(_ revision: String??) -> String {
+                    guard let revision, let revision else { return "none" }
+                    return "“\(revision)”"
+                }
+                throw PassError.weakBundleETag(
+                    "GET \(shown(onGet)), PROPFIND \(shown(onPropfind))"
+                )
+            }
+        }
+
+        // The pass itself never runs beside a version (`copiesStep`).
+        let combinedCopies = try await reportingWeakRevision { try await mergeCopies(in: store) }
         // Whose the records are, too, where another account was said. As they
         // were, they still say who had what was removed before now
         // (`agreedAtStart`).
@@ -666,18 +839,11 @@ public struct LampSyncLibraryPass {
             agreedDigest: { agreedAtStart.record($0, in: source)?.uploadedDigest }
         )
 
-        // What `receiving` prepared against: the current copy with its
-        // versions merged in, as the update merges them. A contribution is
-        // computed from it — the preference merge in particular — so applying
-        // it to any other bundle would publish a decision made about
+        // What `receiving` prepared against. A contribution is computed from
+        // the bundle as read — the preference merge in particular — so
+        // applying it to a newer one would publish a decision made about
         // something else, and quietly drop whatever the other device wrote.
-        // (`Verification/SyncMerge.lean`: `preparationStands`.)
         var preparedFrom: LampSyncSettingsBundle?
-        // A version may change only settings the client merges itself,
-        // leaving the bundle compared below unchanged.
-        var receivedVersions: Set<String> = []
-        var resolvingVersions: Set<String> = []
-        var versionDeckDeletions = LampPresentationDeckDeletionLedger()
         var mirrorDeckDeletions = LampPresentationDeckDeletionLedger()
         // The server's record of deleted decks, and which of this library's
         // are its to hear of, once the gather has weighed them.
@@ -686,7 +852,6 @@ public struct LampSyncLibraryPass {
         var plannedSettings: LampSyncBundleSettings.Planned?
         var ledgers: LampSyncBundleLedgers.Contribution?
         var manifest = LampSyncLibraryManifest()
-        var hasOtherVersions = false
         var unreadableLedger = false
         var ledgerMerged = false
         var workspaceGate: LampSyncWorkspaceGate.Result?
@@ -706,30 +871,6 @@ public struct LampSyncLibraryPass {
         var carriedDeletions: [String: Int64] = [:]
         var repicked: [String: Int64] = [:]
         var personal = LampSyncServersMet.Gathered()
-
-        // What the server sent, when it sent something unusable.
-        //
-        // Both requests, labelled, because they can disagree: the read that
-        // failed used the **GET's** ETag, while a PROPFIND is a different
-        // request and some WebDAV servers answer only one of them. Reporting
-        // the PROPFIND alone could show a perfectly good value for a GET that
-        // carried none, and send the next day's work in the wrong direction.
-        func reportingWeakRevision<T>(_ work: () async throws -> T) async throws -> T {
-            do {
-                return try await work()
-            } catch LampSyncSettingsStore.StoreError.unversioned {
-                let path = LampSyncFolderLayout.bundlePath
-                let onGet = try? await store.read(path: path)?.revision
-                let onPropfind = try? await store.revision(path: path)
-                func shown(_ revision: String??) -> String {
-                    guard let revision, let revision else { return "none" }
-                    return "“\(revision)”"
-                }
-                throw PassError.weakBundleETag(
-                    "GET \(shown(onGet)), PROPFIND \(shown(onPropfind))"
-                )
-            }
-        }
 
         var installedWithoutAgreement = Set<LampExactID>()
         // An agreement belongs to the recorded export, even if a save
@@ -785,7 +926,7 @@ public struct LampSyncLibraryPass {
                 let gathered = try await self.gather(
                     library: library, store: store, source: source,
                     exports: exports, staging: staging,
-                    highlightModuleIDs: highlightModuleIDs, manifest: manifest, hasOtherVersions: hasOtherVersions,
+                    highlightModuleIDs: highlightModuleIDs, manifest: manifest, combinedCopies: combinedCopies,
                     unreadableLedger: unreadableLedger, ledgerMerged: ledgerMerged, sweptDecks: sweptDecks,
                     decksThere: decksThere, deckDeletionsThere: deckDeletionsThere,
                     agreed: agreedAtStart, recordsReadable: loaded != nil, recordsAbsent: recordsAbsent,
@@ -894,40 +1035,24 @@ public struct LampSyncLibraryPass {
                 return files
             },
             records: &records,
-            mergingVersion: { bundle, version in
-                if clientJoinsPreferences { resolvingVersions.insert(version.revision) }
-                try Self.merge(
-                    version.bundle, into: &bundle, syncsDecks: syncsDecks,
-                    clientJoinsPreferences: clientJoinsPreferences, deferring: &versionDeckDeletions
-                )
-            },
+            // One that came since: what this pass did was right by the bundle
+            // it read, and preparing again would take in the version's
+            // deletions after files were planned without them.
+            mergingVersion: { _, _ in throw PassError.mergingCopies(combined: false) },
             plannedKinds: syncs,
             confirmByReading: confirmByReading,
             patience: patience,
             receiving: { snapshot in
+                guard Self.copiesStep(
+                    versions: !snapshot.versions.isEmpty, inPass: true, client: macSettings == nil, began: false
+                ) == .pass else { throw PassError.mergingCopies(combined: false) }
+                let bundle = snapshot.bundle
                 if case .client(let part) = settings {
                     try await part.receive(snapshot)
                     // Told to stop as it prepared, it takes in no deletion.
                     try Task.checkCancellation()
-                    receivedVersions = Set(snapshot.versions.map(\.revision))
                 }
-                // With decks off, the deletions left out here play no part in
-                // preparation. The update joins them.
-                var leftToTheUpdate = LampPresentationDeckDeletionLedger()
-                var bundle = snapshot.bundle
-                for version in snapshot.versions {
-                    try Self.merge(
-                        version.bundle, into: &bundle, syncsDecks: syncsDecks,
-                        clientJoinsPreferences: clientJoinsPreferences, deferring: &leftToTheUpdate
-                    )
-                }
-                // The current copy's alone, as the file plan's is. A folder
-                // listing takes its revisions from it, and a version can name
-                // one whose bytes haven't come down yet.
-                manifest = snapshot.bundle.manifest
-                // Another can say that a writing is back, and none is asked
-                // here before a deleted one's folder goes.
-                hasOtherVersions = !snapshot.versions.isEmpty
+                manifest = bundle.manifest
                 preparedFrom = bundle
                 plannedSettings = try macSettings?.receive(bundle)
                 let applied = try await LampSyncBundleLedgers.apply(
@@ -957,15 +1082,7 @@ public struct LampSyncLibraryPass {
                 }
             },
             contributing: { bundle in
-                // The store folds in versions afresh on each write attempt,
-                // even when it retries without another receive.
-                defer {
-                    resolvingVersions.removeAll()
-                    versionDeckDeletions = .init()
-                }
-                guard bundle == preparedFrom, resolvingVersions == receivedVersions else {
-                    throw LampSyncBundlePass.PrepareAgain()
-                }
+                guard bundle == preparedFrom else { throw LampSyncBundlePass.PrepareAgain() }
                 if case .client(let part) = settings {
                     try part.contribute(&bundle)
                 } else if let macSettings, let plannedSettings {
@@ -973,12 +1090,11 @@ public struct LampSyncLibraryPass {
                 }
                 if let folded = learned.foldedLedger { ledgers?.personal = folded }
                 try ledgers?.apply(to: &bundle)
+                var mirrored = LampPresentationDeckDeletionLedger()
                 for (id, date) in mirrorDeckDeletions.deletedAt where LampPresentationDeckSync.mirrorCanDelete(id) {
-                    versionDeckDeletions.record(id, at: date)
+                    mirrored.record(id, at: date)
                 }
-                if !versionDeckDeletions.isEmpty {
-                    try bundle.mergeDeckDeletions(versionDeckDeletions)
-                }
+                if !mirrored.isEmpty { try bundle.mergeDeckDeletions(mirrored) }
             }
         )
         } }
@@ -1341,7 +1457,7 @@ public struct LampSyncLibraryPass {
         exports: URL,
         staging: URL,
         highlightModuleIDs: [LampExactID: String],
-        manifest: LampSyncLibraryManifest, hasOtherVersions: Bool,
+        manifest: LampSyncLibraryManifest, combinedCopies: Bool,
         unreadableLedger: Bool, ledgerMerged: Bool, sweptDecks: [String: Int64],
         decksThere: LampSyncDecksAtServer?, deckDeletionsThere: LampPresentationDeckDeletionLedger,
         agreed: LampSyncFileRecords, recordsReadable: Bool, recordsAbsent: Bool,
@@ -1517,10 +1633,12 @@ public struct LampSyncLibraryPass {
         let recordedPictures = tombstones.filter { agreed.record($0, in: source) != nil }
         if syncsWorkspaceFiles {
             func check(_ isAsListed: Bool?) async throws -> LampSyncWorkspaceGate.Result {
+                // No folder goes on a run that merged copies of the bundle: the
+                // next one asks again, once what they said has settled.
                 try await library.countWorkspaceDays(
                     source: source, account: workspaceAccount, inUse: inUse, asking: openWritings,
                     ledgerMerged: ledgerMerged, manifest: manifest, records: recordsReadable ? agreed : nil,
-                    log: log, isAsListed: isAsListed, trash: hasOtherVersions ? nil : trash)
+                    log: log, isAsListed: isAsListed, trash: combinedCopies ? nil : trash)
             }
             var gate = try await check(nil)
             // The check has let its lock go, and is made afresh.

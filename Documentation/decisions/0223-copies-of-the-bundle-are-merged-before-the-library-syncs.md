@@ -1,0 +1,27 @@
+# 0223. Copies of the bundle are merged before the library syncs
+
+When two devices write the settings bundle at once, iCloud keeps both copies.
+`LampSyncLibraryPass` merges them in a write of their own and only then syncs,
+from the one bundle. The Mac does both in one run. A phone's run ends at the
+merge, with an error the person can see, because its settings part prepares for
+one write; its next run syncs. A copy that arrives while a pass runs ends that
+pass.
+
+The merge stops, and leaves every copy, where a deletion ledger, plan progress or
+book reading differs between them and one can't be read, and on the Mac where a
+copy holds other phone settings, which only a phone can merge. A Mac whose phone
+never syncs again stays stopped. Staying stopped loses nothing, and a wrong
+deletion can't be taken back.
+
+## Considered options
+
+- **Merging the copies inside the ordinary pass.** We did this, and dropped it: it
+  applied the deletions of every copy but planned files from the current one,
+  since a folder's listing takes its revisions from that one. Working from two
+  views, one pass could delete the file of another deck with the same file name,
+  send back a module deleted elsewhere, or delete a highlight set that another
+  copy had put back.
+- **The Mac dropping the other copy's phone settings.** Rejected: the phone's
+  settings would roll back, and the older values go out again as new edits.
+- **Syncing the rest beside a copy left for the phone.** Rejected: the pass would
+  again run beside a copy, and every check would find it and run a whole pass.

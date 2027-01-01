@@ -398,16 +398,29 @@ public protocol LampSyncVersionedStore: LampSyncRemoteStore {
   reading, and keeps the current copy's `userSettings` and `macSettings`. The
   joined parts come out the same whichever copy iCloud kept as current
   (`versionMerge`, `planVersionMerge`, `readingVersionMerge`). An unreadable
-  ledger never stops it, as it never stops a pass: of two personal,
-  plan-progress or book-reading ledgers the readable one stands, and an
-  unreadable deck ledger leaves this copy's.
-- A pass prepares from the current copy with its versions merged in, by the
-  same merge and in the same order as the update, and the update goes ahead
-  only where its own result is equal (`foldVersions`, `preparationStands`). So
-  a deletion a version records is carried out here before the gather. Files
-  are planned from the current copy's manifest alone: a listing takes its
-  revisions from it, and a version can name one whose bytes haven't come down
-  yet. What a version says of the file list counts from the next pass.
+  ledger doesn't stop this merge: of two personal, plan-progress or
+  book-reading ledgers the readable one stands, and an unreadable deck ledger
+  leaves this copy's. So the library pass checks the ledgers first, below.
+- **The ordinary pass never runs beside a version** (`copiesStep`,
+  `thePassRunsOnlyFromOneBundle`). A run that finds versions merges them in a
+  write of their own, before it reads or changes anything in the library. The
+  Mac then goes on to the pass from the one bundle. It touches no defaults in
+  the merge, and moves no workspace folder to the Trash on that run. A client's
+  part prepares for one write, so its run ends with `PassError.mergingCopies`,
+  and the next is the ordinary pass. A version that comes during the pass ends
+  it in the same way, with no bundle written.
+- A client prepares its merge from the current copy with the versions merged
+  in, in the update's own order, and the update goes ahead only where its
+  result and its versions are the same (`foldVersions`, `preparationStands`).
+- Two things stop the merge with nothing written and every copy left
+  (`copyMerge`):
+  - A ledger that differs between the copies and can't be read in one of them
+    (`unreadableVersion`). Taking the readable one would bring back what the
+    other says was deleted. An unreadable ledger in a bundle without versions
+    still doesn't stop a pass.
+  - On the Mac, a version whose `userSettings` differ from the current copy's
+    (`PassError.copiesNeedThePhone`). Only a phone can merge those, so the Mac
+    waits for one that has this merge. If none ever syncs, it stays stopped.
 - Each app merges its own settings from `Snapshot.versions` before the write,
   **without a base**: after a lost write, a device has recorded its own write
   as the base, which the current copy never saw, so a three-way merge undoes

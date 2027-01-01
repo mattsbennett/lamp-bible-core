@@ -62,18 +62,20 @@ reached the items that wait for a real app.
   `.macDefaults`, which recovers the Mac's journal and syncs `macSettings`
   and shared preferences through the supplied defaults. With `.client(part)`
   the client handles its own settings and shared preferences. It receives
-  the snapshot and its versions before the gather, computes its contribution
+  the snapshot before the gather, computes its contribution
   on each write attempt and records the result once the update succeeds.
-  Both paths prepare from the current copy with its conflict versions
-  merged in, and apply the ledgers of that. Files are planned from the
-  current copy alone. The update merges the versions in the same way and
-  compares the result with what was prepared from. A difference repeats
-  preparation without replanning files. With decks off, both merges leave
-  out the versions' deck deletions, and the pass joins them after this
-  check, so the current ledger keeps its bytes unless one advances it.
-  With `.macDefaults`, a change to the version set alone does not trigger
-  a retry. With `.client`, preparation also repeats when the versions the
-  client received differ from those the update considers for resolution.
+  The pass runs only from one bundle. Conflict versions of it are merged
+  first, in a write of their own. With `.macDefaults` the run then goes on
+  to the pass. With `.client` the part receives the snapshot and its
+  versions, contributes and commits for that write, and the run ends with
+  `PassError.mergingCopies`; the next run, with a new part, is the pass. The
+  client prepares again when the merged bundle or its versions differ from
+  those it received. A version that comes during the pass ends it with no
+  bundle written. An unreadable ledger that differs between the copies, or
+  with `.macDefaults` different `userSettings`, stops the run with nothing
+  written. With decks off, the merge leaves out the versions' deck
+  deletions and joins them after the check, so the current ledger keeps its
+  bytes unless one advances it.
   The pass stays `@MainActor` and logs through a closure. The Mac hands in
   its workspace setting, its log, the hold that keeps it from quitting
   while the records are written, and its deck prune. Its controller keeps

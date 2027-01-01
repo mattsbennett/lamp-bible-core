@@ -1,0 +1,479 @@
+import Foundation
+@testable import LampCore
+@testable import LampModuleKit
+import Testing
+
+/// Passes beside the copies of the bundle iCloud keeps when two devices wrote
+/// at once, over the folder store the apps use. Each device has a folder of
+/// its own, as iCloud gives it, and the test carries files between them.
+@MainActor
+struct LampSyncConflictCopiesTests {
+    private typealias Client = LampSyncLibraryPassInstallChecksTests.Client
+    private typealias Pass = LampSyncLibraryPass
+
+    /// Copies staged beside a plain folder's files, resolved as iCloud does.
+    private final class Staged: @unchecked Sendable {
+        private let lock = NSLock()
+        private var copies: [URL] = []
+
+        func add(_ copy: URL) { lock.withLock { copies.append(copy) } }
+        var all: [URL] { lock.withLock { copies } }
+
+        func seam(for bundle: URL) -> LampSyncDirectoryStore.ConflictVersions {
+            .init(
+                unresolved: { [self] file in file.standardizedFileURL == bundle.standardizedFileURL ? all : [] },
+                resolve: { [self] _, resolved in lock.withLock { copies.removeAll { resolved.contains($0) } } }
+            )
+        }
+    }
+
+    /// One device's copy of the sync folder.
+    private struct Folder {
+        static let bundlePath = LampSyncFolderLayout.bundlePath
+        let root: URL
+        let staged = Staged()
+
+        func url(_ path: String) -> URL { root.appendingPathComponent(path) }
+        func body(_ path: String) -> Data? { try? Data(contentsOf: url(path)) }
+
+        var store: LampSyncDirectoryStore {
+            .init(
+                root: root, downloadTimeout: .zero, conflictVersions: staged.seam(for: url(Self.bundlePath)),
+                coordination: .uncoordinated, startDownloading: { _ in }
+            )
+        }
+
+        func bundle() throws -> LampSyncSettingsBundle { try .decode(#require(body(Self.bundlePath))) }
+
+        /// iCloud keeps `data` beside the bundle here.
+        func keep(_ data: Data) throws {
+            let copy = root.deletingLastPathComponent().appendingPathComponent("copy-\(UUID().uuidString)")
+            try data.write(to: copy)
+            staged.add(copy)
+        }
+
+        /// iCloud brings the other folder's file here, or takes this one away.
+        func bring(_ path: String, from other: Folder) throws {
+            try? FileManager.default.removeItem(at: url(path))
+            guard let data = other.body(path) else { return }
+            try FileManager.default.createDirectory(at: url(path).deletingLastPathComponent(), withIntermediateDirectories: true)
+            try data.write(to: url(path))
+        }
+    }
+
+    /// A temporary place, the folder two devices have both synced with, and
+    /// the clients, all removed at the end.
+    @MainActor private final class World {
+        let root: URL
+        private(set) var clients: [Client] = []
+
+        init() throws {
+            root = FileManager.default.temporaryDirectory
+                .appendingPathComponent("lamp-conflict-copies-\(UUID().uuidString)", isDirectory: true)
+            try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        }
+
+        func client() throws -> Client {
+            let client = try Client(savesSettings: true)
+            clients.append(client)
+            return client
+        }
+
+        func folder() throws -> Folder {
+            let folder = Folder(root: root.appendingPathComponent(UUID().uuidString, isDirectory: true))
+            try FileManager.default.createDirectory(at: folder.root, withIntermediateDirectories: true)
+            return folder
+        }
+
+        func copy(of folder: Folder) throws -> Folder {
+            let copy = Folder(root: root.appendingPathComponent(UUID().uuidString, isDirectory: true))
+            try FileManager.default.copyItem(at: folder.root, to: copy.root)
+            return copy
+        }
+
+        func remove() {
+            for client in clients { client.remove() }
+            try? FileManager.default.removeItem(at: root)
+        }
+    }
+
+    private final class Part: LampSyncLibraryPass.SettingsPart {
+        var received: [LampSyncSettingsStore.Snapshot] = []
+        var commits: [LampSyncSettingsStore.Snapshot] = []
+        func receive(_ snapshot: LampSyncSettingsStore.Snapshot) { received.append(snapshot) }
+        func contribute(_ bundle: inout LampSyncSettingsBundle) {}
+        func committed(_ written: LampSyncSettingsStore.Snapshot) { commits.append(written) }
+    }
+
+    private func at<T>(_ milliseconds: Int64, _ work: @MainActor () async throws -> T) async throws -> T {
+        try await LampLibrary.$fixedMilliseconds.withValue(milliseconds) { try await work() }
+    }
+
+    @discardableResult
+    private func run(
+        _ client: Client, in folder: Folder, at time: Int64, _ settings: Pass.Settings = .macDefaults,
+        syncsDecks: Bool = true
+    ) async throws -> Pass.Result {
+        try await at(time) {
+            try await Pass(
+                library: client.library, store: folder.store, source: client.source, preferenceSource: client.source,
+                workspace: client.root.appendingPathComponent("Pass"), defaults: client.defaults,
+                defaultsDomain: client.suiteName, deviceName: "Test device", syncsWorkspaceFiles: false,
+                syncsDecks: syncsDecks, adoptsEditableModules: true, openWritings: { [] }, settings: settings, patience: .immediate
+            ).run()
+        }
+    }
+
+    /// A client's run beside the copies, which writes them together and ends.
+    private func merges(_ client: Client, in folder: Folder, at time: Int64, _ part: Part) async throws {
+        await #expect(throws: Pass.PassError.mergingCopies(combined: true)) {
+            try await run(client, in: folder, at: time, .client(part))
+        }
+    }
+
+    /// A device syncing until nothing is left to do: the copies, and two whole
+    /// passes, since what the first does wrong the second can send on.
+    private func settle(_ client: Client, in folder: Folder, from time: Int64, macDefaults: Bool) async throws {
+        if !macDefaults { try await merges(client, in: folder, at: time, Part()) }
+        for turn in 1...2 {
+            try await run(client, in: folder, at: time + Int64(turn) * 1_000, macDefaults ? .macDefaults : .client(Part()))
+        }
+        #expect(folder.staged.all.isEmpty)
+    }
+
+    private func saveDeck(_ id: String, in client: Client, at seconds: TimeInterval) throws {
+        let url = try LampPresentationDeckStore(rootURL: client.library.rootURL).save(LampPresentationDeck(
+            id: id, title: id, slides: [.init(layout: .title, blocks: [.init(kind: .title, text: id)])]
+        ))
+        try FileManager.default.setAttributes([.modificationDate: Date(timeIntervalSince1970: seconds)], ofItemAtPath: url.path)
+    }
+
+    /// Decks "a/b" and "a_b" are published under one name, and another Mac
+    /// deleted "a_b". `fileToo` is whether its copy says so in the file list
+    /// as well as in the record of deleted decks.
+    @Test(arguments: [false, true])
+    func aDeckWhoseNameADeletedDeckSharedIsKept(fileToo: Bool) async throws {
+        let world = try World()
+        defer { world.remove() }
+        let here = try world.folder(), mac = try world.client()
+        try await run(mac, in: here, at: 1_000)
+        let path = "Workspaces/Presentations/a_b.lampdeck"
+
+        let theirs = try world.copy(of: here), saver = try world.client()
+        try saveDeck("a/b", in: saver, at: 10)
+        try await run(saver, in: theirs, at: 10_000)
+        try #require(theirs.body(path) != nil)
+
+        let others = try world.copy(of: here), deleter = try world.client()
+        try saveDeck("a_b", in: deleter, at: 8)
+        try await run(deleter, in: others, at: 9_000)
+        try #require(others.body(path) != nil)
+        #expect(try LampPresentationDeckStore(rootURL: deleter.library.rootURL)
+            .deleteEverywhere(id: "a_b", at: Date(timeIntervalSince1970: 20)))
+        try await run(deleter, in: others, at: 21_000)
+        try #require(others.body(path) == nil)
+
+        try here.keep(#require(theirs.body(Folder.bundlePath)))
+        var deletion = try others.bundle()
+        try #require(deletion.manifest.entry(at: path)?.isMember == false)
+        if !fileToo { deletion.manifest = try here.bundle().manifest }
+        try here.keep(deletion.encoded())
+        try here.bring(path, from: theirs)
+        try await settle(mac, in: here, from: 30_000, macDefaults: true)
+        func otherDeckStands() throws {
+            #expect(here.body(path) == theirs.body(path))
+            #expect(try here.bundle().manifest.entry(at: path)?.isMember == true)
+            let held = LampPresentationDeckStore(rootURL: mac.library.rootURL).deckFileURL(for: "a/b")
+            #expect(LampPresentationDeckSync.statedID(at: held) == "a/b")
+        }
+        if fileToo {
+            withKnownIssue("The file list can't say which of two decks sharing a file name a deletion was of, so a later deletion of one takes the other's file.") {
+                try otherDeckStands()
+            }
+        } else {
+            try otherDeckStands()
+        }
+    }
+
+    private static let notes = "Notes/notes.lamp"
+
+    /// Another device deleted one note and edited the next. `arrived` is
+    /// whether iCloud has brought its notes file, and not only its bundle.
+    @Test(arguments: [true, false], [false, true])
+    func newerNotesAreNotReplacedByTheOlderOnesHere(macDefaults: Bool, arrived: Bool) async throws {
+        let world = try World()
+        defer { world.remove() }
+        let here = try world.folder(), other = try world.client(), device = try world.client()
+        try await at(10_000) {
+            try await other.library.setPersonalVerseNote(reference: 1_001_001, content: "Deleted")
+            try await other.library.setPersonalVerseNote(reference: 1_001_002, content: "Older")
+        }
+        try await run(other, in: here, at: 11_000)
+        for time in [12_000, 13_000] as [Int64] { try await run(device, in: here, at: time) }
+        let theirs = try world.copy(of: here)
+        try await at(20_000) {
+            try await other.library.deleteVerseNote(id: LampLibrary.noteID(moduleID: LampPersonalModule.notes.id, reference: 1_001_001))
+            try await other.library.setPersonalVerseNote(reference: 1_001_002, content: "Newer")
+        }
+        try await run(other, in: theirs, at: 21_000)
+        let newer = try #require(theirs.bundle().manifest.entry(at: Self.notes)?.revision)
+        try here.keep(#require(theirs.body(Folder.bundlePath)))
+        if arrived { try here.bring(Self.notes, from: theirs) }
+
+        try await settle(device, in: here, from: 30_000, macDefaults: macDefaults)
+        func newerStands() throws {
+            #expect(try here.bundle().manifest.entry(at: Self.notes)?.revision == newer)
+            #expect(here.body(Self.notes) == theirs.body(Self.notes))
+        }
+        if arrived {
+            try newerStands()
+            #expect(try await device.library.verseNotes().map(\.content) == ["Newer"])
+        } else {
+            withKnownIssue("Until iCloud brings the newer notes file, a device that has to send its own sends the older notes over it.") {
+                try newerStands()
+            }
+        }
+    }
+
+    private func holdsStudy(_ client: Client) async throws -> Bool {
+        try await client.library.editableModules().contains { $0.id == "study" }
+    }
+
+    /// The device that deleted it took its file away too. `gone` is whether
+    /// iCloud has carried that here.
+    @Test(arguments: [true, false], [false, true])
+    func aModuleDeletedElsewhereDoesNotComeBack(macDefaults: Bool, gone: Bool) async throws {
+        let world = try World()
+        defer { world.remove() }
+        let here = try world.folder(), other = try world.client(), device = try world.client()
+        let path = SyncModuleFixture.study.path
+        try await at(10_000) {
+            try await other.library.createEditableModule(kind: .notes, name: "Study", id: "study", renamedAt: 10_000)
+            try await other.library.setPersonalVerseNote(reference: 1_001_001, moduleID: "study", content: "Theirs")
+        }
+        try await run(other, in: here, at: 11_000)
+        for time in [12_000, 13_000] as [Int64] { try await run(device, in: here, at: time) }
+        try #require(try await holdsStudy(device))
+        let theirs = try world.copy(of: here)
+        _ = try await at(20_000) { try await other.library.deleteEditableModule(id: "study") }
+        try await run(other, in: theirs, at: 21_000)
+        try #require(theirs.body(path) == nil)
+        try here.keep(#require(theirs.body(Folder.bundlePath)))
+        if gone { try here.bring(path, from: theirs) }
+
+        let agreed = try await LampSyncSettingsStore.read(from: here.store)?.revision
+        #expect(try await LampSyncSettingsStore.hasChanged(since: agreed, in: here.store))
+        if !macDefaults {
+            // The poll asks for the run that takes the module away.
+            try await merges(device, in: here, at: 29_000, Part())
+            #expect(try await holdsStudy(device))
+            #expect(try await LampSyncSettingsStore.hasChanged(since: agreed, in: here.store))
+        }
+        for time in [30_000, 31_000] as [Int64] {
+            try await run(device, in: here, at: time, macDefaults ? .macDefaults : .client(Part()))
+            #expect(try await !holdsStudy(device))
+        }
+        #expect(here.staged.all.isEmpty)
+        #expect(here.body(path) == nil)
+        #expect(try here.bundle().manifest.entry(at: path)?.isMember == false)
+        #expect(try await !holdsStudy(device))
+        #expect(try await device.library.verseNotes(moduleID: "study").isEmpty)
+    }
+
+    /// One copy deletes the set's file, and another puts the same bytes back
+    /// later. `ledgerToo` is whether the personal ledgers say so as well as
+    /// the file lists.
+    @Test(arguments: [true, false], [false, true])
+    func aHighlightSetPutBackElsewhereIsKept(macDefaults: Bool, ledgerToo: Bool) async throws {
+        let world = try World()
+        defer { world.remove() }
+        let here = try world.folder(), other = try world.client(), device = try world.client()
+        try await at(10_000) {
+            _ = try await other.library.saveHighlightSet(LampHighlightSet(id: "set-1", name: "Psalms", translationID: "KJVs"))
+            try await other.library.saveVerseHighlight(
+                translationID: "KJVs", reference: 19_001_001, startOffset: 0, endOffset: 7, setID: "set-1"
+            )
+        }
+        try await run(other, in: here, at: 11_000)
+        for time in [12_000, 13_000] as [Int64] { try await run(device, in: here, at: time) }
+        try #require(try await device.library.highlightSets().map(\.id) == ["set-1"])
+        let base = try here.bundle()
+        let path = try #require(base.manifest.members.first { $0.kind == .module(.highlights) }?.path)
+        let file = try #require(here.body(path)), revision = try #require(base.manifest.entry(at: path)?.revision)
+        let theirs = try world.copy(of: here)
+        _ = try await at(20_000) { try await other.library.deleteHighlightSet(id: "set-1") }
+        try await run(other, in: theirs, at: 21_000)
+        let deleted = try theirs.bundle()
+        try #require(deleted.manifest.entry(at: path)?.isMember == false)
+
+        var current = base, putBack = base
+        current.manifest = deleted.manifest
+        if ledgerToo {
+            current.personalDeletions = deleted.personalDeletions
+            var ledger = try #require(LampSyncBundleLedgers.personalDeletions(in: deleted))
+            for kind in LampPersonalItemKind.allCases {
+                for (key, entry) in ledger.entries(of: kind) where entry.deletedAt != nil { ledger.recordPresence(kind, key, at: 25_000) }
+            }
+            putBack.personalDeletions = try ledger.encoded()
+        }
+        putBack.manifest = try base.manifest.recordingWrite(path, revision: revision, replacing: nil, at: 25_000)
+        try here.keep(putBack.encoded())
+        try current.encoded().write(to: here.url(Folder.bundlePath))
+
+        try await settle(device, in: here, from: 30_000, macDefaults: macDefaults)
+        #expect(try await device.library.highlightSets().map(\.id) == ["set-1"])
+        #expect(try await device.library.verseHighlights(translationID: "KJVs", reference: 19_001_001).count == 1)
+        #expect(here.body(path) == file)
+        let after = try here.bundle()
+        #expect(after.manifest.entry(at: path)?.isMember == true)
+        let now = try #require(LampSyncBundleLedgers.personalDeletions(in: after))
+        for kind in LampPersonalItemKind.allCases {
+            #expect(now.entries(of: kind).filter { ($0.value.deletedAt ?? 0) >= 25_000 }.isEmpty)
+        }
+    }
+
+    enum Ledger: CaseIterable, Sendable { case personal, decks, plans, reading }
+    enum Unread: CaseIterable, Sendable { case current, other }
+
+    private func put(_ ledger: Ledger, _ data: Data, in bundle: inout LampSyncSettingsBundle) {
+        switch ledger {
+        case .personal: bundle.personalDeletions = data
+        case .decks: bundle.deckDeletions = data
+        case .plans: bundle.planProgress = data
+        case .reading: bundle.bookReading = data
+        }
+    }
+
+    private func readable(_ ledger: Ledger) throws -> Data {
+        switch ledger {
+        case .personal: try LampPersonalDeletionLedger().encoded()
+        case .decks: try LampPresentationDeckDeletionLedger(deletedAt: ["sunday": Date(timeIntervalSince1970: 1)]).encoded()
+        case .plans: try LampSyncPlanProgress().encoded()
+        case .reading: try LampSyncBookReading().encoded()
+        }
+    }
+
+    /// Nothing is written, resolved, applied or handed to a part.
+    private func stops(
+        _ client: Client, in folder: Folder, syncsDecks: Bool = true, macDefaults: Bool, with error: some Error & Equatable
+    ) async throws {
+        let bundle = folder.body(Folder.bundlePath), copies = folder.staged.all
+        let bodies = try copies.map { try Data(contentsOf: $0) }
+        let defaults = client.defaults.persistentDomain(forName: client.suiteName).map { $0 as NSDictionary }
+        let ledger = try await client.library.personalDeletionLedger()
+        let part = Part()
+        await #expect(throws: error) {
+            try await run(client, in: folder, at: 50_000, macDefaults ? .macDefaults : .client(part), syncsDecks: syncsDecks)
+        }
+        #expect(part.received.isEmpty && part.commits.isEmpty)
+        #expect(folder.body(Folder.bundlePath) == bundle)
+        #expect(folder.staged.all == copies)
+        #expect(try copies.map { try Data(contentsOf: $0) } == bodies)
+        #expect(client.defaults.persistentDomain(forName: client.suiteName).map { $0 as NSDictionary } == defaults)
+        #expect(try await client.library.personalDeletionLedger() == ledger)
+    }
+
+    /// A revision the store gives a copy, from its bytes.
+    private func revision(of data: Data) -> String {
+        LampSyncDirectoryStore.revision(forDigest: LampSyncContentRevision.digest(for: data))
+    }
+
+    /// One the merge would replace by the other, and what it held deleted
+    /// would come back.
+    @Test(arguments: [true, false], Ledger.allCases)
+    func aLedgerOneCopyCannotReadStopsTheRun(macDefaults: Bool, ledger: Ledger) async throws {
+        for unread in Unread.allCases {
+            let world = try World()
+            defer { world.remove() }
+            let here = try world.folder(), device = try world.client()
+            try await run(device, in: here, at: 1_000)
+            var current = try here.bundle(), copy = current
+            let damaged = Data("from a newer Lamp".utf8)
+            put(ledger, unread == .current ? damaged : try readable(ledger), in: &current)
+            put(ledger, unread == .other ? damaged : try readable(ledger), in: &copy)
+            try current.encoded().write(to: here.url(Folder.bundlePath))
+            try here.keep(copy.encoded())
+            try await stops(
+                device, in: here, macDefaults: macDefaults,
+                with: LampSyncSettingsStore.StoreError.unreadableVersion(revision(of: copy.encoded()))
+            )
+        }
+    }
+
+    /// With decks off the merge leaves a copy's deck ledger out, so one that
+    /// can't be read would be lost even where the bundle has none.
+    @Test(arguments: [true, false])
+    func aDeckLedgerThatCannotBeReadStopsTheRunWithDecksOff(macDefaults: Bool) async throws {
+        let world = try World()
+        defer { world.remove() }
+        let here = try world.folder(), device = try world.client()
+        try await run(device, in: here, at: 1_000, syncsDecks: false)
+        var copy = try here.bundle()
+        try #require(copy.deckDeletions == nil)
+        copy.deckDeletions = Data("from a newer Lamp".utf8)
+        try here.keep(copy.encoded())
+        try await stops(
+            device, in: here, syncsDecks: false, macDefaults: macDefaults,
+            with: LampSyncSettingsStore.StoreError.unreadableVersion(revision(of: copy.encoded()))
+        )
+    }
+
+    private static let font = "reader.fontSize"
+
+    /// The Mac leaves copies it can't combine for a phone, and syncs once one
+    /// has. Its defaults stay as they were until then.
+    @Test(arguments: [nil, "this phone"])
+    func aMacLeavesAPhonesSettingsForThePhone(current settings: String?) async throws {
+        let world = try World()
+        defer { world.remove() }
+        let here = try world.folder(), mac = try world.client(), phone = try world.client()
+        mac.defaults.set(18.0, forKey: Self.font)
+        try await run(mac, in: here, at: 1_000)
+        var current = try here.bundle()
+        current.userSettings = settings.map { Data($0.utf8) }
+        current.preferences = .init(fields: [Self.font: .init(value: .number(24), modifiedAt: 20_000)])
+        var copy = current
+        copy.userSettings = Data("another phone".utf8)
+        try current.encoded().write(to: here.url(Folder.bundlePath))
+        try here.keep(copy.encoded())
+
+        for _ in 0..<2 { try await stops(mac, in: here, macDefaults: true, with: Pass.PassError.copiesNeedThePhone) }
+        #expect(mac.defaults.double(forKey: Self.font) == 18)
+
+        let part = Part()
+        try await merges(phone, in: here, at: 60_000, part)
+        #expect(part.received.map { $0.versions.map(\.bundle.userSettings) } == [[copy.userSettings]])
+        #expect(here.staged.all.isEmpty)
+        try await run(mac, in: here, at: 70_000)
+        #expect(mac.defaults.double(forKey: Self.font) == 24)
+    }
+
+    /// The same settings in both, or none in the copy, are nothing to lose.
+    @Test(arguments: [nil, "this phone"])
+    func aMacCombinesCopiesWhosePhoneSettingsAgree(copied: String?) async throws {
+        let world = try World()
+        defer { world.remove() }
+        let here = try world.folder(), mac = try world.client()
+        try await run(mac, in: here, at: 1_000)
+        var current = try here.bundle()
+        current.userSettings = Data("this phone".utf8)
+        var copy = current
+        copy.userSettings = copied.map { Data($0.utf8) }
+        copy.preferences = .init(fields: [Self.font: .init(value: .number(24), modifiedAt: 20_000)])
+        try current.encoded().write(to: here.url(Folder.bundlePath))
+        try here.keep(copy.encoded())
+        try await run(mac, in: here, at: 30_000)
+        #expect(here.staged.all.isEmpty)
+        #expect(try here.bundle().userSettings == current.userSettings)
+        #expect(mac.defaults.double(forKey: Self.font) == 24)
+    }
+
+    @Test func whatThePersonIsToldNamesTheSyncFileAndItsCopies() {
+        #expect(Pass.PassError.mergingCopies(combined: true).errorDescription
+            == "iCloud kept two copies of Lamp's sync file. Lamp has combined them and will sync again.")
+        #expect(Pass.PassError.mergingCopies(combined: false).errorDescription
+            == "iCloud kept two copies of Lamp's sync file. Lamp will combine them at the next sync.")
+        #expect(Pass.PassError.copiesNeedThePhone.errorDescription
+            == "iCloud kept two copies of Lamp's sync file, and one has settings from your iPhone or iPad. Open Lamp there to combine them.")
+    }
+}

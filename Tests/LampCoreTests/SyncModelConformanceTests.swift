@@ -113,7 +113,7 @@ struct SyncModelConformanceTests {
         "filePlanAction", "recordIsShared", "confirmNamed", "fetchModulePicture", "installedModuleSavedAt", "prefersLocalInstall", "deleteTarget", "deckFileAction", "deckConflict", "deckSave", "listedRevision", "ownWriteIsUnnamed", "fetchedAgain", "recordsAdeletion",
         "reviewWording", "reviewRouting", "reviewFate",
         "deletionNotCarriedOut", "settingsUpdate", "bundlePathHolds", "directoryWrite",
-        "directoryDelete", "emptyBundlePath", "versionMerges", "settingsWrite", "versionMerge",
+        "directoryDelete", "emptyBundlePath", "versionMerges", "settingsWrite", "copiesStep", "copyMerge", "versionMerge",
         "preferenceStamp", "bundleRead", "earlierLibrary", "mayClaim", "archiveKeeper", "entryFate",
         "macMigrationStep", "writeOutcome", "passTrace",
         "formatFourPath", "formatFourEntry", "formatFourMoveStep", "formatFourCopy", "fetchedForMerge", "changedSinceUpload",
@@ -2946,6 +2946,24 @@ struct SyncModelConformanceTests {
                 current: f[0] == "true", versions: f[1] == "true", merges: f[2] == "true", changed: f[3] == "true"
             )
             return "\(write)" == f[4]
+        }
+    }
+
+    @Test func copiesStep() throws {
+        try conform("copiesStep") { f in
+            let step = LampSyncLibraryPass.copiesStep(
+                versions: f[0] == "true", inPass: f[1] == "true", client: f[2] == "true", began: f[3] == "true"
+            )
+            return "\(step)" == f[4]
+        }
+    }
+
+    @Test func copyMerge() throws {
+        try conform("copyMerge") { f in
+            let merge = LampSyncLibraryPass.copyMerge(
+                client: f[0] == "true", settingsDiffer: f[1] == "true", unreadableLedger: f[2] == "true"
+            )
+            return "\(merge)" == f[3]
         }
     }
 
