@@ -365,7 +365,8 @@ WebDAV, so `LampSyncArchive` and `LampSyncFolderPublisher` can retire.
 - It ports `LampSyncFolderPublisher`'s iCloud handling: an evicted file is
   downloaded first and one that never arrives is an error, never absent;
   unresolved conflict versions stop a file; a placeholder appearing mid-write
-  is a refusal; links are refused before and inside coordination; every write
+  is a refusal; so is a conflict version the written bytes were merged from
+  that has gone since; links are refused before and inside coordination; every write
   and delete checks its condition inside its coordinated block
   (`directoryWrite`, `directoryDelete`).
 
@@ -389,7 +390,10 @@ public protocol LampSyncVersionedStore: LampSyncRemoteStore {
   write (`versionMerges`).
 - `update(in:attempts:mergingVersion:_:)` folds each version in, runs
   `change`, and writes through `resolveVersions`, which resolves exactly the
-  versions it merged, named by their bytes. One that arrived after the read
+  versions it merged, named by their bytes. They all have to be there still
+  when the write has its turn, or it refuses and reads again: one that has gone
+  may have been discarded, with what it said was deleted
+  (`aWithdrawnVersionIsNeverWritten`). One that arrived after the read
   stays for the next. Merged versions are written even when nothing changed,
   or they would stay forever. With no `mergingVersion`, versions throw
   `versionsNeedAMerge` and nothing is touched (`settingsWrite`).
@@ -403,29 +407,47 @@ public protocol LampSyncVersionedStore: LampSyncRemoteStore {
   leaves this copy's. So the library pass checks the ledgers first, below.
 - **The ordinary pass never runs beside a version** (`copiesStep`,
   `thePassRunsOnlyFromOneBundle`). A run that finds versions merges them in a
-  write of their own, before it reads or changes anything in the library. The
+  write of their own, before the pass gathers or plans anything. Only what a run
+  does as it starts comes earlier: recovering the Mac's settings journal, and
+  noting the server and account. The
   Mac then goes on to the pass from the one bundle. It touches no defaults in
   the merge, and moves no workspace folder to the Trash on that run. A client's
   part prepares for one write, so its run ends with `PassError.mergingCopies`,
   and the next is the ordinary pass. A version that comes during the pass ends
-  it in the same way, with no bundle written.
+  it in the same way, with no bundle written. Nothing in the library's revisions
+  need change to prompt that next run, so a client asks for it itself. The phone
+  goes straight on to it once it has combined the copies. Where copies come
+  again, or went before they could be combined, its poll makes another pass,
+  after a wait that grows.
 - A client prepares its merge from the current copy with the versions merged
   in, in the update's own order, and the update goes ahead only where its
   result and its versions are the same (`foldVersions`, `preparationStands`).
-- Two things stop the merge with nothing written and every copy left
-  (`copyMerge`):
-  - A ledger that differs between the copies and can't be read in one of them
-    (`unreadableVersion`). Taking the readable one would bring back what the
-    other says was deleted. An unreadable ledger in a bundle without versions
-    still doesn't stop a pass.
+- Three things stop the merge with no bundle written and every copy left
+  (`copyMerge`). They are looked for before a client's part hears of the
+  versions. Where the copies change after that, one can also be found when the
+  part has already merged settings into its own database:
+  - A version's ledger that can't be read, unless the current copy holds the
+    same bytes, and an unreadable ledger of the current copy's where the version
+    has a different one (`unreadableVersion`, with the revision of the copy it
+    is in). Taking the readable one would bring back what the other says was
+    deleted, and a client writes its own over one it can't read. An unreadable
+    ledger in a bundle without versions still doesn't stop a pass.
+  - A name both copies hold in two spellings that look alike and differ in their
+    bytes (`PassError.copiesSpellANameTwoWays`), in the manifest or in any of
+    the four ledgers. Lamp keeps two items so named apart, and a dictionary
+    doesn't, so the joined entry would put the deletion of one on the other.
   - On the Mac, a version whose `userSettings` differ from the current copy's
     (`PassError.copiesNeedThePhone`). Only a phone can merge those, so the Mac
     waits for one that has this merge. If none ever syncs, it stays stopped.
+    It compares the bytes of two SQLite files, and a file's bytes depend on its
+    history too, so equal settings in two different files also wait for a phone.
 - Each app merges its own settings from `Snapshot.versions` before the write,
   **without a base**: after a lost write, a device has recorded its own write
   as the base, which the current copy never saw, so a three-way merge undoes
   its edit. The phone does this already (union of readings, settings field by
-  field). The Mac doesn't, by design: every synced `settings.plist` key is a
+  field), but for the shared preferences the copies have. Those it keeps as its
+  own until they are joined by the time each was set, or an older copy's value
+  would go out as an edit made on the phone. The Mac doesn't, by design: every synced `settings.plist` key is a
   preference with no join (a font size, a chosen module), and a union of
   `modules.hiddenIDs` would make un-hiding impossible. So the current copy's
   `macSettings` stands, and a setting changed on the losing Mac may need

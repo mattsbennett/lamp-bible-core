@@ -7862,7 +7862,8 @@ theorem anArchiveIsNeverReadAsTheBundle (n : Nat) (h : archiveReaderAccepts n = 
 revision is a file's content digest, and a conditional write or delete
 compares it inside a coordinated block. Unresolved iCloud versions stop the
 file, and a placeholder that appeared means iCloud is replacing it under us,
-so that refuses too. This guards against writers on this device only:
+so that refuses too, as does a version the bytes were merged from that has
+gone. This guards against writers on this device only:
 `stableICloudReadDoesNotProtectLaterWrite` is the upload that can still land
 afterwards. -/
 
@@ -7870,10 +7871,12 @@ inductive DirectoryOutcome where
   | proceed | refuse | unresolved | nothingThere
   deriving DecidableEq, Repr
 
-def directoryWrite (c : WriteCondition) (current : Option Nat) (placeholder unresolved : Bool) :
-    DirectoryOutcome :=
+-- `withdrawn` is whether a version the bytes were merged from is no longer
+-- there unresolved.
+def directoryWrite (c : WriteCondition) (current : Option Nat)
+    (placeholder unresolved withdrawn : Bool) : DirectoryOutcome :=
   if unresolved then .unresolved
-  else if placeholder then .refuse
+  else if placeholder || withdrawn then .refuse
   else match c with
     | .unconditional => .proceed
     | .ifAbsent => if current.isNone then .proceed else .refuse
@@ -7893,15 +7896,23 @@ def directoryDelete (c : WriteCondition) (current : Option Nat) (placeholder unr
 -- folder publisher already made allows it.
 theorem directoryWriteIsTheCoordinatedCheck (expected current : Option Nat) (placeholder : Bool) :
     (directoryWrite (match expected with | none => .ifAbsent | some r => .ifRevision r)
-        current placeholder false = .proceed)
+        current placeholder false false = .proceed)
       = coordinatedGenericFileWriteAllowed expected current placeholder := by
   cases expected <;> cases current <;> cases placeholder <;>
     simp [directoryWrite, coordinatedGenericFileWriteAllowed] <;> omega
 
-theorem unresolvedVersionsStopTheFile (c : WriteCondition) (current : Option Nat) (placeholder : Bool) :
-    directoryWrite c current placeholder true = .unresolved
+theorem unresolvedVersionsStopTheFile (c : WriteCondition) (current : Option Nat)
+    (placeholder withdrawn : Bool) :
+    directoryWrite c current placeholder true withdrawn = .unresolved
       ∧ directoryDelete c current placeholder true = .unresolved := by
   simp [directoryWrite, directoryDelete]
+
+-- Nothing is written from a version somebody took away, however the file
+-- itself stands.
+theorem aWithdrawnVersionIsNeverWritten (c : WriteCondition) (current : Option Nat)
+    (placeholder unresolved : Bool) :
+    directoryWrite c current placeholder unresolved true ≠ .proceed := by
+  cases unresolved <;> simp [directoryWrite]
 
 -- A reap never removes a copy other than the one it was asked to.
 theorem aDeleteNeverRemovesAnotherCopy (r v : Nat) (placeholder unresolved : Bool) (h : v ≠ r) :
@@ -7918,7 +7929,8 @@ theorem aDeleteNeverRemovesAnotherCopy (r v : Nat) (placeholder unresolved : Boo
 iCloud keeps a losing write as a conflict version instead of refusing it, so
 the settings bundle can come back as a current copy with others beside it.
 `LampSyncSettingsStore.update` folds each version in, then writes over the
-current copy and resolves exactly the versions it merged. -/
+current copy and resolves exactly the versions it merged, if they are all
+still there. -/
 
 -- Nothing at the bundle path: a marker an earlier sync left, or any file in a
 -- kind folder, means nobody has migrated this library yet. A folder the Mac
@@ -8181,20 +8193,24 @@ theorem aMergeComesOnlyBeforeThePass (versions inPass client began : Bool)
   cases versions <;> cases inPass <;> cases client <;> cases began <;> simp_all [copiesStep]
 
 inductive CopyMerge where
-  | merges | unreadable | needsThePhone
+  | merges | unreadable | twoSpellings | needsThePhone
   deriving DecidableEq, Repr
 
--- Whether a version may be merged and resolved.
-def copyMerge (client settingsDiffer unreadableLedger : Bool) : CopyMerge :=
+-- Whether a version may be merged and resolved. `unreadableLedger` is one the
+-- version has that the merged copy doesn't hold as it is, where either can't
+-- be read. `twoSpellings` is a name both hold, equal as text and not by its
+-- bytes.
+def copyMerge (client settingsDiffer unreadableLedger twoSpellings : Bool) : CopyMerge :=
   if unreadableLedger then .unreadable
+  else if twoSpellings then .twoSpellings
   else if settingsDiffer && !client then .needsThePhone else .merges
 
--- Merged, a version leaves no doubt about what was deleted, and takes no
--- phone's settings with it that only a phone can merge.
-theorem aMergedCopyLosesNothing (client settingsDiffer unreadableLedger : Bool)
-    (h : copyMerge client settingsDiffer unreadableLedger = .merges) :
-    unreadableLedger = false ∧ (client = true ∨ settingsDiffer = false) := by
-  cases client <;> cases settingsDiffer <;> cases unreadableLedger <;> simp_all [copyMerge]
+-- Only a version that raises none of these is merged.
+theorem aMergedCopyLosesNothing (client settingsDiffer unreadableLedger twoSpellings : Bool)
+    (h : copyMerge client settingsDiffer unreadableLedger twoSpellings = .merges) :
+    unreadableLedger = false ∧ twoSpellings = false ∧ (client = true ∨ settingsDiffer = false) := by
+  cases client <;> cases settingsDiffer <;> cases unreadableLedger <;> cases twoSpellings <;>
+    simp_all [copyMerge]
 
 /-! ### A write the server took
 
@@ -10880,9 +10896,10 @@ def directoryOutcomeName : DirectoryOutcome → String
     for current in [none, some 1, some 2] do
       for placeholder in [true, false] do
         for unresolved in [true, false] do
-          IO.println <| conformanceLine "directoryWrite"
-            [conditionName c, optNat current, toString placeholder, toString unresolved,
-             directoryOutcomeName (directoryWrite c current placeholder unresolved)]
+          for withdrawn in [true, false] do
+            IO.println <| conformanceLine "directoryWrite"
+              [conditionName c, optNat current, toString placeholder, toString unresolved, toString withdrawn,
+               directoryOutcomeName (directoryWrite c current placeholder unresolved withdrawn)]
           IO.println <| conformanceLine "directoryDelete"
             [conditionName c, optNat current, toString placeholder, toString unresolved,
              directoryOutcomeName (directoryDelete c current placeholder unresolved)]
@@ -10895,7 +10912,8 @@ def copiesStepName : CopiesStep → String
   | .pass => "pass" | .merge => "merge" | .stop => "stop"
 
 def copyMergeName : CopyMerge → String
-  | .merges => "merges" | .unreadable => "unreadable" | .needsThePhone => "needsThePhone"
+  | .merges => "merges" | .unreadable => "unreadable" | .twoSpellings => "twoSpellings"
+  | .needsThePhone => "needsThePhone"
 
 def stampCode (s : Stamp) : String := optNat s.1 ++ ":" ++ optNat s.2
 
@@ -11039,9 +11057,9 @@ def bundleCopies : List BundleCopy :=
   for a in [true, false] do
     for b in [true, false] do
       for c in [true, false] do
-        IO.println <| conformanceLine "copyMerge"
-          [toString a, toString b, toString c, copyMergeName (copyMerge a b c)]
         for d in [true, false] do
+          IO.println <| conformanceLine "copyMerge"
+            [toString a, toString b, toString c, toString d, copyMergeName (copyMerge a b c d)]
           IO.println <| conformanceLine "copiesStep"
             [toString a, toString b, toString c, toString d, copiesStepName (copiesStep a b c d)]
   for now in [3, 9] do

@@ -8,8 +8,9 @@ one write; its next run syncs. A copy that arrives while a pass runs ends that
 pass.
 
 The merge stops, and leaves every copy, where a deletion ledger, plan progress or
-book reading differs between them and one can't be read, and on the Mac where a
-copy holds other phone settings, which only a phone can merge. A Mac whose phone
+book reading can't be read in one of them and another doesn't hold the same bytes,
+where they hold one name in two spellings that only look the same, and on the Mac
+where a copy holds other phone settings, which only a phone can merge. A Mac whose phone
 never syncs again stays stopped. Staying stopped loses nothing, and a wrong
 deletion can't be taken back.
 

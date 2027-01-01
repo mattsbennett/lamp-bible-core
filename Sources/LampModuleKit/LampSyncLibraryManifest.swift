@@ -220,6 +220,14 @@ public struct LampSyncLibraryManifest: Codable, Equatable, Sendable {
         return copy
     }
 
+    /// Whether `other` has one of these paths in other bytes. Joined, the two
+    /// files would share an entry, and a deletion of one would take the other.
+    /// A path unsafe to walk has no such spelling that is safe, so the two
+    /// sets are compared apart.
+    package func respells(_ other: Self) -> Bool {
+        LampExactID.respells(entries, other.entries) || LampExactID.respells(inert, other.inert)
+    }
+
     /// Per path, the later of each stamp: commutative, associative and
     /// idempotent. (`mergeManifestEntry_comm`, `_assoc`, `_idem`.)
     public func merged(with other: Self) -> Self {

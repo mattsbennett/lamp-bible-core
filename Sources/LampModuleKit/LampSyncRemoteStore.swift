@@ -181,7 +181,10 @@ public protocol LampSyncVersionedStore: LampSyncRemoteStore {
     /// Writes `data` over the file if it is still at `revision`, then marks
     /// resolved the versions whose revisions are named, in one coordinated
     /// write. A version not named stays for the next read. A file that moved
-    /// is a refusal, as for any conditional write.
+    /// is a refusal, as for any conditional write, and so is a named version
+    /// that is no longer there unresolved: `data` has what it said, and
+    /// whoever took it away may have discarded that. Both are settled before
+    /// anything is written.
     func resolveVersions(
         of path: String, writing data: Data, ifRevision revision: String, resolving versions: Set<String>
     ) async throws -> String

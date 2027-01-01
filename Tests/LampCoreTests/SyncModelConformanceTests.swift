@@ -2961,9 +2961,10 @@ struct SyncModelConformanceTests {
     @Test func copyMerge() throws {
         try conform("copyMerge") { f in
             let merge = LampSyncLibraryPass.copyMerge(
-                client: f[0] == "true", settingsDiffer: f[1] == "true", unreadableLedger: f[2] == "true"
+                client: f[0] == "true", settingsDiffer: f[1] == "true", unreadableLedger: f[2] == "true",
+                twoSpellings: f[3] == "true"
             )
-            return "\(merge)" == f[3]
+            return "\(merge)" == f[4]
         }
     }
 
@@ -3022,12 +3023,13 @@ struct SyncModelConformanceTests {
                 condition, f[1] != "-", { LampSyncDirectoryStore.revision(forDigest: f[1]) },
                 f[2] == "true", f[3] == "true"
             )
-            return "\(outcome)" == f[4]
+            return "\(outcome)" == f.last
         }
         try conform("directoryWrite") { f in
             try ask(f) {
                 try LampSyncDirectoryStore.writeOutcome(
-                    condition: $0, exists: $1, currentRevision: $2, placeholderVisible: $3, unresolved: $4
+                    condition: $0, exists: $1, currentRevision: $2, placeholderVisible: $3, unresolved: $4,
+                    withdrawn: f[4] == "true"
                 )
             }
         }

@@ -56,6 +56,34 @@ extension LampSyncSettingsBundle {
         }
     }
 
+    /// Whether the two hold one name in two spellings that are equal as
+    /// `String`s and not by their bytes. Lamp keeps two items so named apart,
+    /// and `merge(version:)` would join their entries: a deletion of one, or a
+    /// reading or bookmark cleared, would be the other's too. The shared
+    /// preferences have a fixed set of names, and are left out.
+    func respells(_ other: LampSyncSettingsBundle) -> Bool {
+        if manifest.respells(other.manifest) { return true }
+        if let ours = LampSyncBundleLedgers.personalDeletions(in: self),
+           let theirs = LampSyncBundleLedgers.personalDeletions(in: other),
+           LampPersonalItemKind.allCases.contains(where: {
+               LampExactID.respells(ours.entries(of: $0), theirs.entries(of: $0))
+           }) { return true }
+        if let ours = LampSyncBundleLedgers.deckDeletions(in: self),
+           let theirs = LampSyncBundleLedgers.deckDeletions(in: other),
+           LampExactID.respells(ours.deletedAt, theirs.deletedAt) { return true }
+        if let ours = LampSyncBundleLedgers.planProgress(in: self),
+           let theirs = LampSyncBundleLedgers.planProgress(in: other),
+           LampExactID.respells(ours.selections, theirs.selections)
+            || LampExactID.respells(ours.readings, theirs.readings) { return true }
+        if let ours = LampSyncBundleLedgers.bookReading(in: self),
+           let theirs = LampSyncBundleLedgers.bookReading(in: other),
+           LampExactID.respells(ours.positions, theirs.positions)
+            || LampExactID.respells(ours.bookmarks, theirs.bookmarks)
+            || theirs.bookmarks.contains(where: { LampExactID.respells(ours.bookmarks[$0.key] ?? [:], $0.value) })
+        { return true }
+        return false
+    }
+
     /// With decks off, carry forward only deletions that advance the ledger,
     /// from the versions and from the client's own mirror of the decks.
     /// A covered deletion leaves even a noncanonical encoding untouched.

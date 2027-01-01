@@ -17,6 +17,7 @@ struct LampSyncConflictCopiesTests {
         private var copies: [URL] = []
 
         func add(_ copy: URL) { lock.withLock { copies.append(copy) } }
+        func withdraw() { lock.withLock { copies.removeAll() } }
         var all: [URL] { lock.withLock { copies } }
 
         func seam(for bundle: URL) -> LampSyncDirectoryStore.ConflictVersions {
@@ -32,14 +33,22 @@ struct LampSyncConflictCopiesTests {
         static let bundlePath = LampSyncFolderLayout.bundlePath
         let root: URL
         let staged = Staged()
+        /// Runs once a write of the bundle has its turn, before it looks at
+        /// anything.
+        var atItsTurn: (@Sendable () -> Void)?
 
         func url(_ path: String) -> URL { root.appendingPathComponent(path) }
         func body(_ path: String) -> Data? { try? Data(contentsOf: url(path)) }
 
         var store: LampSyncDirectoryStore {
-            .init(
-                root: root, downloadTimeout: .zero, conflictVersions: staged.seam(for: url(Self.bundlePath)),
-                coordination: .uncoordinated, startDownloading: { _ in }
+            let bundle = url(Self.bundlePath).standardizedFileURL, atItsTurn = atItsTurn
+            return .init(
+                root: root, downloadTimeout: .zero, conflictVersions: staged.seam(for: bundle),
+                coordination: .init { url, access, body in
+                    if access == .replacing, url.standardizedFileURL == bundle { atItsTurn?() }
+                    try body(url)
+                },
+                startDownloading: { _ in }
             )
         }
 
@@ -112,14 +121,15 @@ struct LampSyncConflictCopiesTests {
     @discardableResult
     private func run(
         _ client: Client, in folder: Folder, at time: Int64, _ settings: Pass.Settings = .macDefaults,
-        syncsDecks: Bool = true
+        syncsDecks: Bool = true, log: @escaping LampSyncLog = { _, _, _ in }
     ) async throws -> Pass.Result {
         try await at(time) {
             try await Pass(
                 library: client.library, store: folder.store, source: client.source, preferenceSource: client.source,
                 workspace: client.root.appendingPathComponent("Pass"), defaults: client.defaults,
                 defaultsDomain: client.suiteName, deviceName: "Test device", syncsWorkspaceFiles: false,
-                syncsDecks: syncsDecks, adoptsEditableModules: true, openWritings: { [] }, settings: settings, patience: .immediate
+                syncsDecks: syncsDecks, adoptsEditableModules: true, openWritings: { [] }, settings: settings, patience: .immediate,
+                log: log
             ).run()
         }
     }
@@ -333,9 +343,10 @@ struct LampSyncConflictCopiesTests {
     }
 
     enum Ledger: CaseIterable, Sendable { case personal, decks, plans, reading }
-    enum Unread: CaseIterable, Sendable { case current, other }
+    /// Which copy can't be read, and whether the current one has any.
+    enum Unread: CaseIterable, Sendable { case current, other, otherAlone }
 
-    private func put(_ ledger: Ledger, _ data: Data, in bundle: inout LampSyncSettingsBundle) {
+    private func put(_ ledger: Ledger, _ data: Data?, in bundle: inout LampSyncSettingsBundle) {
         switch ledger {
         case .personal: bundle.personalDeletions = data
         case .decks: bundle.deckDeletions = data
@@ -378,44 +389,208 @@ struct LampSyncConflictCopiesTests {
         LampSyncDirectoryStore.revision(forDigest: LampSyncContentRevision.digest(for: data))
     }
 
-    /// One the merge would replace by the other, and what it held deleted
-    /// would come back.
+    /// Taking the readable one would bring back what the other says was
+    /// deleted, and a client writes its own over one it can't read, so a copy
+    /// with the only one stops the run too.
     @Test(arguments: [true, false], Ledger.allCases)
     func aLedgerOneCopyCannotReadStopsTheRun(macDefaults: Bool, ledger: Ledger) async throws {
-        for unread in Unread.allCases {
+        for (unread, syncsDecks) in Unread.allCases.flatMap({ [($0, true), ($0, false)] }) {
             let world = try World()
             defer { world.remove() }
             let here = try world.folder(), device = try world.client()
             try await run(device, in: here, at: 1_000)
             var current = try here.bundle(), copy = current
             let damaged = Data("from a newer Lamp".utf8)
-            put(ledger, unread == .current ? damaged : try readable(ledger), in: &current)
-            put(ledger, unread == .other ? damaged : try readable(ledger), in: &copy)
+            put(ledger, try [.current: damaged, .other: readable(ledger)][unread], in: &current)
+            put(ledger, unread == .current ? try readable(ledger) : damaged, in: &copy)
             try current.encoded().write(to: here.url(Folder.bundlePath))
             try here.keep(copy.encoded())
             try await stops(
-                device, in: here, macDefaults: macDefaults,
-                with: LampSyncSettingsStore.StoreError.unreadableVersion(revision(of: copy.encoded()))
+                device, in: here, syncsDecks: syncsDecks, macDefaults: macDefaults,
+                with: LampSyncSettingsStore.StoreError.unreadableVersion(
+                    revision(of: (unread == .current ? current : copy).encoded())
+                )
             )
         }
     }
 
-    /// With decks off the merge leaves a copy's deck ledger out, so one that
-    /// can't be read would be lost even where the bundle has none.
-    @Test(arguments: [true, false])
-    func aDeckLedgerThatCannotBeReadStopsTheRunWithDecksOff(macDefaults: Bool) async throws {
+    /// The same bytes in both leave nothing to lose.
+    @Test(arguments: [true, false], Ledger.allCases)
+    func aLedgerBothCopiesHoldAlikeIsKept(syncsDecks: Bool, ledger: Ledger) async throws {
+        let world = try World()
+        defer { world.remove() }
+        let here = try world.folder(), device = try world.client()
+        try await run(device, in: here, at: 1_000)
+        var current = try here.bundle()
+        let damaged = Data("from a newer Lamp".utf8)
+        put(ledger, damaged, in: &current)
+        var copy = current
+        copy.preferences = .init(fields: [Self.font: .init(value: .number(24), modifiedAt: 20_000)])
+        try current.encoded().write(to: here.url(Folder.bundlePath))
+        try here.keep(copy.encoded())
+        await #expect(throws: Pass.PassError.mergingCopies(combined: true)) {
+            try await run(device, in: here, at: 50_000, .client(Part()), syncsDecks: syncsDecks)
+        }
+        #expect(here.staged.all.isEmpty)
+        let now = try here.bundle()
+        let held = switch ledger {
+        case .personal: now.personalDeletions
+        case .decks: now.deckDeletions
+        case .plans: now.planProgress
+        case .reading: now.bookReading
+        }
+        #expect(held == damaged)
+    }
+
+    private static let composed = "Caf\u{e9}", decomposed = "Cafe\u{301}"
+
+    /// What the two spellings name, each in a copy that is right alone.
+    enum Spelled: CaseIterable, Sendable {
+        case book, unsafePath, note, deck, plan, planReading, readingPlace, bookmark, bookmarkedSection
+    }
+
+    /// The current copy holds the item under one spelling, and the other copy
+    /// deletes, later, the item under the other.
+    private func spell(
+        _ what: Spelled, _ name: String, deletedAt deleted: Int64?, in bundle: inout LampSyncSettingsBundle
+    ) throws {
+        switch what {
+        case .book:
+            let path = "Books/\(name).lamp"
+            bundle.manifest = try bundle.manifest.recordingWrite(
+                path, revision: revision(of: Data(name.utf8)), replacing: nil, at: deleted == nil ? 10_000 : 5_000
+            )
+            if let deleted {
+                bundle.manifest = try bundle.manifest.removing(path, at: deleted, revision: revision(of: Data(name.utf8)))
+            }
+        case .unsafePath:
+            var entry = LampSyncLibraryManifest.Entry(path: "BookMedia/\(name)/../\u{301}photo.jpg")
+            (entry.presentSince, entry.deletedAt) = (5_000, deleted)
+            let old = try JSONDecoder().decode(
+                LampSyncLibraryManifest.self, from: JSONEncoder().encode(["entries": [entry]])
+            )
+            bundle.manifest = bundle.manifest.merged(with: old)
+        case .note:
+            var ledger = LampPersonalDeletionLedger()
+            ledger.set(.init(presentSince: 5_000, deletedAt: deleted), kind: .note, key: name)
+            bundle.personalDeletions = try ledger.encoded()
+        case .deck:
+            bundle.deckDeletions = try LampPresentationDeckDeletionLedger(
+                deletedAt: [name: Date(timeIntervalSince1970: deleted == nil ? 5 : 20)]
+            ).encoded()
+        case .plan, .planReading:
+            var progress = LampSyncPlanProgress()
+            let id = what == .plan ? name : "\(name)_1_0_2026"
+            switch (what, deleted) {
+            case (.plan, nil): progress.recordSelection(id, at: 5_000)
+            case (.plan, let deleted?): progress.recordDeselection(id, at: deleted)
+            case (_, nil): progress.recordCompletion(id, at: 5_000)
+            case (_, let deleted?): progress.recordUncompletion(id, at: deleted)
+            }
+            bundle.planProgress = try progress.encoded()
+        case .readingPlace, .bookmark, .bookmarkedSection:
+            var reading = LampSyncBookReading()
+            if what == .readingPlace {
+                reading.record(.init(sectionID: "one", blockIndex: 0, at: deleted ?? 5_000), for: name)
+            } else {
+                let book = what == .bookmark ? name : "book", section = what == .bookmark ? "one" : name
+                if let deleted {
+                    reading.recordUnbookmark(section, in: book, at: deleted)
+                } else {
+                    reading.recordBookmark(section, in: book, at: 5_000)
+                }
+            }
+            bundle.bookReading = try reading.encoded()
+        }
+    }
+
+    /// Two spellings that look alike are one key to a dictionary and two
+    /// items to Lamp. Joined, the book deleted under one would take the file
+    /// of the book saved under the other.
+    @Test(arguments: [true, false], Spelled.allCases)
+    func namesSpelledTwoWaysAreNotJoined(macDefaults: Bool, what: Spelled) async throws {
+        for syncsDecks in what == .deck ? [true, false] : [true] {
+            let world = try World()
+            defer { world.remove() }
+            let here = try world.folder(), device = try world.client()
+            try await run(device, in: here, at: 1_000)
+            var current = try here.bundle(), copy = current
+            try spell(what, Self.composed, deletedAt: nil, in: &current)
+            try spell(what, Self.decomposed, deletedAt: 20_000, in: &copy)
+            let book = "Books/\(Self.composed).lamp", body = Data(Self.composed.utf8)
+            if what == .book {
+                try FileManager.default.createDirectory(at: here.url("Books"), withIntermediateDirectories: true)
+                try body.write(to: here.url(book))
+            }
+            try current.encoded().write(to: here.url(Folder.bundlePath))
+            try here.keep(copy.encoded())
+            try await stops(
+                device, in: here, syncsDecks: syncsDecks, macDefaults: macDefaults,
+                with: Pass.PassError.copiesSpellANameTwoWays
+            )
+            if what == .book {
+                _ = try? await run(device, in: here, at: 60_000, macDefaults ? .macDefaults : .client(Part()))
+                #expect(here.body(book) == body)
+            }
+        }
+    }
+
+    /// With decks off the copies' deleted decks wait outside the bundle, and
+    /// two copies can spell one between them.
+    @Test func deletedDecksTwoCopiesSpellTwoWaysAreNotJoinedWithDecksOff() async throws {
         let world = try World()
         defer { world.remove() }
         let here = try world.folder(), device = try world.client()
         try await run(device, in: here, at: 1_000, syncsDecks: false)
-        var copy = try here.bundle()
-        try #require(copy.deckDeletions == nil)
-        copy.deckDeletions = Data("from a newer Lamp".utf8)
-        try here.keep(copy.encoded())
+        for name in [Self.composed, Self.decomposed] {
+            var copy = try here.bundle()
+            try spell(.deck, name, deletedAt: 20_000, in: &copy)
+            try here.keep(copy.encoded())
+        }
         try await stops(
-            device, in: here, syncsDecks: false, macDefaults: macDefaults,
-            with: LampSyncSettingsStore.StoreError.unreadableVersion(revision(of: copy.encoded()))
+            device, in: here, syncsDecks: false, macDefaults: true, with: Pass.PassError.copiesSpellANameTwoWays
         )
+    }
+
+    /// Another device discards the copy with the deletion, once this one has
+    /// read it for the last time and before its write has its turn. What the
+    /// copy said was deleted goes nowhere.
+    @Test(arguments: [true, false])
+    func aCopyDiscardedAsItsWriteBeginsDeletesNothing(macDefaults: Bool) async throws {
+        let world = try World()
+        defer { world.remove() }
+        var here = try world.folder()
+        let device = try world.client()
+        try await at(10_000) { try await device.library.setPersonalVerseNote(reference: 1_001_001, content: "Kept") }
+        for time in [11_000, 12_000] as [Int64] { try await run(device, in: here, at: time) }
+        var copy = try here.bundle()
+        var ledger = try #require(LampSyncBundleLedgers.personalDeletions(in: copy))
+        let note = LampLibrary.noteID(moduleID: LampPersonalModule.notes.id, reference: 1_001_001)
+        try #require(ledger.entry(.note, note) != nil)
+        ledger.recordDeletion(.note, note, at: 20_000)
+        copy.personalDeletions = try ledger.encoded()
+        try here.keep(copy.encoded())
+        let before = here.body(Folder.bundlePath), staged = here.staged
+        here.atItsTurn = { staged.withdraw() }
+
+        let part = Part()
+        if macDefaults {
+            let saidCombined = LockedValue(false)
+            try await run(device, in: here, at: 30_000) { _, message, _ in
+                if message.hasPrefix("Combined the copies") { saidCombined.withLock { $0 = true } }
+            }
+            #expect(!saidCombined.withLock { $0 })
+        } else {
+            await #expect(throws: Pass.PassError.mergingCopies(combined: false)) {
+                try await run(device, in: here, at: 30_000, .client(part))
+            }
+            #expect(part.received.count == 1 && part.commits.isEmpty)
+            #expect(here.body(Folder.bundlePath) == before)
+            try await run(device, in: here, at: 31_000, .client(Part()))
+        }
+        #expect(try await device.library.verseNotes().map(\.content) == ["Kept"])
+        let now = try #require(LampSyncBundleLedgers.personalDeletions(in: here.bundle()))
+        #expect(now.entry(.note, note)?.deletedAt == nil)
     }
 
     private static let font = "reader.fontSize"
@@ -470,10 +645,12 @@ struct LampSyncConflictCopiesTests {
 
     @Test func whatThePersonIsToldNamesTheSyncFileAndItsCopies() {
         #expect(Pass.PassError.mergingCopies(combined: true).errorDescription
-            == "iCloud kept two copies of Lamp's sync file. Lamp has combined them and will sync again.")
+            == "iCloud kept more than one copy of Lamp's sync file. Lamp has combined them and will sync again.")
         #expect(Pass.PassError.mergingCopies(combined: false).errorDescription
-            == "iCloud kept two copies of Lamp's sync file. Lamp will combine them at the next sync.")
+            == "iCloud kept more than one copy of Lamp's sync file. Lamp will combine them at the next sync.")
         #expect(Pass.PassError.copiesNeedThePhone.errorDescription
-            == "iCloud kept two copies of Lamp's sync file, and one has settings from your iPhone or iPad. Open Lamp there to combine them.")
+            == "iCloud kept more than one copy of Lamp's sync file, and one has settings from your iPhone or iPad. Open Lamp there to combine them.")
+        #expect(Pass.PassError.copiesSpellANameTwoWays.errorDescription
+            == "iCloud kept more than one copy of Lamp's sync file, and they write one name in two ways that look the same. Lamp can't tell which item was deleted, so it left the copies as they are.")
     }
 }

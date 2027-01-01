@@ -792,6 +792,9 @@ private final class VersionedMoveStore: MoveStore, LampSyncVersionedStore {
         of path: String, writing data: Data, ifRevision revision: String, resolving resolved: Set<String>
     ) async throws -> String {
         guard files[path]?.1 == revision else { throw LampWebDAVStorage.StorageError.preconditionFailed }
+        guard resolved.isSubset(of: (versions[path] ?? []).map(\.1)) else {
+            throw LampSyncConditionalWrite.WriteError.conflict
+        }
         versions[path] = (versions[path] ?? []).filter { !resolved.contains($0.1) }
         put(path, data, "\"resolved\"")
         return "\"resolved\""

@@ -746,6 +746,24 @@ struct LampSyncLibraryPassSettingsTests {
         #expect(written.bundle.manifest.entry(at: "Notes/theirs.lamp") == nil)
     }
 
+    /// The current copy is replaced, after the first read, by one whose ledger
+    /// can't be read: what the person is told names that one.
+    @Test(arguments: [false, true])
+    func aCopyThatCannotBeReadIsNamedThoughItCameLate(macDefaults: Bool) async throws {
+        let store = VersionedStore()
+        let client = try Client(sharing: store, savesSettings: true)
+        defer { client.remove() }
+        try await store.seed(.init())
+        store.arrive(try deletingNote(1_001_001, at: 20_000).encoded())
+        let moved = try LampSyncSettingsBundle(personalDeletions: Data("from a newer Lamp".utf8)).encoded()
+        store.onRead = { if $0 == 2 { _ = try await store.write(moved, to: LampSyncFolderLayout.bundlePath, condition: .unconditional) } }
+        var thrown: (any Error)?
+        do { _ = try await client.pass(settings: settings(macDefaults)) } catch { thrown = error }
+        let revision = try #require(try await store.revision(path: LampSyncFolderLayout.bundlePath))
+        #expect(thrown as? LampSyncSettingsStore.StoreError == .unreadableVersion(revision))
+        #expect(store.versionRevisions == ["late"])
+    }
+
     @Test(arguments: [false, true], ["not a bundle", #"{"formatVersion":5,"bundle":{}}"#])
     func aVersionThatCannotBeReadStopsThePassBeforeAnythingChanges(macDefaults: Bool, body: String) async throws {
         let store = VersionedStore()
@@ -1023,6 +1041,7 @@ struct LampSyncLibraryPassSettingsTests {
         func resolveVersions(
             of path: String, writing data: Data, ifRevision revision: String, resolving versions: Set<String>
         ) async throws -> String {
+            guard versions.isSubset(of: versionRevisions) else { throw LampSyncConditionalWrite.WriteError.conflict }
             let written = try await write(data, to: path, condition: .ifRevision(revision))
             versionLock.withLock {
                 for version in versions { conflicts[version] = nil }

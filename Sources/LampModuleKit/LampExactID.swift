@@ -44,4 +44,12 @@ public struct LampExactID: Hashable, Comparable, Sendable, CustomStringConvertib
         default: false
         }
     }
+
+    /// Whether a key of one is a key of the other in other bytes: two ids
+    /// that a join of the dictionaries would make one entry of.
+    package static func respells<Ours, Theirs>(_ ours: [String: Ours], _ theirs: [String: Theirs]) -> Bool {
+        theirs.keys.contains { key in
+            ours.index(forKey: key).map { !same(ours[$0].key, key) } == true
+        }
+    }
 }

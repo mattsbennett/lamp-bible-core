@@ -71,11 +71,12 @@ reached the items that wait for a real app.
   `PassError.mergingCopies`; the next run, with a new part, is the pass. The
   client prepares again when the merged bundle or its versions differ from
   those it received. A version that comes during the pass ends it with no
-  bundle written. An unreadable ledger that differs between the copies, or
-  with `.macDefaults` different `userSettings`, stops the run with nothing
-  written. With decks off, the merge leaves out the versions' deck
-  deletions and joins them after the check, so the current ledger keeps its
-  bytes unless one advances it.
+  bundle written. An unreadable ledger that differs between the copies, a
+  name they spell two ways, or with `.macDefaults` different `userSettings`,
+  stops the run with no bundle written. With decks off, the merge leaves out
+  the versions' deck deletions and joins them after the check, so the merge
+  itself changes the current ledger's bytes only where one advances it. A
+  client's part can still write the ledger again as it contributes.
   The pass stays `@MainActor` and logs through a closure. The Mac hands in
   its workspace setting, its log, the hold that keeps it from quitting
   while the records are written, and its deck prune. Its controller keeps

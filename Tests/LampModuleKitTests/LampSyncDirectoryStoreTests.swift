@@ -482,6 +482,13 @@ struct LampSyncDirectoryStoreTests {
                 ifRevision: revision(of: "other"), resolving: [revision(of: "mine")]
             )
         }
+        // One merged that has gone since: the bytes may say what it said.
+        await #expect(throws: LampSyncConditionalWrite.WriteError.conflict) {
+            try await store.resolveVersions(
+                of: "lamp-bible.lampsync", writing: Data("merged".utf8),
+                ifRevision: revision(of: "current"), resolving: [revision(of: "mine"), revision(of: "gone")]
+            )
+        }
         #expect(contents("lamp-bible.lampsync") == "current" && staged.count == 2)
         let written = try await store.resolveVersions(
             of: "lamp-bible.lampsync", writing: Data("merged".utf8),

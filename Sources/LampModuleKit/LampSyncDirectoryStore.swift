@@ -241,17 +241,20 @@ public struct LampSyncDirectoryStore: LampSyncVersionedStore, LampSyncRootedStor
     }
 
     /// Unresolved versions stop it. A placeholder that appeared means iCloud
-    /// is replacing the file under us. Otherwise the condition decides.
+    /// is replacing the file under us, and a version the bytes were merged
+    /// from that has gone means they may say what was discarded with it
+    /// (`withdrawn`). Otherwise the condition decides.
     /// (`Verification/SyncMerge.lean`: `directoryWrite`.)
     static func writeOutcome(
         condition: LampSyncWriteCondition,
         exists: Bool,
         currentRevision: () throws -> String,
         placeholderVisible: Bool,
-        unresolved: Bool
+        unresolved: Bool,
+        withdrawn: Bool
     ) rethrows -> Outcome {
         if unresolved { return .unresolved }
-        if placeholderVisible { return .refuse }
+        if placeholderVisible || withdrawn { return .refuse }
         switch condition {
         case .unconditional: return .proceed
         case .ifAbsent: return exists ? .refuse : .proceed
@@ -500,8 +503,9 @@ public struct LampSyncDirectoryStore: LampSyncVersionedStore, LampSyncRootedStor
     // MARK: - Files
 
     /// Writes the file where `condition` holds. With `resolving`, versions
-    /// don't stop the write: once it's made, those versions whose bytes have
-    /// the revisions named are resolved, in the same coordinated block.
+    /// don't stop the write, but every one whose revision is named must still
+    /// be there. Once it's made, those are resolved, in the same coordinated
+    /// block.
     private func replace(
         _ path: String,
         condition: LampSyncWriteCondition,
@@ -517,22 +521,25 @@ public struct LampSyncDirectoryStore: LampSyncVersionedStore, LampSyncRootedStor
         try rejectSymbolicLinks(path)
         try coordinate(.replacing, destination) { coordinated in
             try rejectSymbolicLinks(path)
+            func named() throws -> [(url: URL, revision: String)] {
+                guard let resolving else { return [] }
+                return try conflictVersions.unresolved(coordinated).map {
+                    ($0, Self.revision(forDigest: try LampSyncContentRevision.digest(forFileAt: $0)))
+                }.filter { resolving.contains($0.1) }
+            }
             let outcome = try Self.writeOutcome(
                 condition: condition,
                 exists: FileManager.default.fileExists(atPath: coordinated.path),
                 currentRevision: { Self.revision(forDigest: try LampSyncContentRevision.digest(forFileAt: coordinated)) },
                 placeholderVisible: FileManager.default.fileExists(atPath: Self.placeholder(for: coordinated).path),
-                unresolved: resolving == nil && hasUnresolvedVersions(coordinated)
+                unresolved: resolving == nil && hasUnresolvedVersions(coordinated),
+                withdrawn: try resolving?.isSubset(of: named().map(\.revision)) == false
             )
             switch outcome {
             case .proceed, .nothingThere:
                 try writing(coordinated)
-                if let resolving {
-                    let merged = try conflictVersions.unresolved(coordinated).filter {
-                        resolving.contains(Self.revision(forDigest: try LampSyncContentRevision.digest(forFileAt: $0)))
-                    }
-                    if !merged.isEmpty { try conflictVersions.resolve(coordinated, merged) }
-                }
+                let merged = try named()
+                if !merged.isEmpty { try conflictVersions.resolve(coordinated, merged.map(\.url)) }
             case .refuse: throw LampSyncConditionalWrite.WriteError.conflict
             case .unresolved: throw StoreError.unresolvedVersions(path)
             }

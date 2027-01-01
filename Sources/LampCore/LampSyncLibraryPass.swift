@@ -160,6 +160,10 @@ public struct LampSyncLibraryPass {
         /// The Mac can't combine the copies: one has settings from a phone
         /// that the current one doesn't, which only a phone can merge.
         case copiesNeedThePhone
+        /// The copies hold one name in two spellings Lamp keeps apart and a
+        /// dictionary doesn't. Joined, a deletion of one item would be
+        /// another's too.
+        case copiesSpellANameTwoWays
 
         public var errorDescription: String? {
             switch self {
@@ -172,11 +176,13 @@ public struct LampSyncLibraryPass {
             case .alreadyRunning:
                 "Sync is already running for this library. Nothing was changed."
             case .mergingCopies(combined: true):
-                "iCloud kept two copies of Lamp's sync file. Lamp has combined them and will sync again."
+                "iCloud kept more than one copy of Lamp's sync file. Lamp has combined them and will sync again."
             case .mergingCopies(combined: false):
-                "iCloud kept two copies of Lamp's sync file. Lamp will combine them at the next sync."
+                "iCloud kept more than one copy of Lamp's sync file. Lamp will combine them at the next sync."
             case .copiesNeedThePhone:
-                "iCloud kept two copies of Lamp's sync file, and one has settings from your iPhone or iPad. Open Lamp there to combine them."
+                "iCloud kept more than one copy of Lamp's sync file, and one has settings from your iPhone or iPad. Open Lamp there to combine them."
+            case .copiesSpellANameTwoWays:
+                "iCloud kept more than one copy of Lamp's sync file, and they write one name in two ways that look the same. Lamp can't tell which item was deleted, so it left the copies as they are."
             }
         }
     }
@@ -510,21 +516,27 @@ public struct LampSyncLibraryPass {
         return client && began ? .stop : .pass
     }
 
-    enum CopyMerge: Equatable { case merges, unreadable, needsThePhone }
+    enum CopyMerge: Equatable { case merges, unreadable, twoSpellings, needsThePhone }
 
     /// Whether a version may be merged into the bundle and resolved. Of two
     /// ledgers the merge keeps the readable one, which would end the doubt the
-    /// other left about what was deleted. And only a phone can merge a phone's
-    /// settings: resolved by the Mac, the version's would be lost.
+    /// other left about what was deleted, and a client writes its own over one
+    /// it can't read. Two spellings of a name are two items whose entries the
+    /// merge would join. And only a phone can merge a phone's settings:
+    /// resolved by the Mac, the version's would be lost.
     /// (`Verification/SyncMerge.lean`: `copyMerge`.)
-    nonisolated static func copyMerge(client: Bool, settingsDiffer: Bool, unreadableLedger: Bool) -> CopyMerge {
+    nonisolated static func copyMerge(
+        client: Bool, settingsDiffer: Bool, unreadableLedger: Bool, twoSpellings: Bool
+    ) -> CopyMerge {
         if unreadableLedger { return .unreadable }
+        if twoSpellings { return .twoSpellings }
         return settingsDiffer && !client ? .needsThePhone : .merges
     }
 
     /// Merges a version of the bundle into it, or throws where it has to stay
-    /// (`copyMerge`). A client prepares from the result and the update makes
-    /// it again, and the two have to be equal.
+    /// (`copyMerge`). `current` is the revision of the copy the bundle was
+    /// read from. A client prepares from the result and the update makes it
+    /// again, and the two have to be equal.
     ///
     /// With decks off the version's deck deletions go to `deckDeletions`
     /// instead, and the bundle keeps its own deck ledger as it is, byte for
@@ -534,36 +546,43 @@ public struct LampSyncLibraryPass {
     /// part to join.
     /// (`Verification/SyncMerge.lean`: `foldVersions`.)
     nonisolated static func merge(
-        _ version: LampSyncSettingsStore.Version, into bundle: inout LampSyncSettingsBundle,
+        _ version: LampSyncSettingsStore.Version, into bundle: inout LampSyncSettingsBundle, current: String,
         syncsDecks: Bool, client: Bool, deferring deckDeletions: inout LampPresentationDeckDeletionLedger
     ) throws {
         var other = version.bundle
-        /// `leftOut` is for a ledger the merge never sees, which is lost if it
-        /// can't be read even where the bundle has none.
-        func inDoubt(_ ours: Data?, _ theirs: Data?, leftOut: Bool = false, reads: (Data) -> Bool) -> Bool {
-            guard let theirs, ours != theirs else { return false }
-            return !reads(theirs) && (ours != nil || leftOut) || ours.map { !reads($0) } == true
+        /// The copy whose ledger can't be read, where the version has one
+        /// that the bundle doesn't hold byte for byte. One the bundle holds
+        /// and can't read is the current copy's: no version's is merged in.
+        func unread(_ ours: Data?, _ theirs: Data?, reads: (Data) -> Bool) -> String? {
+            guard let theirs, ours != theirs else { return nil }
+            if let ours, !reads(ours) { return current }
+            return reads(theirs) ? nil : version.revision
         }
-        let unreadable = inDoubt(bundle.personalDeletions, other.personalDeletions) {
+        let unreadable = unread(bundle.personalDeletions, other.personalDeletions) {
             (try? LampPersonalDeletionLedger.decode($0)) != nil
-        } || inDoubt(bundle.deckDeletions, other.deckDeletions, leftOut: !syncsDecks) {
+        } ?? unread(bundle.deckDeletions, other.deckDeletions) {
             LampPresentationDeckDeletionLedger.readable($0) != nil
-        } || inDoubt(bundle.planProgress, other.planProgress) {
+        } ?? unread(bundle.planProgress, other.planProgress) {
             (try? LampSyncPlanProgress.decode($0)) != nil
-        } || inDoubt(bundle.bookReading, other.bookReading) {
+        } ?? unread(bundle.bookReading, other.bookReading) {
             (try? LampSyncBookReading.decode($0)) != nil
         }
+        let deletedDecks = LampSyncBundleLedgers.deckDeletions(in: other)
         switch copyMerge(
             client: client,
             settingsDiffer: other.userSettings != nil && other.userSettings != bundle.userSettings,
-            unreadableLedger: unreadable
+            unreadableLedger: unreadable != nil,
+            // The decks left out of the bundle are joined with each other too.
+            twoSpellings: bundle.respells(other)
+                || LampExactID.respells(deckDeletions.deletedAt, deletedDecks?.deletedAt ?? [:])
         ) {
         case .merges: break
-        case .unreadable: throw LampSyncSettingsStore.StoreError.unreadableVersion(version.revision)
+        case .unreadable: throw LampSyncSettingsStore.StoreError.unreadableVersion(unreadable ?? version.revision)
+        case .twoSpellings: throw PassError.copiesSpellANameTwoWays
         case .needsThePhone: throw PassError.copiesNeedThePhone
         }
-        if !syncsDecks, let incoming = LampSyncBundleLedgers.deckDeletions(in: other) {
-            deckDeletions.merge(incoming)
+        if !syncsDecks, let deletedDecks {
+            deckDeletions.merge(deletedDecks)
             other.deckDeletions = nil
         }
         if client { other.preferences = .init() }
@@ -572,7 +591,7 @@ public struct LampSyncLibraryPass {
 
     /// Writes the versions iCloud kept of the bundle into it and resolves
     /// them, before anything of the library is read or changed. Returns
-    /// whether there were any, for the pass to go on from the one bundle.
+    /// whether it did, for the pass to go on from the one bundle.
     /// Throws `PassError.mergingCopies` once a client's are written.
     ///
     /// The Mac's settings and defaults play no part: the ordinary pass merges
@@ -598,24 +617,37 @@ public struct LampSyncLibraryPass {
             var merged = snapshot.bundle
             var deferred = LampPresentationDeckDeletionLedger()
             for version in versions {
-                try Self.merge(version, into: &merged, syncsDecks: syncsDecks, client: client, deferring: &deferred)
+                try Self.merge(
+                    version, into: &merged, current: snapshot.revision, syncsDecks: syncsDecks, client: client,
+                    deferring: &deferred
+                )
             }
             if let part {
                 try await part.receive(snapshot)
                 try Task.checkCancellation()
             }
             let received = Set(versions.map(\.revision))
-            var resolving: Set<String> = []
+            var resolving: Set<String> = [], combined = false
             deferred = .init()
             do {
                 let written = try await LampSyncSettingsStore.update(
                     in: store, patience: patience,
                     mergingVersion: { bundle, version in
                         resolving.insert(version.revision)
-                        try Self.merge(version, into: &bundle, syncsDecks: syncsDecks, client: client, deferring: &deferred)
+                        do {
+                            try Self.merge(
+                                version, into: &bundle, current: snapshot.revision, syncsDecks: syncsDecks,
+                                client: client, deferring: &deferred
+                            )
+                        } catch LampSyncSettingsStore.StoreError.unreadableVersion {
+                            // The copies changed since they were read above.
+                            // Read there again, the refusal names the right one.
+                            throw LampSyncBundlePass.PrepareAgain()
+                        }
                     }
                 ) { bundle in
                     // The store merges afresh on each write attempt.
+                    combined = !resolving.isEmpty
                     defer {
                         resolving.removeAll()
                         deferred = .init()
@@ -630,6 +662,8 @@ public struct LampSyncLibraryPass {
                     }
                     if !deferred.isEmpty { try bundle.mergeDeckDeletions(deferred) }
                 }
+                // Something else took them away first, and nothing was written.
+                guard combined else { return false }
                 log(.info, "Combined the copies iCloud kept of the sync file", nil)
                 guard let part else { return true }
                 try part.committed(written)
