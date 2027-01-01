@@ -64,11 +64,13 @@ reached the items that wait for a real app.
   the client handles its own settings and shared preferences. It receives
   the snapshot and its versions before the gather, computes its contribution
   on each write attempt and records the result once the update succeeds.
-  Both paths apply ledgers and plan files from the current copy alone.
-  The update merges conflict versions before comparing the result with
-  that copy. A difference repeats preparation without replanning files.
-  With decks off, the pass joins deck deletions after this check because
-  they play no part in preparation.
+  Both paths prepare from the current copy with its conflict versions
+  merged in, and apply the ledgers of that. Files are planned from the
+  current copy alone. The update merges the versions in the same way and
+  compares the result with what was prepared from. A difference repeats
+  preparation without replanning files. With decks off, both merges leave
+  out the versions' deck deletions, and the pass joins them after this
+  check, so the current ledger keeps its bytes unless one advances it.
   With `.macDefaults`, a change to the version set alone does not trigger
   a retry. With `.client`, preparation also repeats when the versions the
   client received differ from those the update considers for resolution.

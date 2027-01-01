@@ -272,6 +272,455 @@ struct LampSyncLibraryPassSettingsTests {
         #expect(part.commits == [written])
     }
 
+    /// What another device's copy of the bundle can record that this one doesn't.
+    enum Addition: CaseIterable, Sendable { case plan, deck, preference, personal, reading, member, tombstone, nothing }
+
+    private static let fontSize = LampSharedPreferenceLedger.Field(
+        value: .number(24), revision: "11111111-1111-4111-8111-111111111111", modifiedAt: 2_000
+    )
+    private static let position = LampBookReadingPosition(sectionID: "one", blockIndex: 3, at: 1_000)
+
+    private func add(_ additions: [Addition], to version: inout LampSyncSettingsBundle) throws {
+        for addition in additions {
+            switch addition {
+            case .plan:
+                var progress = LampSyncPlanProgress()
+                progress.recordCompletion("daily_1_0_2026", at: 1_000)
+                version.planProgress = try progress.encoded()
+            case .deck:
+                version.deckDeletions = try LampPresentationDeckDeletionLedger(
+                    deletedAt: ["sunday": Date(timeIntervalSince1970: 1_000)]
+                ).encoded()
+            case .preference:
+                version.preferences = .init(fields: ["reader.fontSize": Self.fontSize])
+            case .personal:
+                var personal = LampPersonalDeletionLedger()
+                personal.recordDeletion(.note, "elsewhere", at: 1_000)
+                version.personalDeletions = try personal.encoded()
+            case .reading:
+                var reading = LampSyncBookReading()
+                reading.record(Self.position, for: "rome")
+                version.bookReading = try reading.encoded()
+            case .member:
+                version.manifest = try version.manifest.recordingWrite(
+                    "Notes/theirs.lamp", revision: "theirs", replacing: nil, at: 1_000
+                )
+            case .tombstone:
+                version.manifest = try version.manifest.removing("Notes/gone.lamp", at: 1_000, revision: nil)
+            case .nothing: break
+            }
+        }
+    }
+
+    private func expect(_ additions: [Addition], in bundle: LampSyncSettingsBundle, macDefaults: Bool) {
+        for addition in additions {
+            switch addition {
+            case .plan:
+                #expect(LampSyncBundleLedgers.planProgress(in: bundle)?.completedReadings == ["daily_1_0_2026": 1_000])
+            case .deck:
+                #expect(LampSyncBundleLedgers.deckDeletions(in: bundle)?.deletedAt
+                    == ["sunday": Date(timeIntervalSince1970: 1_000)])
+            case .preference:
+                // A client part joins these itself, and `Part` doesn't.
+                #expect(bundle.preferences.fields["reader.fontSize"] == (macDefaults ? Self.fontSize : nil))
+            case .personal:
+                #expect(LampSyncBundleLedgers.personalDeletions(in: bundle)?.entry(.note, "elsewhere")?.deletedAt == 1_000)
+            case .reading:
+                #expect(LampSyncBundleLedgers.bookReading(in: bundle)?.positions == ["rome": Self.position])
+            case .member:
+                #expect(bundle.manifest.entry(at: "Notes/theirs.lamp")?.isMember == true)
+            case .tombstone:
+                #expect(bundle.manifest.entry(at: "Notes/gone.lamp")?.deletedAt == 1_000)
+            case .nothing:
+                #expect(bundle.manifest.tombstones.isEmpty && bundle.personalDeletions == nil)
+            }
+        }
+    }
+
+    private func at<T>(_ milliseconds: Int64, _ work: @MainActor () async throws -> T) async throws -> T {
+        try await LampLibrary.$fixedMilliseconds.withValue(milliseconds) { try await work() }
+    }
+
+    private func settings(_ macDefaults: Bool) -> LampSyncLibraryPass.Settings {
+        macDefaults ? .macDefaults : .client(Part())
+    }
+
+    private func bundle(in store: VersionedStore) async throws -> LampSyncSettingsStore.Snapshot {
+        try #require(try await LampSyncSettingsStore.read(from: store))
+    }
+
+    /// iCloud kept another device's copy, which records what this one doesn't.
+    @Test(arguments: [false, true], Addition.allCases)
+    func aVersionThatAddsSomethingIsResolved(macDefaults: Bool, addition: Addition) async throws {
+        let store = VersionedStore()
+        let client = try Client(sharing: store, savesSettings: true)
+        defer { client.remove() }
+        try await store.seed(.init())
+        var version = LampSyncSettingsBundle()
+        try add([addition], to: &version)
+        store.arrive(try version.encoded())
+
+        try await at(10_000) { _ = try await client.pass(settings: settings(macDefaults)) }
+        let written = try await bundle(in: store)
+        #expect(written.versions.isEmpty)
+        expect([addition], in: written.bundle, macDefaults: macDefaults)
+    }
+
+    /// Two other devices, each with something of its own. The part is handed
+    /// the copies as they were read, and joins what core leaves to it.
+    @Test(arguments: [false, true])
+    func twoVersionsAreResolvedFromOnePreparation(macDefaults: Bool) async throws {
+        let store = VersionedStore()
+        let client = try Client(sharing: store, savesSettings: true)
+        defer { client.remove() }
+        try await store.seed(.init())
+        let first: [Addition] = [.plan, .personal, .member], second: [Addition] = [.deck, .preference, .reading, .tombstone]
+        for (revision, additions) in [("a", first), ("b", second)] {
+            var version = LampSyncSettingsBundle()
+            try add(additions, to: &version)
+            store.arrive(try version.encoded(), revision: revision)
+        }
+        let opened = try await bundle(in: store)
+        try #require(opened.versions.count == 2)
+        let downloads = store.downloads(of: LampSyncFolderLayout.bundlePath)
+
+        let part = Part()
+        try await at(10_000) { _ = try await client.pass(settings: macDefaults ? .macDefaults : .client(part)) }
+        // Once to prepare and once to write.
+        #expect(store.downloads(of: LampSyncFolderLayout.bundlePath) == downloads + 2)
+        #expect(part.received == (macDefaults ? [] : [opened]))
+        let written = try await bundle(in: store)
+        #expect(written.versions.isEmpty)
+        expect(first + second, in: written.bundle, macDefaults: macDefaults)
+    }
+
+    /// Of two deck ledgers, one from a newer Lamp leaves the other out, so
+    /// which is merged first shows.
+    @Test(arguments: [false, true])
+    func versionsAreMergedInOneOrderToPrepareAndToWrite(macDefaults: Bool) async throws {
+        let store = VersionedStore()
+        let client = try Client(sharing: store, savesSettings: true)
+        defer { client.remove() }
+        try await store.seed(.init())
+        let date = Date(timeIntervalSince1970: 1_000)
+        let newer = try LampPresentationDeckDeletionLedger(formatVersion: 2, deletedAt: ["advent": date]).encoded()
+        let readable = try LampPresentationDeckDeletionLedger(deletedAt: ["sunday": date]).encoded()
+        store.arrive(try LampSyncSettingsBundle(deckDeletions: newer).encoded(), revision: "a")
+        store.arrive(try LampSyncSettingsBundle(deckDeletions: readable).encoded(), revision: "b")
+        _ = try await client.pass(settings: settings(macDefaults))
+        let written = try await bundle(in: store)
+        #expect(written.versions.isEmpty)
+        #expect(written.bundle.deckDeletions == newer)
+    }
+
+    @Test func aVersionsLaterPreferenceReachesTheMacAndStaysInTheBundle() async throws {
+        let store = VersionedStore()
+        let client = try Client(sharing: store, savesSettings: true)
+        defer { client.remove() }
+        let earlier = LampSharedPreferenceLedger.Field(value: .number(18), modifiedAt: 1_000)
+        try await store.seed(.init(preferences: .init(fields: ["reader.fontSize": earlier])))
+        _ = try await client.pass()
+        try #require(client.defaults.double(forKey: "reader.fontSize") == 18)
+        var version = LampSyncSettingsBundle()
+        try add([.preference], to: &version)
+        store.arrive(try version.encoded())
+
+        _ = try await client.pass()
+        #expect(client.defaults.double(forKey: "reader.fontSize") == 24)
+        #expect(client.lastResult?.preferences?.disputed == [])
+        let written = try await bundle(in: store)
+        #expect(written.versions.isEmpty)
+        #expect(written.bundle.preferences.fields["reader.fontSize"] == Self.fontSize)
+
+        _ = try await client.pass()
+        #expect(try await bundle(in: store) == written)
+    }
+
+    /// iCloud kept another device's copy as the current one, from before this
+    /// Mac's last write, and this Mac's as the version.
+    @Test func aMacWhoseOwnWriteIsTheVersionKeepsItsPreference() async throws {
+        let store = VersionedStore()
+        let client = try Client(sharing: store, savesSettings: true)
+        defer { client.remove() }
+        let path = LampSyncFolderLayout.bundlePath
+        client.defaults.set(18.0, forKey: "reader.fontSize")
+        _ = try await client.pass()
+        let older = try #require(store.body(at: path))
+        client.defaults.set(24.0, forKey: "reader.fontSize")
+        _ = try await client.pass()
+        let own = try await bundle(in: store)
+        try #require(own.bundle.preferences.fields["reader.fontSize"]?.value == .number(24))
+        store.arrive(try #require(store.body(at: path)))
+        _ = try await store.write(older, to: path, condition: .unconditional)
+
+        for _ in 0..<2 {
+            _ = try await client.pass()
+            #expect(client.defaults.double(forKey: "reader.fontSize") == 24)
+            let written = try await bundle(in: store)
+            #expect(written.versions.isEmpty)
+            #expect(written.bundle.preferences == own.bundle.preferences)
+        }
+    }
+
+    private static let notes = "Notes/notes.lamp"
+
+    private func note(_ reference: Int, in library: LampLibrary, moduleID: String = LampPersonalModule.notes.id) async throws -> String? {
+        try await library.verseNotes(reference: reference, moduleID: moduleID).first?.content
+    }
+
+    private func deletingNote(_ reference: Int, at time: Int64) throws -> LampSyncSettingsBundle {
+        var ledger = LampPersonalDeletionLedger()
+        ledger.recordDeletion(
+            .note, LampLibrary.noteID(moduleID: LampPersonalModule.notes.id, reference: reference), at: time
+        )
+        return LampSyncSettingsBundle(personalDeletions: try ledger.encoded())
+    }
+
+    @Test(arguments: [false, true])
+    func aNoteAVersionDeletesGoesBeforeTheGather(macDefaults: Bool) async throws {
+        let store = VersionedStore()
+        let client = try Client(sharing: store, savesSettings: true)
+        defer { client.remove() }
+        let library = client.library
+        try await at(10_000) {
+            try await library.setPersonalVerseNote(reference: 1_001_001, content: "Deleted elsewhere")
+            try await library.setPersonalVerseNote(reference: 1_001_002, content: "Kept")
+            _ = try await client.pass(settings: settings(macDefaults))
+        }
+        try #require(store.body(at: Self.notes) != nil)
+        try await at(20_000) { try await library.setPersonalVerseNote(reference: 1_001_002, content: "Edited") }
+        store.arrive(try deletingNote(1_001_001, at: 30_000).encoded())
+
+        try await at(40_000) {
+            _ = try await client.pass(settings: settings(macDefaults), whileGathering: {
+                let held = try? await library.verseNotes().map(\.content)
+                #expect(held == ["Edited"])
+            })
+        }
+        #expect(client.lastOutcome?.uploaded == [Self.notes])
+        #expect(try await client.reading(Self.notes).verseNotes().map(\.content) == ["Edited"])
+        let written = try await bundle(in: store)
+        #expect(written.versions.isEmpty)
+        let key = LampLibrary.noteID(moduleID: LampPersonalModule.notes.id, reference: 1_001_001)
+        #expect(LampSyncBundleLedgers.personalDeletions(in: written.bundle)?.entry(.note, key)?.deletedAt == 30_000)
+    }
+
+    @Test(arguments: [false, true])
+    func aWritingAVersionSaysIsBackStays(macDefaults: Bool) async throws {
+        let store = VersionedStore()
+        let client = try Client(sharing: store, savesSettings: true)
+        defer { client.remove() }
+        let path = try await at(10_000) { try await client.holding(.writing).path }
+        var ledger = LampPersonalDeletionLedger()
+        ledger.recordDeletion(.devotional, "advent", at: 20_000)
+        let deletions = try ledger.encoded()
+        _ = try await LampSyncSettingsStore.update(in: store) { $0.personalDeletions = deletions }
+        ledger.recordPresence(.devotional, "advent", at: 30_000)
+        store.arrive(try LampSyncSettingsBundle(personalDeletions: ledger.encoded()).encoded())
+
+        for time in [40_000, 50_000] as [Int64] {
+            try await at(time) { _ = try await client.pass(settings: settings(macDefaults)) }
+            #expect(try await client.library.personalDevotionals().map(\.content) == ["A new writing."])
+            #expect(try await client.reading(path).personalDevotionals().map(\.content) == ["A new writing."])
+            let written = try await bundle(in: store)
+            #expect(written.versions.isEmpty)
+            let entry = LampSyncBundleLedgers.personalDeletions(in: written.bundle)?.entry(.devotional, "advent")
+            #expect(entry?.presentSince == 30_000 && entry?.deletedAt == 20_000)
+        }
+    }
+
+    private func saveDeck(_ id: String, in client: Client, at seconds: TimeInterval) throws {
+        let url = try LampPresentationDeckStore(rootURL: client.library.rootURL).save(LampPresentationDeck(
+            id: id, title: id, slides: [.init(layout: .title, blocks: [.init(kind: .title, text: id)])]
+        ))
+        try FileManager.default.setAttributes([.modificationDate: Date(timeIntervalSince1970: seconds)], ofItemAtPath: url.path)
+    }
+
+    private func decks(in client: Client) -> [String] {
+        let store = LampPresentationDeckStore(rootURL: client.library.rootURL)
+        return ["advent", "sunday"].filter { FileManager.default.fileExists(atPath: store.deckFileURL(for: $0).path) }
+    }
+
+    /// By a Mac that agreed on the deck, and by one that never had it, which
+    /// has only the bundle's word for the deletion.
+    @Test(arguments: [false, true])
+    func aDeckAVersionDeletesGoesAndOneSavedLaterStays(hadTheDecks: Bool) async throws {
+        let store = VersionedStore()
+        let first = try Client(sharing: store, savesSettings: true)
+        defer { first.remove() }
+        let other = try Client(sharing: store, savesSettings: true)
+        defer { other.remove() }
+        for deck in ["advent", "sunday"] { try saveDeck(deck, in: first, at: 1_000) }
+        try await at(1_500_000) { _ = try await first.pass() }
+        let deleted = Date(timeIntervalSince1970: 2_000)
+        try saveDeck("advent", in: first, at: 3_000)
+        if !hadTheDecks { try await at(3_500_000) { _ = try await first.pass() } }
+        store.arrive(try LampSyncSettingsBundle(deckDeletions: LampPresentationDeckDeletionLedger(
+            deletedAt: ["advent": deleted, "sunday": deleted]
+        ).encoded()).encoded())
+
+        let mac = hadTheDecks ? first : other
+        let sunday = try LampSyncFolderLayout.deckPath(deckID: "sunday")
+        for time in [4_000_000, 5_000_000] as [Int64] {
+            let broughtDown = try await at(time) { try await mac.pass() }
+            #expect(!broughtDown.contains(sunday))
+            #expect(decks(in: mac) == ["advent"])
+            #expect(store.body(at: sunday) == nil)
+            #expect(store.body(at: try LampSyncFolderLayout.deckPath(deckID: "advent")) != nil)
+            let written = try await bundle(in: store)
+            #expect(written.versions.isEmpty)
+            #expect(LampSyncBundleLedgers.deckDeletions(in: written.bundle)?.deletedAt["sunday"] == deleted)
+        }
+    }
+
+    @Test(arguments: [false, true])
+    func aVersionThatArrivesDuringThePassIsPreparedFromBeforeItIsResolved(macDefaults: Bool) async throws {
+        let store = VersionedStore()
+        let client = try Client(sharing: store, savesSettings: true)
+        defer { client.remove() }
+        let library = client.library
+        try await at(10_000) {
+            try await library.setPersonalVerseNote(reference: 1_001_001, content: "Deleted elsewhere")
+            try await library.setPersonalVerseNote(reference: 1_001_002, content: "Kept")
+            _ = try await client.pass(settings: settings(macDefaults))
+        }
+        try await at(15_000) { try await library.setPersonalVerseNote(reference: 1_001_002, content: "Edited") }
+        var version = try deletingNote(1_001_001, at: 20_000)
+        try add([.plan], to: &version)
+        let bytes = try version.encoded()
+        let part = Part()
+        try await at(30_000) {
+            _ = try await client.pass(settings: macDefaults ? .macDefaults : .client(part), whileGathering: { store.arrive(bytes) })
+        }
+        #expect(client.lastOutcome?.uploaded == [Self.notes])
+        #expect(part.received.map(\.versions) == (macDefaults ? [] : [[], [.init(bundle: version, revision: "late")]]))
+        let written = try await bundle(in: store)
+        #expect(written.versions.isEmpty)
+        expect([.plan], in: written.bundle, macDefaults: macDefaults)
+        #expect(try await library.verseNotes().map(\.content) == ["Edited"])
+        #expect(try await library.completedReadings().map(\.id) == (macDefaults ? ["daily_1_0_2026"] : []))
+
+        // The file went up before the deletion came, and follows it now.
+        try await at(40_000) { _ = try await client.pass(settings: settings(macDefaults)) }
+        #expect(try await client.reading(Self.notes).verseNotes().map(\.content) == ["Edited"])
+        #expect(try await library.verseNotes().map(\.content) == ["Edited"])
+    }
+
+    @Test(arguments: [false, true])
+    func aVersionThatGoesDuringThePassIsNotWaitedFor(macDefaults: Bool) async throws {
+        let store = VersionedStore()
+        let client = try Client(sharing: store, savesSettings: true)
+        defer { client.remove() }
+        try await store.seed(.init())
+        var version = LampSyncSettingsBundle()
+        try add([.plan, .personal, .member], to: &version)
+        store.arrive(try version.encoded())
+        let part = Part()
+        try await at(10_000) {
+            _ = try await client.pass(settings: macDefaults ? .macDefaults : .client(part), whileGathering: { store.disappear() })
+        }
+        #expect(part.received.map(\.versions) == (macDefaults ? [] : [[.init(bundle: version, revision: "late")], []]))
+        // To prepare and to write, twice over.
+        #expect(store.downloads(of: LampSyncFolderLayout.bundlePath) == 4)
+        let written = try await bundle(in: store)
+        // This library took the deletion in, and the file list is not its own.
+        expect([.personal], in: written.bundle, macDefaults: macDefaults)
+        #expect(written.bundle.manifest.entry(at: "Notes/theirs.lamp") == nil)
+    }
+
+    @Test(arguments: [false, true], ["not a bundle", #"{"formatVersion":5,"bundle":{}}"#])
+    func aVersionThatCannotBeReadStopsThePassBeforeAnythingChanges(macDefaults: Bool, body: String) async throws {
+        let store = VersionedStore()
+        let client = try Client(sharing: store, savesSettings: true)
+        defer { client.remove() }
+        try await at(10_000) {
+            try await client.library.setPersonalVerseNote(reference: 1_001_001, content: "Mine")
+            _ = try await client.pass(settings: settings(macDefaults))
+        }
+        let before = try #require(store.body(at: LampSyncFolderLayout.bundlePath))
+        let ledger = try await client.library.personalDeletionLedger()
+        store.arrive(try deletingNote(1_001_001, at: 20_000).encoded(), revision: "a")
+        store.arrive(try LampZlib.compress(Data(body.utf8)), revision: "b")
+        let part = Part()
+        await #expect(throws: LampSyncSettingsStore.StoreError.unreadableVersion("b")) {
+            try await at(30_000) { _ = try await client.pass(settings: macDefaults ? .macDefaults : .client(part)) }
+        }
+        #expect(part.received.isEmpty && part.commits.isEmpty)
+        #expect(store.body(at: LampSyncFolderLayout.bundlePath) == before)
+        #expect(store.versionRevisions == ["a", "b"])
+        #expect(try await client.library.personalDeletionLedger() == ledger)
+        #expect(try await note(1_001_001, in: client.library) == "Mine")
+    }
+
+    /// Files are planned from the current copy, so a file a version deletes
+    /// goes on the pass after. One edited here stays a member.
+    @Test(arguments: [false, true], [false, true])
+    func aFileAVersionDeletesWaitsForTheNextPass(macDefaults: Bool, edited: Bool) async throws {
+        let store = VersionedStore()
+        let client = try Client(sharing: store, savesSettings: true)
+        defer { client.remove() }
+        let library = client.library
+        let path = SyncModuleFixture.study.path
+        try await at(10_000) {
+            try await library.createEditableModule(kind: .notes, name: "Study", id: "study", renamedAt: 10_000)
+            try await library.setPersonalVerseNote(reference: 1_001_001, moduleID: "study", content: "First")
+            _ = try await client.pass(settings: settings(macDefaults))
+        }
+        let sent = try #require(store.body(at: path))
+        let manifest = try await bundle(in: store).bundle.manifest
+        let revision = try #require(manifest.entry(at: path)?.revision)
+        store.arrive(try LampSyncSettingsBundle(manifest: manifest.removing(path, at: 20_000, revision: revision)).encoded())
+        if edited {
+            try await at(30_000) {
+                try await library.setPersonalVerseNote(reference: 1_001_001, moduleID: "study", content: "Edited")
+            }
+        }
+
+        try await at(40_000) { _ = try await client.pass(settings: settings(macDefaults)) }
+        var written = try await bundle(in: store)
+        #expect(written.versions.isEmpty)
+        #expect(written.bundle.manifest.entry(at: path)?.deletedAt == 20_000)
+        #expect(written.bundle.manifest.entry(at: path)?.isMember == edited)
+        #expect(client.lastOutcome?.uploaded == (edited ? [path] : []))
+        #expect(client.lastOutcome?.deletedLocally == [] && client.lastOutcome?.reaped == [])
+        #expect((store.body(at: path) == sent) != edited)
+        #expect(try await note(1_001_001, in: library, moduleID: "study") == (edited ? "Edited" : "First"))
+
+        try await at(50_000) { _ = try await client.pass(settings: settings(macDefaults)) }
+        written = try await bundle(in: store)
+        #expect(written.bundle.manifest.entry(at: path)?.isMember == edited)
+        #expect(client.lastOutcome?.reaped == (edited ? [] : [path]))
+        #expect(try await note(1_001_001, in: library, moduleID: "study") == (edited ? "Edited" : nil))
+        if edited {
+            #expect(try await note(1_001_001, in: client.reading(path), moduleID: "study") == "Edited")
+        } else {
+            #expect(store.body(at: path) == nil)
+        }
+    }
+
+    /// The gather reads the same file list as the plan, and says what it saw.
+    @Test func theGatherReadsTheCurrentCopysFileListAlone() async throws {
+        let store = VersionedStore()
+        let client = try Client(sharing: store, savesSettings: true)
+        defer { client.remove() }
+        try await store.seed(.init())
+        var version = LampSyncSettingsBundle()
+        try add([.member, .tombstone], to: &version)
+        store.arrive(try version.encoded())
+        var observations: [LampSyncLibraryPass.Observation] = []
+        let pass = LampSyncLibraryPass(
+            library: client.library, store: store, source: client.source, preferenceSource: client.source,
+            workspace: client.root, defaults: client.defaults, defaultsDomain: client.suiteName,
+            deviceName: "Test device", syncsWorkspaceFiles: false, openWritings: { [] }, settings: .client(Part()),
+            observe: { observations.append($0) }
+        )
+        try await at(10_000) { _ = try await pass.run() }
+        try #require(observations.count == 2)
+        #expect(observations[0].members.isEmpty && observations[0].deleted.isEmpty)
+        #expect(observations[1].members.contains("Notes/theirs.lamp"))
+        #expect(observations[1].deleted == ["Notes/gone.lamp"])
+    }
+
     @Test func aRemovedVersionPreparesThePartAgain() async throws {
         let store = VersionedStore()
         let client = try Client(sharing: store, savesSettings: true)
@@ -510,6 +959,7 @@ struct LampSyncLibraryPassSettingsTests {
             versionLock.withLock { conflicts[revision] = data }
         }
         func disappear() { versionLock.withLock { conflicts.removeAll() } }
+        var versionRevisions: [String] { versionLock.withLock { conflicts.keys.sorted() } }
 
         func hasVersions(path: String) async throws -> Bool {
             versionLock.withLock { !conflicts.isEmpty }

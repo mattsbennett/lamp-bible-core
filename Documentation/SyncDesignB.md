@@ -401,6 +401,13 @@ public protocol LampSyncVersionedStore: LampSyncRemoteStore {
   ledger never stops it, as it never stops a pass: of two personal,
   plan-progress or book-reading ledgers the readable one stands, and an
   unreadable deck ledger leaves this copy's.
+- A pass prepares from the current copy with its versions merged in, by the
+  same merge and in the same order as the update, and the update goes ahead
+  only where its own result is equal (`foldVersions`, `preparationStands`). So
+  a deletion a version records is carried out here before the gather. Files
+  are planned from the current copy's manifest alone: a listing takes its
+  revisions from it, and a version can name one whose bytes haven't come down
+  yet. What a version says of the file list counts from the next pass.
 - Each app merges its own settings from `Snapshot.versions` before the write,
   **without a base**: after a lost write, a device has recorded its own write
   as the base, which the current copy never saw, so a three-way merge undoes

@@ -491,6 +491,14 @@ write as its base. So the shared preferences carry a time per field, raised
 past the field it replaced, and the later edit survives the join either way
 (`aLaterEditSurvivesEitherWay`, `aSetFieldBeatsWhatItReplaced`).
 
+A pass prepares from the current copy with its versions merged
+(`foldVersions`), so the update finds its preparation standing unless the
+copies changed meanwhile (`preparationStands`, `aPreparationFromTheFoldStands`).
+Prepared from the current copy alone, a pass would never finish beside a
+version that adds something (`theCurrentCopyAloneNeverStands`). The model
+doesn't cover what both merges leave out: shared preferences where a client
+part joins them, and deck deletions with decks off.
+
 iCloud offers no server-side precondition, so a later device upload can
 supersede a locally checked write (`stableICloudReadDoesNotProtectLaterWrite`).
 Every iCloud write goes through `LampSyncDirectoryStore`'s coordinated check;

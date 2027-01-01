@@ -8137,6 +8137,27 @@ theorem versionsFoldInAnyOrder (a b c : BundleCopy) :
   · rw [mergeManifestEntry_assoc, mergeManifestEntry_comm b.entry, ← mergeManifestEntry_assoc]
   · rw [laterStamp_assoc, laterStamp_comm b.preference, ← laterStamp_assoc]
 
+-- The current copy with each of its versions merged in, in the order the
+-- store lists them: what a pass prepares from, and what the update changes.
+def foldVersions (current : BundleCopy) (versions : List BundleCopy) : BundleCopy :=
+  versions.foldl mergeVersion current
+
+-- Whether what a pass prepared from is what the update merged. If it isn't,
+-- the pass prepares again.
+def preparationStands (prepared merged : BundleCopy) : Bool := prepared == merged
+
+-- With the same copies there, the first comparison passes.
+theorem aPreparationFromTheFoldStands (current : BundleCopy) (versions : List BundleCopy) :
+    preparationStands (foldVersions current versions) (foldVersions current versions) = true := by
+  simp [preparationStands]
+
+-- Prepared from the current copy alone, a pass would never finish beside a
+-- version that adds something, however often it prepared.
+theorem theCurrentCopyAloneNeverStands (current version : BundleCopy)
+    (h : mergeVersion current version ≠ current) :
+    preparationStands current (foldVersions current [version]) = false := by
+  simpa [preparationStands, foldVersions] using Ne.symm h
+
 /-! ### A write the server took
 
 A server can take a write and still answer the next reads with what it held

@@ -63,4 +63,51 @@ struct LampSyncSettingsBundleMergeTests {
         try current.merge(version: LampSyncSettingsBundle(deckDeletions: try mine.encoded()))
         #expect(current.deckDeletions == (try newer.encoded()))
     }
+
+    /// A pass merges the versions once to prepare and once to write, from
+    /// copies decoded apart, and writes only where the two are equal.
+    @Test func mergingTheSameVersionsAgainGivesAnEqualBundle() throws {
+        func copy(_ device: String, at time: Int64) throws -> Data {
+            var personal = LampPersonalDeletionLedger(), decks = LampPresentationDeckDeletionLedger()
+            var plans = LampSyncPlanProgress(), reading = LampSyncBookReading()
+            var manifest = LampSyncLibraryManifest()
+            // Enough of each that an order left to chance would show.
+            for name in (0..<30).flatMap({ ["both-\($0)", "\(device)-\($0)"] }) {
+                personal.recordDeletion(.note, name, at: time)
+                decks.record(name, at: Date(timeIntervalSince1970: Double(time)))
+                plans.recordCompletion(name, at: time)
+                reading.record(.init(sectionID: device, blockIndex: 1, at: time), for: name)
+                reading.recordBookmark(name, in: "book", at: time)
+                manifest = try manifest.recordingWrite("Notes/\(name).lamp", revision: device, replacing: nil, at: time)
+            }
+            return try LampSyncSettingsBundle(
+                preferences: .init(fields: ["reader.fontSize": .init(value: .number(Double(time)), modifiedAt: time)]),
+                personalDeletions: personal.encoded(), deckDeletions: decks.encoded(),
+                planProgress: plans.encoded(), bookReading: reading.encoded(), manifest: manifest
+            ).encoded()
+        }
+        let copies = try [copy("current", at: 10), copy("a", at: 20), copy("b", at: 30)]
+        func merged() throws -> LampSyncSettingsBundle {
+            let decoded = try copies.map { try LampSyncSettingsBundle.decode($0) }
+            var bundle = decoded[0]
+            for version in decoded.dropFirst() { try bundle.merge(version: version) }
+            return bundle
+        }
+        let first = try merged(), second = try merged()
+        #expect(first.personalDeletions == second.personalDeletions)
+        #expect(first.deckDeletions == second.deckDeletions)
+        #expect(first.planProgress == second.planProgress)
+        #expect(first.bookReading == second.bookReading)
+        #expect(first.preferences == second.preferences)
+        #expect(first.manifest == second.manifest)
+        #expect(first == second)
+
+        #expect(LampSyncBundleLedgers.personalDeletions(in: first)?.entries(of: .note).count == 120)
+        #expect(LampSyncBundleLedgers.personalDeletions(in: first)?.entry(.note, "both-0")?.deletedAt == 30)
+        #expect(LampSyncBundleLedgers.deckDeletions(in: first)?.deletedAt.count == 120)
+        #expect(LampSyncBundleLedgers.planProgress(in: first)?.completedReadings.count == 120)
+        #expect(LampSyncBundleLedgers.bookReading(in: first)?.positions["both-0"]?.sectionID == "b")
+        #expect(first.preferences.fields["reader.fontSize"]?.value == .number(30))
+        #expect(first.manifest.members.count == 120)
+    }
 }

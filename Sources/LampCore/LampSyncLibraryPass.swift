@@ -200,10 +200,11 @@ public struct LampSyncLibraryPass {
     ///
     /// Three things the pass does that a part must allow for:
     /// - It blanks each conflict version's shared preferences before merging
-    ///   the versions into the bundle, so the part must join preferences from
-    ///   `snapshot.versions` itself; merging only against the current copy
-    ///   would resolve away another device's change that iCloud kept as a
-    ///   version.
+    ///   the versions into the bundle, and hands the part the current copy and
+    ///   its versions apart, as they were read. So the part must join
+    ///   preferences from `snapshot.versions` itself; merging only against the
+    ///   current copy would resolve away another device's change that iCloud
+    ///   kept as a version.
     /// - It calls `contribute` off the main actor, inside the store's update,
     ///   while `receive` and `committed` run on it. A part that's a
     ///   `@MainActor` type must not read main-actor state in `contribute`
@@ -467,6 +468,30 @@ public struct LampSyncLibraryPass {
         return (agreed || met ? rooted.requiringRoot() : try rooted.makingRoot()) as! Store
     }
 
+    /// Merges a version of the bundle into it, for preparation and for the
+    /// update alike: the update's result has to equal what was prepared from.
+    ///
+    /// With decks off the version's deck deletions go to `deckDeletions`
+    /// instead, and the bundle keeps its own deck ledger as it is, byte for
+    /// byte. The update joins them once its result has been compared.
+    ///
+    /// With `clientJoinsPreferences` the version's shared preferences are left
+    /// out, for the client part to join.
+    /// (`Verification/SyncMerge.lean`: `foldVersions`.)
+    nonisolated static func merge(
+        _ version: LampSyncSettingsBundle, into bundle: inout LampSyncSettingsBundle,
+        syncsDecks: Bool, clientJoinsPreferences: Bool,
+        deferring deckDeletions: inout LampPresentationDeckDeletionLedger
+    ) throws {
+        var other = version
+        if !syncsDecks, let incoming = LampSyncBundleLedgers.deckDeletions(in: other) {
+            deckDeletions.merge(incoming)
+            other.deckDeletions = nil
+        }
+        if clientJoinsPreferences { other.preferences = .init() }
+        try bundle.merge(version: other)
+    }
+
     public func run() async throws -> Result {
         // Nothing done for a caller who has already let go, not even the
         // settings journal's replay.
@@ -481,9 +506,11 @@ public struct LampSyncLibraryPass {
         try await library.beganPass(at: source, account: workspaceAccount)
         let macSettings: LampSyncBundleSettings?
         let libraryOwnsPlans: Bool
+        let clientJoinsPreferences: Bool
         switch settings {
         case .macDefaults:
             libraryOwnsPlans = true
+            clientJoinsPreferences = false
             #if !canImport(Darwin)
             // Apple reads the whole of the defaults without one; elsewhere there
             // is nothing to read without a name, and a settings read stops.
@@ -500,6 +527,7 @@ public struct LampSyncLibraryPass {
             )
         case .client:
             libraryOwnsPlans = false
+            clientJoinsPreferences = true
             macSettings = nil
         }
         // Before the server is touched, and before another device's deletions
@@ -638,10 +666,12 @@ public struct LampSyncLibraryPass {
             agreedDigest: { agreedAtStart.record($0, in: source)?.uploadedDigest }
         )
 
-        // What `receiving` prepared against. A contribution is computed from
-        // the bundle as read — the preference merge in particular — so
-        // applying it to a newer one would publish a decision made about
+        // What `receiving` prepared against: the current copy with its
+        // versions merged in, as the update merges them. A contribution is
+        // computed from it — the preference merge in particular — so applying
+        // it to any other bundle would publish a decision made about
         // something else, and quietly drop whatever the other device wrote.
+        // (`Verification/SyncMerge.lean`: `preparationStands`.)
         var preparedFrom: LampSyncSettingsBundle?
         // A version may change only settings the client merges itself,
         // leaving the bundle compared below unchanged.
@@ -865,33 +895,36 @@ public struct LampSyncLibraryPass {
             },
             records: &records,
             mergingVersion: { bundle, version in
-                var other = version.bundle
-                // With decks off, preparation never applies the bundle's deck
-                // ledger. Join these deletions after the check below, or the
-                // same version would invalidate every preparation.
-                if !syncsDecks, let incoming = LampSyncBundleLedgers.deckDeletions(in: other) {
-                    versionDeckDeletions.merge(incoming)
-                    other.deckDeletions = nil
-                }
-                // Leave shared preferences to the client part.
-                if case .client = settings {
-                    resolvingVersions.insert(version.revision)
-                    other.preferences = .init()
-                }
-                try bundle.merge(version: other)
+                if clientJoinsPreferences { resolvingVersions.insert(version.revision) }
+                try Self.merge(
+                    version.bundle, into: &bundle, syncsDecks: syncsDecks,
+                    clientJoinsPreferences: clientJoinsPreferences, deferring: &versionDeckDeletions
+                )
             },
             plannedKinds: syncs,
             confirmByReading: confirmByReading,
             patience: patience,
             receiving: { snapshot in
-                let bundle = snapshot.bundle
                 if case .client(let part) = settings {
                     try await part.receive(snapshot)
                     // Told to stop as it prepared, it takes in no deletion.
                     try Task.checkCancellation()
                     receivedVersions = Set(snapshot.versions.map(\.revision))
                 }
-                manifest = bundle.manifest
+                // With decks off, the deletions left out here play no part in
+                // preparation. The update joins them.
+                var leftToTheUpdate = LampPresentationDeckDeletionLedger()
+                var bundle = snapshot.bundle
+                for version in snapshot.versions {
+                    try Self.merge(
+                        version.bundle, into: &bundle, syncsDecks: syncsDecks,
+                        clientJoinsPreferences: clientJoinsPreferences, deferring: &leftToTheUpdate
+                    )
+                }
+                // The current copy's alone, as the file plan's is. A folder
+                // listing takes its revisions from it, and a version can name
+                // one whose bytes haven't come down yet.
+                manifest = snapshot.bundle.manifest
                 // Another can say that a writing is back, and none is asked
                 // here before a deleted one's folder goes.
                 hasOtherVersions = !snapshot.versions.isEmpty
