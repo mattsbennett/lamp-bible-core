@@ -48,12 +48,15 @@ same agent would make another.
 - A deletion made here is sent for a path only when the server's copy there is
   the one this device last had, or states the deleted deck's ID, or states no ID
   at the deck's own path. That can cost one download. The copy this device last
-  had is left where it is known to be another deck's: its ID is kept with this
-  device's record of it, so nothing is read. A damaged file here that was saved
-  after the deletion holds it off.
+  had is left where the library names it and it is known to be another deck's:
+  its ID is kept with this device's record of it, so nothing is read. A damaged
+  file here that was saved after the deletion holds it off.
 - Of two decks given one file name, a deletion of one can still take the other's
   file from the server: where a read answers with an older copy than the one
-  listed, or where another device replaces the file as the deletion is sent.
+  listed, where another device replaces the file as the deletion is sent, or
+  where the file was sent and the library never came to name it. And a deletion
+  can be left undone where a server gives a file without its revision and later
+  goes back to the copy before it.
 - A deck the server has under both spellings isn't synced, and the person is
   told. Either copy can hold words the other lacks. Exporting the newest
   version, deleting the deck, syncing and importing it again leaves one, and

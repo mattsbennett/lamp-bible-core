@@ -1,5 +1,6 @@
 import Foundation
 import LampModuleKit
+import LampTestSupport
 import Testing
 @testable import LampCore
 
@@ -415,6 +416,7 @@ struct LampSyncDeckFilePassTests {
     private final class ExactServer: LampSyncLibraryPassInstallChecksTests.MemoryStore, @unchecked Sendable {
         var refusesReads = false
         var refusesWrites = false
+        var losesAnswers = false
 
         private func holds(_ path: String) -> Bool { paths.contains { LampExactID.same($0, path) } }
         private func isDeck(_ path: String) -> Bool { LampSyncFolderLayout.kind(of: path) == .deck }
@@ -426,7 +428,9 @@ struct LampSyncDeckFilePassTests {
 
         override func write(fileAt url: URL, to path: String, condition: LampSyncWriteCondition) async throws -> String? {
             if refusesWrites, isDeck(path) { throw URLError(.timedOut) }
-            return try await super.write(fileAt: url, to: path, condition: condition)
+            let revision = try await super.write(fileAt: url, to: path, condition: condition)
+            if losesAnswers, isDeck(path) { throw URLError(.networkConnectionLost) }
+            return revision
         }
 
         override func delete(path: String, condition: LampSyncWriteCondition) async throws {
@@ -540,6 +544,92 @@ struct LampSyncDeckFilePassTests {
         )
         _ = try await mac.pass()
         #expect(mac.store.body(at: shared) == nil)
+    }
+
+    /// The server took the deck's file over the one agreed on, and its answer
+    /// was lost, so the record speaks for neither.
+    @Test func aDeckSentWithNoAnswerIsDeletedOverTheOneAgreedOn() async throws {
+        let server = ExactServer(), mac = try Client(sharing: server)
+        defer { mac.remove() }
+        try save(deck("a/b", title: "Agreed"), in: mac, at: 1_000)
+        _ = try await mac.pass()
+        try FileManager.default.removeItem(at: store(mac).deckFileURL(for: "a/b"))
+        try save(deck("a_b", title: "Sent"), in: mac, at: 2_000)
+        server.losesAnswers = true
+        _ = try await mac.pass()
+        server.losesAnswers = false
+        let kept = try #require(record(shared, of: mac))
+        try #require(kept.statedDeck == "a/b" && kept.unanswered?.count == 1)
+        try #require(LampPresentationDeckSync.statedID(in: server.body(at: shared) ?? Data()) == "a_b")
+        try delete("a_b", in: mac, at: 4_000_000_000)
+        _ = try await mac.pass()
+        #expect(server.body(at: shared) == nil)
+        #expect(try store(mac).decks().isEmpty)
+    }
+
+    /// Two accounts at one address, each with a deck of its own at one path,
+    /// whose copies have one revision. The second's first pass begins with
+    /// the first's records, and once it ends they say so.
+    @Test(arguments: [true, false]) func anotherAccountsRecordHoldsNoDeletionBack(firstPass: Bool) async throws {
+        let mac = try Client(sharing: ExactServer())
+        defer { mac.remove() }
+        let other = try Client(sharing: ExactServer())
+        defer { other.remove() }
+        try save(deck("a/b", title: "Theirs"), in: mac, at: 1_000)
+        _ = try await mac.pass(account: "user:x")
+        try save(deck("a_b", title: "Ours"), in: other, at: 1_000)
+        _ = try await other.pass(account: "user:y")
+        try await LampSyncSettingsStore.update(in: other.store) { bundle in
+            try bundle.mergeDeckDeletions(.init(deletedAt: ["a_b": Date(timeIntervalSince1970: 4_000_000_000)]))
+        }
+        try FileManager.default.removeItem(at: store(mac).deckFileURL(for: "a/b"))
+        var records = LampSyncFileRecords.load(fromLibraryAt: mac.library.rootURL)
+        try #require(records.record(shared, in: mac.source)?.statedDeck == "a/b")
+        let there = try await manifest(other.store).entry(at: shared)?.revision
+        try #require(there != nil && records.record(shared, in: mac.source)?.effectiveRevision == there)
+        #expect(records.sources[mac.source]?.account == "user:x")
+        if !firstPass {
+            records.sources[mac.source]?.account = "user:y"
+            records.sources[mac.source]?.filesOfAnother = [shared]
+            try records.save(toLibraryAt: mac.library.rootURL)
+        }
+        _ = try await mac.pass(account: "user:y", itsStore: other.store)
+        #expect(other.store.body(at: shared) == nil)
+    }
+
+    /// A folder has no account, and its record speaks for it all the same.
+    @Test func aDeletionLeavesAnotherDeckAgreedOnInAFolder() async throws {
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("lamp-deck-folder-\(UUID().uuidString)", isDirectory: true)
+        let folder = root.appendingPathComponent("Sync", isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let defaults = TemporaryDefaults("LampSyncDeckFilePassTests.")
+        defer { defaults.remove() }
+        let library = LampLibrary(rootURL: root.appendingPathComponent("Library", isDirectory: true))
+        let source = LampSyncFileRecords.folderSource(folder)
+        func pass() async throws {
+            _ = try await LampSyncLibraryPass(
+                library: library, store: LampSyncDirectoryStore(root: folder), source: source, preferenceSource: source,
+                workspace: root.appendingPathComponent("pass-\(UUID().uuidString)", isDirectory: true),
+                defaults: defaults.defaults, defaultsDomain: defaults.name, deviceName: "Test device",
+                syncsWorkspaceFiles: false, openWritings: { [] }
+            ).run()
+        }
+        let file = try LampPresentationDeckStore(rootURL: library.rootURL).save(deck("a/b", title: "Kept"))
+        try date(file, at: 1_000)
+        try await pass()
+        let records = LampSyncFileRecords.load(fromLibraryAt: library.rootURL)
+        try #require(records.record(shared, in: source)?.statedDeck == "a/b")
+        try #require(records.sources[source]?.account == nil)
+        let there = try Data(contentsOf: folder.appendingPathComponent(shared))
+        try FileManager.default.removeItem(at: file)
+        try LampPresentationDeckSync.recordDeletion(
+            of: "a_b", in: library.rootURL, at: Date(timeIntervalSince1970: 4_000_000_000)
+        )
+        for _ in 0..<2 { try await pass() }
+        #expect((try? Data(contentsOf: folder.appendingPathComponent(shared))) == there)
+        #expect(LampPresentationDeckSync.statedID(at: file) == "a/b")
     }
 
     /// Noted once, for a deck agreed on before, and then left alone.

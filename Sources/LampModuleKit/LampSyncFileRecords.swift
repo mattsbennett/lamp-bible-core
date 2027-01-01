@@ -133,10 +133,12 @@ public struct LampSyncFileRecords: Codable, Equatable, Sendable {
         }
 
         /// One only sent, with no answer, is no more agreed on than it was.
+        /// Nor is one whose deck was noted or forgotten.
         fileprivate mutating func keepUntouched(since start: Source?) {
             func settled(_ record: Record?) -> Record? {
                 var record = record
                 record?.unanswered = nil
+                record?.statedDeck = nil
                 return record
             }
             let left = (filesOfAnother ?? []).filter { path in
@@ -157,6 +159,17 @@ public struct LampSyncFileRecords: Codable, Equatable, Sendable {
 
     public func record(_ path: String, in source: String) -> Record? {
         sources[source]?.files[path]
+    }
+
+    /// Which deck the server's copy of `revision` at `path` states, where the
+    /// record certainly speaks for it. Nil where it is kept under another
+    /// spelling, can be another account's, is of another copy, or where
+    /// something sent since got no answer and can be there instead.
+    package func deckStated(at path: String, revision: String?, in source: String) -> String? {
+        guard let revision, let kept = sources[source], kept.speaks(for: path), let record = kept.files[path],
+              record.unanswered?.isEmpty != false,
+              LampSyncConditionalWrite.namesSameRevision(record.effectiveRevision, revision) else { return nil }
+        return record.statedDeck
     }
 
     /// String lookup can find a canonical twin. Check the stored path too.

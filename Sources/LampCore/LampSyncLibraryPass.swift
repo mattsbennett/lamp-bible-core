@@ -2283,10 +2283,12 @@ public struct LampSyncLibraryPass {
                 where !result.gathered.isWithheld(path) && result.gathered.refused[path] == nil {
                     // The copy agreed on with the server, lost here since, and
                     // known to be another deck's. It is planned as any file is.
+                    // Asked of the member's own path, whose accents can be
+                    // written another way than the deleted deck's. Until this
+                    // account's first pass ends, the records can be another's.
                     if decks.ids[path] == nil, let member = manifest.entry(at: path), member.isMember,
-                       let record = agreed.record(path, in: source), let stated = record.statedDeck,
-                       LampSyncConditionalWrite.namesSameRevision(record.effectiveRevision, member.revision),
-                       !LampExactID.same(stated, deckID) { continue }
+                       let stated = agreed.deckStated(at: member.path, revision: member.revision, in: source),
+                       agreed.speak(for: member.path, at: here), !LampExactID.same(stated, deckID) { continue }
                     if let here = decks.ids[path] {
                         guard LampExactID.same(here, deckID) else { continue }
                     } else if let member = manifest.entry(at: path), member.isMember,

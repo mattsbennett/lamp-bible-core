@@ -51,6 +51,47 @@ struct LampSyncFileRecordsTests {
         #expect(after { $0.recordInstall(path, in: source, revision: "1") } == nil)
     }
 
+    /// Anything less than certain is no answer.
+    @Test func aStatedDeckIsAnsweredOnlyOfTheServersOwnCopy() {
+        let source = "webdav:one", path = "Workspaces/Presentations/Caf\u{e9}.lampdeck"
+        var agreed = LampSyncFileRecords()
+        agreed.recordUpload(path, in: source, digest: "a", revision: "\"1\"")
+        #expect(agreed.deckStated(at: path, revision: "1", in: source) == nil)
+        agreed.noteDeck("a/b", statedAt: path, in: source, digest: "a")
+
+        func stated(at path: String = path, revision: String? = "1", _ change: (inout LampSyncFileRecords) -> Void = { _ in }) -> String? {
+            var records = agreed
+            change(&records)
+            return records.deckStated(at: path, revision: revision, in: source)
+        }
+        #expect(stated() == "a/b")
+        #expect(stated { $0.confirmRecorded([path: "\"1\""], in: source) } == "a/b")
+        #expect(stated(at: "Workspaces/Presentations/Cafe\u{301}.lampdeck") == nil)
+        #expect(stated(revision: "2") == nil)
+        #expect(stated(revision: nil) == nil)
+        #expect(stated(revision: nil) { $0.sources[source]?.files[path]?.pendingRevision = nil } == nil)
+        #expect(stated { $0.recordSending(path, in: source, digest: "b") } == nil)
+        #expect(stated { $0.sources[source]?.files[path]?.unanswered = [] } == "a/b")
+        #expect(stated { $0.sources[source]?.filesOfAnother = [path] } == nil)
+        #expect(stated { $0.sources[source]?.isBetweenAccounts = true } == nil)
+    }
+
+    /// Found in step at another account with no revision, the file is whose
+    /// it was, whether or not its deck was known.
+    @Test(arguments: [false, true]) func forgettingADeckExchangesNothing(known: Bool) {
+        let source = "webdav:one", path = "Workspaces/Presentations/a_b.lampdeck"
+        var records = LampSyncFileRecords()
+        _ = records.beginPass(in: source, as: "user:x")
+        records.recordInstall(path, in: source, revision: "1", digest: "a")
+        records.recordSending(path, in: source, digest: "b")
+        if known { records.noteDeck("a/b", statedAt: path, in: source, digest: "a") }
+        let start = records
+        _ = records.beginPass(in: source, as: "user:y")
+        records.recordUpload(path, in: source, digest: "a", revision: nil)
+        records.endPass(in: source, as: "user:y", since: start, manifest: .init(), listing: [path: "2"])
+        #expect(records.servers(holding: path).isEmpty)
+    }
+
     /// Unanswered uploads are told from what the server is known to have.
     @Test func anUnansweredUploadIsKeptUntilOneIsAnswered() throws {
         let source = "webdav:one", path = "Workspaces/Presentations/sunday.lampdeck"
