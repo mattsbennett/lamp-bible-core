@@ -298,7 +298,9 @@ another device. Joined, it says nothing, and the next client's
 (`aDroppedPartIsRestored`). Each app keeps its ledger in the same
 transaction as its plan tables, records a change stamped after the time it
 overrides (`stampSet`, `stampCleared`), seeds what it already holds with
-`recordHeld` (0 where it kept no time), and applies a joined ledger with
+`recordHeld` (0 where it kept no time, but 1 on the phone, as iPhone 2.0.1 and
+earlier record a plan that arrives at 0 as chosen then), and applies a joined
+ledger with
 `changes(toApplyTo:selected:)` (`planApply`), which takes nothing away
 without a clearing later than the app's own copy.
 
