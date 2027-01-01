@@ -1,0 +1,634 @@
+import Foundation
+@testable import LampModuleKit
+import Testing
+
+/// A folder iCloud fills file by file, whose bundle came before a file it
+/// names. Each device has a folder of its own, and the test carries files
+/// between them.
+struct LampSyncNamedCopyWaitTests {
+    private static let notes = "Notes/mine.lamp"
+    private static let hour: Int64 = 60 * 60 * 1_000, day = 24 * hour
+    private static let start: Int64 = 1_800_000_000_000
+
+    // MARK: - What is withheld
+
+    /// Edited here, over the older copy this device agreed on.
+    @Test func anEditWaitsForTheCopyTheManifestNames() async throws {
+        let world = try World()
+        defer { world.remove() }
+        let (here, there) = try await world.withALateCopy()
+        let named = try here.named()
+        for minute in 0..<3 as Range<Int64> {
+            let outcome = try await here.pass(at: Self.start + minute * 60_000)
+            #expect(outcome.awaitingNamedCopy == [Self.notes: Self.start])
+            #expect(outcome.changedDuringPass == [Self.notes])
+            #expect(outcome.uploaded.isEmpty && outcome.failures.isEmpty)
+            #expect(try here.named() == named)
+            #expect(here.inFolder() == "one" && here.held() == "mine one")
+        }
+
+        here.bring(from: there)
+        let outcome = try await here.pass(at: Self.start + Self.hour)
+        #expect(outcome.awaitingNamedCopy.isEmpty && outcome.uploaded == [Self.notes])
+        #expect(here.inFolder() == "mine one theirs")
+        #expect(here.waits == nil)
+    }
+
+    /// Nothing at the path yet, and this device has one of its own.
+    @Test func aFileOfItsOwnWaitsToo() async throws {
+        let world = try World()
+        defer { world.remove() }
+        let there = try world.device(), here = try world.device()
+        there.edit("theirs")
+        _ = try await there.pass(at: Self.start)
+        here.bringBundle(from: there)
+        here.edit("mine")
+        let outcome = try await here.pass(at: Self.start)
+        #expect(outcome.awaitingNamedCopy == [Self.notes: Self.start] && outcome.uploaded.isEmpty)
+        #expect(here.inFolder() == nil)
+        #expect(here.records.record(Self.notes, in: here.source) == nil)
+
+        here.bring(from: there)
+        _ = try await here.pass(at: Self.start + 1)
+        #expect(here.inFolder() == "mine theirs")
+    }
+
+    /// What iCloud was seen to give for a file it hadn't brought: the old
+    /// bytes, or no file and nothing in its place.
+    enum Late: CaseIterable { case oldBytes, noFile }
+
+    /// Neither is sent over, taken for the other device's deletion, or a
+    /// failure, whether or not there is something here to send.
+    @Test(arguments: Late.allCases, [true, false])
+    func aLateFileIsLeftAsItIs(_ late: Late, edited: Bool) async throws {
+        let world = try World()
+        defer { world.remove() }
+        let (here, there) = try await world.withALateCopy()
+        if late == .noFile { here.take() }
+        if !edited { here.edit("one") }
+        let named = try here.named(), held = here.held(), inFolder = here.inFolder()
+        try #require(inFolder == (late == .noFile ? nil : "one"))
+        for minute in 0..<3 as Range<Int64> {
+            let outcome = try await here.pass(at: Self.start + minute * 60_000)
+            #expect(outcome.awaitingNamedCopy == (edited ? [Self.notes: Self.start] : [:]))
+            #expect(outcome.failures.isEmpty && outcome.uploaded.isEmpty)
+            #expect(outcome.deletedLocally.isEmpty && outcome.tombstoned.isEmpty)
+            #expect(here.held() == held && here.inFolder() == inFolder)
+            #expect(try here.named() == named)
+            #expect(try here.bundle().manifest.entry(at: Self.notes)?.isMember == true)
+        }
+        here.bring(from: there)
+        let outcome = try await here.pass(at: Self.start + Self.hour)
+        #expect(outcome.failures.isEmpty && outcome.awaitingNamedCopy.isEmpty)
+        #expect(here.held() == (edited ? "mine one theirs" : "one theirs"))
+        #expect(here.inFolder() == here.held())
+    }
+
+    /// Neither the older copy agreed on nor the one named.
+    @Test func aThirdCopyIsNotSentOverEither() async throws {
+        let world = try World()
+        defer { world.remove() }
+        let (here, _) = try await world.withALateCopy()
+        here.put("one third")
+        let named = try here.named()
+        #expect(try await here.pass(at: Self.start).awaitingNamedCopy.keys.sorted() == [Self.notes])
+        #expect(here.inFolder() == "one third")
+        #expect(try here.named() == named)
+    }
+
+    /// The list that says a person removed a source waits, so the source's
+    /// deletion waits for the list.
+    @Test func aRemovedSourceWaitsForItsList() async throws {
+        let world = try World()
+        defer { world.remove() }
+        let folder = LampWritingWorkspaceLayout.directoryName(for: "w")
+        let list = LampWritingWorkspaceLayout.removedFilesPath(folder: folder)
+        let source = try LampWritingWorkspaceLayout.contextPath(folder: folder, relativePath: "source.txt")
+        let there = try world.device(), here = try world.device()
+        there.edit("source", at: source)
+        there.edit("list", at: list)
+        _ = try await there.pass(at: Self.start)
+        here.copyFolder(from: there)
+        for time in [Self.start, Self.start + 1] { _ = try await here.pass(at: time) }
+        try #require(here.held(source) == "source")
+        there.edit("list other", at: list)
+        _ = try await there.pass(at: Self.start + 2)
+        here.bringBundle(from: there)
+
+        here.edit("list removed", at: list)
+        here.edit(nil, at: source)
+        let outcome = try await here.pass(at: Self.start + 3, deleting: [source: Self.start + 3])
+        #expect(outcome.awaitingNamedCopy.keys.sorted() == [list])
+        #expect(outcome.deferred == [source])
+        #expect(try here.bundle().manifest.entry(at: source)?.isMember == true)
+    }
+
+    // MARK: - What isn't
+
+    /// The bundle still names what this device sent or took before its own
+    /// last write, which it couldn't name.
+    @Test(arguments: [false, true]) func aCopyThisDeviceHadIsNotWaitedFor(taken: Bool) async throws {
+        let world = try World()
+        defer { world.remove() }
+        let here = try await world.withAnUnnamedWrite(taken: taken)
+        for text in ["five four one two", "five four one six two"] {
+            here.edit(text)
+            here.store.refusesTheBundle = true
+            await #expect(throws: (any Error).self) { try await here.pass(at: Self.start) }
+            #expect(here.inFolder() == text)
+            here.store.refusesTheBundle = false
+        }
+        here.edit("one seven")
+        let outcome = try await here.pass(at: Self.start + 1)
+        #expect(outcome.awaitingNamedCopy.isEmpty && outcome.failures.isEmpty)
+        #expect(here.inFolder() == "one seven")
+        #expect(try here.named() == Self.revision("one seven"))
+    }
+
+    /// An older copy put back is taken in, which moves the record off the
+    /// named one. A later pass still knows that it was here.
+    @Test func aCopyHadBeforeAnOlderOneWasTakenIsNotWaitedFor() async throws {
+        let world = try World()
+        defer { world.remove() }
+        let here = try await world.withAnUnnamedWrite(taken: false)
+        here.put("one")
+        _ = try await here.pass(at: Self.start)
+        try #require(here.held() == "one")
+        try #require(here.records.record(Self.notes, in: here.source)?.has(here.named()!) == false)
+        here.edit("one seven")
+        let outcome = try await here.pass(at: Self.start + 1)
+        #expect(outcome.awaitingNamedCopy.isEmpty && outcome.uploaded == [Self.notes])
+        _ = try await here.pass(at: Self.start + 2)
+        #expect(here.waits == nil)
+    }
+
+    /// The named copy came, and the one here goes over it whole, as a module
+    /// picked here since does. No record says it was ever had.
+    @Test func aSendOverTheNamedCopyItselfIsNotWaitedFor() async throws {
+        let world = try World()
+        defer { world.remove() }
+        let (here, there) = try await world.withALateCopy()
+        _ = try await here.pass(at: Self.start)
+        here.bring(from: there)
+        let outcome = try await here.pass(at: Self.start + 1, preferringOwn: true)
+        #expect(outcome.awaitingNamedCopy.isEmpty && outcome.uploaded == [Self.notes])
+        #expect(here.inFolder() == "mine one")
+    }
+
+    /// A server has what its bundle names, and a wrapper that isn't a folder
+    /// kept by iCloud stands for one.
+    @Test func aServerIsNotWaitedFor() async throws {
+        let world = try World()
+        defer { world.remove() }
+        let (here, _) = try await world.withALateCopy()
+        here.isVersioned = false
+        let outcome = try await here.pass(at: Self.start)
+        #expect(outcome.awaitingNamedCopy.isEmpty && outcome.uploaded == [Self.notes])
+        #expect(here.waits == nil)
+    }
+
+    /// Named by a device that reaches the same folder through a server: no
+    /// copy here could ever show that revision.
+    @Test(arguments: ["\"5f3a-1\"", "W/\"12\"", "\"" + String(repeating: "Z", count: 64) + "\""])
+    func aServersOwnRevisionIsNotWaitedFor(revision: String) async throws {
+        let world = try World()
+        defer { world.remove() }
+        let (here, _) = try await world.withALateCopy()
+        try await here.name(Self.notes, revision)
+        let outcome = try await here.pass(at: Self.start)
+        #expect(outcome.awaitingNamedCopy.isEmpty && outcome.uploaded == [Self.notes])
+    }
+
+    /// A picture's bytes never change at its path.
+    @Test func aPictureIsNotWaitedFor() async throws {
+        let world = try World()
+        defer { world.remove() }
+        let here = try world.device()
+        let picture = "WritingMedia/writing/w/sun.png"
+        try await here.name(picture, Self.revision("sun"))
+        here.edit("sun", at: picture)
+        let outcome = try await here.pass(at: Self.start)
+        #expect(outcome.awaitingNamedCopy.isEmpty)
+        #expect(here.inFolder(picture) == "sun")
+    }
+
+    // MARK: - The wait
+
+    /// It ends by this device's clock, and a copy that never came is then
+    /// named no more.
+    @Test func aWaitEndsAfterADay() async throws {
+        let world = try World()
+        defer { world.remove() }
+        let (here, _) = try await world.withALateCopy()
+        for time in [Self.start, Self.start + Self.day - 1] {
+            #expect(try await here.pass(at: time).awaitingNamedCopy == [Self.notes: Self.start])
+        }
+        let outcome = try await here.pass(at: Self.start + Self.day)
+        #expect(outcome.awaitingNamedCopy.isEmpty && outcome.uploaded == [Self.notes])
+        #expect(try here.named() == here.inFolder().map(Self.revision))
+        _ = try await here.pass(at: Self.start + Self.day + 1)
+        #expect(here.waits == nil)
+    }
+
+    /// The send that follows can fail, and the clock be set back before the
+    /// next. The same copy isn't waited for twice.
+    @Test func aWaitThatEndedDoesNotStartAgain() async throws {
+        let world = try World()
+        defer { world.remove() }
+        let (here, _) = try await world.withALateCopy()
+        _ = try await here.pass(at: Self.start)
+        here.store.refusesWrites = true
+        let refused = try await here.pass(at: Self.start + Self.day)
+        try #require(refused.uploaded.isEmpty && refused.awaitingNamedCopy.isEmpty)
+        here.store.refusesWrites = false
+        #expect(try await here.pass(at: Self.start + 1).uploaded == [Self.notes])
+    }
+
+    /// Another copy named since is waited for from when it was.
+    @Test func aNewerNameStartsAWaitOfItsOwn() async throws {
+        let world = try World()
+        defer { world.remove() }
+        let (here, there) = try await world.withALateCopy()
+        _ = try await here.pass(at: Self.start)
+        there.edit("one theirs more")
+        _ = try await there.pass(at: Self.start + 1)
+        here.bringBundle(from: there)
+        let later = Self.start + Self.day + 1
+        #expect(try await here.pass(at: later).awaitingNamedCopy == [Self.notes: later])
+        #expect(here.inFolder() == "one")
+    }
+
+    /// Begun while the clock ran a year ahead.
+    @Test func aWaitDatedAheadEnds() async throws {
+        let world = try World()
+        defer { world.remove() }
+        let (here, _) = try await world.withALateCopy()
+        #expect(try await here.pass(at: Self.start + 365 * Self.day).awaitingNamedCopy.count == 1)
+        #expect(try await here.pass(at: Self.start).uploaded == [Self.notes])
+    }
+
+    /// A pass that stops at the bundle keeps the time it began to wait.
+    @Test func aPassThatThrowsKeepsTheWait() async throws {
+        let world = try World()
+        defer { world.remove() }
+        let (here, _) = try await world.withALateCopy()
+        here.edit("other", at: "Notes/other.lamp")
+        here.store.refusesTheBundle = true
+        await #expect(throws: (any Error).self) { try await here.pass(at: Self.start) }
+        here.store.refusesTheBundle = false
+        try #require(here.waits?[Self.notes]?.since == Self.start)
+        #expect(try await here.pass(at: Self.start + Self.hour).awaitingNamedCopy == [Self.notes: Self.start])
+    }
+
+    /// Nothing outlives the copy it waits for.
+    @Test(arguments: Gone.allCases) func aWaitGoesWithItsCopy(_ gone: Gone) async throws {
+        let world = try World()
+        defer { world.remove() }
+        let (here, there) = try await world.withALateCopy()
+        _ = try await here.pass(at: Self.start)
+        try #require(here.waits?.count == 1)
+        var deleting: [String: Int64] = [:]
+        switch gone {
+        case .deletedThere:
+            there.edit(nil)
+            _ = try await there.pass(at: Self.start + 1, deleting: [Self.notes: Self.start + 1])
+            here.bringBundle(from: there)
+        case .deletedHere:
+            here.edit(nil)
+            deleting = [Self.notes: Self.start + 2]
+        case .anotherAccount:
+            here.copyFolder(from: try world.device())
+        case .arrivedUnedited:
+            here.bring(from: there)
+            here.edit("one")
+        }
+        let outcome = try await here.pass(at: Self.start + 2, deleting: deleting)
+        #expect(outcome.awaitingNamedCopy.isEmpty)
+        // The older file there isn't the one the deletion is of, and stays.
+        if gone != .deletedHere { #expect(outcome.failures == []) }
+        _ = try await here.pass(at: Self.start + 3)
+        #expect(here.waits == nil)
+    }
+
+    enum Gone: CaseIterable { case deletedThere, deletedHere, arrivedUnedited, anotherAccount }
+
+    /// The edit taken back: nothing is sent, and the wait is still the one
+    /// that began, should there be something again.
+    @Test func anEditTakenBackLeavesTheWaitAsItWas() async throws {
+        let world = try World()
+        defer { world.remove() }
+        let (here, _) = try await world.withALateCopy()
+        _ = try await here.pass(at: Self.start)
+        here.edit("one")
+        #expect(try await here.pass(at: Self.start + 1).awaitingNamedCopy.isEmpty)
+        here.edit("mine one")
+        #expect(try await here.pass(at: Self.start + 2).awaitingNamedCopy == [Self.notes: Self.start])
+    }
+
+    /// Each folder's waits are its own.
+    @Test func anotherFolderStartsAfresh() async throws {
+        let world = try World()
+        defer { world.remove() }
+        let (here, _) = try await world.withALateCopy()
+        _ = try await here.pass(at: Self.start)
+        let first = here.source
+        here.source = "folder:another"
+        let later = Self.start + Self.day * 2
+        #expect(try await here.pass(at: later).awaitingNamedCopy == [Self.notes: later])
+        #expect(here.records.sources[first]?.namedCopies?[Self.notes]?.since == Self.start)
+    }
+
+    /// Each has the bundle that names the other's copy, and neither file goes
+    /// across. Both waits end, and once the files cross nothing is lost.
+    @Test func twoDevicesWaitingForEachOtherBothGoOn() async throws {
+        let world = try World()
+        defer { world.remove() }
+        let first = try world.device(), second = try world.device()
+        first.edit("one")
+        _ = try await first.pass(at: Self.start)
+        second.copyFolder(from: first)
+        for time in 1...2 as ClosedRange<Int64> { _ = try await second.pass(at: Self.start + time) }
+        try await first.name(Self.notes, Self.revision("one b"), at: Self.start + 10)
+        try await second.name(Self.notes, Self.revision("one a"), at: Self.start + 10)
+        first.edit("a one")
+        second.edit("b one")
+        for device in [first, second] {
+            #expect(try await device.pass(at: Self.start + 20).awaitingNamedCopy.count == 1)
+            #expect(try await device.pass(at: Self.start + 20 + Self.day).uploaded == [Self.notes])
+        }
+        second.copyFolder(from: first)
+        second.edit("b one three")
+        _ = try await second.pass(at: Self.start + 2 * Self.day)
+        #expect(second.inFolder() == "a b one three")
+    }
+
+    /// Withholding asks the folder nothing, and is no reason to wait for it:
+    /// the calls are those of a pass whose wait is over, less the send. Of the
+    /// file itself that is the one read its merge needs.
+    @Test func aWaitingPassAsksNothingMore() async throws {
+        let world = try World()
+        defer { world.remove() }
+        let (here, _) = try await world.withALateCopy()
+        here.store.calls = []
+        _ = try await here.pass(at: Self.start)
+        let waiting = here.store.calls
+        #expect(waiting.filter { $0.hasSuffix(Self.notes) } == ["read \(Self.notes)"])
+        here.records.sources[here.source]?.namedCopies?[Self.notes]?.since = nil
+        here.store.calls = []
+        _ = try await here.pass(at: Self.start + 1)
+        let sending = here.store.calls
+        #expect(sending.contains("write \(Self.notes)") && !waiting.contains("write \(Self.notes)"))
+        var left = sending
+        for call in waiting { if let index = left.firstIndex(of: call) { left.remove(at: index) } else { Issue.record("asked \(call)") } }
+    }
+
+    /// Nothing is asked about a file that isn't to go.
+    @Test func theLibraryIsNotAskedOfAFileThatWaits() async throws {
+        let world = try World()
+        defer { world.remove() }
+        let (here, _) = try await world.withALateCopy()
+        here.library.asked = []
+        _ = try await here.pass(at: Self.start)
+        #expect(here.library.asked.isEmpty)
+        here.edit("other", at: "Notes/other.lamp")
+        #expect(try await here.pass(at: Self.start + 1).uploaded == ["Notes/other.lamp"])
+        #expect(here.library.asked == [["Notes/other.lamp"]])
+    }
+
+    /// Kept in the records file, which a Lamp without waits reads as before.
+    @Test func theRecordsKeepAWait() async throws {
+        var records = LampSyncFileRecords()
+        records.recordUpload(Self.notes, in: "s", digest: "d", revision: nil)
+        let before = try JSONEncoder().encode(records)
+        #expect(!String(decoding: before, as: UTF8.self).contains("namedCopies"))
+        #expect(try JSONDecoder().decode(LampSyncFileRecords.self, from: before) == records)
+        records.sources["s"]?.namedCopies = [
+            Self.notes: .init(revision: Self.revision("b"), since: 5), "Notes/had.lamp": .init(revision: "\"c\"", since: nil)
+        ]
+        let after = try JSONEncoder().encode(records)
+        #expect(try JSONDecoder().decode(LampSyncFileRecords.self, from: after) == records)
+        #expect(records.formatVersion == 1)
+    }
+
+    // MARK: - Two devices
+
+    private static func digest(_ text: String) -> String { LampSyncContentRevision.digest(for: Data(text.utf8)) }
+    private static func revision(_ text: String) -> String { LampSyncDirectoryStore.revision(forDigest: digest(text)) }
+
+    private struct World {
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("lamp-named-copy-\(UUID().uuidString)", isDirectory: true)
+
+        init() throws { try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true) }
+        func remove() { try? FileManager.default.removeItem(at: root) }
+        func device() throws -> Device { try Device(root: root.appendingPathComponent(UUID().uuidString, isDirectory: true)) }
+
+        /// Two devices that agreed on "one". The other has sent "one theirs"
+        /// since, this one has "mine one", and only the bundle has come.
+        func withALateCopy() async throws -> (here: Device, there: Device) {
+            let there = try device(), here = try device()
+            let before = LampSyncNamedCopyWaitTests.start - 1_000
+            there.edit("one")
+            _ = try await there.pass(at: before)
+            here.copyFolder(from: there)
+            for time in 1...2 as ClosedRange<Int64> { _ = try await here.pass(at: before + time) }
+            there.copyFolder(from: here)
+            there.edit("one theirs")
+            _ = try await there.pass(at: before + 3)
+            here.bringBundle(from: there)
+            here.edit("mine one")
+            try #require(here.inFolder() == "one")
+            try #require(try here.named() == LampSyncNamedCopyWaitTests.revision("one theirs"))
+            return (here, there)
+        }
+
+        /// A device that agreed on "one two", sent or `taken`, and has sent
+        /// "four one two" since, which the bundle doesn't say.
+        func withAnUnnamedWrite(taken: Bool) async throws -> Device {
+            let there = try device(), here = try device()
+            let before = LampSyncNamedCopyWaitTests.start - 1_000
+            (taken ? there : here).edit("one two")
+            _ = try await (taken ? there : here).pass(at: before)
+            if taken { here.copyFolder(from: there) }
+            for time in 1...2 as ClosedRange<Int64> { _ = try await here.pass(at: before + time) }
+            here.edit("four one two")
+            here.store.refusesTheBundle = true
+            await #expect(throws: (any Error).self) { try await here.pass(at: before + 3) }
+            here.store.refusesTheBundle = false
+            try #require(here.inFolder() == "four one two")
+            try #require(try here.named() == LampSyncNamedCopyWaitTests.revision("one two"))
+            return here
+        }
+    }
+
+    private final class Device {
+        let folder: URL
+        let library: Library
+        let store: Store
+        var source: String
+        var isVersioned = true
+        var records = LampSyncFileRecords()
+        var waits: [String: LampSyncFileRecords.NamedCopy]? { records.sources[source]?.namedCopies }
+
+        init(root: URL) throws {
+            folder = root.appendingPathComponent("Folder", isDirectory: true)
+            library = Library(root: root.appendingPathComponent("Library", isDirectory: true))
+            for url in [folder, library.root] { try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true) }
+            store = Store(folder: LampSyncDirectoryStore(root: folder))
+            source = LampSyncFileRecords.folderSource(folder)
+        }
+
+        func held(_ path: String = notes) -> String? { library.files[path] }
+        func edit(_ text: String?, at path: String = notes) { library.files[path] = text }
+        func inFolder(_ path: String = notes) -> String? { Self.text(folder.appendingPathComponent(path)) }
+        func put(_ text: String, at path: String = notes) { Self.place(Data(text.utf8), at: folder.appendingPathComponent(path)) }
+        func take(_ path: String = notes) { try? FileManager.default.removeItem(at: folder.appendingPathComponent(path)) }
+        func bundle() throws -> LampSyncSettingsBundle {
+            try .decode(Data(contentsOf: folder.appendingPathComponent(LampSyncFolderLayout.bundlePath)))
+        }
+        func named(_ path: String = notes) throws -> String? { try bundle().manifest.entry(at: path)?.revision }
+
+        func bring(_ path: String = notes, from other: Device) {
+            guard let data = try? Data(contentsOf: other.folder.appendingPathComponent(path)) else { return }
+            Self.place(data, at: folder.appendingPathComponent(path))
+        }
+        func bringBundle(from other: Device) { bring(LampSyncFolderLayout.bundlePath, from: other) }
+        func copyFolder(from other: Device) {
+            try? FileManager.default.removeItem(at: folder)
+            try? FileManager.default.copyItem(at: other.folder, to: folder)
+        }
+
+        /// As another device's bundle would.
+        func name(_ path: String, _ revision: String, at time: Int64 = start - 1) async throws {
+            _ = try await LampSyncSettingsStore.update(in: LampSyncDirectoryStore(root: folder)) { bundle in
+                bundle.manifest = try bundle.manifest.recordingWrite(path, revision: revision, replacing: nil, at: time)
+            }
+        }
+
+        func pass(at time: Int64, deleting: [String: Int64] = [:], preferringOwn: Bool = false) async throws -> LampSyncBundlePass.Outcome {
+            var gathered = LampSyncBundlePass.Gathered()
+            gathered.local = try library.files.keys.sorted().map { path in
+                LampSyncLocalFile(
+                    path: path, kind: try #require(LampSyncFolderLayout.kind(of: path)), url: try library.url(path),
+                    digest: digest(library.files[path] ?? "")
+                )
+            }
+            gathered.deletedLocally = deleting
+            if preferringOwn { gathered.preferredOver = [LampExactID(notes): try #require(try named())] }
+            // As the apps ask after workspace files, which no listing reaches.
+            for path in (try? bundle().manifest.members.map(\.path)) ?? [] where LampSyncFolderLayout.kind(of: path) == .workspaceFile {
+                gathered.extraListing[path] = try named(path)
+            }
+            return try await LampSyncBundlePass(
+                store: isVersioned ? store : Plain(store: store), library: library, source: source, now: { time }
+            ).run(gathering: { gathered }, records: &records, patience: .immediate)
+        }
+
+        private static func text(_ url: URL) -> String? { (try? Data(contentsOf: url)).map { String(decoding: $0, as: UTF8.self) } }
+        private static func place(_ data: Data, at url: URL) {
+            try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try? data.write(to: url)
+        }
+    }
+
+    /// Keeps each file's text, and merges two by their words.
+    private final class Library: LampSyncPassLibrary {
+        let root: URL
+        var files: [String: String] = [:]
+        var asked: [Set<String>] = []
+
+        init(root: URL) { self.root = root }
+
+        func url(_ path: String) throws -> URL {
+            let url = root.appendingPathComponent(path.replacingOccurrences(of: "/", with: "_"))
+            try Data((files[path] ?? "").utf8).write(to: url)
+            return url
+        }
+        func heldBack(from publishing: Set<String>) async throws -> Set<String> {
+            asked.append(publishing)
+            return []
+        }
+        func install(_ path: String, from url: URL) async throws -> String? {
+            files[path] = try String(contentsOf: url, encoding: .utf8)
+            return nil
+        }
+        func reconcile(_ downloaded: [String: URL]) async throws -> [String: URL] {
+            try downloaded.reduce(into: [:]) { merged, file in
+                let words = try [files[file.key] ?? "", String(contentsOf: file.value, encoding: .utf8)].flatMap { $0.split(separator: " ") }
+                files[file.key] = Set(words).sorted().joined(separator: " ")
+                merged[file.key] = try url(file.key)
+            }
+        }
+        func deleteLocally(_ path: String) async throws { files[path] = nil }
+    }
+
+    /// A server over the same folder: every call goes through, and it keeps
+    /// no versions.
+    private struct Plain: LampSyncRemoteStore {
+        let store: Store
+        func list(directory: String) async throws -> [LampSyncRemoteEntry]? { try await store.list(directory: directory) }
+        func read(path: String) async throws -> LampSyncRemoteFile? { try await store.read(path: path) }
+        func read(path: String, into url: URL) async throws -> LampSyncDownloadedFile? { try await store.read(path: path, into: url) }
+        func revision(path: String) async throws -> String? { try await store.revision(path: path) }
+        func write(_ data: Data, to path: String, condition: LampSyncWriteCondition) async throws -> String? {
+            try await store.write(data, to: path, condition: condition)
+        }
+        func write(fileAt source: URL, to path: String, condition: LampSyncWriteCondition) async throws -> String? {
+            try await store.write(fileAt: source, to: path, condition: condition)
+        }
+        func delete(path: String, condition: LampSyncWriteCondition) async throws { try await store.delete(path: path, condition: condition) }
+    }
+
+    /// The folder, with its calls noted.
+    private final class Store: LampSyncVersionedStore {
+        struct Refused: Error {}
+        let folder: LampSyncDirectoryStore
+        var calls: [String] = []
+        var refusesWrites = false, refusesTheBundle = false
+
+        init(folder: LampSyncDirectoryStore) { self.folder = folder }
+
+        func list(directory: String) async throws -> [LampSyncRemoteEntry]? {
+            calls.append("list \(directory)")
+            return try await folder.list(directory: directory)
+        }
+        func read(path: String) async throws -> LampSyncRemoteFile? {
+            calls.append("read \(path)")
+            return try await folder.read(path: path)
+        }
+        func read(path: String, into url: URL) async throws -> LampSyncDownloadedFile? {
+            calls.append("read \(path)")
+            return try await folder.read(path: path, into: url)
+        }
+        func revision(path: String) async throws -> String? {
+            calls.append("revision \(path)")
+            return try await folder.revision(path: path)
+        }
+        func write(_ data: Data, to path: String, condition: LampSyncWriteCondition) async throws -> String? {
+            calls.append("write \(path)")
+            if path == LampSyncFolderLayout.bundlePath ? refusesTheBundle : refusesWrites { throw Refused() }
+            return try await folder.write(data, to: path, condition: condition)
+        }
+        func write(fileAt source: URL, to path: String, condition: LampSyncWriteCondition) async throws -> String? {
+            calls.append("write \(path)")
+            if refusesWrites { throw Refused() }
+            return try await folder.write(fileAt: source, to: path, condition: condition)
+        }
+        func delete(path: String, condition: LampSyncWriteCondition) async throws {
+            calls.append("delete \(path)")
+            try await folder.delete(path: path, condition: condition)
+        }
+        func readWithVersions(
+            path: String, into url: URL
+        ) async throws -> (current: LampSyncDownloadedFile?, versions: [LampSyncDownloadedFile]) {
+            calls.append("read \(path)")
+            return try await folder.readWithVersions(path: path, into: url)
+        }
+        func resolveVersions(
+            of path: String, writing data: Data, ifRevision revision: String, resolving versions: Set<String>
+        ) async throws -> String {
+            try await folder.resolveVersions(of: path, writing: data, ifRevision: revision, resolving: versions)
+        }
+        func hasVersions(path: String) async throws -> Bool { try await folder.hasVersions(path: path) }
+    }
+}

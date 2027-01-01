@@ -125,7 +125,7 @@ struct SyncModelConformanceTests {
         "mergedRecord", "asksRevision",
         "probeWorkHolds", "probeStartsAPass",
         "workspaceStatus", "workspaceDue", "workspaceStep", "workspaceServerInUse", "workspaceIdleAfter", "workspaceSameFolder", "workspaceMayGo", "workspaceDaysBorneOut", "workspaceRemoval", "workspaceActsOn", "workspaceTryKept",
-        "writingFilesSwept", "sourceUnderTombstone", "removalIsNamed", "sourceStaysAway", "waitsForItsList", "fetchedSourceSince", "workspaceFileLeft", "documentSaveFate", "joinDocumentSave", "documentDeletionStamp", "queuedDeletionStamp", "defersDeletion",
+        "writingFilesSwept", "sourceUnderTombstone", "removalIsNamed", "sourceStaysAway", "waitsForItsList", "namedCopyWait", "fetchedSourceSince", "workspaceFileLeft", "documentSaveFate", "joinDocumentSave", "documentDeletionStamp", "queuedDeletionStamp", "defersDeletion",
         "belongsToServer", "collectionNumber", "unknownCollectionNumber", "markWhenNumbered",
         "turnedDeletion", "ownDeletionBelongs", "arrivedDeletionKeeps",
         "setForModule", "foldSurvivor", "foldKeeps", "foldsIntoDefault", "pathDeletion",
@@ -1950,6 +1950,13 @@ struct SyncModelConformanceTests {
             String(LampSyncBundlePass.waitsForItsList(
                 listBehind: f[0] == "true", merged: f[1] == "true", deletedAt: Int64(f[2])!, now: Int64(f[3])!
             )) == f[4]
+        }
+        try conform("namedCopyWait") { f in
+            let kept = Int(f[0]).map { LampSyncFileRecords.NamedCopy(revision: "\"\($0)\"", since: Int64(f[1])) }
+            let next = LampSyncFileRecords.NamedCopy.next(
+                kept, named: "\"1\"", over: Int(f[2]).map { "\"\($0)\"" }, had: f[3] == "true", now: Int64(f[4])!
+            )
+            return next.revision == "\"1\"" && next.since == Int64(f[5])
         }
         try conform("fetchedSourceSince") { f in
             var ledger = LampWorkspaceFileLedger()

@@ -782,6 +782,13 @@ device that removed the source holds its tombstone back until its list is up
 (`waitsForItsList`): for one pass where both sides changed the list, and for a
 day where the server won't take it (`aRefusedListHoldsNoRemovalForGood`).
 
+A folder that iCloud fills can have the bundle before a file it names. A device
+that never had the named copy doesn't send its own over the older one
+(`namedCopyWait`, `aLateCopyIsWaitedFor`), and never waits twice for the same
+one (`aWaitOverIsOverForGood`). A wait ends by the device's own clock, whatever
+other devices do, so two that wait for each other both go on
+(`aCopyThatNeverComesHoldsNothingForGood`).
+
 The workspace of a writing recorded deleted, with nobody using it, is frozen:
 a pass leaves its files as they are, on this device and the server, and only
 reaps a file under a tombstone of which it has no copy

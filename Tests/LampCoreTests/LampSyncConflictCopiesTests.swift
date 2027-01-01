@@ -266,21 +266,131 @@ struct LampSyncConflictCopiesTests {
         try await run(other, in: theirs, at: 21_000)
         let newer = try #require(theirs.bundle().manifest.entry(at: Self.notes)?.revision)
         try here.keep(#require(theirs.body(Folder.bundlePath)))
+        let older = here.body(Self.notes)
         if arrived { try here.bring(Self.notes, from: theirs) }
 
-        try await settle(device, in: here, from: 30_000, macDefaults: macDefaults)
-        func newerStands() throws {
+        if !macDefaults { try await merges(device, in: here, at: 30_000, Part()) }
+        for time in [31_000, 32_000] as [Int64] {
+            let result = try await run(device, in: here, at: time, macDefaults ? .macDefaults : .client(Part()))
+            #expect(result.outcome.failures.isEmpty && result.lateCopies == nil)
+            // Something here to send: nothing is, until the file it goes over
+            // is the one named.
+            #expect(result.needsAnotherPass == !arrived)
             #expect(try here.bundle().manifest.entry(at: Self.notes)?.revision == newer)
-            #expect(here.body(Self.notes) == theirs.body(Self.notes))
+            if !arrived { #expect(here.body(Self.notes) == older) }
         }
-        if arrived {
-            try newerStands()
-            #expect(try await device.library.verseNotes().map(\.content) == ["Newer"])
-        } else {
-            withKnownIssue("Until iCloud brings the newer notes file, a device that has to send its own sends the older notes over it.") {
-                try newerStands()
+        #expect(here.staged.all.isEmpty)
+        if !arrived {
+            try here.bring(Self.notes, from: theirs)
+            for time in [33_000, 34_000] as [Int64] {
+                let result = try await run(device, in: here, at: time, macDefaults ? .macDefaults : .client(Part()))
+                #expect(!result.needsAnotherPass && result.outcome.failures.isEmpty)
             }
         }
+        #expect(try await device.library.verseNotes().map(\.content) == ["Newer"])
+        #expect(here.body(Self.notes) == theirs.body(Self.notes))
+        #expect(try here.bundle().manifest.entry(at: Self.notes)?.revision == newer)
+    }
+
+    /// Both devices edited, and only the other's bundle has come. What was
+    /// written here is kept and sent once the file comes, and the person is
+    /// told only of a wait that has lasted.
+    @Test(arguments: [true, false])
+    func editsHereWaitForTheOtherDevicesNotes(joining: Bool) async throws {
+        let world = try World()
+        defer { world.remove() }
+        let here = try world.folder(), other = try world.client(), device = try world.client()
+        try await at(10_000) { try await other.library.setPersonalVerseNote(reference: 1_001_001, content: "Agreed") }
+        if !joining {
+            try await run(other, in: here, at: 11_000)
+            for time in [12_000, 13_000] as [Int64] { try await run(device, in: here, at: time) }
+        }
+        let theirs = try world.copy(of: here)
+        try await at(20_000) { try await other.library.setPersonalVerseNote(reference: 1_001_002, content: "Theirs") }
+        try await run(other, in: theirs, at: 21_000)
+        let newer = try #require(theirs.bundle().manifest.entry(at: Self.notes)?.revision)
+        try await at(22_000) { try await device.library.setPersonalVerseNote(reference: 1_001_003, content: "Mine") }
+        for path in [Folder.bundlePath, "Writing/writing.lamp"] { try here.bring(path, from: theirs) }
+        let older = here.body(Self.notes), hour: Int64 = 3_600_000
+        for (time, isSaid) in [(30_000, false), (40_000, false), (30_000 + hour - 1, false), (30_000 + hour, true)] as [(Int64, Bool)] {
+            let result = try await run(device, in: here, at: time)
+            #expect(result.needsAnotherPass && result.outcome.failures.isEmpty)
+            #expect(result.lateCopies == (isSaid ? "A newer copy of your notes is still coming from another device. "
+                + "Your changes here are kept, and will be sent once it arrives. Opening Lamp on the other device can help." : nil))
+            #expect(here.body(Self.notes) == older)
+            #expect(try here.bundle().manifest.entry(at: Self.notes)?.revision == newer)
+            #expect(try await device.library.verseNotes().map(\.content).contains("Mine"))
+        }
+        try here.bring(Self.notes, from: theirs)
+        for time in [1, 2] as [Int64] {
+            let result = try await run(device, in: here, at: 40_000 + hour + time)
+            #expect(!result.needsAnotherPass && result.lateCopies == nil && result.outcome.failures.isEmpty)
+        }
+        try await run(other, in: here, at: 50_000 + hour)
+        for client in [device, other] {
+            #expect(try await Set(client.library.verseNotes().map(\.content)) == ["Agreed", "Theirs", "Mine"])
+        }
+    }
+
+    /// The same of a document beside a writing.
+    @Test func aDocumentHereWaitsForTheOtherDevices() async throws {
+        let world = try World()
+        defer { world.remove() }
+        let here = try world.folder(), other = try world.client(), device = try world.client()
+        let path = try LampWritingWorkspaceLayout.documentPath(writingID: "w", name: "outline.md")
+        func write(_ text: String, over old: String?, in client: Client, at time: Int64) async throws {
+            try await at(time) {
+                try #require(try LampWritingDocumentStore(rootURL: client.documentsRoot).write(
+                    Data(text.utf8), writingID: "w", name: "outline.md", replacing: old.map { Data($0.utf8) }
+                ))
+            }
+        }
+        let agreed = "One\n\nTwo\n\nThree\n", hers = "One, hers\n\nTwo\n\nThree\n", mine = "One\n\nTwo\n\nThree, mine\n"
+        try await at(10_000) {
+            try await other.library.savePersonalDevotional(LampDevotional(
+                id: "w", moduleID: LampPersonalModule.writing.id, moduleName: "My Writing", title: "Dawn", content: "Dawn"
+            ))
+        }
+        try await write(agreed, over: nil, in: other, at: 10_000)
+        try await run(other, in: here, at: 11_000)
+        for time in [12_000, 13_000] as [Int64] { try await run(device, in: here, at: time) }
+        let theirs = try world.copy(of: here)
+        try await write(hers, over: agreed, in: other, at: 20_000)
+        try await run(other, in: theirs, at: 21_000)
+        let newer = try #require(theirs.bundle().manifest.entry(at: path)?.revision)
+        try await write(mine, over: agreed, in: device, at: 22_000)
+        try here.bring(Folder.bundlePath, from: theirs)
+        for time in [30_000, 40_000] as [Int64] {
+            let result = try await run(device, in: here, at: time)
+            #expect(result.needsAnotherPass && result.outcome.failures.isEmpty)
+            #expect(here.body(path) == Data(agreed.utf8))
+            #expect(try here.bundle().manifest.entry(at: path)?.revision == newer)
+        }
+        let documents = LampWritingDocumentStore(rootURL: device.documentsRoot)
+        #expect(try documents.documents(writingID: "w").map(\.data) == [Data(mine.utf8)])
+
+        try here.bring(path, from: theirs)
+        for time in [50_000, 51_000] as [Int64] { try await run(device, in: here, at: time) }
+        let held = try documents.documents(writingID: "w").map { String(decoding: $0.data, as: UTF8.self) }.joined()
+        #expect(held.contains("One, hers") && held.contains("Three, mine"))
+        #expect(try here.bundle().manifest.entry(at: path)?.revision == here.body(path).map(revision))
+    }
+
+    /// What the person is told of several.
+    @Test func theNoticeNamesAFewOfThem() {
+        #expect(LampSyncLateCopies.notice([]) == nil)
+        #expect(LampSyncLateCopies.late(["a": 0, "b": 1, "c": 9_000_000], now: 3_600_000) == ["a"])
+        let review = "a writing’s review marks"
+        #expect(LampSyncLateCopies.notice([
+            "Writing/writing.lamp", "Highlights/x.lamp", "Highlights/y.lamp", "Workspaces/Presentations/sunday.lampdeck",
+        ], names: ["Workspaces/Presentations/sunday.lampdeck": "Sunday"])
+            == "Newer copies of your writing, your highlights, and “Sunday” are still coming from another device. "
+            + "Your changes here are kept, and will be sent once they arrive. Opening Lamp on the other device can help.")
+        #expect(LampSyncLateCopies.notice([
+            "Notes/notes.lamp", "Notes/study.lamp", "Writing/writing.lamp", "Books/b.lamp", "Books/c.lamp",
+        ])?.hasPrefix("Newer copies of your notes, “study”, your writing, and 2 more are still") == true)
+        #expect((try? LampSyncFolderLayout.writingReviewPath(writingID: "w", document: nil)).flatMap { LampSyncLateCopies.notice([$0]) }?
+            .hasPrefix("A newer copy of \(review) is") == true)
     }
 
     private func holdsStudy(_ client: Client) async throws -> Bool {

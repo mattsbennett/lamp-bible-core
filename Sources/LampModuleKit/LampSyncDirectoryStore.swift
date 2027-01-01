@@ -227,6 +227,14 @@ public struct LampSyncDirectoryStore: LampSyncVersionedStore, LampSyncRootedStor
     /// A file's revision, from the digest of its bytes.
     public static func revision(forDigest digest: String) -> String { "\"\(digest)\"" }
 
+    /// Whether a folder could ever show this revision. Devices can reach one
+    /// library as a folder and through a server, and a manifest then names
+    /// the server's own revisions too.
+    static func isRevision(_ revision: String) -> Bool {
+        let token = LampSyncConditionalWrite.token(for: revision).utf8
+        return token.count == 64 && token.allSatisfy { (48...57).contains($0) || (97...102).contains($0) }
+    }
+
     // MARK: - Decisions
 
     /// What a coordinated write or delete does, decided inside the

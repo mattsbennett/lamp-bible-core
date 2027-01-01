@@ -39,11 +39,16 @@ public struct LampSyncLibraryPass {
         /// server has these words, so nothing is waiting and a person needn't
         /// be told. `gaps` leaves these out too.
         public let passedOnWritings: [LampWritingPictureFault]
+        /// What to tell the person of changes here that wait for another
+        /// device's copy of the same file to reach this one. Nil until a wait
+        /// has lasted an hour. Not a failure, and there is nothing to press.
+        public let lateCopies: String?
         /// Whether another pass has something to do already: a picture came
         /// for a writing in `heldWritings`' place, a file waits because the
-        /// server's answer was out of date, or more rescued writings have files
-        /// to follow them than one pass moves. Try again as for
-        /// `outcome.deferred`, waiting longer each time.
+        /// server's answer was out of date or for another device's copy, or
+        /// more rescued writings have files to follow them than one pass
+        /// moves. Try again as for `outcome.deferred`, waiting longer each
+        /// time.
         public let needsAnotherPass: Bool
         public let skippedHighlightSets: [String]
         public let foldedHighlightSets: [LampLibrary.HighlightSetFold]
@@ -1293,6 +1298,7 @@ public struct LampSyncLibraryPass {
         returnsResult = true
         var heldWritings: [LampWritingPictureFault] = [], passedOn: [LampWritingPictureFault] = []
         var needsAnotherPass = passLibrary.gathered.heldBackUnverified || moreWritingsToMove
+            || !outcome.awaitingNamedCopy.isEmpty
         var theirPictures = Set<String>()
         for (path, export) in passLibrary.gathered.writings {
             guard let module = LampSyncFolderLayout.remoteModuleID(of: path) else { continue }
@@ -1319,6 +1325,9 @@ public struct LampSyncLibraryPass {
                 }
             }
         }
+        let late = LampSyncLateCopies.late(outcome.awaitingNamedCopy, now: LampLibrary.nowMilliseconds())
+        let lateCopies = late.isEmpty ? nil
+            : await LampSyncLateCopies.notice(late, names: LampSyncLateCopies.names(of: late, in: library))
         // With those of passes that stopped, unless a file has come back.
         let unsaidRemovals = Self.unreported.removeValue(forKey: key)
         outcome.deletedLocally += (unsaidRemovals?.files ?? []).filter { path in
@@ -1331,7 +1340,8 @@ public struct LampSyncLibraryPass {
         return Result(
             outcome: outcome, refusals: refused,
             gaps: gaps.filter { !outcome.withheld.contains($0.path) && !theirPictures.contains($0.path) },
-            heldWritings: heldWritings, passedOnWritings: passedOn, needsAnotherPass: needsAnotherPass,
+            heldWritings: heldWritings, passedOnWritings: passedOn, lateCopies: lateCopies,
+            needsAnotherPass: needsAnotherPass,
             skippedHighlightSets: skippedHighlightSets,
             foldedHighlightSets: learned.foldedHighlightSets,
             adoption: adoption.map { ($0.module.id, $0.module.kind, $0.verdict, $0.skipped) },

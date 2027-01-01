@@ -197,6 +197,16 @@ by the device that sent it: its next pass that syncs the file asks for it, and n
 it is exactly what was sent and the bundle still names the copy replaced. Until
 then no other device fetches it. Lean: `ownWriteIsUnnamed`, `nameOwnWrite`.
 
+iCloud fills a folder file by file, so the bundle can come before a file it
+names. The older file there is read as the one named, and a device with changes
+of its own would send them over it and name them in the newer copy's place. So
+on a folder a file isn't sent while the manifest names a copy this device never
+had and the send wouldn't go over it. The pass leaves it as it leaves a held
+one, reports no failure and asks for another. Nothing tells a late copy from a
+lost one, so the wait ends after a day by the device's own clock
+(`LampSyncBundlePass.namedCopyWait`), and the file then goes up without it.
+After an hour the person is told. Lean: `namedCopyWait`.
+
 **`changedSinceUpload`.** After a merged download, record the digest of
 your own export when the file accounts for every row you hold, its module
 record won and nothing changed concurrently. That lets different encodings

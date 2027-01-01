@@ -65,6 +65,16 @@ public struct LampSyncFileRecords: Codable, Equatable, Sendable {
         /// this client knows, even though no manifest names it.
         public var effectiveRevision: String? { pendingRevision ?? installedRevision }
 
+        /// Whether this is a record of having taken or sent the copy a folder
+        /// has at `revision`. A digest is enough, as a folder's revisions are.
+        func has(_ revision: String) -> Bool {
+            LampSyncConditionalWrite.namesSameRevision(installedRevision, revision)
+                || LampSyncConditionalWrite.namesSameRevision(pendingRevision, revision)
+                || ([uploadedDigest].compactMap(\.self) + (unanswered ?? [])).contains {
+                    LampSyncConditionalWrite.namesSameRevision(LampSyncDirectoryStore.revision(forDigest: $0), revision)
+                }
+        }
+
         /// What another copy stated says nothing of this one.
         fileprivate mutating func forgetStatedDeck(unlessStill digest: String?, at revision: String?) {
             if uploadedDigest != digest || !LampExactID.same(effectiveRevision, revision) { statedDeck = nil }
@@ -107,6 +117,10 @@ public struct LampSyncFileRecords: Codable, Equatable, Sendable {
         /// Files the account's server and this device haven't agreed on since
         /// it took over. Their records are still another account's.
         package var filesOfAnother: [String]?
+        /// The copies the manifest names that aren't in a folder yet, by path
+        /// (`NamedCopy`). Absent for none, and dropped by an older Lamp, after
+        /// which a wait starts again.
+        package var namedCopies: [String: NamedCopy]?
 
         public init() {}
 
@@ -145,6 +159,37 @@ public struct LampSyncFileRecords: Codable, Equatable, Sendable {
                 exact(path) != nil && settled(exact(path)) == settled(start?.exact(path))
             }
             filesOfAnother = left.isEmpty ? nil : left
+        }
+    }
+
+    /// A copy another device named in the manifest and this device's record of
+    /// the file doesn't have. Kept only while the manifest names that copy.
+    package struct NamedCopy: Codable, Equatable, Sendable {
+        package var revision: String
+        /// When this device first had something to send in its place, by its
+        /// own clock. Nil for a copy not to be waited for: it was here once,
+        /// or the wait ran out.
+        package var since: Int64?
+
+        package init(revision: String, since: Int64?) {
+            (self.revision, self.since) = (revision, since)
+        }
+
+        /// What is kept of the copy `named` at `now`, from what was. `had` is
+        /// whether this device took or sent it before, and `over` the revision
+        /// in the folder now, where that is known. A wait that has run out
+        /// stays so, whatever the clock says later. One dated ahead by a clock
+        /// since put right ends too.
+        /// (`Verification/SyncMerge.lean`: `namedCopyWait`.)
+        static func next(_ kept: Self?, named: String, over: String?, had: Bool, now: Int64) -> Self {
+            guard !had, !LampSyncConditionalWrite.namesSameRevision(over, named) else {
+                return .init(revision: named, since: nil)
+            }
+            guard let kept, LampSyncConditionalWrite.namesSameRevision(kept.revision, named) else {
+                return .init(revision: named, since: now)
+            }
+            let isWaiting = kept.since.map { $0.distance(to: now).magnitude < UInt(LampSyncBundlePass.namedCopyWait) } ?? false
+            return .init(revision: named, since: isWaiting ? kept.since : nil)
         }
     }
 
