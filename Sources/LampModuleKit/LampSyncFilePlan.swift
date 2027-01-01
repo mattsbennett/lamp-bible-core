@@ -509,6 +509,11 @@ extension LampSyncFilePlan {
         return String(token)
     }
 
+    /// How long after a pass that left something the first retry is made, in
+    /// seconds. Each one after waits twice as long, up to
+    /// `probeRetryInterval`.
+    public static let firstRetryInterval: Double = 2 * 60
+
     /// How long work a pass was started for, and did not settle, waits
     /// before a probe starts another pass for it.
     public static let probeRetryInterval: Double = 30 * 60

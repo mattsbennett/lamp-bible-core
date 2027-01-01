@@ -202,10 +202,28 @@ names. The older file there is read as the one named, and a device with changes
 of its own would send them over it and name them in the newer copy's place. So
 on a folder a file isn't sent while the manifest names a copy this device never
 had and the send wouldn't go over it. The pass leaves it as it leaves a held
-one, reports no failure and asks for another. Nothing tells a late copy from a
-lost one, so the wait ends after a day by the device's own clock
-(`LampSyncBundlePass.namedCopyWait`), and the file then goes up without it.
-After an hour the person is told. Lean: `namedCopyWait`.
+one, reports no failure and asks for another. One that had something to send and
+found no file to merge with is owed a pass too. Nothing tells a late copy from a
+lost one, so the wait ends by the device's own clock, a day after it began
+(`LampSyncBundlePass.namedCopyWait`), and the file then goes up without it. The
+day can pass with Lamp closed, and iCloud bring the file only once it opens, so
+the first pass to find the day gone notes the time in the records and waits
+once more, until the first retry is due (`namedCopyGrace`). After an hour the
+person is told. Lean: `namedCopyWait`.
+
+What this doesn't cover, where the later write is named as it always was:
+
+- A bundle that comes during a pass. The check uses the manifest the pass
+  opened with. One that names a newer copy before the pass updates the bundle
+  isn't looked at again, and the later time wins.
+- A library reached both as a folder and through a server. The server's own
+  revisions are named then, and no copy in a folder can be told to be theirs,
+  so a file named by one isn't waited for.
+- Two spellings of one name, as `Outline.md` and `outline.md`, made on two
+  devices. The manifest is asked for the path as it is spelled here. On a folder
+  that ignores case the send can land where the other's file belongs.
+- A device whose records are lost, or last written by an older Lamp. It begins
+  a wait again.
 
 **`changedSinceUpload`.** After a merged download, record the digest of
 your own export when the file accounts for every row you hold, its module

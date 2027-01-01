@@ -156,10 +156,12 @@ public struct LampWritingReviewStore: Sendable {
     /// A pass records what it downloaded, so the file differing from that is
     /// work for the next pass; but a device that starts passes by watching
     /// file dates would not see it, and the clear would wait for something
-    /// else to start one.
+    /// else to start one. Not where the pass itself `sendsTheRest`, or sees to
+    /// it that another does: dated then, it would start a pass at every look.
     @discardableResult
     public func takeIn(
-        downloaded data: Data, writingID: String, document: String? = nil, now: Date = Date()
+        downloaded data: Data, writingID: String, document: String? = nil, now: Date = Date(),
+        sendsTheRest: Bool = false
     ) throws -> Bool {
         let incoming = try LampWritingReview.decoded(from: data)
         // A record that says it is another place's is refused, not
@@ -179,7 +181,7 @@ public struct LampWritingReviewStore: Sendable {
             )
             let wrote = try save(merged)
             let differs = try merged.encoded() != incoming.encoded()
-            if differs, !wrote {
+            if differs, !wrote, !sendsTheRest {
                 try FileManager.default.setAttributes([.modificationDate: Date()], ofItemAtPath: url.path)
             }
             return differs

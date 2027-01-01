@@ -197,6 +197,10 @@ public struct LampSyncBundlePass {
         /// (`waitForNamedCopies`). Also in `changedDuringPass`. Not a failure:
         /// make another pass, waiting longer each time.
         public var awaitingNamedCopy: [String: Int64] = [:]
+        /// Files merged here whose send was then left for a later pass, with
+        /// the revision merged. An open screen may not show what it brought.
+        /// The next pass merges the same again, which brings nothing more.
+        public var heldMerges: [String: String] = [:]
         /// Diagnostics for the subset of changedDuringPass whose deletion
         /// needed an installed archive identity the gather did not record.
         public var unobservedArchiveMessages: [String] = []
@@ -979,6 +983,10 @@ public struct LampSyncBundlePass {
         func leave(_ heldBack: Set<String>) {
             guard !heldBack.isEmpty else { return }
             for path in heldBack {
+                if let merged = fetchedRevisions[path], outcome.reconciled.contains(path),
+                   !outcome.keptLocal.contains(path) {
+                    outcome.heldMerges[path] = merged
+                }
                 toPublish[path] = nil
                 republish[path] = nil
                 unnamed[path] = nil
@@ -992,10 +1000,16 @@ public struct LampSyncBundlePass {
             plan = plan.only { !heldBack.contains($0) }
             outcome.reconciled.removeAll(where: heldBack.contains)
             outcome.keptLocal.removeAll(where: heldBack.contains)
-            outcome.changedDuringPass.append(contentsOf: heldBack.sorted())
+            outcome.changedDuringPass.append(contentsOf: heldBack.subtracting(outcome.changedDuringPass).sorted())
+        }
+        // Both sides changed, and the merge got no file to go by, as where
+        // iCloud was replacing it.
+        let unmerged = plan.merge.keys.filter { path in
+            toPublish[path] == nil && !outcome.reconciled.contains(path)
+                && records.sources[source]?.files[path] == recordsAtStart[path]
         }
         outcome.awaitingNamedCopy = waitForNamedCopies(
-            toPublish, manifest: manifest, atStart: recordsAtStart, records: &records, now: started
+            toPublish, unmerged: Set(unmerged), manifest: manifest, atStart: recordsAtStart, records: &records, now: started
         )
         leave(Set(outcome.awaitingNamedCopy.keys))
         if !toPublish.isEmpty {
@@ -1279,8 +1293,8 @@ public struct LampSyncBundlePass {
             let list = LampWritingWorkspaceLayout.removedFilesPath(folder: folder)
             let isMerged = plan.merge[list] != nil
             return Self.waitsForItsList(
-                listBehind: (isMerged || toPublish[list] != nil || outcome.awaitingNamedCopy[list] != nil)
-                    && written[list] == nil,
+                listHeld: outcome.awaitingNamedCopy[list] != nil,
+                listBehind: (isMerged || toPublish[list] != nil) && written[list] == nil,
                 merged: isMerged && tookTreesIn && outcome.reconciled.contains(list), deletedAt: deletedAt, now: time
             )
         }.keys)
@@ -1848,8 +1862,12 @@ public struct LampSyncBundlePass {
     /// for a day from the removal, and then the deletion goes without it: the
     /// source may come back once, where it would otherwise never go. Nor does
     /// one wait that a fast clock dated further ahead than that.
+    ///
+    /// A list that is `listHeld`, itself waiting for a named copy, hasn't been
+    /// refused, however old the removal is. That wait ends by itself.
     /// (`Verification/SyncMerge.lean`: `waitsForItsList`.)
-    static func waitsForItsList(listBehind: Bool, merged: Bool, deletedAt: Int64, now: Int64) -> Bool {
+    static func waitsForItsList(listHeld: Bool, listBehind: Bool, merged: Bool, deletedAt: Int64, now: Int64) -> Bool {
+        if listHeld { return true }
         guard listBehind else { return false }
         return merged || deletedAt.distance(to: now).magnitude < UInt(Self.listWait)
     }
@@ -1863,8 +1881,15 @@ public struct LampSyncBundlePass {
     /// so then the file goes up without it.
     static let namedCopyWait: Int64 = 24 * 60 * 60 * 1_000
 
+    /// How much longer once it is first to go up: until the first retry, in
+    /// milliseconds.
+    static let namedCopyGrace = Int64(LampSyncFilePlan.firstRetryInterval * 1_000)
+
     /// The files of `publishing` to leave for a later pass, because the folder
     /// hasn't the copy the manifest names, and when each one's wait began.
+    /// `unmerged` ones wait too: they have something to send, and nothing else
+    /// would bring a pass back to them. Nothing is held from going, so their
+    /// wait runs no further.
     ///
     /// iCloud fills a folder file by file, and the bundle can come before a
     /// file it names. What is there then is older, and sent over it this
@@ -1880,25 +1905,34 @@ public struct LampSyncBundlePass {
     /// what this pass took is over it already. Once they no longer say it, it
     /// is kept apart, or a copy put back over the named one would be waited on.
     private func waitForNamedCopies(
-        _ publishing: [String: LampSyncWriteCondition], manifest: LampSyncLibraryManifest,
+        _ publishing: [String: LampSyncWriteCondition], unmerged: Set<String>, manifest: LampSyncLibraryManifest,
         atStart: [String: LampSyncFileRecords.Record], records: inout LampSyncFileRecords, now: Int64
     ) -> [String: Int64] {
         guard store is any LampSyncVersionedStore else { return [:] }
         let kept = records.sources[source]?.namedCopies ?? [:], files = records.sources[source]?.files ?? [:]
         let movedOn = atStart.lazy.filter { files[$0.key] != $0.value }.map(\.key)
         var copies: [String: LampSyncFileRecords.NamedCopy] = [:], waits: [String: Int64] = [:]
-        for path in Set(kept.keys).union(publishing.keys).union(movedOn) {
+        for path in Set(kept.keys).union(publishing.keys).union(unmerged).union(movedOn) {
             guard LampSyncFolderLayout.kind(of: path)?.isMedia == false,
                   let entry = manifest.entry(at: path), entry.isMember, let named = entry.revision,
-                  LampSyncDirectoryStore.isRevision(named), files[path]?.has(named) != true else { continue }
+                  LampSyncDirectoryStore.isRevision(named) else { continue }
+            if let record = files[path], record.has(named) {
+                // The send takes the place of all that says it was here.
+                if publishing[path] != nil, !LampSyncConditionalWrite.namesSameRevision(record.installedRevision, named) {
+                    copies[path] = .init(revision: named, since: nil)
+                }
+                continue
+            }
             let had = atStart[path]?.has(named) == true
             let isKept = LampSyncConditionalWrite.namesSameRevision(kept[path]?.revision, named)
-            guard publishing[path] != nil || had || isKept else { continue }
-            let copy = LampSyncFileRecords.NamedCopy.next(
+            let isOwed = publishing[path] != nil || unmerged.contains(path)
+            guard isOwed || had || isKept else { continue }
+            var copy = LampSyncFileRecords.NamedCopy.next(
                 kept[path], named: named, over: publishing[path]?.revision, had: had, now: now
             )
+            if let kept = kept[path], isKept, !had, publishing[path] == nil { copy = kept }
             copies[path] = copy
-            if publishing[path] != nil { waits[path] = copy.since }
+            if isOwed { waits[path] = copy.since }
         }
         if copies != kept { records.sources[source, default: .init()].namedCopies = copies.isEmpty ? nil : copies }
         return waits

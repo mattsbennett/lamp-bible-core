@@ -1948,15 +1948,18 @@ struct SyncModelConformanceTests {
         }
         try conform("waitsForItsList") { f in
             String(LampSyncBundlePass.waitsForItsList(
-                listBehind: f[0] == "true", merged: f[1] == "true", deletedAt: Int64(f[2])!, now: Int64(f[3])!
-            )) == f[4]
+                listHeld: f[0] == "true", listBehind: f[1] == "true", merged: f[2] == "true",
+                deletedAt: Int64(f[3])!, now: Int64(f[4])!
+            )) == f[5]
         }
         try conform("namedCopyWait") { f in
-            let kept = Int(f[0]).map { LampSyncFileRecords.NamedCopy(revision: "\"\($0)\"", since: Int64(f[1])) }
+            let kept = Int(f[0]).map {
+                LampSyncFileRecords.NamedCopy(revision: "\"\($0)\"", since: Int64(f[1]), overdueSince: Int64(f[2]))
+            }
             let next = LampSyncFileRecords.NamedCopy.next(
-                kept, named: "\"1\"", over: Int(f[2]).map { "\"\($0)\"" }, had: f[3] == "true", now: Int64(f[4])!
+                kept, named: "\"1\"", over: Int(f[3]).map { "\"\($0)\"" }, had: f[4] == "true", now: Int64(f[5])!
             )
-            return next.revision == "\"1\"" && next.since == Int64(f[5])
+            return next == .init(revision: "\"1\"", since: Int64(f[6]), overdueSince: Int64(f[7]))
         }
         try conform("fetchedSourceSince") { f in
             var ledger = LampWorkspaceFileLedger()

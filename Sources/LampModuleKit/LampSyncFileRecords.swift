@@ -170,16 +170,24 @@ public struct LampSyncFileRecords: Codable, Equatable, Sendable {
         /// own clock. Nil for a copy not to be waited for: it was here once,
         /// or the wait ran out.
         package var since: Int64?
+        /// When, with the wait's day gone, something was first to be sent over
+        /// an older copy all the same. It is held a little longer from then.
+        package var overdueSince: Int64?
 
-        package init(revision: String, since: Int64?) {
-            (self.revision, self.since) = (revision, since)
+        package init(revision: String, since: Int64?, overdueSince: Int64? = nil) {
+            (self.revision, self.since, self.overdueSince) = (revision, since, overdueSince)
         }
 
         /// What is kept of the copy `named` at `now`, from what was. `had` is
         /// whether this device took or sent it before, and `over` the revision
         /// in the folder now, where that is known. A wait that has run out
-        /// stays so, whatever the clock says later. One dated ahead by a clock
-        /// since put right ends too.
+        /// stays so, whatever the clock says later.
+        ///
+        /// The day can go by with Lamp closed, and iCloud bring the file only
+        /// once it opens. So with the day gone the first send is held too, and
+        /// one `namedCopyGrace` later isn't. That time is noted once, or a
+        /// person who opens Lamp briefly would never send. A clock set back
+        /// counts as time gone by, so no wait is stuck in the future.
         /// (`Verification/SyncMerge.lean`: `namedCopyWait`.)
         static func next(_ kept: Self?, named: String, over: String?, had: Bool, now: Int64) -> Self {
             guard !had, !LampSyncConditionalWrite.namesSameRevision(over, named) else {
@@ -188,8 +196,13 @@ public struct LampSyncFileRecords: Codable, Equatable, Sendable {
             guard let kept, LampSyncConditionalWrite.namesSameRevision(kept.revision, named) else {
                 return .init(revision: named, since: now)
             }
-            let isWaiting = kept.since.map { $0.distance(to: now).magnitude < UInt(LampSyncBundlePass.namedCopyWait) } ?? false
-            return .init(revision: named, since: isWaiting ? kept.since : nil)
+            guard let since = kept.since else { return .init(revision: named, since: nil) }
+            func isWithin(_ wait: Int64, of time: Int64) -> Bool { time.distance(to: now).magnitude < UInt(wait) }
+            if let overdue = kept.overdueSince {
+                return isWithin(LampSyncBundlePass.namedCopyGrace, of: overdue) ? kept : .init(revision: named, since: nil)
+            }
+            return isWithin(LampSyncBundlePass.namedCopyWait, of: since)
+                ? kept : .init(revision: named, since: since, overdueSince: now)
         }
     }
 

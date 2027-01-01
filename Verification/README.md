@@ -779,15 +779,27 @@ after the removal is another one, and is dated by that write as it is fetched
 
 A tombstone that comes without the list reads as one made in clearing up. So the
 device that removed the source holds its tombstone back until its list is up
-(`waitsForItsList`): for one pass where both sides changed the list, and for a
-day where the server won't take it (`aRefusedListHoldsNoRemovalForGood`).
+(`waitsForItsList`): for one pass where both sides changed the list, for a day
+where the server won't take it (`aRefusedListHoldsNoRemovalForGood`), and for as
+long as the list itself waits for a copy the manifest names
+(`aRemovalWaitsForAHeldList`).
 
 A folder that iCloud fills can have the bundle before a file it names. A device
 that never had the named copy doesn't send its own over the older one
 (`namedCopyWait`, `aLateCopyIsWaitedFor`), and never waits twice for the same
 one (`aWaitOverIsOverForGood`). A wait ends by the device's own clock, whatever
 other devices do, so two that wait for each other both go on
-(`aCopyThatNeverComesHoldsNothingForGood`).
+(`aCopyThatNeverComesHoldsNothingForGood`). It doesn't end at the first pass to
+find it overdue (`anOverdueCopyIsLookedForOnceMore`), and that pass's time is
+noted once (`aNoteNeverMoves`).
+
+That a wait ends is proved for one name that stays in the manifest, a device
+that keeps its record of the wait, and two later passes with something to send:
+one with the day gone, and one after the grace. That such passes are made, and
+that the records are saved, is Swift's, and tests hold it. The model starts from
+the manifest a pass opened with. It says nothing of one that comes before that
+pass updates the bundle, of a library also reached through a server, whose
+revisions are no digests, or of two spellings of one path.
 
 The workspace of a writing recorded deleted, with nobody using it, is frozen:
 a pass leaves its files as they are, on this device and the server, and only

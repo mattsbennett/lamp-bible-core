@@ -933,16 +933,7 @@ public struct LampSyncLibrarySide: LampSyncSourceLibrary {
             // hold clears the server's copy has not seen. What differs from
             // the download goes back up, by the plan's comparison on the next
             // pass, or by `reconcile` when both sides changed.
-            // Which writing and document these marks are for, core's
-            // answer and not this pass's: both apps worked it out for
-            // themselves and both got it wrong once.
-            let downloaded = try Data(contentsOf: url)
-            guard let place = LampWritingDocumentReview.place(
-                of: path, record: try? LampWritingReview.decoded(from: downloaded)
-            ) else { throw PassError.unsupported(path) }
-            try reviewStore.takeIn(
-                downloaded: downloaded, writingID: place.writingID, document: place.document
-            )
+            try takeInReview(path, from: url, sendsTheRest: false)
             return nil
         case .writingDocument:
             // Asked without knowing what was last agreed: an edit held here
@@ -1443,6 +1434,19 @@ public struct LampSyncLibrarySide: LampSyncSourceLibrary {
 
     // MARK: - Merging
 
+    private func takeInReview(_ path: String, from url: URL, sendsTheRest: Bool) throws {
+        // Which writing and document these marks are for, core's
+        // answer and not this pass's: both apps worked it out for
+        // themselves and both got it wrong once.
+        let downloaded = try Data(contentsOf: url)
+        guard let place = LampWritingDocumentReview.place(
+            of: path, record: try? LampWritingReview.decoded(from: downloaded)
+        ) else { throw PassError.unsupported(path) }
+        try reviewStore.takeIn(
+            downloaded: downloaded, writingID: place.writingID, document: place.document, sendsTheRest: sendsTheRest
+        )
+    }
+
     @TaskLocal static var beforeMergeExport: (@Sendable (String) async throws -> Void)?
 
     /// Decks too: one refused for its name must not stop the notes and
@@ -1482,6 +1486,8 @@ public struct LampSyncLibrarySide: LampSyncSourceLibrary {
                 // Nothing goes back up at this path, which now holds what
                 // was downloaded.
                 try await takeInDocument(path, from: url, agreedDigest: nil)
+            } else if LampSyncFolderLayout.kind(of: path) == .writingReview {
+                try takeInReview(path, from: url, sendsTheRest: true)
             } else if LampSyncFolderLayout.kind(of: path) == .deck {
                 try installDeck(from: url, remotePath: path, bothChanged: true)
             } else {

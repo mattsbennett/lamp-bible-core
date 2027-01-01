@@ -376,6 +376,57 @@ struct LampSyncConflictCopiesTests {
         #expect(try here.bundle().manifest.entry(at: path)?.revision == here.body(path).map(revision))
     }
 
+    /// An older copy of a writing's marks is merged at every retry while the
+    /// one named is late. Dated anew each time, the marks here would look like
+    /// work, and start a pass at every poll.
+    @Test func marksThatWaitDontLookLikeNewWork() async throws {
+        let world = try World()
+        defer { world.remove() }
+        let here = try world.folder(), other = try world.client(), device = try world.client()
+        let path = try LampSyncFolderLayout.writingReviewPath(writingID: "w")
+        let marks = (0..<4).map { LampWritingReview.Mark(
+            pieces: [.init(text: "word\($0)", before: "", after: "", hint: $0)], markedAt: Date(timeIntervalSince1970: 1), turnID: nil
+        ) }
+        func store(_ client: Client) -> LampWritingReviewStore { LampWritingReviewStore(rootURL: client.library.rootURL) }
+        func save(_ which: [Int], in client: Client) throws {
+            try store(client).save(LampWritingReview(writingID: "w", marks: which.map { marks[$0] }))
+        }
+        try await at(10_000) {
+            try await other.library.savePersonalDevotional(LampDevotional(
+                id: "w", moduleID: LampPersonalModule.writing.id, moduleName: "My Writing", title: "Dawn", content: "Dawn"
+            ))
+        }
+        try save([0], in: other)
+        try await run(other, in: here, at: 11_000)
+        for time in [12_000, 13_000] as [Int64] { try await run(device, in: here, at: time) }
+        try #require(try store(device).review(writingID: "w").marks.count == 1)
+
+        let theirs = try world.copy(of: here)
+        try save([0, 1], in: other)
+        try await run(other, in: theirs, at: 21_000)
+        try here.bring(path, from: theirs)
+        try save([0, 1, 2], in: other)
+        try await run(other, in: theirs, at: 22_000)
+        try here.bring(Folder.bundlePath, from: theirs)
+        try save([0, 3], in: device)
+        try await run(device, in: here, at: 30_000)
+        #expect(try Set(store(device).review(writingID: "w").marks.map(\.id)) == Set([0, 1, 3].map { marks[$0].id }))
+
+        let file = try store(device).url(writingID: "w")
+        try FileManager.default.setAttributes([.modificationDate: Date(timeIntervalSince1970: 1_000)], ofItemAtPath: file.path)
+        let work = LampSyncLocalWork.marks(inLibraryAt: device.library.rootURL)
+        for time in [31_000, 32_000] as [Int64] {
+            let result = try await run(device, in: here, at: time)
+            #expect(result.needsAnotherPass && result.outcome.awaitingNamedCopy == [path: 30_000])
+            #expect(LampSyncLocalWork.marks(inLibraryAt: device.library.rootURL) == work)
+        }
+
+        try here.bring(path, from: theirs)
+        let result = try await run(device, in: here, at: 40_000)
+        #expect(!result.needsAnotherPass && result.outcome.uploaded.contains(path))
+        #expect(try LampWritingReview.decoded(from: #require(here.body(path))).marks.count == 4)
+    }
+
     /// What the person is told of several.
     @Test func theNoticeNamesAFewOfThem() {
         #expect(LampSyncLateCopies.notice([]) == nil)

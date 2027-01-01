@@ -5911,18 +5911,23 @@ the device that removed the source holds the tombstone back while its list has
 still to go up: until the next pass where it has just merged the server's, and
 for a day where the server doesn't take it. -/
 
-def waitsForItsList (listBehind merged : Bool) (deletedAt now wait : Nat) : Bool :=
-  listBehind && (merged || Nat.blt (now - deletedAt + (deletedAt - now)) wait)
+def waitsForItsList (listHeld listBehind merged : Bool) (deletedAt now wait : Nat) : Bool :=
+  listHeld || (listBehind && (merged || Nat.blt (now - deletedAt + (deletedAt - now)) wait))
+
+-- A list held for a copy the manifest names has not been refused, however old
+-- the removal. `aCopyThatNeverComesHoldsNothingForGood` says when it goes.
+theorem aRemovalWaitsForAHeldList (listBehind merged : Bool) (deletedAt now wait : Nat) :
+    waitsForItsList true listBehind merged deletedAt now wait = true := by simp [waitsForItsList]
 
 theorem aRemovalGoesWithItsList (merged : Bool) (deletedAt now wait : Nat) :
-    waitsForItsList false merged deletedAt now wait = false := by simp [waitsForItsList]
+    waitsForItsList false false merged deletedAt now wait = false := by simp [waitsForItsList]
 
 theorem aRemovalWaitsForAMergedList (deletedAt now wait : Nat) :
-    waitsForItsList true true deletedAt now wait = true := by simp [waitsForItsList]
+    waitsForItsList false true true deletedAt now wait = true := by simp [waitsForItsList]
 
 -- Whatever clock dated the removal, a time comes when it goes.
 theorem aRefusedListHoldsNoRemovalForGood (deletedAt now wait : Nat) (over : deletedAt + wait ≤ now) :
-    waitsForItsList true false deletedAt now wait = false := by
+    waitsForItsList false true false deletedAt now wait = false := by
   have : Nat.blt (now - deletedAt + (deletedAt - now)) wait = false := by
     rw [← Bool.not_eq_true, Nat.blt_eq]; omega
   simp [waitsForItsList, this]
@@ -7794,97 +7799,175 @@ and no other device would look for it again. No answer from the folder tells a
 copy that is late from one that is lost, so the wait ends by this device's own
 clock, whatever the folder or the other device does.
 
-`kept` is what the last pass kept: the revision, and when the wait for it began,
-none for a copy not to be waited for. `over` is the revision a send goes over,
-and `had` whether this device took or sent the named copy before. The answer is
-what is kept now, and a send is withheld while it is a time. -/
+The day can pass with no pass made, as on a phone opened once a day, and the
+file come only once one is. So the first send after the day is held as well, and
+one `grace` later is not. That time is noted once.
 
-def namedCopyWait (kept : Option (Nat × Option Nat)) (named : Nat) (over : Option Nat) (had : Bool)
-    (now wait : Nat) : Option Nat :=
+`kept` is what the last pass kept: the revision, and of its wait when it began
+and when it was noted overdue, none for a copy not to be waited for. `over` is
+the revision a send goes over, and `had` whether this device took or sent the
+named copy before. The answer is what is kept now, and a send is withheld while
+there is a wait.
+
+The theorems on how a wait ends speak of one name that stays, of a device that
+keeps its record of the wait, and of passes that are made and have something to
+send. Another name is waited for afresh. -/
+
+abbrev NamedWait := Option (Nat × Option Nat)
+
+def isWithin (wait time now : Nat) : Bool := Nat.blt (now - time + (time - now)) wait
+
+def namedCopyWait (kept : Option (Nat × NamedWait)) (named : Nat) (over : Option Nat) (had : Bool)
+    (now wait grace : Nat) : NamedWait :=
   if had || over == some named then none
   else match kept with
-    | none => some now
-    | some (revision, since) =>
+    | none => some (now, none)
+    | some (revision, state) =>
       if revision == named then
-        match since with
+        match state with
         | none => none
-        | some s => if Nat.blt (now - s + (s - now)) wait then some s else none
-      else some now
+        | some (s, some noted) => if isWithin grace noted now then some (s, some noted) else none
+        | some (s, none) => if isWithin wait s now then some (s, none) else some (s, some now)
+      else some (now, none)
 
-theorem aSendOverTheNamedCopyIsNeverWithheld (kept : Option (Nat × Option Nat)) (named now wait : Nat) (had : Bool) :
-    namedCopyWait kept named (some named) had now wait = none := by simp [namedCopyWait]
+theorem aSendOverTheNamedCopyIsNeverWithheld (kept : Option (Nat × NamedWait)) (named now wait grace : Nat)
+    (had : Bool) : namedCopyWait kept named (some named) had now wait grace = none := by simp [namedCopyWait]
 
-theorem aCopyHadIsNeverWaitedFor (kept : Option (Nat × Option Nat)) (named now wait : Nat) (over : Option Nat) :
-    namedCopyWait kept named over true now wait = none := by simp [namedCopyWait]
+theorem aCopyHadIsNeverWaitedFor (kept : Option (Nat × NamedWait)) (named now wait grace : Nat) (over : Option Nat) :
+    namedCopyWait kept named over true now wait grace = none := by simp [namedCopyWait]
 
 -- So no first pass sends over an older copy.
-theorem aLateCopyIsWaitedFor (named now wait : Nat) (over : Option Nat) (older : over ≠ some named) :
-    namedCopyWait none named over false now wait = some now := by simp [namedCopyWait, older]
+theorem aLateCopyIsWaitedFor (named now wait grace : Nat) (over : Option Nat) (older : over ≠ some named) :
+    namedCopyWait none named over false now wait grace = some (now, none) := by simp [namedCopyWait, older]
 
-theorem anotherCopyNamedIsWaitedForAfresh (r named now wait : Nat) (since over : Option Nat)
+theorem anotherCopyNamedIsWaitedForAfresh (r named now wait grace : Nat) (state : NamedWait) (over : Option Nat)
     (older : over ≠ some named) (moved : r ≠ named) :
-    namedCopyWait (some (r, since)) named over false now wait = some now := by
+    namedCopyWait (some (r, state)) named over false now wait grace = some (now, none) := by
   simp [namedCopyWait, older, moved]
 
--- A wait never begins again for the same copy: it stays as it was, or is over.
-theorem aWaitStaysOrEnds (named now wait : Nat) (since over : Option Nat) (had : Bool) :
-    namedCopyWait (some (named, since)) named over had now wait = since
-      ∨ namedCopyWait (some (named, since)) named over had now wait = none := by
-  cases over? : had || over == some named with
+-- However long it was since the last pass, and whichever way the clock was set,
+-- a wait never ends at the first pass to find it overdue.
+theorem anOverdueCopyIsLookedForOnceMore (named s now wait grace : Nat) (over : Option Nat)
+    (older : over ≠ some named) (gone : isWithin wait s now = false) :
+    namedCopyWait (some (named, some (s, none))) named over false now wait grace = some (s, some now) := by
+  simp [namedCopyWait, older, gone]
+
+-- A wait never begins again for the same copy, and what is noted stays.
+theorem aWaitOverStaysOver (named now wait grace : Nat) (over : Option Nat) (had : Bool) :
+    namedCopyWait (some (named, none)) named over had now wait grace = none := by
+  simp [namedCopyWait]
+
+theorem aNotedWaitStaysOrEnds (named s noted now wait grace : Nat) (over : Option Nat) (had : Bool) :
+    namedCopyWait (some (named, some (s, some noted))) named over had now wait grace = some (s, some noted)
+      ∨ namedCopyWait (some (named, some (s, some noted))) named over had now wait grace = none := by
+  cases over? : (had || over == some named) with
   | true => right; simp only [namedCopyWait, over?, ite_true]
   | false =>
-    cases since with
-    | none => left; simp only [namedCopyWait, over?, beq_self_eq_true, ite_true, ite_self]
-    | some s =>
-      cases lasts : Nat.blt (now - s + (s - now)) wait with
-      | true => left; simp only [namedCopyWait, over?, lasts, beq_self_eq_true, ite_true, Bool.false_eq_true, ite_false]
-      | false => right; simp only [namedCopyWait, over?, lasts, beq_self_eq_true, ite_true, Bool.false_eq_true, ite_false]
+    cases within : isWithin grace noted now with
+    | true => left; simp only [namedCopyWait, over?, within, beq_self_eq_true, ite_true, Bool.false_eq_true, ite_false]
+    | false => right; simp only [namedCopyWait, over?, within, beq_self_eq_true, ite_true, Bool.false_eq_true, ite_false]
+
+theorem aWaitStaysEndsOrIsNoted (named s now wait grace : Nat) (over : Option Nat) (had : Bool) :
+    namedCopyWait (some (named, some (s, none))) named over had now wait grace = some (s, none)
+      ∨ namedCopyWait (some (named, some (s, none))) named over had now wait grace = none
+      ∨ namedCopyWait (some (named, some (s, none))) named over had now wait grace = some (s, some now) := by
+  cases over? : (had || over == some named) with
+  | true => right; left; simp only [namedCopyWait, over?, ite_true]
+  | false =>
+    cases within : isWithin wait s now with
+    | true => left; simp only [namedCopyWait, over?, within, beq_self_eq_true, ite_true, Bool.false_eq_true, ite_false]
+    | false =>
+      right; right; simp only [namedCopyWait, over?, within, beq_self_eq_true, ite_true, Bool.false_eq_true, ite_false]
 
 -- The passes a device makes while the manifest names one copy, each at a time
 -- by its clock, with what its send would go over.
-def waitOverPasses (named wait : Nat) (since : Option Nat) (passes : List (Nat × Option Nat)) : Option Nat :=
-  passes.foldl (fun since (now, over) => namedCopyWait (some (named, since)) named over false now wait) since
+def waitOverPasses (named wait grace : Nat) (state : NamedWait) (passes : List (Nat × Option Nat)) : NamedWait :=
+  passes.foldl (fun state (now, over) => namedCopyWait (some (named, state)) named over false now wait grace) state
 
-theorem aWaitOverIsOverForGood (named wait : Nat) (passes : List (Nat × Option Nat)) :
-    waitOverPasses named wait none passes = none := by
+theorem aWaitOverIsOverForGood (named wait grace : Nat) (passes : List (Nat × Option Nat)) :
+    waitOverPasses named wait grace none passes = none := by
   induction passes with
   | nil => rfl
-  | cons pass rest ih =>
-    have over : namedCopyWait (some (named, none)) named pass.2 false pass.1 wait = none := by
-      cases aWaitStaysOrEnds named pass.1 wait none pass.2 false <;> assumption
-    simpa [waitOverPasses, over] using ih
+  | cons pass rest ih => simpa [waitOverPasses, aWaitOverStaysOver] using ih
 
-theorem aWaitKeepsItsStart (named wait s : Nat) (passes : List (Nat × Option Nat)) :
-    waitOverPasses named wait (some s) passes = some s ∨ waitOverPasses named wait (some s) passes = none := by
+theorem aNoteNeverMoves (named wait grace s noted : Nat) (passes : List (Nat × Option Nat)) :
+    waitOverPasses named wait grace (some (s, some noted)) passes = some (s, some noted)
+      ∨ waitOverPasses named wait grace (some (s, some noted)) passes = none := by
   induction passes with
   | nil => exact Or.inl rfl
   | cons pass rest ih =>
     simp only [waitOverPasses, List.foldl_cons]
-    rcases aWaitStaysOrEnds named pass.1 wait (some s) pass.2 false with h | h <;> rw [h]
+    rcases aNotedWaitStaysOrEnds named s noted pass.1 wait grace pass.2 false with h | h <;> rw [h]
     · exact ih
-    · exact Or.inr (aWaitOverIsOverForGood named wait rest)
+    · exact Or.inr (aWaitOverIsOverForGood named wait grace rest)
 
--- Every wait ends, whatever passes came between and whatever other devices do:
--- so two devices that each wait for the other's copy both go on.
-theorem aCopyThatNeverComesHoldsNothingForGood (named wait s now : Nat) (over : Option Nat)
-    (passes : List (Nat × Option Nat)) (past : s + wait ≤ now) :
-    namedCopyWait (some (named, waitOverPasses named wait (some s) passes)) named over false now wait = none := by
-  rcases aWaitKeepsItsStart named wait s passes with h | h <;> rw [h]
-  · have : Nat.blt (now - s + (s - now)) wait = false := by
-      rw [← Bool.not_eq_true, Nat.blt_eq]; omega
-    simp [namedCopyWait, this]
-  · rcases aWaitStaysOrEnds named now wait none over false with e | e <;> exact e
+-- It keeps its start, and is noted at a time a pass was made.
+theorem aWaitKeepsItsStart (named wait grace s last : Nat) (passes : List (Nat × Option Nat))
+    (made : ∀ pass ∈ passes, pass.1 ≤ last) :
+    waitOverPasses named wait grace (some (s, none)) passes = some (s, none)
+      ∨ waitOverPasses named wait grace (some (s, none)) passes = none
+      ∨ ∃ noted, noted ≤ last ∧ waitOverPasses named wait grace (some (s, none)) passes = some (s, some noted) := by
+  induction passes with
+  | nil => exact Or.inl rfl
+  | cons pass rest ih =>
+    have before := made pass (List.mem_cons_self ..)
+    have after := fun p hp => made p (List.mem_cons_of_mem _ hp)
+    simp only [waitOverPasses, List.foldl_cons]
+    rcases aWaitStaysEndsOrIsNoted named s pass.1 wait grace pass.2 false with h | h | h <;> rw [h]
+    · exact ih after
+    · exact Or.inr (Or.inl (aWaitOverIsOverForGood named wait grace rest))
+    · rcases aNoteNeverMoves named wait grace s pass.1 rest with n | n
+      · exact Or.inr (Or.inr ⟨pass.1, before, n⟩)
+      · exact Or.inr (Or.inl n)
+
+theorem isWithinEnds (wait time now : Nat) (past : time + wait ≤ now) : isWithin wait time now = false := by
+  rw [isWithin, ← Bool.not_eq_true, Nat.blt_eq]; omega
+
+-- Every wait ends, whatever other devices do: so two devices that each wait for
+-- the other's copy both go on. It takes one pass with the day gone, and another
+-- a `grace` after every pass before it, whatever passes come between.
+theorem aCopyThatNeverComesHoldsNothingForGood (named wait grace s overdue last now : Nat)
+    (older over : Option Nat) (passes more : List (Nat × Option Nat))
+    (before : ∀ pass ∈ passes, pass.1 ≤ last) (gone : s + wait ≤ overdue) (made : overdue ≤ last)
+    (past : last + grace ≤ now) :
+    namedCopyWait (some (named, waitOverPasses named wait grace (some (s, none)) (passes ++ (overdue, older) :: more)))
+      named over false now wait grace = none := by
+  have ended : ∀ noted, noted ≤ last →
+      namedCopyWait (some (named, some (s, some noted))) named over false now wait grace = none := by
+    intro noted h
+    simp [namedCopyWait, isWithinEnds grace noted now (by omega)]
+  have noted : ∀ n, n ≤ last → namedCopyWait
+      (some (named, waitOverPasses named wait grace (some (s, some n)) more)) named over false now wait grace = none := by
+    intro n h
+    rcases aNoteNeverMoves named wait grace s n more with e | e <;> rw [e]
+    · exact ended n h
+    · exact aWaitOverStaysOver ..
+  have split : ∀ state, waitOverPasses named wait grace state (passes ++ (overdue, older) :: more)
+      = waitOverPasses named wait grace (namedCopyWait (some (named, waitOverPasses named wait grace state passes))
+          named older false overdue wait grace) more := by
+    intro state; simp [waitOverPasses, List.foldl_append]
+  rw [split]
+  rcases aWaitKeepsItsStart named wait grace s last passes before with h | h | ⟨n, hn, h⟩ <;> rw [h]
+  · by_cases same : older = some named
+    · subst same
+      rw [aSendOverTheNamedCopyIsNeverWithheld, aWaitOverIsOverForGood]; exact aWaitOverStaysOver ..
+    · rw [anOverdueCopyIsLookedForOnceMore named s overdue wait grace older same (isWithinEnds wait s overdue gone)]
+      exact noted overdue made
+  · rw [aWaitOverStaysOver, aWaitOverIsOverForGood]; exact aWaitOverStaysOver ..
+  · rcases aNotedWaitStaysOrEnds named s n overdue wait grace older false with e | e <;> rw [e]
+    · exact noted n hn
+    · rw [aWaitOverIsOverForGood]; exact aWaitOverStaysOver ..
 
 -- What a pass with something to send leaves the manifest saying, where the
 -- folder has `folder`: nothing new while it waits.
-def entryAfterSend (e : ManifestEntry) (kept : Option (Nat × Option Nat)) (named folder sent : Nat) (had : Bool)
-    (now wait : Nat) : ManifestEntry :=
-  match namedCopyWait kept named (some folder) had now wait with
+def entryAfterSend (e : ManifestEntry) (kept : Option (Nat × NamedWait)) (named folder sent : Nat) (had : Bool)
+    (now wait grace : Nat) : ManifestEntry :=
+  match namedCopyWait kept named (some folder) had now wait grace with
   | some _ => e
   | none => recordWrite e (some sent) (some folder) now
 
-theorem aWaitingPassLeavesTheNameAlone (e : ManifestEntry) (named folder sent now wait : Nat) (older : folder ≠ named) :
-    entryAfterSend e none named folder sent false now wait = e := by
+theorem aWaitingPassLeavesTheNameAlone (e : ManifestEntry) (named folder sent now wait grace : Nat)
+    (older : folder ≠ named) : entryAfterSend e none named folder sent false now wait grace = e := by
   simp [entryAfterSend, namedCopyWait, older]
 
 -- Without the wait, a copy made from the older file is named in place of the
@@ -10821,22 +10904,23 @@ def documentDecisionName : DocumentDecision → String
                     [toString frozen, toString hasRow, toString tombstoned, toString here, toString saved,
                      toString putBack, toString removed, toString named,
                      toString (workspaceFileLeft frozen hasRow tombstoned here saved putBack removed named)]
-  for behind in [false, true] do
-    for merged in [false, true] do
-      for (deletedAt, now) in [(100, 100), (100, 86400099), (100, 86400100), (86400100, 100), (86400099, 100)] do
-        IO.println <| conformanceLine "waitsForItsList"
-          [toString behind, toString merged, toString deletedAt, toString now,
-           toString (waitsForItsList behind merged deletedAt now 86400000)]
-  for (revision, since) in [(none, none), (some 1, none), (some 1, some 100), (some 2, none), (some 2, some 100)] do
+  for held in [false, true] do
+    for behind in [false, true] do
+      for merged in [false, true] do
+        for (deletedAt, now) in [(100, 100), (100, 86400099), (100, 86400100), (86400100, 100), (86400099, 100)] do
+          IO.println <| conformanceLine "waitsForItsList"
+            [toString held, toString behind, toString merged, toString deletedAt, toString now,
+             toString (waitsForItsList held behind merged deletedAt now 86400000)]
+  for (revision, since, noted) in
+      [(none, none, none), (some 1, none, none), (some 1, some 100, none), (some 1, some 86400100, none),
+       (some 1, some 100, some 86400100), (some 2, none, none), (some 2, some 100, some 86400100)] do
     for over in [none, some 1, some 2] do
       for had in [false, true] do
-        for now in [100, 86400099, 86400100] do
+        for now in [100, 86280100, 86280101, 86400099, 86400100, 86520099, 86520100] do
+          let next := namedCopyWait (revision.map (·, since.map (·, noted))) 1 over had now 86400000 120000
           IO.println <| conformanceLine "namedCopyWait"
-            [optNat revision, optNat since, optNat over, toString had, toString now,
-             optNat (namedCopyWait (revision.map (·, since)) 1 over had now 86400000)]
-  IO.println <| conformanceLine "namedCopyWait"
-    [optNat (some 1), optNat (some 86400100), optNat none, toString false, toString 100,
-     optNat (namedCopyWait (some (1, some 86400100)) 1 none false 100 86400000)]
+            [optNat revision, optNat since, optNat noted, optNat over, toString had, toString now,
+             optNat (next.map (·.1)), optNat (next.bind (·.2))]
   for present in [none, some 3, some 5, some 6] do
     for deletedAt in [none, some 5] do
       for written in [none, some 4, some 5, some 6, some 9] do
