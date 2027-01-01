@@ -430,9 +430,10 @@ public protocol LampSyncVersionedStore: LampSyncRemoteStore {
   them can be discarded before the write, and what was taken in from it would
   then go out as the device's own. The ordinary pass that follows brings the
   result in, as it does any bundle, but leaves a shared preference that isn't as
-  the phone last agreed to the preferences' own merge. An ordinary pass can still take what an
-  unfinished one brought from the library for a change made here, or what an older
-  bundle lacks for a removal, and two phones can hand an old value back and forth.
+  the phone last agreed to the preferences' own merge. An ordinary pass can still take a
+  setting an unfinished one brought from the library for a change made here, and
+  two phones can hand an old setting back and forth. Readings and followed plans
+  aren't judged so: only the plan ledger's dated marks clear one.
 - Three things stop the merge with no bundle written and every copy left
   (`copyMerge`). They are looked for before a client's part hears of the
   versions, and again in the update, where the copies can have changed:
