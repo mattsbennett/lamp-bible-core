@@ -888,15 +888,18 @@ a locally stored baseline. `mergeMembership` proves the per-ID add and delete
 rule for completed readings; `chooseWholeValue` proves that different
 concurrent edits to a settings row are a conflict. A reading both sides kept
 takes the later completion time, and tied times with different row data are a
-conflict (`chooseReading`). `chooseWithoutBase` models the timestamp choice
-for settings with no baseline, which still refuses an equal-time disagreement.
+conflict (`chooseReading`). With no baseline, each setting is first merged against its installed
+value, and one changed on both sides goes to the later row, the remote's on a
+tie. `chooseWithoutBase` models the timestamp choice left for when the
+installed values can't be read, which refuses an equal-time disagreement.
 Reading rows without a baseline are merged rather than refused: every row
 either side holds is kept, and a row both hold takes the newer copy, the
 remote's on a tie (`baselessReading`, `baselessMergeKeepsEveryRow`). A row only
 one side holds may be an addition here or a deletion there, so a deletion this
 device never saw comes back once (`baselessMergeRevivesAnUnseenDeletion`);
 from the next merge on there is a baseline. The uploaded database omits
-device-local provider configuration.
+device-local provider configuration, and carries the library's own values for
+where a plan's readings open, which each device chooses for itself.
 
 The Mac writes the settings a pass brings down through a journal kept with the
 library: staged, applied to UserDefaults, cleared, and replayed at startup and
