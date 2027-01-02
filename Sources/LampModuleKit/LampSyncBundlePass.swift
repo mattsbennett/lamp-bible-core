@@ -54,6 +54,10 @@ public protocol LampSyncPassLibrary {
     /// copy of a file is asked about before the first changes anything here.
     func canTakeInWhole(copyOf path: String, at url: URL) async throws -> Bool
 
+    /// Keeps the bytes of copies on this device before any is thrown away. A
+    /// throw means one isn't kept, and then none is thrown away.
+    func keep(copies: [LampSyncDownloadedFile], of path: String) async throws
+
     /// `install`, for a copy that may be thrown away once it is taken in. One
     /// with something in it that can't be kept changes nothing here, and takes
     /// the place of nothing that is only here.
@@ -125,6 +129,8 @@ public extension LampSyncPassLibrary {
     func tookInEverything(at path: String) async throws -> Bool { false }
 
     func canTakeInWhole(copyOf path: String, at url: URL) async throws -> Bool { false }
+
+    func keep(copies: [LampSyncDownloadedFile], of path: String) async throws { throw CocoaError(.featureUnsupported) }
 
     func finishInstalling() async throws {}
 
@@ -803,8 +809,14 @@ public struct LampSyncBundlePass {
         }
 
         // Nobody can say which copy is the file, so none is adopted, and it
-        // stops nothing else. Under a deletion it waits there unsaid.
-        let unnamedCopies = listed.versioned.filter { manifest.entry(at: $0) == nil && isPlanned($0) }
+        // stops nothing else. Under a deletion it waits there unsaid. Nor can
+        // any be told for the one named by a server's revision, which isn't a
+        // digest.
+        let unnamedCopies = listed.versioned.filter { path in
+            guard isPlanned(path) else { return false }
+            guard let entry = manifest.entry(at: path) else { return true }
+            return entry.isMember && LampSyncFileCopies.mayBeSettled(path) && !LampSyncFileCopies.isNamedByDigest(entry)
+        }
         if !unnamedCopies.isEmpty { plan = plan.only { !unnamedCopies.contains($0) } }
         for path in unnamedCopies.sorted() {
             outcome.failures.append("\(path): \(LampSyncDirectoryStore.StoreError.unresolvedVersions(path).localizedDescription)")
@@ -865,7 +877,7 @@ public struct LampSyncBundlePass {
         ) {
             try Task.checkCancellation()
             guard let result = await settleCopies(
-                of: path, beside: beside, manifest: manifest, planned: filesByPath[path], atStart: recordsAtStart[path],
+                of: path, beside: beside, manifest: manifest, planned: filesByPath[path],
                 records: &records, sending: &copiesToSend, outcome: &outcome
             ) else { continue }
             settled[path] = result
@@ -1307,6 +1319,9 @@ public struct LampSyncBundlePass {
                 switch sent {
                 case .written(let revision):
                     records.recordUpload(path, in: source, digest: digest, revision: revision)
+                    if LampSyncDirectoryStore.isRevision(revision), LampSyncFileCopies.mayBeSettled(path) {
+                        records.sources[source]?.noteHad(revision, at: path)
+                    }
                     written[path] = (revision, copies.map(\.replaces) ?? condition.revision)
                     outcome.uploaded.append(path)
                 case .writtenUnconfirmed:
@@ -1622,7 +1637,7 @@ public struct LampSyncBundlePass {
         let listed = Dictionary(grouping: listing.keys.filter(LampSyncFileCopies.mayBeSettled).sorted()) { listing[$0] }
         return manifest.members.filter { LampSyncFileCopies.mayBeSettled($0.path) }.compactMap { entry in
             let path = entry.path
-            guard isPlanned(path) else { return nil }
+            guard isPlanned(path), LampSyncFileCopies.isNamedByDigest(entry) else { return nil }
             let beside = entry.revision.flatMap { named in
                 listed[named]?.first {
                     !LampExactID.same($0, path) && LampSyncFilePlan.folder(of: $0) == LampSyncFilePlan.folder(of: path)
@@ -1647,7 +1662,7 @@ public struct LampSyncBundlePass {
     /// nothing is to be sent or resolved and the next pass tries again.
     private func settleCopies(
         of path: String, beside: String?, manifest: LampSyncLibraryManifest,
-        planned: LampSyncLocalFile?, atStart: LampSyncFileRecords.Record?, records: inout LampSyncFileRecords,
+        planned: LampSyncLocalFile?, records: inout LampSyncFileRecords,
         sending scratchFolders: inout LampSyncScratchFolders, outcome: inout Outcome
     ) async -> SettledCopies? {
         guard let versioned = store as? any LampSyncVersionedStore, let entry = manifest.entry(at: path) else { return nil }
@@ -1714,6 +1729,10 @@ public struct LampSyncBundlePass {
             for copy in others + [last] {
                 guard try await library.canTakeInWhole(copyOf: path, at: copy.url) else { throw LeftSomethingOut() }
             }
+            try await library.keep(
+                copies: versions.filter { !LampSyncConditionalWrite.namesSameRevision($0.revision, atThePath?.revision) },
+                of: path
+            )
             var taken = Set<String>()
             for other in others {
                 guard let revision = other.revision, !taken.contains(revision) else { continue }
@@ -1727,9 +1746,8 @@ public struct LampSyncBundlePass {
             settled.versions = Set(versions.compactMap(\.revision).filter { taken.contains($0) || !takes($0) })
             settled.read = taken
             settled.replaces = LampSyncFileCopies.replaces(
-                named: named, current: settled.current, read: taken, had: named.map { named in
-                    atStart?.has(named) == true || records.sources[source]?.had(named, at: path) == true
-                } ?? false
+                named: named, current: settled.current, read: taken,
+                had: named.map { records.sources[source]?.had($0, at: path) == true } ?? false
             )
 
             if step == .send {
@@ -2253,10 +2271,9 @@ public struct LampSyncBundlePass {
     ///
     /// The records as they were `atStart` say what was here before, since
     /// what this pass took is over it already, and so do the copies it `read`
-    /// to settle a file. Once they no longer say it, it is kept apart
-    /// (`copiesHad`), or a copy put back over the named one would be waited
-    /// on. After a settle it is kept in any case, as the bundle hasn't named
-    /// the result yet.
+    /// to settle a file, and those of `copiesHad`. Once the records no longer
+    /// say it, it is kept apart, or a copy put back over the named one would be
+    /// waited on.
     private func waitForNamedCopies(
         _ publishing: [String: LampSyncWriteCondition], manifest: LampSyncLibraryManifest,
         atStart: [String: LampSyncFileRecords.Record], read: [String: Set<String>] = [:],
@@ -2273,9 +2290,13 @@ public struct LampSyncBundlePass {
                   let entry = manifest.entry(at: path), entry.isMember, let named = entry.revision,
                   LampSyncDirectoryStore.isRevision(named) else { continue }
             let record = files[path], recordHasIt = record?.has(named) == true
-            let here = Set((past[path] ?? []) + (atStart[path]?.revisions ?? [])).union(read[path] ?? [])
-                .filter(LampSyncDirectoryStore.isRevision)
-            if !recordHasIt || read[path]?.isEmpty == false, !here.isEmpty { copiesHad[path] = here.sorted() }
+            // After a settle all are kept, as the bundle hasn't named its
+            // result yet.
+            let isSettled = recordHasIt && read[path]?.isEmpty != false
+            let here = Set(past[path] ?? []).union(read[path] ?? []).filter {
+                !isSettled || LampSyncConditionalWrite.namesSameRevision($0, named)
+            }
+            if !here.isEmpty { copiesHad[path] = here.sorted() }
             if recordHasIt {
                 // The send takes the place of all that says it was here.
                 if publishing[path] != nil, !LampSyncConditionalWrite.namesSameRevision(record?.installedRevision, named) {
@@ -2283,7 +2304,8 @@ public struct LampSyncBundlePass {
                 }
                 continue
             }
-            let had = here.contains { LampSyncConditionalWrite.namesSameRevision($0, named) }
+            let had = atStart[path]?.has(named) == true
+                || here.contains { LampSyncConditionalWrite.namesSameRevision($0, named) }
             let isKept = LampSyncConditionalWrite.namesSameRevision(kept[path]?.revision, named)
             guard publishing[path] != nil || had || isKept else { continue }
             let copy = LampSyncFileRecords.NamedCopy.next(

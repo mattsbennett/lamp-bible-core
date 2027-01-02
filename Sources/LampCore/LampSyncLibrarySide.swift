@@ -723,8 +723,14 @@ public struct LampSyncLibrarySide: LampSyncSourceLibrary {
         }
     }
 
+    public func keep(copies: [LampSyncDownloadedFile], of path: String) async throws {
+        let kept = LampSyncResolvedCopies(libraryRoot: library.rootURL), now = LampLibrary.nowMilliseconds()
+        kept.removeOld(now: now)
+        try kept.keep(copies, now: now)
+    }
+
     public func canTakeInWhole(copyOf path: String, at url: URL) async throws -> Bool {
-        try LampPersonalFile.isKeptWhole(named(url, as: path))
+        try LampPersonalFile.isKeptWhole(named(url, as: path), isOfNotes: LampSyncFolderLayout.kind(of: path) == .module(.notes))
     }
 
     public func tookInEverything(at path: String) async throws -> Bool {

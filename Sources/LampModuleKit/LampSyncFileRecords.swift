@@ -68,13 +68,11 @@ public struct LampSyncFileRecords: Codable, Equatable, Sendable {
         /// Whether this is a record of having taken or sent the copy a folder
         /// has at `revision`. A digest is enough, as a folder's revisions are.
         func has(_ revision: String) -> Bool {
-            revisions.contains { LampSyncConditionalWrite.namesSameRevision($0, revision) }
-        }
-
-        /// The copies this says were taken or sent.
-        var revisions: [String] {
-            [installedRevision, pendingRevision].compactMap(\.self)
-                + ([uploadedDigest].compactMap(\.self) + (unanswered ?? [])).map(LampSyncDirectoryStore.revision(forDigest:))
+            LampSyncConditionalWrite.namesSameRevision(installedRevision, revision)
+                || LampSyncConditionalWrite.namesSameRevision(pendingRevision, revision)
+                || ([uploadedDigest].compactMap(\.self) + (unanswered ?? [])).contains {
+                    LampSyncConditionalWrite.namesSameRevision(LampSyncDirectoryStore.revision(forDigest: $0), revision)
+                }
         }
 
         /// What another copy stated says nothing of this one.
@@ -123,16 +121,23 @@ public struct LampSyncFileRecords: Codable, Equatable, Sendable {
         /// (`NamedCopy`). Absent for none, and dropped by an older Lamp, after
         /// which a wait starts again.
         package var namedCopies: [String: NamedCopy]?
-        /// The copies this device has taken or sent of a file, and its record
-        /// may no longer say. `namedCopies` can't tell, as a wait also runs
-        /// out. Kept until the record has the copy the manifest names, whatever
-        /// that names meanwhile: with two lists joined, it can be an older one
-        /// again. Absent for none, and dropped by an older Lamp.
+        /// The copies of a file of notes or writings that this device sent, or
+        /// took in whole as it settled the file. A record can't tell them from
+        /// a download that left something out, nor `namedCopies` from a wait
+        /// that ran out. Once the record has the copy the manifest names, only
+        /// that one is kept. Until then all are, whatever it names meanwhile:
+        /// with two lists joined, it can be an older one again. Absent for
+        /// none, and dropped by an older Lamp.
         package var copiesHad: [String: [String]]?
 
         /// Whether the copy of the file at `revision` was one of them.
         package func had(_ revision: String, at path: String) -> Bool {
             copiesHad?[path]?.contains { LampSyncConditionalWrite.namesSameRevision($0, revision) } == true
+        }
+
+        package mutating func noteHad(_ revision: String, at path: String) {
+            guard !had(revision, at: path) else { return }
+            copiesHad = (copiesHad ?? [:]).merging([path: [revision]]) { $0 + $1 }
         }
 
         public init() {}

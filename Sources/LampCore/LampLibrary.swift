@@ -8821,6 +8821,7 @@ public actor LampLibrary {
         // The rows are gone, so nothing from here may throw: a client reads
         // that as an erase that didn't happen, and puts its own copy back.
         clearErasedText(waiting: true)
+        LampSyncResolvedCopies(libraryRoot: rootURL).removeAll()
         return result
     }
 
@@ -11953,14 +11954,19 @@ public actor LampLibrary {
             // My Notes exports legacy IDs too. A module exports only its own verse keys.
             let includeLegacyIDs = LampExactID.same(destination, LampPersonalModule.notes.id)
             let rows = try Row.fetchCursor(db, sql: """
-                SELECT n.verse_id, n.last_modified, l.present_since FROM personal_notes n
+                SELECT n.id, n.verse_id, n.last_modified, l.present_since FROM personal_notes n
                 LEFT JOIN personal_sync_ledger l ON l.kind = 'note' AND l.item_key = n.id
                 WHERE module_id = ? AND (? OR \(Self.moduleNoteKeyMatches))
                 ORDER BY n.verse_id, n.id
                 """, arguments: [destination, includeLegacyIDs])
             while let row = try rows.next() {
-                let verse: Int = row["verse_id"]
+                let verse: Int = row["verse_id"], saved: Int? = row["last_modified"]
                 guard !answered.contains(verse) else { continue }
+                // Under an old ID it outlives its verse's deletion, which every
+                // device holds against it in a file. Offered, it would be
+                // refused and offered again for ever.
+                let key = Self.noteID(moduleID: destination, reference: verse)
+                if !LampExactID.same(row["id"], key), try Self.isDeleted(db, .note, key, itemModified: saved) { continue }
                 try beyond.add(.note, key: String(verse), second: row["last_modified"], presence: row["present_since"])
             }
         }
@@ -13230,6 +13236,7 @@ public actor LampLibrary {
             highlightRedirects = highlightRedirects.filter { history.includes($0.value.fold) }
         }
         if try !queue.read({ try Self.uncleared($0).isEmpty }) { clearErasedText(waiting: false) }
+        LampSyncResolvedCopies(libraryRoot: rootURL).removeOld(now: Self.nowMilliseconds())
         let schema = try queue.read { try Int.fetchOne($0, sql: "PRAGMA schema_version") ?? 0 }
         preparedUserDatabase = file.map { ($0, schema) }
         return queue

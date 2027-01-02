@@ -26,6 +26,11 @@ package enum LampSyncFileCopies {
         return kind == .module(.notes) || kind == .module(.devotionals)
     }
 
+    /// Whether a folder can tell which copy the manifest names.
+    static func isNamedByDigest(_ entry: LampSyncLibraryManifest.Entry) -> Bool {
+        entry.revision.map(LampSyncDirectoryStore.isRevision) == true
+    }
+
     /// What is done once every copy has been taken in.
     enum Step: Equatable {
         /// Write what is here over the copy at the path, then resolve the rest.
@@ -72,13 +77,98 @@ package enum LampSyncFileCopies {
     }
 
     /// The revision a settled file takes the place of in the manifest. It is
-    /// the one named where that copy was read, or this device has `had` it.
-    /// Either way the library took in all it said, and the result has all the
-    /// library has. Any other could still come, so the result is only put in
-    /// place of the copy at the path. (`settleReplaces`.)
+    /// the one named where that copy was read, or this device has `had` it
+    /// (`LampSyncFileRecords.copiesHad`). Either way the library took in all it
+    /// said, and the result has all the library has. Any other could still
+    /// come, so the result is only put in place of the copy at the path.
+    /// (`settleReplaces`.)
     static func replaces(named: String?, current: String?, read: Set<String>, had: Bool) -> String? {
         named.flatMap { named in
             had || read.contains { LampSyncConditionalWrite.namesSameRevision($0, named) } ? named : nil
         } ?? current
+    }
+}
+
+/// The versions resolved here, kept for a while in the library's own folder.
+///
+/// A settle only resolves what it took in, but that rests on this Lamp reading
+/// every part of a file it may not have written. So the bytes stay, for a
+/// person to be helped with. Nothing in Lamp reads them, or what was deleted
+/// could come back by them.
+package struct LampSyncResolvedCopies {
+    /// Hidden, which every listing of the library passes over.
+    package static let folderName = ".lamp-sync-resolved-copies"
+    /// Thirty days, in milliseconds.
+    static let lifetime: Int64 = 30 * 24 * 60 * 60 * 1_000
+    /// What they may come to, in bytes.
+    static let limit: Int64 = 200_000_000
+
+    let folder: URL
+    private let fileManager = FileManager.default
+
+    package init(libraryRoot: URL) {
+        folder = libraryRoot.appendingPathComponent(Self.folderName, isDirectory: true)
+    }
+
+    enum Failure: LocalizedError {
+        case noRoom, changed
+
+        var errorDescription: String? {
+            switch self {
+            case .noRoom: "its other copies are too large to keep on this device, so they are left in the sync folder"
+            case .changed: "another copy of it couldn’t be kept on this device, so it is left in the sync folder"
+            }
+        }
+    }
+
+    private var names: [String] { (try? fileManager.contentsOfDirectory(atPath: folder.path)) ?? [] }
+
+    private static func time(of name: String) -> Int64? { name.split(separator: "-").first.flatMap { Int64($0) } }
+
+    /// Removes those past their time, and what a stop left half written. Each
+    /// name begins with when it was kept, which moving a library can't change.
+    package func removeOld(now: Int64) {
+        for name in names {
+            if let kept = Self.time(of: name),
+               kept.distance(to: now).magnitude < UInt(Self.lifetime) { continue }
+            try? fileManager.removeItem(at: folder.appendingPathComponent(name))
+        }
+    }
+
+    package func removeAll() { try? fileManager.removeItem(at: folder) }
+
+    /// Keeps the copies of one settle, each once for the same bytes. The oldest
+    /// of other settles make room for them. A throw means one isn't kept, and
+    /// then no version is to be resolved.
+    package func keep(_ copies: [LampSyncDownloadedFile], now: Int64, limit: Int64 = Self.limit) throws {
+        var wanted: [String: URL] = [:]
+        for copy in copies {
+            let digest = try LampSyncContentRevision.digest(forFileAt: copy.url)
+            guard LampSyncConditionalWrite.namesSameRevision(
+                LampSyncDirectoryStore.revision(forDigest: digest), copy.revision
+            ) else { throw Failure.changed }
+            wanted[digest] = copy.url
+        }
+        func size(_ file: URL) throws -> Int64 {
+            (try fileManager.attributesOfItem(atPath: file.path)[.size] as? NSNumber)?.int64Value ?? 0
+        }
+        let needed = try wanted.values.reduce(0) { $0 + (try size($1)) }
+        guard needed <= limit else { throw Failure.noRoom }
+        var others = names.filter { name in !wanted.keys.contains { name.hasSuffix("-\($0).lamp") } }
+            .map { (kept: Self.time(of: $0) ?? 0, url: folder.appendingPathComponent($0)) }.sorted { $0.kept > $1.kept }
+        while try others.reduce(needed, { $0 + (try size($1.url)) }) > limit {
+            try fileManager.removeItem(at: others.removeLast().url)
+        }
+        if !wanted.isEmpty { try fileManager.createDirectory(at: folder, withIntermediateDirectories: true) }
+        for (digest, url) in wanted.sorted(by: { $0.key < $1.key }) {
+            let kept = folder.appendingPathComponent("\(now)-\(digest).lamp")
+            let earlier = names.filter { $0.hasSuffix("-\(digest).lamp") }.map(folder.appendingPathComponent)
+            let partial = folder.appendingPathComponent("partial-\(UUID().uuidString)")
+            defer { try? fileManager.removeItem(at: partial) }
+            try fileManager.copyItem(at: url, to: partial)
+            guard try LampSyncContentRevision.digest(forFileAt: partial) == digest else { throw Failure.changed }
+            for file in earlier { try fileManager.removeItem(at: file) }
+            try fileManager.moveItem(at: partial, to: kept)
+        }
     }
 }

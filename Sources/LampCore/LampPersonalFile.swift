@@ -142,13 +142,16 @@ public enum LampPersonalFile {
     /// Whether taking a file of notes or writings in keeps all it says, asked
     /// before any of it is. Reading passes over some things without a word: a
     /// table or column of a later Lamp's, and the parts of a footnote, summary
-    /// or passage it has no place for. An item with no save time is stored as
-    /// saved now, which beats any real one, and so is a note with zero. And a
-    /// writing with no ID is another writing each time.
+    /// or passage it has no place for. So it does over every row of another
+    /// kind of file than `isOfNotes` says this is. An item with no save time is
+    /// stored as saved now, which beats any real one, and so is a note with
+    /// zero. And a writing with no ID is another writing each time.
     ///
     /// The ids no Lamp shows (`related_ids`, `series_id` and the like) aren't
     /// asked about. No library keeps them.
-    static func isKeptWhole(_ archive: URL, fileManager: FileManager = .default) throws -> Bool {
+    static func isKeptWhole(
+        _ archive: URL, isOfNotes: Bool, fileManager: FileManager = .default
+    ) throws -> Bool {
         guard let known else { return false }
         return try LampLibrary.readStudyDatabase(at: archive, fileManager: fileManager) { db, _ in
             let tables = try String.fetchAll(db, sql: "SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'")
@@ -163,7 +166,8 @@ public enum LampPersonalFile {
             for table in ["note_entries", "devotional_entries"] where tables.contains(table) {
                 let rows = try Row.fetchCursor(db, sql: "SELECT * FROM \(table)")
                 while let row = try rows.next() {
-                    guard table == "note_entries" ? noteIsKeptWhole(row) : writingIsKeptWhole(row) else { return false }
+                    guard isOfNotes == (table == "note_entries"),
+                          isOfNotes ? noteIsKeptWhole(row) : writingIsKeptWhole(row) else { return false }
                 }
             }
             return true
@@ -206,7 +210,9 @@ public enum LampPersonalFile {
             id: id, moduleID: "", title: title, keyScripturesJSON: scriptures, summaryJSON: summary, contentJSON: content,
             footnotesJSON: footnotes, created: 0
         ))
-        return saysTheSame(summary, as: writing.summary) && saysTheSame(footnotes, as: writing.footnotes)
+        // A body that only looks like JSON is read as the text in it.
+        return (writing.contentJSON != nil || writing.content == content)
+            && saysTheSame(summary, as: writing.summary) && saysTheSame(footnotes, as: writing.footnotes)
             && saysTheSame(scriptures, as: LampPersonalWritingFile.scriptureValues(writing.keyScriptures))
     }
 
