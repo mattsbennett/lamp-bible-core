@@ -432,7 +432,9 @@ WebDAV, so `LampSyncArchive` and `LampSyncFolderPublisher` can retire.
   is a refusal; so is a conflict version the written bytes were merged from
   that has gone since; links are refused before and inside coordination; every write
   and delete checks its condition inside its coordinated block
-  (`directoryWrite`, `directoryDelete`).
+  (`directoryWrite`, `directoryDelete`). Versions can also be resolved with
+  nothing written, where the file is still the copy that was read
+  (`directoryResolve`). Its `list` says which files have versions.
 
 ### Copies written at once (done)
 

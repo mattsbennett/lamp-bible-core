@@ -1012,7 +1012,9 @@
       "rules": [
         "directoryWrite",
         "directoryDelete",
+        "directoryResolve",
         "directoryWriteIsTheCoordinatedCheck",
+        "aResolveAsksWhatAWriteAsks",
         "unresolvedVersionsStopTheFile",
         "aWithdrawnVersionIsNeverWritten",
         "aDeleteNeverRemovesAnotherCopy",
@@ -1026,9 +1028,10 @@
       ],
       "conformance": [
         "directoryWrite",
-        "directoryDelete"
+        "directoryDelete",
+        "directoryResolve"
       ],
-      "boundary": "The model decides only what a missing folder is read as. That no write makes the folder, even one that goes while the write waits its turn, is Swift’s, and tests hold it: a write makes only folders below it, one at a time, and a first sync makes the folder itself, as it starts. A client that asks before its pass gives the pass the same store, so it is made once. LampSyncLibraryPass says this device has synced here, from a file agreed, a pass finished or a client’s word for its earlier store; a test holds each alone. A task cancelled while its write waits writes nothing, which a test holds too; the wait is the coordinator’s and can’t be cut short. A folder that is there but empty is a new library, whoever emptied it. File coordination, NSFileVersion and iCloud's download of an evicted file are the OS's; a timed-out download is an error, never absence. The decision inside the coordinated block is held by tables. iCloud offers no server-side condition, so a later upload from another device can still land after the check. Conflict versions are read and resolved in one coordinated block; the settings store chooses the resolving write (`settingsWrite`), and only versions it names by their bytes are resolved. Whether each of them is still there is read in the same block before anything is written; a test takes one away as the write has its turn. A read's copy keeps the file's modification date, for callers to date its bytes by since a listing carries none; a test holds that, not a table. Swift tests walk every scalar-separated parent for links and check the spelling returned by listings, including placeholders."
+      "boundary": "The model decides only what a missing folder is read as. That no write makes the folder, even one that goes while the write waits its turn, is Swift’s, and tests hold it: a write makes only folders below it, one at a time, and a first sync makes the folder itself, as it starts. A client that asks before its pass gives the pass the same store, so it is made once. LampSyncLibraryPass says this device has synced here, from a file agreed, a pass finished or a client’s word for its earlier store; a test holds each alone. A task cancelled while its write waits writes nothing, which a test holds too; the wait is the coordinator’s and can’t be cut short. A folder that is there but empty is a new library, whoever emptied it. File coordination, NSFileVersion and iCloud's download of an evicted file are the OS's; a timed-out download is an error, never absence. The decision inside the coordinated block is held by tables. iCloud offers no server-side condition, so a later upload from another device can still land after the check. Conflict versions are read and resolved in one coordinated block; the caller chooses what resolves them, a write or nothing written (`settingsWrite` for the bundle), and only versions it names by their bytes are resolved. A listing says which files have versions, asking once for each and reading none, which a test counts. Whether each of them is still there is read in the same block before anything is written; a test takes one away as the write has its turn. A read's copy keeps the file's modification date, for callers to date its bytes by since a listing carries none; a test holds that, not a table. Swift tests walk every scalar-separated parent for links and check the spelling returned by listings, including placeholders."
     },
     "Sources/LampModuleKit/LampSyncEditableInstallChecks.swift": {
       "rules": [

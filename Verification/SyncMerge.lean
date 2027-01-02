@@ -8115,6 +8115,20 @@ def directoryDelete (c : WriteCondition) (current : Option Nat) (placeholder unr
     | some _, .ifAbsent => .refuse
     | some v, .ifRevision r => if v = r then .proceed else .refuse
 
+-- Versions resolved with nothing written. Each is a copy thrown away, so it
+-- goes ahead only over the copy that was read, with every one still there.
+def directoryResolve (kept : Nat) (current : Option Nat) (placeholder withdrawn : Bool) :
+    DirectoryOutcome :=
+  if placeholder || withdrawn then .refuse
+  else if current = some kept then .proceed else .refuse
+
+-- It asks what the write that resolves them asks, so neither resolves where
+-- the other wouldn't.
+theorem aResolveAsksWhatAWriteAsks (kept : Nat) (current : Option Nat) (placeholder withdrawn : Bool) :
+    directoryResolve kept current placeholder withdrawn
+      = directoryWrite (.ifRevision kept) current placeholder false withdrawn := by
+  simp [directoryResolve, directoryWrite]
+
 -- A conditional write goes ahead exactly when the coordinated check the
 -- folder publisher already made allows it.
 theorem directoryWriteIsTheCoordinatedCheck (expected current : Option Nat) (placeholder : Bool) :
@@ -11146,6 +11160,13 @@ def directoryOutcomeName : DirectoryOutcome → String
           IO.println <| conformanceLine "directoryDelete"
             [conditionName c, optNat current, toString placeholder, toString unresolved,
              directoryOutcomeName (directoryDelete c current placeholder unresolved)]
+  for kept in [1, 2] do
+    for current in [none, some 1, some 2] do
+      for placeholder in [true, false] do
+        for withdrawn in [true, false] do
+          IO.println <| conformanceLine "directoryResolve"
+            [toString kept, optNat current, toString placeholder, toString withdrawn,
+             directoryOutcomeName (directoryResolve kept current placeholder withdrawn)]
 
 def settingsWriteName : SettingsWrite → String
   | .needsMerge => "needsMerge" | .resolve => "resolve" | .create => "create"

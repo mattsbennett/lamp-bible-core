@@ -112,7 +112,7 @@ struct SyncModelConformanceTests {
         "sameColumn", "manifestMerge", "recordWrite", "nameOwnWrite", "adoptFile", "pruneTombstone",
         "filePlanAction", "recordIsShared", "confirmNamed", "fetchModulePicture", "installedModuleSavedAt", "prefersLocalInstall", "deleteTarget", "deckFileAction", "deckConflict", "deckSave", "listedRevision", "ownWriteIsUnnamed", "fetchedAgain", "recordsAdeletion",
         "reviewWording", "reviewRouting", "reviewFate",
-        "deletionNotCarriedOut", "settingsUpdate", "bundlePathHolds", "directoryWrite",
+        "deletionNotCarriedOut", "settingsUpdate", "bundlePathHolds", "directoryWrite", "directoryResolve",
         "directoryDelete", "emptyBundlePath", "versionMerges", "settingsWrite", "copiesStep", "copyMerge", "versionMerge",
         "preferenceStamp", "bundleRead", "earlierLibrary", "mayClaim", "archiveKeeper", "entryFate",
         "macMigrationStep", "writeOutcome", "passTrace",
@@ -3058,6 +3058,14 @@ struct SyncModelConformanceTests {
                     condition: $0, exists: $1, currentRevision: $2, placeholderVisible: $3, unresolved: $4
                 )
             }
+        }
+        try conform("directoryResolve") { f in
+            let outcome = LampSyncDirectoryStore.resolveOutcome(
+                kept: quoted(f[0]), exists: f[1] != "-",
+                currentRevision: { LampSyncDirectoryStore.revision(forDigest: f[1]) },
+                placeholderVisible: f[2] == "true", withdrawn: f[3] == "true"
+            )
+            return "\(outcome)" == f.last
         }
     }
 

@@ -87,6 +87,9 @@ public struct LampSyncRemoteEntry: Sendable {
     public let revision: String?
     public let modifiedAt: Date?
     public let size: Int64?
+    /// Whether the store keeps other copies of the file beside it that nobody
+    /// has settled (`LampSyncVersionedStore`). Never so on a server.
+    public let hasVersions: Bool
 
     public init(
         path: String,
@@ -94,7 +97,8 @@ public struct LampSyncRemoteEntry: Sendable {
         isDirectory: Bool,
         revision: String?,
         modifiedAt: Date?,
-        size: Int64?
+        size: Int64?,
+        hasVersions: Bool = false
     ) {
         self.path = path
         self.name = name
@@ -102,6 +106,7 @@ public struct LampSyncRemoteEntry: Sendable {
         self.revision = revision
         self.modifiedAt = modifiedAt
         self.size = size
+        self.hasVersions = hasVersions
     }
 }
 
@@ -188,6 +193,14 @@ public protocol LampSyncVersionedStore: LampSyncRemoteStore {
     func resolveVersions(
         of path: String, writing data: Data, ifRevision revision: String, resolving versions: Set<String>
     ) async throws -> String
+
+    /// Marks resolved the versions whose revisions are named, and writes
+    /// nothing, where the file is still at `revision` and every one of them is
+    /// still there. Either being otherwise is a refusal, and none is resolved.
+    ///
+    /// Each copy named is gone for good. Ask it only where the file at
+    /// `revision` has all they said.
+    func resolveVersions(of path: String, keeping revision: String, resolving versions: Set<String>) async throws
 
     /// Whether the file has unresolved versions, without reading it.
     func hasVersions(path: String) async throws -> Bool

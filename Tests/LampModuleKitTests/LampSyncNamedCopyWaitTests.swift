@@ -992,6 +992,10 @@ struct LampSyncNamedCopyWaitTests {
         ) async throws -> String {
             try await folder.resolveVersions(of: path, writing: data, ifRevision: revision, resolving: versions)
         }
+        func resolveVersions(of path: String, keeping revision: String, resolving versions: Set<String>) async throws {
+            calls.append("resolve \(path)")
+            try await folder.resolveVersions(of: path, keeping: revision, resolving: versions)
+        }
         func hasVersions(path: String) async throws -> Bool { try await folder.hasVersions(path: path) }
     }
 }

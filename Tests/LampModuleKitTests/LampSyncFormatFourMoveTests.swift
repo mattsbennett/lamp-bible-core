@@ -800,6 +800,13 @@ private final class VersionedMoveStore: MoveStore, LampSyncVersionedStore {
         return "\"resolved\""
     }
 
+    func resolveVersions(of path: String, keeping revision: String, resolving resolved: Set<String>) async throws {
+        guard files[path]?.1 == revision, resolved.isSubset(of: (versions[path] ?? []).map(\.1)) else {
+            throw LampSyncConditionalWrite.WriteError.conflict
+        }
+        versions[path]?.removeAll { resolved.contains($0.1) }
+    }
+
     func hasVersions(path: String) async throws -> Bool { !(versions[path] ?? []).isEmpty }
 
     override func write(_ data: Data, to path: String, condition: LampSyncWriteCondition) async throws -> String? {

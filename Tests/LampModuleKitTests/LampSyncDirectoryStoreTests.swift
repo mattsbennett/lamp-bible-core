@@ -78,6 +78,7 @@ struct LampSyncDirectoryStoreTests {
             ("revision", { _ = try await store.revision(path: "Notes/a.lamp") }),
             ("read with versions", { _ = try await store.readWithVersions(path: "Notes/a.lamp", into: scratch) }),
             ("has versions", { _ = try await store.hasVersions(path: "Notes/a.lamp") }),
+            ("resolve", { try await store.resolveVersions(of: "Notes/a.lamp", keeping: "r", resolving: []) }),
             ("write", { _ = try await store.write(Data("New".utf8), to: "Notes/a.lamp", condition: .ifAbsent) }),
             ("write a file", { _ = try await store.write(fileAt: file, to: "Notes/a.lamp", condition: .unconditional) }),
             ("delete", { try await store.delete(path: "Notes/a.lamp", condition: .unconditional) }),
@@ -498,6 +499,49 @@ struct LampSyncDirectoryStoreTests {
         // One that arrived after the read, or wasn't merged, stays.
         #expect(staged.count == 1)
         #expect(try await store.hasVersions(path: "lamp-bible.lampsync"))
+    }
+
+    @Test func versionsAreResolvedWithNothingWritten() async throws {
+        let path = "Notes/notes.lamp", file = root.appendingPathComponent(path)
+        try put("current", at: path)
+        let staged = try stageVersions(["mine", "theirs"], of: path)
+        let store = store(versions: staged)
+        let written = try FileManager.default.attributesOfItem(atPath: file.path)[.systemFileNumber] as? Int
+        func refuses(_ why: Comment, keeping kept: String, resolving: [String]) async {
+            await #expect(throws: LampSyncConditionalWrite.WriteError.conflict, why) {
+                try await store.resolveVersions(of: path, keeping: kept, resolving: Set(resolving.map(revision(of:))))
+            }
+            #expect(staged.count == 2, why)
+        }
+        await refuses("the file moved", keeping: revision(of: "other"), resolving: ["mine"])
+        await refuses("one of them has gone", keeping: revision(of: "current"), resolving: ["mine", "gone"])
+        await #expect(throws: LampSyncConditionalWrite.WriteError.conflict, "the file is gone") {
+            try await store.resolveVersions(of: "Notes/gone.lamp", keeping: revision(of: "current"), resolving: [])
+        }
+
+        try await store.resolveVersions(of: path, keeping: revision(of: "current"), resolving: [revision(of: "mine")])
+        #expect(staged.count == 1, "one that wasn't named stays")
+        #expect(contents(path) == "current")
+        #expect(try FileManager.default.attributesOfItem(atPath: file.path)[.systemFileNumber] as? Int == written)
+    }
+
+    @Test func aListingSaysWhichFilesHaveVersionsAndReadsNone() async throws {
+        for name in ["a", "b", "c"] { try put(name, at: "Notes/\(name).lamp") }
+        try FileManager.default.createDirectory(
+            at: root.appendingPathComponent("Notes/Folder"), withIntermediateDirectories: true
+        )
+        try evict("Notes/c.lamp")
+        // Out of reach, so that a listing that read a version would throw.
+        let staged = StagedVersions(), asked = StagedVersions()
+        for name in ["b", "c"] {
+            staged.add(root.appendingPathComponent("nowhere"), to: root.appendingPathComponent("Notes/\(name).lamp"))
+        }
+        let store = LampSyncDirectoryStore(root: root, conflictVersions: .init(
+            unresolved: { asked.add($0, to: $0); return staged.seam.unresolved($0) }, resolve: { _, _ in }
+        )) { _ in }
+        let entries = try #require(try await store.list(directory: "Notes/"))
+        #expect(entries.filter(\.hasVersions).map(\.name) == ["b.lamp", "c.lamp"])
+        #expect(asked.count == 3, "each file is asked once, and no folder")
     }
 
     @Test func anUpdateFoldsInVersionsAndResolvesThem() async throws {

@@ -1048,6 +1048,13 @@ struct LampSyncLibraryPassSettingsTests {
             }
             return try #require(written)
         }
+
+        func resolveVersions(of path: String, keeping revision: String, resolving versions: Set<String>) async throws {
+            guard versions.isSubset(of: versionRevisions), try await self.revision(path: path) == revision else {
+                throw LampSyncConditionalWrite.WriteError.conflict
+            }
+            versionLock.withLock { conflicts = conflicts.filter { !versions.contains($0.key) } }
+        }
     }
 
     @Test func aClientLeavesTheMacJournalForTheMac() async throws {
