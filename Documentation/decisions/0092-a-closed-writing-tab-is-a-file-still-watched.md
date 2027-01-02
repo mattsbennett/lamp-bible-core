@@ -28,7 +28,10 @@ writing's files, and, answering how ⌘W should behave, for it to close tabs.
   closed file whose file goes, with nothing unsaved, is dropped and forgotten;
   not when the whole workspace is missing.
 - **Main Prose closes like a tab** while another is shown, and is not
-  remembered: a writing always opens on its prose. An assistant draft into
+  remembered: its tab is shown whenever a writing opens. A writing opened
+  afresh opens on its prose; an editor put back in a window that left it
+  comes back on the tab it was left on, if that file is still listed and
+  open (amended 2027-01-01, lamp-bible-macos#24). An assistant draft into
   the writing shows its tab again; a closed companion the assistant changes
   stays closed, marked "changed" in the files menu (owner, 2026-11-29).
 - **Closing saves, with no question.** A companion saves itself after 900 ms
