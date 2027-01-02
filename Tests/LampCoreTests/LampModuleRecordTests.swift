@@ -112,9 +112,9 @@ struct LampModuleRecordTests {
         #expect(bsb.tables.allSatisfy { $0.name != "modules" })
     }
 
-    /// The phone keeps every installed module in one database in the
-    /// bundle's layout, with no library around it: the same read, called on
-    /// its database, and a layout missing a column skips what needs it.
+    /// One database holding many modules in the bundle's layout, read with no
+    /// library around it: only the asked module's rows, and a layout missing
+    /// a column skips what needs it.
     @Test func aSharedDatabaseIsReadByTheSameRules() throws {
         let queue = try DatabaseQueue()
         try queue.write { db in
@@ -139,8 +139,8 @@ struct LampModuleRecordTests {
             #expect(highlights.map(\.rows.count) == [1, 1, 1])
             // A theme's name is not the module's.
             let highlightRecord = LampModuleRecord(
-                module: .init(id: "my-highlights", kind: .highlights, name: "My highlights"),
-                storage: .shared(database: .init(url: URL(fileURLWithPath: "/m.sqlite"), byteCount: nil, modifiedAt: nil, sha256: nil)),
+                module: .init(id: "my-highlights", kind: .highlights, name: "My highlights", isBundled: true),
+                storage: .bundled(database: .init(url: URL(fileURLWithPath: "/m.sqlite"), byteCount: nil, modifiedAt: nil, sha256: nil)),
                 tables: highlights
             )
             #expect(highlightRecord.value(of: "name") == .text("My highlights"))
@@ -150,8 +150,8 @@ struct LampModuleRecordTests {
             #expect(commentary.map(\.name) == ["modules", "commentary_books"])
             // The registry's empty column doesn't hide the book row's value.
             let record = LampModuleRecord(
-                module: .init(id: "nic", kind: .commentary, name: "NIC"),
-                storage: .shared(database: .init(url: URL(fileURLWithPath: "/m.sqlite"), byteCount: nil, modifiedAt: nil, sha256: nil)),
+                module: .init(id: "nic", kind: .commentary, name: "NIC", isBundled: true),
+                storage: .bundled(database: .init(url: URL(fileURLWithPath: "/m.sqlite"), byteCount: nil, modifiedAt: nil, sha256: nil)),
                 tables: commentary
             )
             #expect(record.value(of: "publisher") == .text("Eerdmans"))

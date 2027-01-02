@@ -35,9 +35,6 @@ public struct LampModuleRecord: Equatable, Sendable {
         /// bundle records them, its rows' own `file_path` and `file_hash` say
         /// what the module was built from.
         case bundled(database: File)
-        /// In one database with other modules, in the bundle's layout, with
-        /// no `.lamp` file of its own. Neither app makes one of these.
-        case shared(database: File)
     }
 
     public struct File: Equatable, Sendable {
@@ -114,8 +111,7 @@ extension LampModuleRecord {
         try tables(in: db, moduleDatabaseTables.map { .init(table: $0, condition: "1 = 1", needs: [], arguments: []) })
     }
 
-    /// One module's tables in a database holding many in the bundle's
-    /// layout: the bundle's own, or an app's database of installed modules.
+    /// One module's tables in a database holding many in the bundle's layout.
     /// Its row by ID — in the shared `modules` table, the row of its own
     /// type, since two kinds may share an ID — a commentary's series and
     /// books, and a highlight module's sets.

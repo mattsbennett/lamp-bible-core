@@ -15,7 +15,7 @@ struct LampModuleSearchTests {
     }
 
     /// Commentary units in one database with a `module_id` on each, as the
-    /// phone keeps every module it installs and the Mac its bundled ones.
+    /// bundled modules are kept.
     private func database(_ units: [Unit]) throws -> DatabaseQueue {
         let queue = try DatabaseQueue()
         try queue.write { db in
