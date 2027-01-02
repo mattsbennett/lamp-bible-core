@@ -598,8 +598,14 @@ others then fetch the result (`aDeviceThatHadTheNamedCopySettlesAlone`,
 `theOthersThenFollow`). Until one of them syncs, another device leaves the versions
 as they are and owes a pass. If none ever does, a device with nothing to send waits
 for good, and one with an edit sends it. Nothing is lost. Lamp 0.1.2 and earlier
-keep no list of what they had, so a copy one of them sent doesn't count after an
-update, unless it is sent or settled again.
+keep no list of what they had, so after an update an older copy counts only as the
+next paragraph says, or once it is sent or settled again.
+
+This device's record can show its own write over the copy the bundle names, where
+the pass that made it stopped before the bundle. If the settle reads that write,
+the copy it went over counts as had, and is kept as such before anything is sent.
+The result takes its name as it would have if the write had been named first
+(`aSettleOverAnOwnWriteNamesBothAtOnce`).
 
 A note under an old ID whose verse was deleted at or after its save is never
 offered, so what a device offers the others accept. Without that two could send for
