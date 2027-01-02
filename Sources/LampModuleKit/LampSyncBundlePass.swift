@@ -354,8 +354,9 @@ public struct LampSyncBundlePass {
         /// Told of each copy about to be taken in where both sides changed,
         /// by the revision it was fetched at.
         package var takingTheirs: ((_ path: String, _ revision: String?) -> Void)?
-        /// Keeps the records on disk before a deck is sent, so that a stop
-        /// before the answer still leaves its digest there. A throw sends nothing.
+        /// Keeps the records on disk before a deck or a settled file is sent,
+        /// so that a stop before the answer still leaves there the deck's
+        /// digest, or what was taken in (`copiesHad`). A throw sends nothing.
         package var beforeSending: ((_ path: String, _ records: LampSyncFileRecords) async throws -> Void)?
         /// A module can need an attachment to re-export before its planned
         /// download. Accept the same response once the library has placed it.
@@ -874,6 +875,14 @@ public struct LampSyncBundlePass {
             plan = plan.only { settled[$0] == nil }
             outcome.fetchedAgain.removeAll { settled[$0] != nil }
         }
+        // A read-only module's other copies can't be taken in. One that only
+        // repeats the file says nothing, and would stop it all the same.
+        for path in listed.versioned.sorted()
+        where settled[path] == nil && plan.exchanges(path) && manifest.entry(at: path)?.isMember == true {
+            guard case .module(let folder) = LampSyncFolderLayout.kind(of: path), folder != .highlights else { continue }
+            try Task.checkCancellation()
+            await resolveRepeats(of: path)
+        }
 
         // 1. Take what the other side has. A file staged for a tree taken in
         //    together is recorded once the tree is in, at step 3: recorded
@@ -1281,6 +1290,8 @@ public struct LampSyncBundlePass {
                     try await gathered.beforeSending?(path, records)
                 }
                 let copies = settled[path]
+                // The copy written over can be the one the bundle names.
+                if copies != nil { try await gathered.beforeSending?(path, records) }
                 let sent: LampSyncConditionalWrite.Outcome
                 if let current = copies?.current, let versioned = store as? any LampSyncVersionedStore {
                     // Past the versions, which stay until the bundle names this.
@@ -1494,12 +1505,14 @@ public struct LampSyncBundlePass {
             }
             outcome.otherThanNamed.removeAll { LampExactID.same($0, path) }
             do {
-                if !copies.versions.isEmpty {
-                    try await versioned.resolveVersions(of: path, keeping: result, resolving: copies.versions)
-                }
+                // With none to resolve, this still says what is at the path.
+                try await versioned.resolveVersions(of: path, keeping: result, resolving: copies.versions)
                 // One that came meanwhile, which nothing else may tell of.
                 if try await versioned.hasVersions(path: path) { outcome.changedDuringPass.append(path) }
             } catch LampSyncConditionalWrite.WriteError.conflict {
+                // A folder lists the revision the bundle names, whatever is
+                // there. Only without one in the record is the file read.
+                records.sources[source]?.files[path]?.installedRevision = nil
                 outcome.changedDuringPass.append(path)
             } catch {
                 outcome.failures.append("\(path): \(error.localizedDescription)")
@@ -1723,13 +1736,13 @@ public struct LampSyncBundlePass {
                 // Sent whatever was offered before. An offer this device
                 // remembers can be in no copy but the one about to be resolved.
                 records.recordInstall(
-                    path, in: source, revision: settled.current, digest: try LampSyncContentRevision.digest(forFileAt: last.url)
+                    path, in: source, revision: atThePath?.revision, digest: try LampSyncContentRevision.digest(forFileAt: last.url)
                 )
                 records.rememberOffers(export?.offers ?? [:], at: path, in: source)
                 settled.sending = export?.file
                 outcome.reconciled.append(path)
             } else {
-                records.recordInstall(path, in: source, revision: settled.current, digest: answer)
+                records.recordInstall(path, in: source, revision: atThePath?.revision, digest: answer)
                 if atThePath == nil { settled.sending = last.url }
                 outcome.installed.append(path)
             }
@@ -1748,6 +1761,19 @@ public struct LampSyncBundlePass {
         // An open screen may not show what came before it stopped.
         if tookSomethingIn { outcome.heldMerges[path] = settled.read.sorted().joined(separator: " ") }
         return SettledCopies()
+    }
+
+    /// Resolves a file's versions where each has the very bytes at the path.
+    /// Where one hasn't, or can't be read, the plan meets it and says so.
+    private func resolveRepeats(of path: String) async {
+        guard let versioned = store as? any LampSyncVersionedStore else { return }
+        try? await LampSyncScratchFile.with { scratch in
+            let (current, versions) = try await versioned.readWithVersions(path: path, into: scratch)
+            for version in versions { try? FileManager.default.removeItem(at: version.url) }
+            guard let kept = current?.revision, !versions.isEmpty,
+                  versions.allSatisfy({ LampSyncConditionalWrite.namesSameRevision($0.revision, kept) }) else { return }
+            try await versioned.resolveVersions(of: path, keeping: kept, resolving: [kept])
+        }
     }
 
     /// The pass's one bundle update: this client's contribution, then every
@@ -2350,6 +2376,11 @@ public struct LampSyncBundlePass {
 }
 
 private extension LampSyncFilePlan.Plan {
+    /// Whether the file at `path` is to be read or written.
+    func exchanges(_ path: String) -> Bool {
+        merge[path] != nil || uploads[path] != nil || downloads.contains(path)
+    }
+
     /// The plan for the paths `keep` admits, and nothing else.
     func only(_ keep: (String) -> Bool) -> Self {
         var plan = LampSyncFilePlan.Plan()

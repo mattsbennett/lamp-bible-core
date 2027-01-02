@@ -142,8 +142,9 @@ public enum LampPersonalFile {
     /// Whether taking a file of notes or writings in keeps all it says, asked
     /// before any of it is. Reading passes over some things without a word: a
     /// table or column of a later Lamp's, and the parts of a footnote, summary
-    /// or passage it has no place for. And an item with no save time is stored
-    /// as saved now, which beats any real one.
+    /// or passage it has no place for. An item with no save time is stored as
+    /// saved now, which beats any real one, and so is a note with zero. And a
+    /// writing with no ID is another writing each time.
     ///
     /// The ids no Lamp shows (`related_ids`, `series_id` and the like) aren't
     /// asked about. No library keeps them.
@@ -173,13 +174,13 @@ public enum LampPersonalFile {
         row.hasColumn(column) ? String.fromDatabaseValue(row[column]) : nil
     }
 
-    private static func isDated(_ row: Row) -> Bool {
-        row.hasColumn("last_modified") && Int64.fromDatabaseValue(row["last_modified"]).map { $0 > 0 } == true
+    private static func savedAt(_ row: Row) -> Int64? {
+        row.hasColumn("last_modified") ? Int64.fromDatabaseValue(row["last_modified"]) : nil
     }
 
     private static func noteIsKeptWhole(_ row: Row) -> Bool {
         let references = text(row, row.hasColumn("verse_refs_json") ? "verse_refs_json" : "verse_refs")
-        return isDated(row) && text(row, "content") != nil
+        return savedAt(row).map { $0 > 0 } == true && text(row, "content") != nil
             && saysTheSame(references, as: LampLibrary.noteReferences(fromJSON: references))
             && footnotesAreKept(text(row, "footnotes_json"))
     }
@@ -197,7 +198,7 @@ public enum LampPersonalFile {
     }
 
     private static func writingIsKeptWhole(_ row: Row) -> Bool {
-        guard isDated(row), let id = text(row, "id"), let title = text(row, "title"), let content = text(row, "content_json")
+        guard savedAt(row) != nil, let id = text(row, "id"), !id.allSatisfy(\.isWhitespace), let title = text(row, "title"), let content = text(row, "content_json")
         else { return false }
         let summary = text(row, "summary_json"), footnotes = text(row, "footnotes_json")
         let scriptures = text(row, "key_scriptures_json")

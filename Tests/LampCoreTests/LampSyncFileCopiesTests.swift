@@ -25,6 +25,8 @@ struct LampSyncFileCopiesTests {
             case .writingModule: "Writing/study.lamp"
             }
         }
+        /// The name iCloud gives a second file of this one's name.
+        var beside: String { path.replacingOccurrences(of: ".lamp", with: " 2.lamp") }
         var isModule: Bool { self == .noteModule || self == .writingModule }
         var holdsNotes: Bool { self == .notes || self == .noteModule }
         var moduleID: String {
@@ -326,15 +328,15 @@ struct LampSyncFileCopiesTests {
     /// A new folder where each Mac's first file met the other's: every list
     /// names the first Mac's file, the path holds the second's, and the first's
     /// is beside it.
-    private func besideThePath(_ world: World) async throws {
-        try await world.begin(.notes, devices: 2)
-        try await world.saveApart(.notes)
-        let first = try #require(world.devices[0].folder.body(Kind.notes.path))
+    private func besideThePath(_ world: World, _ kind: Kind = .notes) async throws {
+        try await world.begin(kind, devices: 2)
+        try await world.saveApart(kind)
+        let first = try #require(world.devices[0].folder.body(kind.path))
         world.exchange(winner: 1)
         for device in world.devices {
-            try device.folder.versions.keep(nil, of: Kind.notes.path)
-            try device.folder.put(first, at: Self.beside)
-            try device.name(Kind.notes.path, revision(first), at: world.now + 1)
+            try device.folder.versions.keep(nil, of: kind.path)
+            try device.folder.put(first, at: kind.beside)
+            try device.name(kind.path, revision(first), at: world.now + 1)
         }
         world.exchange(winner: 0)
     }
@@ -344,14 +346,14 @@ struct LampSyncFileCopiesTests {
     /// names it; or only one of the two was there to settle it.
     enum Before: CaseIterable, Sendable { case neitherNamesIt, bothNameIt, oneAlone }
 
-    @Test(arguments: Before.allCases)
-    func theNamedCopyBesideThePathIsTakenIn(_ before: Before) async throws {
-        let world = try World()
+    @Test(arguments: Before.allCases, [Kind.notes, .writing])
+    func theNamedCopyBesideThePathIsTakenIn(_ before: Before, _ kind: Kind) async throws {
+        let world = try World(), path = kind.path, name = kind == .notes ? "notes" : "writing"
         defer { world.remove() }
-        try await besideThePath(world)
-        let copy = try #require(world.devices[0].folder.body(Self.beside))
+        try await besideThePath(world, kind)
+        let copy = try #require(world.devices[0].folder.body(kind.beside))
         if before == .bothNameIt {
-            for device in world.devices { try device.name(Self.beside, revision(copy), at: world.now + 2) }
+            for device in world.devices { try device.name(kind.beside, revision(copy), at: world.now + 2) }
             world.exchange(winner: 0)
         }
         let settling = before == .oneAlone ? Array(world.devices.prefix(1)) : world.devices
@@ -360,31 +362,35 @@ struct LampSyncFileCopiesTests {
             #expect(result.outcome.awaitingNamedCopy.isEmpty && result.outcome.otherThanNamed.isEmpty)
             // The file beside is still met as one of its own, and refused once.
             #expect(result.outcome.failures == [
-                "\(Self.beside): The filename identifies module ‘notes 2’ but the file contains ‘notes’."
+                "\(kind.beside): The filename identifies module ‘\(name) 2’ but the file contains ‘\(name)’."
             ])
-            #expect(try device.named(Kind.notes.path) == device.folder.body(Kind.notes.path).map(revision))
-            #expect(try await device.items(.notes) == ["both", "from 0", "from 1"])
+            #expect(try device.named(path) == device.folder.body(path).map(revision))
+            #expect(try await device.items(kind) == ["both", "from 0", "from 1"])
         }
         world.exchange(winner: 0)
         try await world.settle(rounds: 2)
-        try await world.expectHealed(.notes, saying: ["both", "from 0", "from 1"])
-        for device in world.devices { #expect(device.folder.body(Self.beside) == copy) }
+        try await world.expectHealed(kind, saying: ["both", "from 0", "from 1"])
+        for device in world.devices { #expect(device.folder.body(kind.beside) == copy) }
     }
 
     /// Nothing is at the path. The device that can put the named bytes back
-    /// there does, with what it holds itself.
-    @Test(arguments: [false, true]) func onlyTheCopyBesideIsThere(hasMore: Bool) async throws {
+    /// there does, with what it holds itself, and both end with everything.
+    @Test(arguments: [false, true], [Kind.notes, .writing])
+    func onlyTheCopyBesideIsThere(hasMore: Bool, _ kind: Kind) async throws {
         let world = try World()
         defer { world.remove() }
-        try await besideThePath(world)
-        let here = world.devices[hasMore ? 1 : 0], path = Kind.notes.path
-        here.folder.remove(path)
+        try await besideThePath(world, kind)
+        let index = hasMore ? 1 : 0, here = world.devices[index], path = kind.path
+        for device in world.devices { device.folder.remove(path) }
+        world.exchange(winner: index)
         let result = try await here.pass(at: world.later())
         #expect(result.outcome.missing.isEmpty && result.outcome.awaitingNamedCopy.isEmpty)
         #expect(try here.named(path) == here.folder.body(path).map(revision))
-        let all = ["both", "from 0"] + (hasMore ? ["from 1"] : [])
-        #expect(try await here.items(.notes) == all)
-        #expect(try (here.folder.body(path) == here.folder.body(Self.beside)) == !hasMore)
+        #expect(try await here.items(kind) == ["both", "from 0"] + (hasMore ? ["from 1"] : []))
+        #expect((here.folder.body(path) == here.folder.body(kind.beside)) == !hasMore)
+        world.exchange(winner: index)
+        try await world.settle(rounds: 2)
+        try await world.expectHealed(kind, saying: ["both", "from 0", "from 1"])
     }
 
     /// A file beside the path is only the named copy if its bytes are. An
@@ -447,6 +453,31 @@ struct LampSyncFileCopiesTests {
         try await here.pass(at: world.later())
         #expect(try await here.items(.notes) == ["both"])
         #expect(here.folder.body(Self.beside) == module)
+    }
+
+    // MARK: - A file that isn't merged
+
+    /// A read-only module can't be joined with another copy. One that only
+    /// repeats the file is resolved, with nothing written, and the module
+    /// comes in. Any other copy stays, and the person is told.
+    @Test(arguments: [false, true]) func aReadOnlyModuleIsStoppedByOtherBytesAlone(areOthers: Bool) async throws {
+        let world = try World()
+        defer { world.remove() }
+        try await world.begin(.notes, devices: 2)
+        let (here, there) = (world.devices[0], world.devices[1]), path = "Dictionaries/words.lamp"
+        try await at(world.later()) {
+            _ = try await there.client.library.install(from: DictionaryMediaFixture.lamp(id: "words", in: world.root))
+        }
+        try await there.pass(at: world.later())
+        world.exchange(winner: 1)
+        let file = try #require(here.folder.body(path))
+        for copy in areOthers ? [file, file + Data([0])] : [file, file] { try here.folder.versions.keep(copy, of: path) }
+        let versions = here.folder.versions.at(path), inode = try here.folder.inode(path)
+        let result = try await here.pass(at: world.later())
+        #expect(result.outcome.failures.contains { $0.hasPrefix("\(path): ") } == areOthers)
+        #expect(result.outcome.installed.contains(path) == !areOthers && result.needsAnotherPass == areOthers)
+        #expect(here.folder.versions.at(path) == (areOthers ? versions : []))
+        #expect(try here.folder.inode(path) == inode && here.folder.body(path) == file)
     }
 
     // MARK: - Left as they are
@@ -571,11 +602,12 @@ struct LampSyncFileCopiesTests {
     /// What a copy can say that no library keeps.
     enum Loss: CaseIterable, Sendable {
         case laterFormat, undated, footnoteWithoutID, footnoteLinks, unreadReferences, richSummary, passageWithMore, richFootnotes
+        case undatedWriting, noID, blankID
 
         var kind: Kind {
             switch self {
             case .laterFormat, .undated, .footnoteWithoutID, .footnoteLinks, .unreadReferences: .notes
-            case .richSummary, .passageWithMore, .richFootnotes: .writing
+            case .richSummary, .passageWithMore, .richFootnotes, .undatedWriting, .noID, .blankID: .writing
             }
         }
         var change: String {
@@ -587,6 +619,9 @@ struct LampSyncFileCopiesTests {
             case .unreadReferences: #"UPDATE note_entries SET verse_refs_json = '["Genesis 1"]'"#
             case .richSummary: #"UPDATE devotional_entries SET summary_json = '{"text": "short", "annotations": [{"start": 0}]}'"#
             case .passageWithMore: #"UPDATE devotional_entries SET key_scriptures_json = '[{"sv": 1001001, "note": "more"}]'"#
+            case .undatedWriting: "UPDATE devotional_entries SET last_modified = NULL"
+            case .noID: "UPDATE devotional_entries SET id = '' WHERE id = 'w-21'"
+            case .blankID: "UPDATE devotional_entries SET id = ' ' WHERE id = 'w-21'"
             case .richFootnotes: #"UPDATE devotional_entries SET footnotes_json = '[{"id": "1", "content": "see"}]'"#
             }
         }
@@ -630,10 +665,12 @@ struct LampSyncFileCopiesTests {
         #expect(here.folder.versions.at(path).isEmpty)
     }
 
-    /// Whereas space around a text, a part with nothing in it, and the ids no
-    /// Lamp shows are no reason to leave a copy.
+    /// Whereas space around a text, a part with nothing in it, the ids no Lamp
+    /// shows, and a writing's date from before 1970 are no reason to leave one.
     @Test(arguments: [
-        (Kind.notes, #"UPDATE note_entries SET footnotes_json = '[{"id": "1", "type": "note", "content": " see ", "links": []}, {"id": "2"}]'"#),
+        (Kind.writing, "UPDATE devotional_entries SET last_modified = 0"),
+        (.writing, "UPDATE devotional_entries SET last_modified = -86400"),
+        (.notes, #"UPDATE note_entries SET footnotes_json = '[{"id": "1", "type": "note", "content": " see ", "links": []}, {"id": "2"}]'"#),
         (.notes, "UPDATE note_entries SET footnotes_json = NULL, verse_refs_json = '[1001002]', record_change_tag = 'x'"),
         (.writing, #"UPDATE devotional_entries SET related_ids = '["w-9"]', summary_json = '" short "', footnotes_json = '[]'"#),
         (.writing, #"UPDATE devotional_entries SET key_scriptures_json = '[{"sv": 1001001, "ev": 1001002, "label": "Genesis"}]'"#),
@@ -846,7 +883,97 @@ struct LampSyncFileCopiesTests {
         #expect(here.folder.versions.at(path).isEmpty)
     }
 
+    /// The deleted copy was here to be written over, and no more. Put back on
+    /// another device since, it is a copy this one never had. The bundle can
+    /// name it before it comes, and nothing takes its place.
+    @Test func aDeletedCopyWrittenOverWasNeverHad() async throws {
+        let world = try World()
+        defer { world.remove() }
+        try await world.begin(.notes, devices: 1)
+        let here = world.devices[0], stranger = try world.device(), path = Kind.notes.path
+        let live = try #require(here.folder.body(path))
+        try await stranger.save(.notes, "deleted", item: 7, at: world.later())
+        try await stranger.pass(at: world.later())
+        let deleted = try #require(stranger.folder.body(path))
+        var bundle = try here.bundle()
+        bundle.manifest.entries[path]?.deletedRevision = revision(deleted)
+        bundle.manifest.entries[path]?.deletedAt = 1
+        try here.folder.put(bundle.encoded(), at: Folder.bundlePath)
+        try here.folder.put(deleted, at: path)
+        try here.folder.versions.keep(live, of: path)
+        here.folder.hooks.beforeReplacing(Folder.bundlePath) { throw CocoaError(.fileWriteUnknown) }
+        try await here.save(.notes, "more", item: 8, at: world.later())
+        await #expect(throws: (any Error).self) { try await here.pass(at: world.later()) }
+        try #require(here.folder.body(path) != deleted)
+
+        try here.name(path, revision(deleted), at: world.now + 1)
+        for _ in 1...2 {
+            #expect(try await here.pass(at: world.later()).needsAnotherPass)
+            #expect(try here.named(path) == revision(deleted) && here.folder.versions.at(path) == [live])
+        }
+        try here.folder.put(deleted, at: path)
+        for _ in 1...2 { try await here.pass(at: world.later()) }
+        #expect(try await here.items(.notes) == ["both", "deleted", "more"])
+        #expect(here.folder.versions.at(path).isEmpty)
+    }
+
     // MARK: - What moves meanwhile
+
+    /// A pass ends after its write with no chance to say so, as when Lamp is
+    /// made to quit. The copy written over is the one the bundle names. What
+    /// this device had of it was on disk before the write, so it can finish.
+    @Test func aSettleCutOffAfterItsWriteIsFinished() async throws {
+        let world = try World()
+        defer { world.remove() }
+        try await world.begin(.notes, devices: 2)
+        try await world.saveApart(.notes)
+        world.exchange(winner: 1)
+        let here = world.devices[0], path = Kind.notes.path
+        let theirs = try #require(here.folder.body(path)), versions = here.folder.versions.at(path)
+        try here.folder.versions.keep(nil, of: Folder.bundlePath)
+        try here.name(path, revision(theirs), at: world.now + 1)
+        let file = here.client.library.rootURL.appendingPathComponent(LampSyncFileRecords.filename), seen = Kept()
+        here.folder.hooks.beforeReplacing(Folder.bundlePath) {
+            seen.keep(try Data(contentsOf: file))
+            throw CocoaError(.fileWriteUnknown)
+        }
+        await #expect(throws: (any Error).self) { try await here.pass(at: world.later()) }
+        try #require(here.folder.body(path) != theirs && here.folder.versions.at(path) == versions)
+        // As they were on disk then, and not as the throw left them.
+        try #require(seen.data).write(to: file)
+
+        let result = try await here.pass(at: world.later())
+        #expect(!result.needsAnotherPass && result.outcome.failures.isEmpty && here.folder.versions.at(path).isEmpty)
+        #expect(try here.named(path) == here.folder.body(path).map(revision))
+        #expect(try await here.items(.notes) == ["both", "from 0", "from 1"])
+    }
+
+    /// The copy at the path has all the named one beside it says, so there is
+    /// nothing to send or resolve. As the bundle is written to name it, another
+    /// comes in its place. The next pass reads that one, though the bundle and
+    /// so the listing still name what has gone.
+    @Test func aCopyThatCameAsTheBundleWasWrittenIsRead() async throws {
+        let world = try World()
+        defer { world.remove() }
+        try await world.begin(.notes, devices: 1)
+        let here = world.devices[0], path = Kind.notes.path, older = try #require(here.folder.body(path))
+        try await here.save(.notes, "more", item: 8, at: world.later())
+        try await here.pass(at: world.later())
+        let current = try #require(here.folder.body(path)), other = try world.device()
+        try await other.save(.notes, "another's", item: 9, at: world.later())
+        try await other.pass(at: world.later())
+        let theirs = try #require(other.folder.body(path)), file = here.folder.url(path)
+        try here.folder.put(older, at: Kind.notes.beside)
+        try here.name(path, revision(older), at: world.now + 1)
+        here.folder.hooks.beforeReplacing(Folder.bundlePath) { try theirs.write(to: file) }
+        let result = try await here.pass(at: world.later())
+        #expect(try here.folder.body(path) == theirs && here.named(path) == revision(current))
+        #expect(result.needsAnotherPass)
+        for _ in 1...3 { try await here.pass(at: world.later()) }
+        #expect(try await here.items(.notes) == ["another's", "both", "more"])
+        #expect(try here.named(path) == here.folder.body(path).map(revision))
+    }
+
 
     /// The copy at the path has it all, and the bundle is to name it. Another
     /// device puts its own there first, which the bundle isn't to name, nor is
@@ -1009,6 +1136,13 @@ struct LampSyncFileCopiesTests {
                 }
             )
         }
+    }
+
+    private final class Kept: @unchecked Sendable {
+        private let lock = NSLock()
+        private var kept: Data?
+        var data: Data? { lock.withLock { kept } }
+        func keep(_ data: Data) { lock.withLock { kept = data } }
     }
 
     private final class Seen: @unchecked Sendable {
