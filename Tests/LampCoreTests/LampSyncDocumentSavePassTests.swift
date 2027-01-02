@@ -10,7 +10,7 @@ import Testing
 struct LampSyncDocumentSavePassTests {
     private typealias Client = LampSyncLibraryPassInstallChecksTests.Client
     private typealias MemoryStore = LampSyncLibraryPassInstallChecksTests.MemoryStore
-    private let deletion: Int64 = 2_000_000_000_000
+    private let deletion = LampPinnedClock.afterAnyRealDate
     private let draft = Data("Draft".utf8), edit = Data("Written later".utf8)
     private let path = try! LampWritingWorkspaceLayout.documentPath(writingID: "w", name: "outline.md")
 
@@ -926,7 +926,7 @@ struct LampSyncDocumentSavePassTests {
         }
     }
 
-    private nonisolated static let returned: Int64 = 2_000_000_009_000
+    private nonisolated static let returned = LampPinnedClock.afterAnyRealDate + 9_000
 
     /// This device is the first to sweep, so the server's copies are only as
     /// safe as the files here.

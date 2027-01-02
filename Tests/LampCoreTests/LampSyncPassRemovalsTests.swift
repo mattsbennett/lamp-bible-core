@@ -21,7 +21,7 @@ struct LampSyncPassRemovalsTests {
         }
     }
 
-    private let deletion: Int64 = 2_000_000_000_000
+    private let deletion = LampPinnedClock.afterAnyRealDate
     private let verse = 1_001_001
 
     private func withClients(_ test: (Client, Client, Store) async throws -> Void) async throws {

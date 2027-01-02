@@ -1098,7 +1098,7 @@ struct LampSyncEditableModulePassTests {
 }
 
 extension LampSyncEditableModulePassTests {
-    private var deletion: Int64 { 1_800_000_000_000 }
+    private var deletion: Int64 { LampPinnedClock.afterAnyRealDate }
 
     private func withClients(_ body: (Client, Client) async throws -> Void) async throws {
         let a = try Client()
@@ -1971,7 +1971,7 @@ extension LampSyncEditableModulePassTests {
             let library = b.library
             _ = try await a.pass()
             b.store.beforeDownload(notes) {
-                try await LampLibrary.$fixedMilliseconds.withValue(1_800_000_000_000) {
+                try await LampLibrary.$fixedMilliseconds.withValue(LampPinnedClock.afterAnyRealDate) {
                     try await library.deleteEditableModule(id: "study")
                 }
             }

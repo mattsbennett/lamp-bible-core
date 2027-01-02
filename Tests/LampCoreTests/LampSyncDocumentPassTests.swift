@@ -7,7 +7,7 @@ import Testing
 @MainActor
 struct LampSyncDocumentPassTests {
     private typealias Client = LampSyncLibraryPassInstallChecksTests.Client
-    private let deletion: Int64 = 2_000_000_000_000
+    private let deletion = LampPinnedClock.afterAnyRealDate
     private let draft = Data("Draft".utf8)
     private let edit = Data("Their edit".utf8)
     private let path = try! LampWritingWorkspaceLayout.documentPath(writingID: "w", name: "outline.md")

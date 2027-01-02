@@ -13,7 +13,7 @@ struct LampLocalChangesTests {
     private typealias Client = LampSyncLibraryPassInstallChecksTests.Client
     private typealias Collection = LampSyncLibraryPassInstallChecksTests.Collection
 
-    private let now: Int64 = 1_800_000_000_000
+    private let now = LampPinnedClock.afterAnyRealDate
     private let verse = 1_001_005
 
     private func at<T: Sendable>(_ time: Int64, _ work: () async throws -> T) async rethrows -> T {

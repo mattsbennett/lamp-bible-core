@@ -14,7 +14,7 @@ struct LampDeletedWritingFilesSyncTests {
     typealias MemoryStore = LampSyncLibraryPassInstallChecksTests.MemoryStore
 
     /// Later than any file or source here is dated.
-    nonisolated static let start = 1_900_000_000
+    nonisolated static let start = LampPinnedClock.secondsAfterAnyRealDate
     nonisolated static let badLink = "Words ![Sun](lamp-media://other/sun.png) after"
     let day = 100_000
 

@@ -13,7 +13,7 @@ import Testing
     let first = Refusing(), second = Refusing()
     let traveller, home, native: Client
     /// Each change is made after the one before.
-    private(set) var now: Int64 = 1_800_000_000_000
+    private(set) var now = LampPinnedClock.afterAnyRealDate
 
     init() throws {
         traveller = try Client(sharing: first)

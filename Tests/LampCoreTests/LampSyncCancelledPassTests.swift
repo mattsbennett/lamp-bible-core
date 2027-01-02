@@ -9,7 +9,7 @@ import Testing
 @MainActor
 struct LampSyncCancelledPassTests {
     private typealias Client = LampSyncLibraryPassInstallChecksTests.Client
-    private let deletion: Int64 = 2_000_000_000_000
+    private let deletion = LampPinnedClock.afterAnyRealDate
     private let deleted = ["one.md", "two.md"]
 
     private func path(_ name: String) throws -> String {

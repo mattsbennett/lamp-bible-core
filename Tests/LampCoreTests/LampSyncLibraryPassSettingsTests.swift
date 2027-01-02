@@ -920,7 +920,7 @@ struct LampSyncLibraryPassSettingsTests {
         try #require(presentations.sorted() == [asset, path].sorted())
 
         // After the Mac published the deck, as a person's deletion is.
-        try deleteFromMirror(of: phone, at: 2_000_000_000)
+        try deleteFromMirror(of: phone, at: TimeInterval(LampPinnedClock.secondsAfterAnyRealDate))
         _ = try await phone.pass(
             syncsDecks: false, mirroredDecksRoot: mirror(phone), settings: macDefaults ? .macDefaults : .client(Part())
         )
@@ -956,7 +956,7 @@ struct LampSyncLibraryPassSettingsTests {
         )))
         _ = try await mac.pass()
 
-        try deleteFromMirror(of: phone, at: 2_000_000_000)
+        try deleteFromMirror(of: phone, at: TimeInterval(LampPinnedClock.secondsAfterAnyRealDate))
         _ = try await phone.pass(syncsDecks: false, mirroredDecksRoot: mirror(phone), settings: .client(Part()))
         for _ in 0..<2 { _ = try await mac.pass() }
         #expect(LampPresentationDeckSync.statedID(at: named) == "advent")

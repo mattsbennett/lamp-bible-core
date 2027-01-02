@@ -14,7 +14,7 @@ struct LampSyncUnsharedFileTests {
     typealias Queue = LampSyncRemovedModules
     typealias Skills = LampWorkspaceSkillStore
 
-    nonisolated static let deletion: Int64 = 1_800_000_000_000
+    nonisolated static let deletion = LampPinnedClock.afterAnyRealDate
     let book = "Books/study.lamp"
 
     func at<T>(_ offset: Int64, _ work: () async throws -> T) async rethrows -> T {

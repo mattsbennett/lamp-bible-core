@@ -54,7 +54,7 @@ struct OneBadPictureLinkTests {
 
     /// Later than the date any file here is written, so that a deletion at a
     /// fixed time comes after the files it takes.
-    private let start = 1_900_000_000
+    private let start = LampPinnedClock.secondsAfterAnyRealDate
 
     private func writing(
         _ id: String, _ text: String, media: String? = nil, in place: Place = .collection, at second: Int
