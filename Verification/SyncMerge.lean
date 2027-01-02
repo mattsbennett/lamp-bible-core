@@ -4182,8 +4182,9 @@ theorem aDisagreementWithoutAdoptionIsStable (flag : Option Nat)
 def answersOwnExport (unchanged : Bool) (held arrived : ModuleRecord) : Bool :=
   unchanged && Decidable.decide (joinRecord held arrived = arrived)
 
--- Count only rows in the resulting export. A key absent from the file
--- has no answer. A tie set aside waits for the reader's choice.
+-- Count only rows in the resulting export. A key absent from the file has no
+-- answer, nor has one whose row there the ledger deletes: a later save here isn't
+-- in the file for that. A tie set aside waits for the reader's choice.
 def fileAnswers (outcome : ImportOutcome) (sameContent : Bool) : Bool :=
   match outcome with
   | .takeIncoming | .setAside => true

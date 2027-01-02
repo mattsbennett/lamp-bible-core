@@ -564,10 +564,12 @@ the file:
    where neither is the copy the bundle names. A file there counts if its bytes
    are the ones named, whatever it is called, and if nothing here is held or was
    deleted under its name (`besideMayBeTheNamed`).
-2. Each other copy is installed as a download, and the copy at the path last. Not
-   a version with the same bytes as the file at the path, nor the copy a deletion
-   was of, unless the bundle names that one as the member again (`settleTakes`).
-   That copy isn't taken in at the path either, but written over with another.
+2. It asks of every copy first whether all of it can be kept here, and stops with
+   nothing changed if not. Then each other copy is installed as a download, and
+   the copy at the path last. Not a version with the same bytes as the file at the
+   path, nor the copy a deletion was of, unless the bundle names that one as the
+   member again (`settleTakes`). That copy isn't taken in at the path either, but
+   written over with another.
 3. The last answer decides (`settleStep`). Where the library holds more than the
    file, it is sent over it, whatever was offered before. Where the file has
    everything, nothing is written. Where a copy couldn't be taken in whole, or
@@ -592,7 +594,8 @@ copies of its own by then. What was sent can have gone over the very copy the
 bundle names. Any device that had that copy settles what is left alone, and the
 others then fetch the result (`aDeviceThatHadTheNamedCopySettlesAlone`,
 `theOthersThenFollow`). Until one of them syncs, another device leaves the versions
-as they are and owes a pass. Nothing is lost.
+as they are and owes a pass. If none ever does, a device with nothing to send waits
+for good, and one with an edit sends it. Nothing is lost.
 
 Files of other kinds stop at a version: highlight sets, review marks, decks, a
 workspace's files and read-only modules. A pass that has to read or write one

@@ -616,7 +616,9 @@ may record its own export as agreed with the module record.
 
 For the rows of a module, collection or highlight set, `fileAnswers`
 counts a copy taken, a matching version or a conflict set aside for the
-reader. Only keys held in the resulting export need answers. The theorems
+reader. A row the ledger deletes answers for nothing, so a later save of that item
+here goes out, on any download. Only keys held in the resulting export need answers.
+The theorems
 cover the pure agreement decision in `exportAnswersTheFile`. Keeping a
 different local version prevents agreement (`aKeptRowGoesBackUp`). A stable
 merge can agree after taking the incoming copy or setting it aside

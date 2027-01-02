@@ -14,7 +14,8 @@ file named as a failure. That file then doesn't sync, which loses nothing.
 
 The bundle can name a copy that is nowhere, where a pass wrote over it and stopped
 before the bundle. Only a device that had that copy may name the result in its
-place. To any other it may still be on its way.
+place. To any other it may still be on its way. If no such device ever syncs again,
+one with nothing to send waits for good.
 
 A file beside the path is a copy only if its bytes are the ones the bundle names
 for the path, never because of its name. It is read and never removed.
