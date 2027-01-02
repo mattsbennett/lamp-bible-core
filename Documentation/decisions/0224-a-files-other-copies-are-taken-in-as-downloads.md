@@ -16,9 +16,10 @@ bytes are also kept on the device for 30 days, within 200 MB in all, before it i
 resolved. The cost is that a deleted note's text can stay there that long.
 
 The bundle can name a copy that is nowhere, where a pass wrote over it and stopped
-before the bundle. Only a device that sent that copy, or took it in to settle the
-file, may name the result in its place. To any other it may still be on its way. If
-no such device ever syncs again, one with nothing to send waits for good.
+before the bundle. Only a device that sent that copy, wrote over it, or took it in
+to settle the file, may name the result in its place. To any other it may still be
+on its way. If no such device ever syncs again, one with nothing to send waits for
+good.
 
 A file beside the path is a copy only if its bytes are the ones the bundle names
 for the path, never because of its name. It is read and never removed.

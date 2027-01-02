@@ -531,9 +531,9 @@ names where this device read that now or had it before, however fast the clock t
 named it (`aSettledFileTakesTheNameItKnows`), and otherwise competes with it as any
 write does (`aNameNotKnownIsNotTaken`). The library holds all that copy had, and the
 result all the library holds (`theNamePassesToACopyWithAllItHad`). A
-copy counts as had if this device sent it or took it in to settle the file
-(`onlyACopySentOrSettledWasHad`). So does one its own unnamed write went over, where
-the settle reads that write (`aSettleOverAnOwnWriteNamesBothAtOnce`).
+copy counts as had if this device sent it, wrote over it or took it in to settle the
+file (`notedOfAWrite`, `onlyWhatWasNotedWasHad`). One written over does because naming
+that write would have taken its name (`aSettleOverAnOwnWriteNamesBothAtOnce`).
 
 The versions go last, once the bundle names the result. A pass stopped after its
 send can leave the copy named nowhere. Then any one device that had it, as the one

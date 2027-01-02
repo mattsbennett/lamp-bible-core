@@ -7976,35 +7976,47 @@ theorem aWaitingPassLeavesTheNameAlone (e : ManifestEntry) (named folder sent no
 theorem sendingOverALateCopyTakesItsName :
     (recordWrite ⟨some 10, some 2, none, none⟩ (some 3) (some 1) 20).revision = some 3 := by decide
 
+-- What a write the store confirms is noted as: the copy sent, and the one it was
+-- conditional on. A settle's notes only the copy sent. What the settle took in
+-- is noted already, and it can write over a deleted copy it didn't.
+def notedOfAWrite (sent : Nat) (over : Option Nat) (settles : Bool) : List Nat :=
+  sent :: if settles then [] else over.toList
+
+theorem aCreationNotesOnlyItself (sent : Nat) (settles : Bool) :
+    notedOfAWrite sent none settles = [sent] := by cases settles <;> rfl
+
+theorem aSettleNotesNothingItOnlyWroteOver (sent over : Nat) (other : over ≠ sent) :
+    over ∉ notedOfAWrite sent (some over) true := by simp [notedOfAWrite, other]
+
 -- Which copies of a file this device had is kept apart. They are the ones kept
--- before, those it sent, those taken in to settle the file, and one its own
--- write replaced (`hadByItsOwnWrite`), which counts with those sent. Nothing else
--- says so: not a wait that ran out, an ordinary download, which can leave a row
--- out, nor a copy only written over. Once the record has the copy named, only
--- that one is kept, but not in a pass that settled the file, which the bundle
--- hasn't named the result of yet.
-def copiesHad (past sent read : List Nat) (named : Nat) (recordHasNamed : Bool) : List Nat :=
-  let had := past ++ sent ++ read
-  if recordHasNamed && read.isEmpty then had.filter (· == named) else had
+-- before, those noted of its writes, and those taken in to settle the file.
+-- Nothing else says so: not a wait that ran out, nor an ordinary download, which
+-- can leave a row out. Once the record has the copy named, only that one is
+-- kept, but not in a pass that settled the file or after a send, where the
+-- bundle hasn't named the result yet.
+def copiesHad (past noted read : List Nat) (named : Nat) (recordHasNamed sentUnnamed : Bool) : List Nat :=
+  let had := past ++ noted ++ read
+  if recordHasNamed && read.isEmpty && !sentUnnamed then had.filter (· == named) else had
 
 -- So a copy had stays had while another is named, whichever that is, until the
--- record has the one named.
-theorem aCopyHadStaysHad (past sent read : List Nat) (copy named : Nat) (had : copy ∈ past ∨ copy ∈ sent) :
-    copy ∈ copiesHad past sent read named false := by
-  rcases had with h | h <;> simp [copiesHad, h]
+-- record has the one named and nothing sent is unnamed.
+theorem aCopyHadStaysHad (past noted read : List Nat) (copy named : Nat) (recordHasNamed sentUnnamed : Bool)
+    (had : copy ∈ past ∨ copy ∈ noted) (open_ : recordHasNamed = false ∨ sentUnnamed = true) :
+    copy ∈ copiesHad past noted read named recordHasNamed sentUnnamed := by
+  rcases open_ with o | o <;> rcases had with h | h <;> simp [copiesHad, h, o]
 
 -- And the one named stays had whatever the record has.
-theorem theNamedCopyStaysHad (past sent read : List Nat) (named : Nat) (recordHasNamed : Bool)
-    (had : named ∈ past ∨ named ∈ sent) : named ∈ copiesHad past sent read named recordHasNamed := by
+theorem theNamedCopyStaysHad (past noted read : List Nat) (named : Nat) (recordHasNamed sentUnnamed : Bool)
+    (had : named ∈ past ∨ named ∈ noted) : named ∈ copiesHad past noted read named recordHasNamed sentUnnamed := by
   simp only [copiesHad]
   split <;> rcases had with h | h <;> simp [h]
 
 -- And a device never says it had any other copy, however many passes it makes.
-theorem onlyACopySentOrSettledWasHad (copy : Nat) (passes : List (List Nat × List Nat × Nat × Bool))
+theorem onlyWhatWasNotedWasHad (copy : Nat) (passes : List (List Nat × List Nat × Nat × Bool × Bool))
     (never : ∀ p ∈ passes, copy ∉ p.1 ∧ copy ∉ p.2.1) :
-    copy ∉ passes.foldl (fun past p => copiesHad past p.1 p.2.1 p.2.2.1 p.2.2.2) [] := by
+    copy ∉ passes.foldl (fun past p => copiesHad past p.1 p.2.1 p.2.2.1 p.2.2.2.1 p.2.2.2.2) [] := by
   suffices h : ∀ past, copy ∉ past →
-      copy ∉ passes.foldl (fun past p => copiesHad past p.1 p.2.1 p.2.2.1 p.2.2.2) past from h [] (by simp)
+      copy ∉ passes.foldl (fun past p => copiesHad past p.1 p.2.1 p.2.2.1 p.2.2.2.1 p.2.2.2.2) past from h [] (by simp)
   induction passes with
   | nil => exact fun _ h => h
   | cons p rest ih =>
@@ -8339,23 +8351,20 @@ theorem aSettledFileTakesTheNameItKnows (e : ManifestEntry) (n p sent time : Nat
   rw [replaces]
   exact ⟨by simp [recordWrite], successorWriteIsStampedLater e (some sent) time p since⟩
 
--- A record can also show this device's own write over the copy named, which no
--- bundle has named. Where the settle reads what was `sent`, the copy it
--- `replaced` counts as had.
-def hadByItsOwnWrite (sent replaced : Option Nat) (read : List Nat) (named : Nat) : Bool :=
-  read.any fun copy => ownWriteIsUnnamed sent replaced (some copy) named false
-
--- For the result then takes the name as it would have if that write had been
--- named first: the same copy is named, and no later.
+-- A device's own write over the named copy counts too. The result then takes the
+-- name as it would have if that write had been named first, as its own pass
+-- would have done: the same copy is named, and no later.
 theorem aSettleOverAnOwnWriteNamesBothAtOnce (e : ManifestEntry) (sent named result p time : Nat)
-    (read : List Nat) (current : Option Nat) (member : entryIsMember e = true) (since : e.presentSince = some p)
-    (names : e.revision = some named) (own : hadByItsOwnWrite (some sent) (some named) read named = true) :
-    let atOnce := recordWrite e (some result)
-      (settleReplaces e.revision current read (hadByItsOwnWrite (some sent) (some named) read named)) time
+    (past read : List Nat) (current : Option Nat) (recordHasNamed sentUnnamed : Bool) (member : entryIsMember e = true)
+    (since : e.presentSince = some p) (names : e.revision = some named) :
+    let had := (copiesHad past (notedOfAWrite sent (some named) false) read named recordHasNamed sentUnnamed).contains named
+    let atOnce := recordWrite e (some result) (settleReplaces e.revision current read had) time
     let inTurn := recordWrite (nameOwnWrite e sent named time) (some result) (some sent) time
     atOnce.revision = some result ∧ inTurn.revision = some result
       ∧ ∃ q r, atOnce.presentSince = some q ∧ inTurn.presentSince = some r ∧ p < q ∧ q ≤ r := by
-  rw [own]
+  have had : (copiesHad past (notedOfAWrite sent (some named) false) read named recordHasNamed sentUnnamed).contains named
+      = true := List.contains_iff_mem.mpr (theNamedCopyStaysHad _ _ _ _ _ _ (Or.inr (by simp [notedOfAWrite])))
+  simp only [had]
   simp [settleReplaces, nameOwnWrite, recordWrite, names, member, since]
   omega
 

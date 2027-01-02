@@ -569,18 +569,20 @@ the file:
    the copy at the path last. Not a version with the same bytes as the file at the
    path, nor the copy a deletion was of, unless the bundle names that one as the
    member again (`settleTakes`). That copy isn't taken in at the path either, but
-   written over with another.
+   written over with another. With versions and no other, the file is left alone
+   and shown as unresolved.
 3. The last answer decides (`settleStep`). Where the library holds more than the
    file, it is sent over it, whatever was offered before. Where the file has
    everything, nothing is written. Where a copy couldn't be taken in whole, or
    something changed here meanwhile, nothing is written or resolved and another
    pass is owed.
 4. The bundle names the result in place of the copy it named, if this device sent
-   that one or has taken it in to settle the file, and otherwise of the one at the
-   path (`settleReplaces`). Nothing else counts as having had it (`copiesHad`),
-   and what does is saved before the send. In place of the copy named, the result
-   is the later write however fast the clock that stamped the other. With nothing
-   sent, the copy at the path is named only if it is still there.
+   that one, wrote over it or has taken it in to settle the file, and otherwise of
+   the one at the path (`settleReplaces`). Nothing else counts as having had it
+   (`copiesHad`), and what does is saved before the send. In place of the copy
+   named, the result is the later write however fast the clock that stamped the
+   other. With nothing sent, the copy at the path is named only if it is still
+   there.
 5. Once the bundle names the result, the versions read are resolved. Their bytes
    were kept on this device before any copy was taken in, or nothing was. They
    stay for 30 days, within 200 MB in all, and nothing reads them back. Any
@@ -598,14 +600,15 @@ others then fetch the result (`aDeviceThatHadTheNamedCopySettlesAlone`,
 `theOthersThenFollow`). Until one of them syncs, another device leaves the versions
 as they are and owes a pass. If none ever does, a device with nothing to send waits
 for good, and one with an edit sends it. Nothing is lost. Lamp 0.1.2 and earlier
-keep no list of what they had, so after an update an older copy counts only as the
-next paragraph says, or once it is sent or settled again.
+keep no list of what they had, so after an update an older copy counts only once
+this device writes over it, or sends or settles it again.
 
-This device's record can show its own write over the copy the bundle names, where
-the pass that made it stopped before the bundle. If the settle reads that write,
-the copy it went over counts as had, and is kept as such before anything is sent.
-The result takes its name as it would have if the write had been named first
-(`aSettleOverAnOwnWriteNamesBothAtOnce`).
+When the store confirms a write, the pass notes the copy sent and the one it was
+conditional on. Naming that write would have put it in the other's place, so a
+settled result may take that name too (`aSettleOverAnOwnWriteNamesBothAtOnce`). A
+creation notes only itself. A kill before the records are saved loses what an
+ordinary write noted, and so does an erase replayed after a kill in the first
+settle that follows it.
 
 A note under an old ID whose verse was deleted at or after its save is never
 offered, so what a device offers the others accept. Without that two could send for
