@@ -122,8 +122,8 @@ public struct LampSyncFileRecords: Codable, Equatable, Sendable {
         /// which a wait starts again.
         package var namedCopies: [String: NamedCopy]?
         /// The copies of a file of notes or writings that this device sent, or
-        /// took in whole as it settled the file, or that it wrote over and the
-        /// bundle still named as it settled its own write. A record can't tell them from
+        /// wrote over as it sent one, or took in whole as it settled the file.
+        /// A record can't tell them from
         /// a download that left something out, nor `namedCopies` from a wait
         /// that ran out. Once the record has the copy the manifest names, only
         /// that one is kept. Until then all are, whatever it names meanwhile:

@@ -468,7 +468,8 @@ struct LampSyncFileCopiesTests {
         #expect(all() == ["one", "four"])
         try kept.keep([one, four, one], now: 5 * day, limit: 7)
         #expect(all().sorted() == ["four", "one"])
-        try kept.keep([two], now: 6 * day, limit: 70)
+        // The second time it is there already, and needs no more room.
+        for _ in 1...2 { try kept.keep([two], now: 6 * day, limit: 10) }
         try Data().write(to: kept.folder.appendingPathComponent("partial-x"))
         kept.removeOld(now: 35 * day - 1)
         #expect(all().count == 3)
@@ -1258,8 +1259,10 @@ struct LampSyncFileCopiesTests {
     /// copies were here. Both devices wrote over the one they agreed on, and
     /// neither's bundle was written. Each wrote over the named copy, so it may
     /// name what has its own write in it. One that only downloaded it can't.
-    @Test(arguments: [0, 1], [2, 3])
-    func aDoubleSaveWhoseBundlesWereStoppedIsNamed(winner: Int, devices count: Int) async throws {
+    /// The other's file can also come only once each has read its own again.
+    @Test(arguments: [0, 1], [(2, false), (2, true), (3, false), (3, true)])
+    func aDoubleSaveWhoseBundlesWereStoppedIsNamed(winner: Int, _ setting: (devices: Int, comesLate: Bool)) async throws {
+        let count = setting.devices
         let world = try World()
         defer { world.remove() }
         let path = Kind.notes.path
@@ -1271,6 +1274,14 @@ struct LampSyncFileCopiesTests {
             device.folder.hooks.beforeReplacing(Folder.bundlePath) { throw CocoaError(.fileWriteUnknown) }
             await #expect(throws: (any Error).self) { try await device.pass(at: world.later()) }
         }
+        /// Stopped once more, and the record no longer says what was written over.
+        func stopAgain() async throws {
+            for device in world.devices.prefix(2) {
+                device.folder.hooks.beforeReplacing(Folder.bundlePath) { throw CocoaError(.fileWriteUnknown) }
+                await #expect(throws: (any Error).self) { try await device.pass(at: world.later()) }
+            }
+        }
+        if setting.comesLate { try await stopAgain() }
         world.exchange(winner: winner)
         for device in world.devices {
             try #require(try device.named(path) == agreed && device.folder.versions.at(path).count == 1)
@@ -1280,11 +1291,7 @@ struct LampSyncFileCopiesTests {
             #expect(try await last.pass(at: world.later()).needsAnotherPass)
             #expect(try last.named(path) == agreed && last.folder.versions.at(path).count == 1)
         }
-        // Stopped once more, and the record no longer says what was written over.
-        for device in world.devices.prefix(2) {
-            device.folder.hooks.beforeReplacing(Folder.bundlePath) { throw CocoaError(.fileWriteUnknown) }
-            await #expect(throws: (any Error).self) { try await device.pass(at: world.later()) }
-        }
+        if !setting.comesLate { try await stopAgain() }
         world.exchange(winner: winner)
         try await world.settle(rounds: 3)
         try await world.expectHealed(.notes, saying: ["both", "from 1"])
@@ -1325,31 +1332,77 @@ struct LampSyncFileCopiesTests {
         #expect(try await here.items(.notes) == ["both", "from 0", "from 1"])
     }
 
-    /// This device's own write over the named copy, and no bundle said so, has
-    /// gone from the folder. So has the named one. What is settled from the
-    /// copies that are there isn't that write, and isn't named in its place.
-    @Test func aWriteThatHasGoneNamesNothing() async throws {
+    /// A download left a writing out, and the copy the bundle names has gone.
+    /// What is sent then is a new file, in the place of none. So to settle that
+    /// with a newer one isn't to have what the named copy said.
+    @Test func aFileMadeWhereNoneWasTakesNoPlace() async throws {
         let world = try World()
         defer { world.remove() }
-        try await world.begin(.notes, devices: 1)
-        let here = world.devices[0], path = Kind.notes.path, older = try #require(here.folder.body(path))
-        try await here.save(.notes, "named", item: 8, at: world.later())
+        let path = Kind.writing.path
+        try await world.begin(.writing, devices: 2)
+        let (here, there) = (world.devices[0], world.devices[1])
+        try await at(world.later()) {
+            _ = try await here.client.library.createEditableModule(kind: .devotional, name: "Held", id: "held", renamedAt: 1_000)
+            _ = try await here.client.library.savePersonalDevotional(Device.writing("w-held", "here", in: "held"))
+        }
+        try await there.save(.writing, "theirs", item: "held", at: world.later())
+        try await there.pass(at: world.later())
+        world.exchange(winner: 1)
+        let full = try #require(here.folder.body(path))
         try await here.pass(at: world.later())
-        let named = try #require(here.folder.body(path))
         // By a clock far ahead, so that a send's own stamp doesn't pass it.
-        try here.name(path, revision(named), at: world.now + 1_000_000_000_000)
-        try here.editRecords { $0.copiesHad = nil }
-        try await here.save(.notes, "more", item: 9, at: world.later())
-        here.folder.hooks.beforeReplacing(Folder.bundlePath) { throw CocoaError(.fileWriteUnknown) }
-        await #expect(throws: (any Error).self) { try await here.pass(at: world.later()) }
-        let stranger = try world.device()
-        try await stranger.save(.notes, "apart", item: 30, at: world.later())
-        try await stranger.pass(at: world.later())
-        let apart = try #require(stranger.folder.body(path))
-        try here.folder.put(older, at: path)
-        try here.folder.versions.keep(apart, of: path)
-        #expect(try await here.pass(at: world.later()).needsAnotherPass)
-        #expect(try here.named(path) == revision(named) && here.folder.versions.at(path) == [apart])
+        try here.name(path, revision(full), at: world.now + 1_000_000_000_000)
+        here.folder.remove(path)
+        try await here.save(.writing, "more", item: 8, at: world.later())
+        try await here.pass(at: world.later())
+        let made = try #require(here.folder.body(path))
+        try #require(try here.named(path) == revision(full))
+
+        try await there.delete(.writing, item: "held", at: world.later())
+        try await there.save(.writing, "newer", item: 8, at: world.later())
+        try await there.pass(at: world.later())
+        let newer = try #require(there.folder.body(path))
+        try here.folder.put(newer, at: path)
+        try here.folder.versions.keep(made, of: path)
+        for _ in 1...2 {
+            #expect(try await here.pass(at: world.later()).needsAnotherPass)
+            #expect(try here.named(path) == revision(full) && here.folder.body(path) == newer && here.folder.versions.at(path) == [made])
+        }
+    }
+
+    /// A module deleted and made again, and iCloud gives the deleted file both
+    /// at the path and as a version. No copy there is the module, so nothing is
+    /// taken in or resolved, with an edit here or without, and the person is
+    /// told. With the file itself back, it is settled.
+    @Test(arguments: [false, true]) func onlyDeletedCopiesOfAFileAreLeft(isEdited: Bool) async throws {
+        let world = try World()
+        defer { world.remove() }
+        let kind = Kind.noteModule, path = kind.path
+        try await world.begin(kind, devices: 1)
+        let here = world.devices[0], live = try #require(here.folder.body(path))
+        let old = try world.edited(live, "UPDATE note_entries SET id = 'study:1001007', verse_id = 1001007, content = 'deleted'")
+        var bundle = try here.bundle()
+        bundle.manifest.entries[path]?.deletedRevision = revision(old)
+        bundle.manifest.entries[path]?.deletedAt = 1
+        try here.folder.put(bundle.encoded(), at: Folder.bundlePath)
+        if isEdited {
+            try await here.save(kind, "more", item: 8, at: world.later())
+            here.folder.hooks.beforeReplacing(Folder.bundlePath) { throw CocoaError(.fileWriteUnknown) }
+            await #expect(throws: (any Error).self) { try await here.pass(at: world.later()) }
+        }
+        try here.folder.put(old, at: path)
+        try here.folder.versions.keep(old, of: path)
+        let items = ["both"] + (isEdited ? ["more"] : [])
+        for _ in 1...2 {
+            let result = try await here.pass(at: world.later())
+            #expect(result.outcome.failures == ["\(path): \(LampSyncDirectoryStore.StoreError.unresolvedVersions(path).localizedDescription)"])
+            #expect(here.folder.body(path) == old && here.folder.versions.at(path) == [old])
+            #expect(try await here.items(kind) == items)
+        }
+        try here.folder.put(live, at: path)
+        for _ in 1...2 { try await here.pass(at: world.later()) }
+        #expect(here.folder.versions.at(path).isEmpty)
+        #expect(try await here.items(kind) == items)
     }
 
     /// A library erased here has nothing of what it sent before. The bundle
