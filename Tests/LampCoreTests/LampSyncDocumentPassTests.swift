@@ -1160,7 +1160,7 @@ struct LampSyncDocumentPassTests {
                             try db.execute(sql: """
                                 INSERT INTO personal_notes
                                     (id, module_id, verse_id, book, chapter, verse, content, last_modified)
-                                VALUES ('personal-notes:1001001', 'personal-notes', 1001001, 1, 1, 1, 'New', 2000000001)
+                                VALUES ('personal-notes:1001001', 'personal-notes', 1001001, 1, 1, 1, 'New', \(deletion / 1_000 + 1))
                                 """)
                         }
                     } catch { Issue.record(error) }
@@ -1371,7 +1371,7 @@ struct LampSyncDocumentPassTests {
             let id = LampLibrary.noteID(moduleID: LampPersonalModule.notes.id, reference: verse)
             let payload = try LampSyncConflictPayload.encode(LampVerseNote(
                 id: id, reference: verse, content: "Other", mediaJSON: noteMedia,
-                lastModified: Date(timeIntervalSince1970: 1_999_999_990)
+                lastModified: Date(timeIntervalSince1970: TimeInterval(deletion / 1_000 - 10))
             ))
             let database = try DatabaseQueue(path: a.library.rootURL.appendingPathComponent("UserData.sqlite").path)
             try await database.write { db in

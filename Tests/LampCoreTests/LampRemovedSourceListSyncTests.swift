@@ -195,7 +195,7 @@ extension LampDeletedWritingFilesSyncTests {
         let a = try Client(sharing: store), b = try Client(sharing: store)
         defer { a.remove(); b.remove() }
         // Before today: a pass takes a source with no date for one of now.
-        let past = -200_000_000
+        let past = 1_700_000_000 - Self.start
         let old = workspace(a, "n").appendingPathComponent("context/Old.txt")
         try FileManager.default.createDirectory(at: old.deletingLastPathComponent(), withIntermediateDirectories: true)
         try Data("Old".utf8).write(to: old)
@@ -347,7 +347,7 @@ extension LampDeletedWritingFilesSyncTests {
         let a = try Client(sharing: store), b = try Client(sharing: store)
         defer { a.remove(); b.remove() }
         // Before today: a pass takes a source with no date for one of now.
-        let past = -200_000_000
+        let past = 1_700_000_000 - Self.start
         let old = workspace(a, "n").appendingPathComponent("context/Old.txt")
         try FileManager.default.createDirectory(at: old.deletingLastPathComponent(), withIntermediateDirectories: true)
         try Data("Old".utf8).write(to: old)

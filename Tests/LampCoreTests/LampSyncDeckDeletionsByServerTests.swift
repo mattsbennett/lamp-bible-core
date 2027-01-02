@@ -349,7 +349,7 @@ struct LampSyncDeckDeletionsByServerTests {
                 do { try await devices.later { _ = try await client.pass(account: account, itsStore: server) } }
                 catch is Devices.Refusing.Refused {}
                 // One that came down has the real clock's date, before any here.
-                if let modified = LampFileModification.date(of: file(client)), modified < Date(timeIntervalSince1970: 1_800_000_000) {
+                if let modified = LampFileModification.date(of: file(client)), modified < Date(timeIntervalSince1970: TimeInterval(LampPinnedClock.secondsAfterAnyRealDate)) {
                     try FileManager.default.setAttributes([.modificationDate: date(devices)], ofItemAtPath: file(client).path)
                 }
             }

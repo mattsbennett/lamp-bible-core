@@ -2581,10 +2581,12 @@ extension LampSyncEditableModulePassTests {
     }
 
     // Ten seconds ahead of the clock in withClients.
+    private var heldNoteDate: Date { Date(timeIntervalSince1970: TimeInterval(LampPinnedClock.secondsAfterAnyRealDate)) }
+
     private func plantHeldNote(in client: Client) async throws {
         try await client.library.plantVerseNote(LampVerseNote(
             id: "study:1001001", moduleID: LampPersonalModule.notes.id, reference: first,
-            title: "Genesis", content: "In the beginning", lastModified: Date(timeIntervalSince1970: 1_800_000_000)
+            title: "Genesis", content: "In the beginning", lastModified: heldNoteDate
         ), preserveLastModified: true)
     }
 
@@ -2621,7 +2623,7 @@ extension LampSyncEditableModulePassTests {
         try await passWithoutFailures(b)
         let rows = try await b.library.verseNotes(reference: first)
         try #require(rows.map(\.id) == ["personal-notes:1001001"])
-        try #require(rows.first?.lastModified == Date(timeIntervalSince1970: 1_800_000_000))
+        try #require(rows.first?.lastModified == heldNoteDate)
     }
 
     @Test func anEditOfAHeldNoteOutrunsThePeersCopy() async throws {
