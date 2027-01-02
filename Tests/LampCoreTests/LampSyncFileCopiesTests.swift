@@ -728,9 +728,10 @@ struct LampSyncFileCopiesTests {
         try await world.expectHealed(.notes, saying: ["both"])
     }
 
-    /// Saved, deleted and saved again. A file that still has the first of them
-    /// doesn't answer for the last, which is in no other file once a version
-    /// is resolved. So it goes up, and then the devices stop.
+    /// Saved, deleted and saved again, and the bundle here has only heard of
+    /// the deletion. A file that still has the first save doesn't answer for
+    /// the last, which is in no other file once a version is resolved, or the
+    /// file it came in is replaced. So it goes up, and then the devices stop.
     @Test(arguments: Kind.allCases, [false, true])
     func anItemSavedAgainGoesOverTheCopyItWasDeletedFrom(_ kind: Kind, settling: Bool) async throws {
         let world = try World()
@@ -741,20 +742,27 @@ struct LampSyncFileCopiesTests {
         try await world.settle(rounds: 2)
         let first = try #require(there.folder.body(path))
         try await there.delete(kind, item: 3, at: world.later())
+        try await there.pass(at: world.later())
+        let deletion = try #require(there.folder.body(Folder.bundlePath))
         try await there.save(kind, "again", item: 3, at: world.later())
         try await there.pass(at: world.later())
-        world.exchange(winner: 1)
-        let again = try #require(here.folder.body(path)), device = settling ? here : there
-        for device in world.devices {
-            try device.folder.put(first, at: path)
-            if settling { try device.folder.versions.keep(again, of: path) }
-            try device.name(path, revision(first), at: world.now + 1)
+        let again = try #require(there.folder.body(path))
+        try here.folder.put(deletion, at: Folder.bundlePath)
+        if settling {
+            try here.folder.versions.keep(again, of: path)
+        } else {
+            try here.folder.put(again, at: path)
+            try here.name(path, revision(again), at: world.now + 1)
+            try await here.pass(at: world.later())
+            #expect(try await here.items(kind) == ["again", "both"])
         }
-        world.exchange(winner: 0)
-        let result = try await device.pass(at: world.later())
+        try here.folder.put(first, at: path)
+        try here.name(path, revision(first), at: world.now + 1)
+        let result = try await here.pass(at: world.later())
         #expect(result.outcome.uploaded == [path] && result.outcome.failures.isEmpty && !result.needsAnotherPass)
-        world.exchange(winner: settling ? 0 : 1)
-        try await world.settle(rounds: 2)
+        #expect(try await here.items(kind) == ["again", "both"])
+        world.exchange(winner: 0)
+        try await world.settle(rounds: 3)
         try await world.expectHealed(kind, saying: ["again", "both"])
     }
 
