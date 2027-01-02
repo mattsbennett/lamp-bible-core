@@ -145,7 +145,8 @@ public enum LampPersonalFile {
     /// or passage it has no place for. So it does over every row of another
     /// kind of file than `isOfNotes` says this is. An item with no save time is
     /// stored as saved now, which beats any real one, and so is a note with
-    /// zero. And a writing with no ID is another writing each time.
+    /// zero. A note on no verse is left out, once others of its file are in.
+    /// And a writing with no ID is another writing each time.
     ///
     /// The ids no Lamp shows (`related_ids`, `series_id` and the like) aren't
     /// asked about. No library keeps them.
@@ -184,6 +185,8 @@ public enum LampPersonalFile {
 
     private static func noteIsKeptWhole(_ row: Row) -> Bool {
         let references = text(row, row.hasColumn("verse_refs_json") ? "verse_refs_json" : "verse_refs")
+        guard row.hasColumn("verse_id"), let verse = Int.fromDatabaseValue(row["verse_id"]),
+              LampLibrary.importableReference(verse) != nil else { return false }
         return savedAt(row).map { $0 > 0 } == true && text(row, "content") != nil
             && saysTheSame(references, as: LampLibrary.noteReferences(fromJSON: references))
             && footnotesAreKept(text(row, "footnotes_json"))

@@ -122,7 +122,8 @@ public struct LampSyncFileRecords: Codable, Equatable, Sendable {
         /// which a wait starts again.
         package var namedCopies: [String: NamedCopy]?
         /// The copies of a file of notes or writings that this device sent, or
-        /// took in whole as it settled the file. A record can't tell them from
+        /// took in whole as it settled the file, or that it wrote over and the
+        /// bundle still named as it settled its own write. A record can't tell them from
         /// a download that left something out, nor `namedCopies` from a wait
         /// that ran out. Once the record has the copy the manifest names, only
         /// that one is kept. Until then all are, whatever it names meanwhile:
@@ -500,16 +501,22 @@ public struct LampSyncFileRecords: Codable, Equatable, Sendable {
         }
     }
 
+    /// With which copies of it were here, or a library that has lost them could
+    /// still say it has what they held.
     public mutating func forget(_ path: String, in source: String) {
-        sources[source]?.files[path] = nil
+        guard var kept = sources[source] else { return }
+        kept.files[path] = nil
+        kept.copiesHad?[path] = nil
+        kept.namedCopies?[path] = nil
+        if kept.copiesHad?.isEmpty == true { kept.copiesHad = nil }
+        if kept.namedCopies?.isEmpty == true { kept.namedCopies = nil }
+        sources[source] = kept
     }
 
     /// A removed module has no agreed local copy left. Any source's
     /// digest would otherwise hide a later choice of the same bytes.
     mutating func forgetRemovedModule(_ path: String) {
-        for source in Array(sources.keys) where sources[source]?.files[path] != nil {
-            forget(path, in: source)
-        }
+        for source in Array(sources.keys) { forget(path, in: source) }
     }
 
     public mutating func setHighlightModuleID(

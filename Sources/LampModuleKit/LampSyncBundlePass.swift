@@ -1319,7 +1319,8 @@ public struct LampSyncBundlePass {
                 switch sent {
                 case .written(let revision):
                     records.recordUpload(path, in: source, digest: digest, revision: revision)
-                    if LampSyncDirectoryStore.isRevision(revision), LampSyncFileCopies.mayBeSettled(path) {
+                    if store is any LampSyncVersionedStore, LampSyncDirectoryStore.isRevision(revision),
+                       LampSyncFileCopies.mayBeSettled(path) {
                         records.sources[source]?.noteHad(revision, at: path)
                     }
                     written[path] = (revision, copies.map(\.replaces) ?? condition.revision)
@@ -1524,13 +1525,16 @@ public struct LampSyncBundlePass {
                 try await versioned.resolveVersions(of: path, keeping: result, resolving: copies.versions)
                 // One that came meanwhile, which nothing else may tell of.
                 if try await versioned.hasVersions(path: path) { outcome.changedDuringPass.append(path) }
-            } catch LampSyncConditionalWrite.WriteError.conflict {
-                // A folder lists the revision the bundle names, whatever is
-                // there. Only without one in the record is the file read.
-                records.sources[source]?.files[path]?.installedRevision = nil
-                outcome.changedDuringPass.append(path)
             } catch {
-                outcome.failures.append("\(path): \(error.localizedDescription)")
+                // What is at the path isn't known. A folder lists the revision
+                // the bundle names, whatever is there. Only without one in the
+                // record is the file read.
+                records.sources[source]?.files[path]?.installedRevision = nil
+                if case LampSyncConditionalWrite.WriteError.conflict = error {
+                    outcome.changedDuringPass.append(path)
+                } else {
+                    outcome.failures.append("\(path): \(error.localizedDescription)")
+                }
             }
         }
 
@@ -1729,10 +1733,8 @@ public struct LampSyncBundlePass {
             for copy in others + [last] {
                 guard try await library.canTakeInWhole(copyOf: path, at: copy.url) else { throw LeftSomethingOut() }
             }
-            try await library.keep(
-                copies: versions.filter { !LampSyncConditionalWrite.namesSameRevision($0.revision, atThePath?.revision) },
-                of: path
-            )
+            // One like the copy at the path too, which may be written over.
+            try await library.keep(copies: versions, of: path)
             var taken = Set<String>()
             for other in others {
                 guard let revision = other.revision, !taken.contains(revision) else { continue }
@@ -1745,6 +1747,13 @@ public struct LampSyncBundlePass {
             // it was taken in, or it is one that needn't be.
             settled.versions = Set(versions.compactMap(\.revision).filter { taken.contains($0) || !takes($0) })
             settled.read = taken
+            // Its own write over the named copy, which no bundle has named. Its
+            // pass would have put that in the named one's place, and the record
+            // of it goes now.
+            if let record = records.record(path, in: source), let own = Self.unnamedWrite(record, named: entry),
+               taken.contains(where: { LampSyncConditionalWrite.namesSameRevision($0, own.sent) }) {
+                records.sources[source]?.noteHad(own.replaced, at: path)
+            }
             settled.replaces = LampSyncFileCopies.replaces(
                 named: named, current: settled.current, read: taken,
                 had: named.map { records.sources[source]?.had($0, at: path) == true } ?? false

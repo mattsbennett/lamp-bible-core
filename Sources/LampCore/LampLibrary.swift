@@ -8725,8 +8725,8 @@ public actor LampLibrary {
                 for path in paths where path != highlights {
                     records.forget(path, in: source)
                 }
-                if paths.contains(highlights), let files = records.sources[source]?.files {
-                    for path in files.keys where path.hasPrefix(highlights) {
+                if paths.contains(highlights), let kept = records.sources[source] {
+                    for path in Set(kept.files.keys).union(kept.namedCopies?.keys ?? [:].keys) where path.hasPrefix(highlights) {
                         records.forget(path, in: source)
                     }
                 }
@@ -11822,7 +11822,7 @@ public actor LampLibrary {
         }
     }
 
-    private static func importableReference(_ reference: Int) -> (book: Int, chapter: Int, verse: Int)? {
+    static func importableReference(_ reference: Int) -> (book: Int, chapter: Int, verse: Int)? {
         let components = LampBibleReferenceFormatter.components(of: reference)
         return (1...66).contains(components.book) && components.chapter > 0 ? components : nil
     }

@@ -1024,14 +1024,15 @@ public struct LampSyncLibraryPass {
                         kept = agreedAtStart
                         kept?.sources[source, default: .init()].files = current.sources[source]?.files ?? [:]
                         kept?.sources[source]?.account = current.sources[source]?.account
+                        kept?.sources[source]?.copiesHad = current.sources[source]?.copiesHad
                     } else {
                         kept?.sources[source, default: .init()].files[path, default: .init()].unanswered
                             = current.record(path, in: source)?.unanswered
-                    }
-                    if let had = current.sources[source]?.copiesHad?[path] {
-                        var copiesHad = kept?.sources[source]?.copiesHad ?? [:]
-                        copiesHad[path] = had
-                        kept?.sources[source, default: .init()].copiesHad = copiesHad
+                        if let had = current.sources[source]?.copiesHad?[path] {
+                            var copiesHad = kept?.sources[source]?.copiesHad ?? [:]
+                            copiesHad[path] = had
+                            kept?.sources[source, default: .init()].copiesHad = copiesHad
+                        }
                     }
                     guard let kept else { return }
                     try await Self.saveRecords(kept, inLibraryAt: recordsRoot, fileManager: recordsFiles, holding: holdWhileSavingRecords)
