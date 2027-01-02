@@ -201,7 +201,8 @@ iCloud fills a folder file by file, so the bundle can come before a file it
 names. The older file there is read as the one named, and a device with changes
 of its own would send them over it and name them in the newer copy's place. So
 on a folder a file isn't sent while the manifest names a copy this device never
-had and the send wouldn't go over it. The pass leaves it as it leaves a held
+had and the send wouldn't go over it. Having read it as one of the file's other
+copies counts as having had it. The pass leaves the file as it leaves a held
 one, and reports no failure. Nothing tells a late copy from a lost one, so the
 wait ends by the device's own clock, a day after it began
 (`LampSyncBundlePass.namedCopyWait`), and the file then goes up without it. The
@@ -428,24 +429,26 @@ WebDAV, so `LampSyncArchive` and `LampSyncFolderPublisher` can retire.
   file.
 - It ports `LampSyncFolderPublisher`'s iCloud handling: an evicted file is
   downloaded first and one that never arrives is an error, never absent;
-  unresolved conflict versions stop a file; a placeholder appearing mid-write
-  is a refusal; so is a conflict version the written bytes were merged from
-  that has gone since; links are refused before and inside coordination; every write
-  and delete checks its condition inside its coordinated block
-  (`directoryWrite`, `directoryDelete`). Versions can also be resolved with
+  unresolved conflict versions stop a file, but for a caller that merges them; a
+  placeholder appearing mid-write is a refusal; so is a conflict version the
+  written bytes were merged from that has gone since; links are refused before and
+  inside coordination; every write and delete checks its condition inside its
+  coordinated block (`directoryWrite`, `directoryDelete`). Versions can also be resolved with
   nothing written, where the file is still the copy that was read
   (`directoryResolve`). Its `list` says which files have versions.
 
 ### Copies written at once (done)
 
 iCloud has no server-side condition, so two devices can both write the bundle,
-and iCloud keeps the loser's as a conflict version. The bundle is the one file
-that merges them.
+and iCloud keeps the loser's as a conflict version. The bundle's are merged as
+below. Those of some content files are settled by the pass, as the next section
+says, and any other file with versions stops.
 
 ```swift
 public protocol LampSyncVersionedStore: LampSyncRemoteStore {
     func readWithVersions(path:into:) async throws -> (current: LampSyncDownloadedFile?, versions: [LampSyncDownloadedFile])
     func resolveVersions(of:writing:ifRevision:resolving: Set<String>) async throws -> String
+    func resolveVersions(of:keeping:resolving: Set<String>) async throws
     func hasVersions(path:) async throws -> Bool
 }
 ```
@@ -547,6 +550,55 @@ public protocol LampSyncVersionedStore: LampSyncRemoteStore {
 - A wrapper around the store must adopt `LampSyncVersionedStore` and forward
   it. Without it, the plain `read` refuses the bundle at the first conflict:
   the pass stops visibly rather than writing over a version.
+
+### A content file with other copies (done)
+
+Two devices can also write one content file at once. iCloud then keeps one at the
+path and the other as a version of it. In a new folder it can instead rename one
+to sit beside the path ("notes 2.lamp"), with the bundle naming that one. For
+`Notes/notes.lamp`, `Writing/writing.lamp` and the editable modules held here, the
+pass settles them (`LampSyncFileCopies`) in place of whatever it had planned for
+the file:
+
+1. It reads the file at the path and every version. It looks beside the path only
+   where neither is the copy the bundle names. A file there counts if its bytes
+   are the ones named, whatever it is called, and if nothing here is held or was
+   deleted under its name (`besideMayBeTheNamed`).
+2. Each other copy is installed as a download, and the copy at the path last. Not
+   a version with the same bytes as the file at the path, nor the copy a deletion
+   was of, unless the bundle names that one as the member again (`settleTakes`).
+   That copy isn't taken in at the path either, but written over with another.
+3. The last answer decides (`settleStep`). Where the library holds more than the
+   file, it is sent over it, whatever was offered before. Where the file has
+   everything, nothing is written. Where a copy couldn't be taken in whole, or
+   something changed here meanwhile, nothing is written or resolved and another
+   pass is owed.
+4. The bundle names the result in place of the copy it named, if this device read
+   that one now or had it before, and otherwise of the one at the path
+   (`settleReplaces`). A wait that ran out doesn't count as having had it
+   (`namedCopyWasHere`). In place of the copy named,
+   it is the later write however fast the clock that stamped the other. With
+   nothing sent, the copy at the path is named only if it is still there.
+5. Once the bundle names the result, the versions read are resolved. Any that
+   remain owe another pass. The file beside is left where it is.
+
+Words saved in the same second in two copies are set aside for the person, as from
+any download, and the versions are then resolved with this device's words in no
+file until someone chooses. Where other words already wait for that choice they
+stay, and the file is left as it is.
+
+A pass can stop between these, and does after its send where the bundle has other
+copies of its own by then. What was sent can have gone over the very copy the
+bundle names. Any device that had that copy settles what is left alone, and the
+others then fetch the result (`aDeviceThatHadTheNamedCopySettlesAlone`,
+`theOthersThenFollow`). Until one of them syncs, another device leaves the versions
+as they are and owes a pass. Nothing is lost.
+
+Files of other kinds stop at a version: highlight sets, review marks, decks, a
+workspace's files and read-only modules. A pass that has to read or write one
+names it as a failure. A file with versions that the bundle doesn't name is a
+failure too, and is neither adopted nor resolved. One under a deletion is left
+without a word.
 
 ### A library nobody has migrated (done)
 
@@ -758,7 +810,10 @@ Swift.
 - **Pruning:** a tombstone waits for its file to be reaped. The 180-day cost is
   proved as a counterexample.
 - **The folder store:** its coordinated check is the folder publisher's, and
-  versions stop any file but the bundle.
+  versions stop a file unless the caller merges them.
+- **Other copies of a content file:** none is resolved but one taken in
+  whole, one the copy at the path repeats, or the deleted copy. Devices that
+  settle at once end with everything and stop writing.
 - **Versions of the bundle:** merged and resolved, or the update stops; never
   dropped. The joined parts ignore which copy is current, and a later
   preference edit survives either way.
