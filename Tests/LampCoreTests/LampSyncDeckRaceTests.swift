@@ -550,7 +550,7 @@ struct LampSyncDeckRaceTests {
                 for mac in macs.indices { try await run(mac) }
                 rounds += 1
                 quiet = Set(macs.map(onDisk) + [onServer(store)]).count == 1 && macs.allSatisfy {
-                    $0.lastOutcome?.failures == [] && $0.lastOutcome?.uploaded == [] && $0.lastOutcome?.deferred == []
+                    $0.lastOutcome?.failures == [] && $0.lastOutcome?.uploaded == [] && $0.lastResult?.needsAnotherPass == false
                 }
             }
             let end = lost()

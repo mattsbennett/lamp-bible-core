@@ -188,19 +188,27 @@ public struct LampSyncBundlePass {
         /// this client already held: fetched, compared, and left alone.
         public var alreadyInStep: [String] = []
         /// Files changed here while the pass ran, after it planned to take
-        /// the other side's copy, delete this one, or publish it. Left
-        /// alone: the next pass sees the edit and merges it, keeps the copy,
-        /// or publishes what replaced it. Not a failure.
+        /// the other side's copy, delete this one, or publish it, and files
+        /// to merge that were gone from the server when read. Left alone: the
+        /// next pass sees the edit and merges it, keeps the copy, or
+        /// publishes what replaced it. Not a failure.
         public var changedDuringPass: [String] = []
         /// Files with something to send here, left because the folder hasn't
         /// the copy the manifest names, and when that wait began
-        /// (`waitForNamedCopies`). Also in `changedDuringPass`. Not a failure:
-        /// make another pass, waiting longer each time.
+        /// (`waitForNamedCopies`). Also in `changedDuringPass`. Not a failure.
         public var awaitingNamedCopy: [String: Int64] = [:]
         /// Files merged here whose send was then left for a later pass, with
         /// the revision merged. An open screen may not show what it brought.
         /// The next pass merges the same again, which brings nothing more.
         public var heldMerges: [String: String] = [:]
+        /// Whether the pass took up work it didn't carry, which nothing else
+        /// may bring one back to: a folder's file can go and come again, and
+        /// list the same. One withheld or missing owes nothing, since a pass
+        /// alone doesn't mend it.
+        /// (`Verification/SyncMerge.lean`: `owesAnotherPass`.)
+        package var owesAnotherPass: Bool {
+            !failures.isEmpty || !deferred.isEmpty || !awaitingNamedCopy.isEmpty || !changedDuringPass.isEmpty
+        }
         /// Diagnostics for the subset of changedDuringPass whose deletion
         /// needed an installed archive identity the gather did not record.
         public var unobservedArchiveMessages: [String] = []
@@ -983,7 +991,7 @@ public struct LampSyncBundlePass {
         func leave(_ heldBack: Set<String>) {
             guard !heldBack.isEmpty else { return }
             for path in heldBack {
-                if let merged = fetchedRevisions[path], outcome.reconciled.contains(path),
+                if let merged = fetchedRevisions[path] ?? kept[path]?.revision, outcome.reconciled.contains(path),
                    !outcome.keptLocal.contains(path) {
                     outcome.heldMerges[path] = merged
                 }
@@ -1002,14 +1010,8 @@ public struct LampSyncBundlePass {
             outcome.keptLocal.removeAll(where: heldBack.contains)
             outcome.changedDuringPass.append(contentsOf: heldBack.subtracting(outcome.changedDuringPass).sorted())
         }
-        // Both sides changed, and the merge got no file to go by, as where
-        // iCloud was replacing it.
-        let unmerged = plan.merge.keys.filter { path in
-            toPublish[path] == nil && !outcome.reconciled.contains(path)
-                && records.sources[source]?.files[path] == recordsAtStart[path]
-        }
         outcome.awaitingNamedCopy = waitForNamedCopies(
-            toPublish, unmerged: Set(unmerged), manifest: manifest, atStart: recordsAtStart, records: &records, now: started
+            toPublish, manifest: manifest, atStart: recordsAtStart, records: &records, now: started
         )
         leave(Set(outcome.awaitingNamedCopy.keys))
         if !toPublish.isEmpty {
@@ -1686,7 +1688,12 @@ public struct LampSyncBundlePass {
         }
         for (index, path) in paths.enumerated() {
             let url = scratch.appendingPathComponent("\(index)")
-            guard let file = try await store.read(path: path, into: url) else { continue }
+            guard let file = try await store.read(path: path, into: url) else {
+                // Gone since it was listed, as where iCloud is replacing it.
+                // Said here, or a group that then fails would say nothing of it.
+                if !outcome.changedDuringPass.contains(path) { outcome.changedDuringPass.append(path) }
+                continue
+            }
             let incoming = gathered.incomingRevision(path, received: file.revision, listed: listing[path])
             if gathered.withholds(path, revision: incoming) {
                 outcome.withheld.insert(path)
@@ -1887,9 +1894,6 @@ public struct LampSyncBundlePass {
 
     /// The files of `publishing` to leave for a later pass, because the folder
     /// hasn't the copy the manifest names, and when each one's wait began.
-    /// `unmerged` ones wait too: they have something to send, and nothing else
-    /// would bring a pass back to them. Nothing is held from going, so their
-    /// wait runs no further.
     ///
     /// iCloud fills a folder file by file, and the bundle can come before a
     /// file it names. What is there then is older, and sent over it this
@@ -1905,14 +1909,14 @@ public struct LampSyncBundlePass {
     /// what this pass took is over it already. Once they no longer say it, it
     /// is kept apart, or a copy put back over the named one would be waited on.
     private func waitForNamedCopies(
-        _ publishing: [String: LampSyncWriteCondition], unmerged: Set<String>, manifest: LampSyncLibraryManifest,
+        _ publishing: [String: LampSyncWriteCondition], manifest: LampSyncLibraryManifest,
         atStart: [String: LampSyncFileRecords.Record], records: inout LampSyncFileRecords, now: Int64
     ) -> [String: Int64] {
         guard store is any LampSyncVersionedStore else { return [:] }
         let kept = records.sources[source]?.namedCopies ?? [:], files = records.sources[source]?.files ?? [:]
         let movedOn = atStart.lazy.filter { files[$0.key] != $0.value }.map(\.key)
         var copies: [String: LampSyncFileRecords.NamedCopy] = [:], waits: [String: Int64] = [:]
-        for path in Set(kept.keys).union(publishing.keys).union(unmerged).union(movedOn) {
+        for path in Set(kept.keys).union(publishing.keys).union(movedOn) {
             guard LampSyncFolderLayout.kind(of: path)?.isMedia == false,
                   let entry = manifest.entry(at: path), entry.isMember, let named = entry.revision,
                   LampSyncDirectoryStore.isRevision(named) else { continue }
@@ -1925,14 +1929,12 @@ public struct LampSyncBundlePass {
             }
             let had = atStart[path]?.has(named) == true
             let isKept = LampSyncConditionalWrite.namesSameRevision(kept[path]?.revision, named)
-            let isOwed = publishing[path] != nil || unmerged.contains(path)
-            guard isOwed || had || isKept else { continue }
-            var copy = LampSyncFileRecords.NamedCopy.next(
+            guard publishing[path] != nil || had || isKept else { continue }
+            let copy = LampSyncFileRecords.NamedCopy.next(
                 kept[path], named: named, over: publishing[path]?.revision, had: had, now: now
             )
-            if let kept = kept[path], isKept, !had, publishing[path] == nil { copy = kept }
             copies[path] = copy
-            if isOwed { waits[path] = copy.since }
+            if publishing[path] != nil { waits[path] = copy.since }
         }
         if copies != kept { records.sources[source, default: .init()].namedCopies = copies.isEmpty ? nil : copies }
         return waits

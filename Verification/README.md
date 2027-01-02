@@ -795,11 +795,15 @@ noted once (`aNoteNeverMoves`).
 
 That a wait ends is proved for one name that stays in the manifest, a device
 that keeps its record of the wait, and two later passes with something to send:
-one with the day gone, and one after the grace. That such passes are made, and
-that the records are saved, is Swift's, and tests hold it. The model starts from
-the manifest a pass opened with. It says nothing of one that comes before that
-pass updates the bundle, of a library also reached through a server, whose
-revisions are no digests, or of two spellings of one path.
+one with the day gone, and one after the grace. Lean decides that a pass owes
+another (`owesAnotherPass`), from what the pass lists. That each thing left is
+listed is Swift's, and tests hold it. When the next is made is each app's, and
+can be long after the grace is over, since the wait between passes grows. The
+records are saved after a pass that stops as well, where the disk takes them;
+tests hold that for a wait that has begun, and not for one noted overdue. The
+model starts from the manifest a pass opened with. It says nothing of one that
+comes before that pass updates the bundle, of a library also reached through a
+server, whose revisions are no digests, or of two spellings of one path.
 
 The workspace of a writing recorded deleted, with nobody using it, is frozen:
 a pass leaves its files as they are, on this device and the server, and only

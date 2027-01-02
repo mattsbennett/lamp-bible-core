@@ -91,6 +91,7 @@ struct LampDeletedWritingFilesSyncTests {
             try await pass(client, sourceLocation: sourceLocation)
             let moved = try touched(client)
             #expect(moved == [], sourceLocation: sourceLocation)
+            #expect(client.lastResult?.needsAnotherPass == false, sourceLocation: sourceLocation)
             #expect(try await self.mark(client) == mark, sourceLocation: sourceLocation)
         }
     }

@@ -2083,6 +2083,7 @@ struct LampSyncLibraryPassInstallChecksTests {
             #expect(lastOutcome?.uploaded.isEmpty == true)
             #expect(lastOutcome?.deletedLocally.isEmpty == true)
             #expect(lastOutcome?.failures == [])
+            #expect(lastResult?.needsAnotherPass == false)
             #expect(keptDecks == [])
         }
 

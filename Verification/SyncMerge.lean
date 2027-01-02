@@ -7975,6 +7975,23 @@ theorem aWaitingPassLeavesTheNameAlone (e : ManifestEntry) (named folder sent no
 theorem sendingOverALateCopyTakesItsName :
     (recordWrite ⟨some 10, some 2, none, none⟩ (some 3) (some 1) 20).revision = some 3 := by decide
 
+/-! ### The next pass
+
+A pass can end with work it took up and didn't carry, and nothing may show it
+later: no revision moves, and no new edit is waiting here. So the pass itself
+says that another is owed, from what it lists: failures, deletions put off, sends
+held for a named copy, and paths that changed or couldn't be read. The apps make
+it, each time after a longer wait. -/
+
+def owesAnotherPass (failed putOff held changed : Bool) : Bool := failed || putOff || held || changed
+
+theorem aPassThatCarriedEverythingOwesNone : owesAnotherPass false false false false = false := rfl
+
+theorem workLeftOwesAnotherPass (failed putOff held changed : Bool)
+    (left : failed = true ∨ putOff = true ∨ held = true ∨ changed = true) :
+    owesAnotherPass failed putOff held changed = true := by
+  rcases left with h | h | h | h <;> simp [owesAnotherPass, h]
+
 /-! ### The settings bundle
 
 `LampSyncSettingsStore.update` reads the bundle, applies a change, and
@@ -10921,6 +10938,13 @@ def documentDecisionName : DocumentDecision → String
           IO.println <| conformanceLine "namedCopyWait"
             [optNat revision, optNat since, optNat noted, optNat over, toString had, toString now,
              optNat (next.map (·.1)), optNat (next.bind (·.2))]
+  for failed in [false, true] do
+    for putOff in [false, true] do
+      for held in [false, true] do
+        for changed in [false, true] do
+          IO.println <| conformanceLine "owesAnotherPass"
+            [toString failed, toString putOff, toString held, toString changed,
+             toString (owesAnotherPass failed putOff held changed)]
   for present in [none, some 3, some 5, some 6] do
     for deletedAt in [none, some 5] do
       for written in [none, some 4, some 5, some 6, some 9] do

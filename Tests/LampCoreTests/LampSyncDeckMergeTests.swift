@@ -252,11 +252,11 @@ struct LampSyncDeckMergeTests {
         mac.store.beforeDownload(sunday) { @MainActor in try self.date(self.file(mac), at: 1_500) }
         _ = try await mac.pass()
         #expect(mac.lastOutcome?.changedDuringPass == [sunday])
-        #expect(mac.lastOutcome?.deferred == [sunday])
+        #expect(mac.lastResult?.needsAnotherPass == true)
         #expect(mac.lastOutcome?.failures == [])
         _ = try await mac.pass()
         #expect(try Data(contentsOf: file(mac)) == theirs)
-        #expect(mac.lastOutcome?.deferred == [])
+        #expect(mac.lastResult?.needsAnotherPass == false)
 
         // And where both changed.
         try save("Theirs again", in: other, at: earlier)
@@ -265,7 +265,7 @@ struct LampSyncDeckMergeTests {
         mac.store.beforeDownload(sunday) { @MainActor in try self.date(self.file(mac), at: 2_500) }
         _ = try await mac.pass()
         #expect(mac.lastOutcome?.changedDuringPass == [sunday])
-        #expect(mac.lastOutcome?.deferred == [sunday])
+        #expect(mac.lastResult?.needsAnotherPass == true)
         #expect(mac.lastOutcome?.failures == [])
         #expect(try store(mac).deck(id: "sunday")?.title == "Mine")
         #expect(try kept(mac).isEmpty)

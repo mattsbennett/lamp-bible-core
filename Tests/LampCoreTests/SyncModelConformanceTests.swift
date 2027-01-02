@@ -125,7 +125,7 @@ struct SyncModelConformanceTests {
         "mergedRecord", "asksRevision",
         "probeWorkHolds", "probeStartsAPass",
         "workspaceStatus", "workspaceDue", "workspaceStep", "workspaceServerInUse", "workspaceIdleAfter", "workspaceSameFolder", "workspaceMayGo", "workspaceDaysBorneOut", "workspaceRemoval", "workspaceActsOn", "workspaceTryKept",
-        "writingFilesSwept", "sourceUnderTombstone", "removalIsNamed", "sourceStaysAway", "waitsForItsList", "namedCopyWait", "fetchedSourceSince", "workspaceFileLeft", "documentSaveFate", "joinDocumentSave", "documentDeletionStamp", "queuedDeletionStamp", "defersDeletion",
+        "writingFilesSwept", "sourceUnderTombstone", "removalIsNamed", "sourceStaysAway", "waitsForItsList", "namedCopyWait", "owesAnotherPass", "fetchedSourceSince", "workspaceFileLeft", "documentSaveFate", "joinDocumentSave", "documentDeletionStamp", "queuedDeletionStamp", "defersDeletion",
         "belongsToServer", "collectionNumber", "unknownCollectionNumber", "markWhenNumbered",
         "turnedDeletion", "ownDeletionBelongs", "arrivedDeletionKeeps",
         "setForModule", "foldSurvivor", "foldKeeps", "foldsIntoDefault", "pathDeletion",
@@ -1960,6 +1960,14 @@ struct SyncModelConformanceTests {
                 kept, named: "\"1\"", over: Int(f[3]).map { "\"\($0)\"" }, had: f[4] == "true", now: Int64(f[5])!
             )
             return next == .init(revision: "\"1\"", since: Int64(f[6]), overdueSince: Int64(f[7]))
+        }
+        try conform("owesAnotherPass") { f in
+            var outcome = LampSyncBundlePass.Outcome()
+            if f[0] == "true" { outcome.failures = ["a: failed"] }
+            if f[1] == "true" { outcome.deferred = ["a"] }
+            if f[2] == "true" { outcome.awaitingNamedCopy = ["a": 1] }
+            if f[3] == "true" { outcome.changedDuringPass = ["a"] }
+            return String(outcome.owesAnotherPass) == f[4]
         }
         try conform("fetchedSourceSince") { f in
             var ledger = LampWorkspaceFileLedger()

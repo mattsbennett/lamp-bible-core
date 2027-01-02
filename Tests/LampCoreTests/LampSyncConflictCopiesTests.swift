@@ -121,13 +121,13 @@ struct LampSyncConflictCopiesTests {
     @discardableResult
     private func run(
         _ client: Client, in folder: Folder, at time: Int64, _ settings: Pass.Settings = .macDefaults,
-        syncsDecks: Bool = true, log: @escaping LampSyncLog = { _, _, _ in }
+        syncsDecks: Bool = true, syncsWorkspaceFiles: Bool = false, log: @escaping LampSyncLog = { _, _, _ in }
     ) async throws -> Pass.Result {
         try await at(time) {
             try await Pass(
                 library: client.library, store: folder.store, source: client.source, preferenceSource: client.source,
                 workspace: client.root.appendingPathComponent("Pass"), defaults: client.defaults,
-                defaultsDomain: client.suiteName, deviceName: "Test device", syncsWorkspaceFiles: false,
+                defaultsDomain: client.suiteName, deviceName: "Test device", syncsWorkspaceFiles: syncsWorkspaceFiles,
                 syncsDecks: syncsDecks, adoptsEditableModules: true, openWritings: { [] }, settings: settings, patience: .immediate,
                 log: log
             ).run()
@@ -425,6 +425,52 @@ struct LampSyncConflictCopiesTests {
         let result = try await run(device, in: here, at: 40_000)
         #expect(!result.needsAnotherPass && result.outcome.uploaded.contains(path))
         #expect(try LampWritingReview.decoded(from: #require(here.body(path))).marks.count == 4)
+    }
+
+    /// With one of each thing a person makes here, nothing is left over at the
+    /// end of a pass. Work that never goes would be tried for ever.
+    @Test(arguments: [true, false]) func aSettledLibraryOwesNoPass(macDefaults: Bool) async throws {
+        let world = try World()
+        defer { world.remove() }
+        let here = try world.folder(), one = try world.client(), two = try world.client()
+        let workspace = LampWritingWorkspace.url(libraryRootURL: one.library.rootURL, writingID: "w")
+        func pass(_ client: Client, at time: Int64) async throws -> Pass.Result {
+            try await run(client, in: here, at: time, macDefaults ? .macDefaults : .client(Part()),
+                          syncsDecks: macDefaults, syncsWorkspaceFiles: macDefaults)
+        }
+        try await at(10_000) {
+            try await one.library.setPersonalVerseNote(reference: 1_001_001, content: "Light")
+            try await one.library.savePersonalDevotional(LampDevotional(
+                id: "w", moduleID: LampPersonalModule.writing.id, moduleName: "My Writing", title: "Dawn", content: "Dawn breaks"
+            ))
+            for name in ["Notes.txt", "Maps.txt"] {
+                try await LampRescuedWorkspaceTests.attach(
+                    "The words of \(name)", as: name, to: workspace,
+                    library: one.library.rootURL, scratch: one.root.appendingPathComponent("scratch"))
+            }
+        }
+        try saveDeck("sunday", in: one, at: 10)
+        try LampWritingReviewStore(rootURL: one.library.rootURL).save(LampWritingReview(writingID: "w", marks: [.init(
+            pieces: [.init(text: "Dawn", before: "", after: "", hint: 0)], markedAt: Date(timeIntervalSince1970: 1), turnID: nil
+        )]))
+        for time in 1...2 as ClosedRange<Int64> {
+            for client in [one, two] { _ = try await pass(client, at: 20_000 * time) }
+        }
+        let members = try here.bundle().manifest.members.compactMap { LampSyncFolderLayout.kind(of: $0.path) }
+        for kind in [.writingReview, .module(.notes), .module(.devotionals)] + (macDefaults ? [.deck, .workspaceFile] : [])
+            as [LampSyncFileKind] {
+            try #require(members.contains(kind), "\(kind)")
+        }
+        #expect(try await two.library.verseNotes().map(\.content) == ["Light"])
+        // A day later as well, when what the first ones put off has ended.
+        for time in [50_000, 60_000, 90_000_000, 180_000_000] as [Int64] {
+            for client in [one, two] {
+                let result = try await pass(client, at: time), outcome = result.outcome
+                #expect(!result.needsAnotherPass, "\(time)")
+                #expect(outcome.uploaded + outcome.installed + outcome.reconciled == [], "\(time)")
+                #expect(outcome.failures + outcome.deferred + outcome.changedDuringPass == [], "\(time)")
+            }
+        }
     }
 
     /// What the person is told of several.

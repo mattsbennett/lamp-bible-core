@@ -43,13 +43,14 @@ public struct LampSyncLibraryPass {
         /// device's copy of the same file to reach this one. Nil until a wait
         /// has lasted an hour. Not a failure, and there is nothing to press.
         public let lateCopies: String?
-        /// Whether another pass has something to do already: a picture came
-        /// for a writing in `heldWritings`' place, a file waits because the
-        /// server's answer was out of date or for another device's copy, or
-        /// more rescued writings have files to follow them than one pass
-        /// moves. Try again as for `outcome.deferred`, waiting longer each
-        /// time.
-        public let needsAnotherPass: Bool
+        /// Whether another pass has something to do already: the outcome's own
+        /// (`owesAnotherPass`), or the library's. Make one, waiting longer
+        /// each time.
+        public var needsAnotherPass: Bool { outcome.owesAnotherPass || libraryOwesAnotherPass }
+        /// A picture came for a writing in `heldWritings`' place, a file waits
+        /// because the server's answer was out of date, or more rescued
+        /// writings have files to follow them than one pass moves.
+        let libraryOwesAnotherPass: Bool
         public let skippedHighlightSets: [String]
         public let foldedHighlightSets: [LampLibrary.HighlightSetFold]
         public let adoption: [(
@@ -1276,8 +1277,6 @@ public struct LampSyncLibraryPass {
         if syncsDecks {
             deckRefusals.record(&outcome, source: source)
             outcome.deferred.append(contentsOf: unansweredDecks)
-            // One whose date alone moved leaves nothing to start another pass.
-            outcome.deferred.append(contentsOf: outcome.changedDuringPass.filter { LampSyncFolderLayout.kind(of: $0) == .deck })
             reportDamagedDecks(damagedDecks, replaced: learned.replacedDecks.map(\.path), in: &outcome)
             let settled = keptDecks(learned)
             kept = settled + (Self.unsaid.removeValue(forKey: key) ?? []).filter { !settled.contains($0) }
@@ -1297,8 +1296,7 @@ public struct LampSyncLibraryPass {
         }
         returnsResult = true
         var heldWritings: [LampWritingPictureFault] = [], passedOn: [LampWritingPictureFault] = []
-        var needsAnotherPass = passLibrary.gathered.heldBackUnverified || moreWritingsToMove
-            || !outcome.awaitingNamedCopy.isEmpty
+        var libraryOwesAnotherPass = passLibrary.gathered.heldBackUnverified || moreWritingsToMove
         var theirPictures = Set<String>()
         for (path, export) in passLibrary.gathered.writings {
             guard let module = LampSyncFolderLayout.remoteModuleID(of: path) else { continue }
@@ -1315,7 +1313,7 @@ public struct LampSyncLibraryPass {
             passedOn += export.passedOn
             for fault in export.held {
                 if fault.isMended(mediaRootURL: library.rootURL) {
-                    needsAnotherPass = true
+                    libraryOwesAnotherPass = true
                 } else if fault.reason != .missingFile || !pictures(fault).contains(where: { picture in
                     // One that couldn't be fetched is a failure already, and
                     // may well be there.
@@ -1341,7 +1339,7 @@ public struct LampSyncLibraryPass {
             outcome: outcome, refusals: refused,
             gaps: gaps.filter { !outcome.withheld.contains($0.path) && !theirPictures.contains($0.path) },
             heldWritings: heldWritings, passedOnWritings: passedOn, lateCopies: lateCopies,
-            needsAnotherPass: needsAnotherPass,
+            libraryOwesAnotherPass: libraryOwesAnotherPass,
             skippedHighlightSets: skippedHighlightSets,
             foldedHighlightSets: learned.foldedHighlightSets,
             adoption: adoption.map { ($0.module.id, $0.module.kind, $0.verdict, $0.skipped) },

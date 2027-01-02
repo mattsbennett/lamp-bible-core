@@ -22,7 +22,7 @@ struct LampSyncNamedCopyWaitTests {
         for minute in 0..<3 as Range<Int64> {
             let outcome = try await here.pass(at: Self.start + minute * 60_000)
             #expect(outcome.awaitingNamedCopy == [Self.notes: Self.start])
-            #expect(outcome.changedDuringPass == [Self.notes])
+            #expect(outcome.changedDuringPass == [Self.notes] && outcome.owesAnotherPass)
             #expect(outcome.uploaded.isEmpty && outcome.failures.isEmpty)
             // The copy merged is the one agreed on.
             #expect(outcome.heldMerges.isEmpty)
@@ -104,28 +104,92 @@ struct LampSyncNamedCopyWaitTests {
         #expect(try here.named() == named)
     }
 
+    /// The copy only came down, over nothing edited here, and the words it
+    /// hasn't are still to go back over it.
+    @Test func aHeldMergeOfADownloadIsToldToo() async throws {
+        let world = try World()
+        defer { world.remove() }
+        let (here, _) = try await world.withALateCopy()
+        (here.library.mergesInstalls, here.library.keepsExports) = (true, true)
+        here.edit("one")
+        here.put("third")
+        for time in [Self.start, Self.start + 1] {
+            let outcome = try await here.pass(at: time)
+            #expect(outcome.awaitingNamedCopy == [Self.notes: Self.start])
+            #expect(outcome.heldMerges == [Self.notes: Self.revision("third")])
+            #expect(outcome.installed.isEmpty && outcome.reconciled.isEmpty && outcome.uploaded.isEmpty)
+            #expect(here.held() == "one third" && here.inFolder() == "third")
+        }
+    }
+
     /// iCloud can take the older file away between the listing and the read.
     /// Nothing is merged and nothing can be sent, and the edit is still owed a
     /// pass: once the file is there, no change of the folder's list starts one.
-    @Test(arguments: [true, false])
-    func anEditWhoseFileVanishesIsStillOwedAPass(waiting: Bool) async throws {
+    /// That holds however far its wait is, and leaves it there.
+    @Test(arguments: Wait.allCases) func anEditWhoseFileVanishesIsStillOwedAPass(_ wait: Wait) async throws {
         let world = try World()
         defer { world.remove() }
         let (here, there) = try await world.withALateCopy()
-        if waiting { _ = try await here.pass(at: Self.start) }
-        let since = waiting ? Self.start : Self.start + 1
-        for time in [Self.start + 1, Self.start + Self.day + 1] {
+        let over = Self.start + Self.day + Self.grace
+        if wait != .none { _ = try await here.pass(at: Self.start) }
+        if wait == .over {
+            _ = try await here.pass(at: Self.start + Self.day)
+            here.store.refusesWrites = true
+            let refused = try await here.pass(at: over)
+            try #require(refused.failures.count == 1 && refused.awaitingNamedCopy.isEmpty)
+            here.store.refusesWrites = false
+        }
+        let waits = here.waits, time = wait == .over ? over : Self.start
+        try #require((waits == nil) == (wait == .none))
+        try #require((waits?[Self.notes]?.since == nil) == (wait != .begun))
+        for time in [time + 1, time + 2] {
             here.store.vanishing = [Self.notes]
             let outcome = try await here.pass(at: time)
             try #require(here.store.vanishing.isEmpty)
-            #expect(outcome.awaitingNamedCopy == [Self.notes: since] && outcome.changedDuringPass == [Self.notes])
-            #expect(outcome.failures.isEmpty && outcome.uploaded.isEmpty)
-            #expect(here.waits == [Self.notes: .init(revision: Self.revision("one theirs"), since: since)])
+            #expect(outcome.owesAnotherPass && outcome.changedDuringPass == [Self.notes])
+            #expect(outcome.awaitingNamedCopy.isEmpty && outcome.failures.isEmpty && outcome.uploaded.isEmpty)
+            #expect(here.waits == waits)
         }
-        here.bring(from: there)
-        let outcome = try await here.pass(at: Self.start + Self.day + 2)
+        if wait != .over { here.bring(from: there) }
+        let outcome = try await here.pass(at: time + 3)
         #expect(outcome.awaitingNamedCopy.isEmpty && outcome.uploaded == [Self.notes])
-        #expect(here.inFolder() == "mine one theirs")
+        #expect(here.inFolder() == (wait == .over ? "mine one" : "mine one theirs"))
+    }
+
+    enum Wait: CaseIterable { case none, begun, over }
+
+    /// One read fails for all that are merged together.
+    @Test func aFileThatVanishesIsListedThoughItsGroupFails() async throws {
+        let world = try World()
+        defer { world.remove() }
+        let other = "Notes/other.lamp"
+        let (here, there) = try await world.withALateCopy()
+        there.edit("other", at: other)
+        _ = try await there.pass(at: Self.start - 2)
+        for path in [LampSyncFolderLayout.bundlePath, other] { here.bring(path, from: there) }
+        here.edit("mine", at: other)
+        here.store.vanishing = [Self.notes]
+        here.store.unreadable = [other]
+        let outcome = try await here.pass(at: Self.start)
+        #expect(outcome.failures.count == 1 && outcome.changedDuringPass == [Self.notes])
+    }
+
+    /// Nothing in the bundle moves for a send the folder refuses.
+    @Test func aRefusedSendOwesAPass() async throws {
+        let world = try World()
+        defer { world.remove() }
+        let here = try world.device()
+        here.edit("one")
+        for time in 0...2 as ClosedRange<Int64> { _ = try await here.pass(at: Self.start + time) }
+        here.edit("one two")
+        let before = try here.bundle()
+        here.store.refusesWrites = true
+        let refused = try await here.pass(at: Self.start + 3)
+        #expect(refused.owesAnotherPass && refused.failures.count == 1)
+        #expect(try here.bundle() == before)
+        here.store.refusesWrites = false
+        let sent = try await here.pass(at: Self.start + 4)
+        #expect(!sent.owesAnotherPass && sent.uploaded == [Self.notes])
     }
 
     /// The list that says a person removed a source waits, so the source's
@@ -166,6 +230,37 @@ struct LampSyncNamedCopyWaitTests {
         #expect(outcome.uploaded == (refused ? [] : [list]))
         #expect(try here.bundle().manifest.entry(at: source)?.isMember == false)
         #expect(here.store.calls.contains("write \(list)"))
+    }
+
+    /// Another file of the group fails, so the list isn't merged and isn't
+    /// sent. It waits for no copy, and the removal goes after its own day.
+    @Test func aRemovedSourceWaitsADayForAGroupThatFails() async throws {
+        let world = try World()
+        defer { world.remove() }
+        let folder = LampWritingWorkspaceLayout.directoryName(for: "w")
+        let list = LampWritingWorkspaceLayout.removedFilesPath(folder: folder)
+        let source = try LampWritingWorkspaceLayout.contextPath(folder: folder, relativePath: "source.txt")
+        let there = try world.device(), here = try world.device()
+        for (text, path) in [("source", source), ("list", list), ("one", Self.notes)] { there.edit(text, at: path) }
+        _ = try await there.pass(at: Self.start - 3)
+        here.copyFolder(from: there)
+        for time in [Self.start - 2, Self.start - 1] { _ = try await here.pass(at: time) }
+        there.edit("list other", at: list)
+        there.edit("one theirs")
+        _ = try await there.pass(at: Self.start)
+        here.copyFolder(from: there)
+
+        here.edit("list removed", at: list)
+        here.edit("mine one")
+        here.edit(nil, at: source)
+        here.store.unreadable = [Self.notes]
+        for (time, waits) in [(Self.start + 1, true), (Self.start + LampSyncBundlePass.listWait, true),
+                              (Self.start + LampSyncBundlePass.listWait + 1, false)] {
+            let outcome = try await here.pass(at: time, deleting: [source: Self.start + 1])
+            #expect(outcome.awaitingNamedCopy.isEmpty && here.waits == nil && outcome.failures.count == 1)
+            #expect(outcome.deferred == (waits ? [source] : []))
+            #expect(try here.bundle().manifest.entry(at: source)?.isMember == waits)
+        }
     }
 
     // MARK: - What isn't
@@ -681,6 +776,9 @@ struct LampSyncNamedCopyWaitTests {
         var asked: [Set<String>] = []
         /// As the personal notes do. Otherwise what comes is put over it.
         var mergesInstalls = false
+        /// As they do too: what an install kept of its own goes back up.
+        var keepsExports = false
+        private var exports: [String: LampSyncKeptExport] = [:]
 
         init(root: URL) { self.root = root }
 
@@ -694,10 +792,15 @@ struct LampSyncNamedCopyWaitTests {
             return []
         }
         func install(_ path: String, from url: URL) async throws -> String? {
-            if mergesInstalls { _ = try await reconcile([path: url]) }
-            else { files[path] = try String(contentsOf: url, encoding: .utf8) }
+            let text = try String(contentsOf: url, encoding: .utf8)
+            if mergesInstalls { _ = try await reconcile([path: url]) } else { files[path] = text }
+            if keepsExports, let held = files[path], held != text {
+                let offers = held.split(separator: " ").map { (String($0), "1") }
+                exports[path] = .init(file: try self.url(path), offers: .init(uniqueKeysWithValues: offers), alwaysNew: false)
+            }
             return nil
         }
+        func keptOverInstall(_ path: String) async throws -> LampSyncKeptExport? { exports.removeValue(forKey: path) }
         func reconcile(_ downloaded: [String: URL]) async throws -> [String: URL] {
             try downloaded.reduce(into: [:]) { merged, file in
                 let words = try [files[file.key] ?? "", String(contentsOf: file.value, encoding: .utf8)].flatMap { $0.split(separator: " ") }
@@ -733,6 +836,7 @@ struct LampSyncNamedCopyWaitTests {
         var refusesWrites = false, refusesTheBundle = false
         /// Listed, and gone when next read.
         var vanishing: Set<String> = []
+        var unreadable: Set<String> = []
 
         init(folder: LampSyncDirectoryStore) { self.folder = folder }
 
@@ -747,6 +851,7 @@ struct LampSyncNamedCopyWaitTests {
         func read(path: String, into url: URL) async throws -> LampSyncDownloadedFile? {
             calls.append("read \(path)")
             if vanishing.remove(path) != nil { return nil }
+            if unreadable.contains(path) { throw Refused() }
             return try await folder.read(path: path, into: url)
         }
         func revision(path: String) async throws -> String? {

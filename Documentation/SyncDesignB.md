@@ -202,20 +202,34 @@ names. The older file there is read as the one named, and a device with changes
 of its own would send them over it and name them in the newer copy's place. So
 on a folder a file isn't sent while the manifest names a copy this device never
 had and the send wouldn't go over it. The pass leaves it as it leaves a held
-one, reports no failure and asks for another. One that had something to send and
-found no file to merge with is owed a pass too. Nothing tells a late copy from a
-lost one, so the wait ends by the device's own clock, a day after it began
+one, and reports no failure. Nothing tells a late copy from a lost one, so the
+wait ends by the device's own clock, a day after it began
 (`LampSyncBundlePass.namedCopyWait`), and the file then goes up without it. The
 day can pass with Lamp closed, and iCloud bring the file only once it opens, so
-the first pass to find the day gone notes the time in the records and waits
-once more, until the first retry is due (`namedCopyGrace`). After an hour the
-person is told. Lean: `namedCopyWait`.
+the first pass to find the day gone notes the time in the records and holds the
+file too. It may go two minutes later (`namedCopyGrace`), at the next pass after
+that, which can be half an hour off where the wait between passes has grown.
+After an hour of waiting the person is told. Lean: `namedCopyWait`.
+
+A pass owes another when it ends with work it took up and didn't carry: a
+failure, a deletion put off, a send held for a named copy, or a path that
+changed or couldn't be read during the pass. Core says so in one place
+(`LampSyncLibraryPass.Result.needsAnotherPass`), with the library's own reasons
+added, and an app adds only those that it alone can know. Both wait longer each
+time, up to half an hour. A writing held until its picture is mended, a path
+withheld and a file missing on the server owe nothing. Lean: `owesAnotherPass`.
 
 What this doesn't cover, where the later write is named as it always was:
 
 - A bundle that comes during a pass. The check uses the manifest the pass
   opened with. One that names a newer copy before the pass updates the bundle
   isn't looked at again, and the later time wins.
+- A clock set back by more than a day during a wait, or the other device's fast
+  by more than a day. The file goes into the folder, but the manifest goes on
+  naming the other copy. The change stays on the device that made it until real
+  time passes the fast date and it is sent again. Dated past the copy named, it
+  would change what every write does (`recordingWrite`), and a bundle that comes
+  during the pass would still end the same way.
 - A library reached both as a folder and through a server. The server's own
   revisions are named then, and no copy in a folder can be told to be theirs,
   so a file named by one isn't waited for.
