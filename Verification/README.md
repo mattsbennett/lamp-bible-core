@@ -530,8 +530,8 @@ Another file is a copy by its bytes alone (`besideMayBeTheNamed`,
 names where this device read that now or had it before, however fast the clock that
 named it (`aSettledFileTakesTheNameItKnows`), and otherwise competes with it as any
 write does (`aNameNotKnownIsNotTaken`). The library holds all that copy had, and the
-result all the library holds (`theNamePassesToACopyWithAllItHad`). A wait that ran
-out is no copy had (`aWaitThatRanOutIsNotACopyHad`).
+result all the library holds (`theNamePassesToACopyWithAllItHad`). Only a
+copy it sent, or took in to settle the file, counts (`onlyACopySentOrSettledWasHad`).
 
 The versions go last, once the bundle names the result. A pass stopped after its
 send can leave the copy named nowhere. Then any one device that had it, as the one

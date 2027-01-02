@@ -575,14 +575,16 @@ the file:
    everything, nothing is written. Where a copy couldn't be taken in whole, or
    something changed here meanwhile, nothing is written or resolved and another
    pass is owed.
-4. The bundle names the result in place of the copy it named, if this device read
-   that one now or had it before, and otherwise of the one at the path
-   (`settleReplaces`). A wait that ran out doesn't count as having had it
-   (`copiesHad`). In place of the copy named,
-   it is the later write however fast the clock that stamped the other. With
-   nothing sent, the copy at the path is named only if it is still there.
-5. Once the bundle names the result, the versions read are resolved. Any that
-   remain owe another pass. The file beside is left where it is.
+4. The bundle names the result in place of the copy it named, if this device sent
+   that one or has taken it in to settle the file, and otherwise of the one at the
+   path (`settleReplaces`). Nothing else counts as having had it (`copiesHad`),
+   and what does is saved before the send. In place of the copy named, the result
+   is the later write however fast the clock that stamped the other. With nothing
+   sent, the copy at the path is named only if it is still there.
+5. Once the bundle names the result, the versions read are resolved. Their bytes
+   were kept on this device before any copy was taken in, or nothing was. They
+   stay for 30 days, within 200 MB in all, and nothing reads them back. Any
+   version that remains owes another pass. The file beside is left where it is.
 
 Words saved in the same second in two copies are set aside for the person, as from
 any download, and the versions are then resolved with this device's words in no
@@ -595,13 +597,21 @@ bundle names. Any device that had that copy settles what is left alone, and the
 others then fetch the result (`aDeviceThatHadTheNamedCopySettlesAlone`,
 `theOthersThenFollow`). Until one of them syncs, another device leaves the versions
 as they are and owes a pass. If none ever does, a device with nothing to send waits
-for good, and one with an edit sends it. Nothing is lost.
+for good, and one with an edit sends it. Nothing is lost. Lamp 0.1.2 and earlier
+keep no list of what they had, so a copy one of them sent doesn't count after an
+update, unless it is sent or settled again.
+
+A note under an old ID whose verse was deleted at or after its save is never
+offered, so what a device offers the others accept. Without that two could send for
+ever. A file the bundle names by a revision that isn't a folder's isn't settled,
+and is shown as unresolved.
 
 Files of other kinds stop at a version: highlight sets, review marks, decks, a
-workspace's files and read-only modules. A pass that has to read or write one
-names it as a failure. A file with versions that the bundle doesn't name is a
-failure too, and is neither adopted nor resolved. One under a deletion is left
-without a word.
+workspace's files and read-only modules. A pass that has to read or write one names
+it as a failure. A read-only module's versions are resolved where each has the same
+bytes as the file. A file with versions that the bundle doesn't name is a failure
+too, and is neither adopted nor resolved. One under a deletion is left without a
+word.
 
 ### A library nobody has migrated (done)
 

@@ -7976,26 +7976,35 @@ theorem aWaitingPassLeavesTheNameAlone (e : ManifestEntry) (named folder sent no
 theorem sendingOverALateCopyTakesItsName :
     (recordWrite ⟨some 10, some 2, none, none⟩ (some 3) (some 1) 20).revision = some 3 := by decide
 
--- Which copies of a file were here is kept apart, since a wait that ran out
--- looks the same. They are the ones kept before, those the record had as the
--- pass began, and those read to settle the file. They go once the record has the
--- copy named, but not in a pass that settled the file, which the bundle hasn't
--- named the result of yet.
-def copiesHad (past atStart read : List Nat) (recordHasNamed : Bool) : List Nat :=
-  if !recordHasNamed || !read.isEmpty then past ++ atStart ++ read else []
+-- Which copies of a file this device had is kept apart. They are the ones kept
+-- before, those it sent, and those taken in to settle the file. Nothing else
+-- says so: not a wait that ran out, an ordinary download, which can leave a row
+-- out, nor a copy only written over. Once the record has the copy named, only
+-- that one is kept, but not in a pass that settled the file, which the bundle
+-- hasn't named the result of yet.
+def copiesHad (past sent read : List Nat) (named : Nat) (recordHasNamed : Bool) : List Nat :=
+  let had := past ++ sent ++ read
+  if recordHasNamed && read.isEmpty then had.filter (· == named) else had
 
--- So a copy had stays had while another is named, whichever that is.
-theorem aCopyHadStaysHad (past atStart read : List Nat) (copy : Nat) (had : copy ∈ past ∨ copy ∈ atStart) :
-    copy ∈ copiesHad past atStart read false := by
+-- So a copy had stays had while another is named, whichever that is, until the
+-- record has the one named.
+theorem aCopyHadStaysHad (past sent read : List Nat) (copy named : Nat) (had : copy ∈ past ∨ copy ∈ sent) :
+    copy ∈ copiesHad past sent read named false := by
   rcases had with h | h <;> simp [copiesHad, h]
 
--- And a device never says it had a copy that no record of its own and no settle
--- gave it, however many passes it makes and however its wait ends.
-theorem aWaitThatRanOutIsNotACopyHad (copy : Nat) (passes : List (List Nat × List Nat × Bool))
+-- And the one named stays had whatever the record has.
+theorem theNamedCopyStaysHad (past sent read : List Nat) (named : Nat) (recordHasNamed : Bool)
+    (had : named ∈ past ∨ named ∈ sent) : named ∈ copiesHad past sent read named recordHasNamed := by
+  simp only [copiesHad]
+  split <;> rcases had with h | h <;> simp [h]
+
+-- And a device never says it had a copy it neither sent nor settled, however many
+-- passes it makes.
+theorem onlyACopySentOrSettledWasHad (copy : Nat) (passes : List (List Nat × List Nat × Nat × Bool))
     (never : ∀ p ∈ passes, copy ∉ p.1 ∧ copy ∉ p.2.1) :
-    copy ∉ passes.foldl (fun past p => copiesHad past p.1 p.2.1 p.2.2) [] := by
-  suffices h : ∀ past, copy ∉ past → copy ∉ passes.foldl (fun past p => copiesHad past p.1 p.2.1 p.2.2) past from
-    h [] (by simp)
+    copy ∉ passes.foldl (fun past p => copiesHad past p.1 p.2.1 p.2.2.1 p.2.2.2) [] := by
+  suffices h : ∀ past, copy ∉ past →
+      copy ∉ passes.foldl (fun past p => copiesHad past p.1 p.2.1 p.2.2.1 p.2.2.2) past from h [] (by simp)
   induction passes with
   | nil => exact fun _ h => h
   | cons p rest ih =>
@@ -8413,8 +8422,8 @@ theorem aSettleNamesWhatIsAtThePath (f : CopiesLeft) (had : Bool) (sent : Option
       · simpa [same, nameOwnWrite, member, names] using And.intro (stays (some f.path)) (by simp [recordWrite, names])
 
 -- Stopped after the send, it is left to any device that had the copy named. The
--- one that stopped did, as it read it or had it before, and so did the one that
--- wrote it. Stopped later, the name is at the path.
+-- one that stopped did, as it took it in or had it before, and that is on disk
+-- before the send. So did the one that wrote it. Stopped later, the name is at the path.
 theorem aStoppedSettleIsNeverStranded (f : CopiesLeft) (had : Bool) (sent : Option Nat) (time : Nat)
     (can : canBeSettled f had = true) :
     canBeSettled (afterSend f sent) true = true ∧ nameIsAtThePath (afterNaming f had sent time) = true

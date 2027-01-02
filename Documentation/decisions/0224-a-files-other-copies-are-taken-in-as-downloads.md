@@ -10,12 +10,15 @@ lacks. Only then does it write, and a device with nothing to add writes nothing.
 Resolving a version throws it away. So it happens last, once the bundle names the
 file that replaced it, and only where every copy went in whole. A copy with a row
 or a column this Lamp can't keep stops the settle and leaves every copy, with the
-file named as a failure. That file then doesn't sync, which loses nothing.
+file named as a failure. That file then doesn't sync, which loses nothing. The
+check before the import can't prove that reading loses nothing, so each version's
+bytes are also kept on the device for 30 days, within 200 MB in all, before it is
+resolved. The cost is that a deleted note's text can stay there that long.
 
 The bundle can name a copy that is nowhere, where a pass wrote over it and stopped
-before the bundle. Only a device that had that copy may name the result in its
-place. To any other it may still be on its way. If no such device ever syncs again,
-one with nothing to send waits for good.
+before the bundle. Only a device that sent that copy, or took it in to settle the
+file, may name the result in its place. To any other it may still be on its way. If
+no such device ever syncs again, one with nothing to send waits for good.
 
 A file beside the path is a copy only if its bytes are the ones the bundle names
 for the path, never because of its name. It is read and never removed.
