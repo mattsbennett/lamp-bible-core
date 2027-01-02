@@ -1332,6 +1332,30 @@ struct LampSyncFileCopiesTests {
         #expect(try await here.items(.notes) == ["both", "from 0", "from 1"])
     }
 
+    /// A write whose bundle was stopped, and the next send is refused. What was
+    /// sent and what it replaced stay noted until the bundle names a result,
+    /// and then only that.
+    @Test func whatWasSentAndReplacedIsNotedUntilOneIsNamed() async throws {
+        let world = try World()
+        defer { world.remove() }
+        try await world.begin(.notes, devices: 1)
+        let here = world.devices[0], path = Kind.notes.path, root = here.client.library.rootURL
+        func noted() -> Set<String> { Set(LampSyncFileRecords.load(fromLibraryAt: root).sources[here.client.source]?.copiesHad?[path] ?? []) }
+        let replaced = try #require(try here.named(path))
+        var both: Set<String> = []
+        for item in 8...9 {
+            try await here.save(.notes, "more \(item)", item: item, at: world.later())
+            if item == 9 { here.folder.hooks.beforeReplacing(path) { throw CocoaError(.fileWriteNoPermission) } }
+            here.folder.hooks.beforeReplacing(Folder.bundlePath) { throw CocoaError(.fileWriteUnknown) }
+            await #expect(throws: (any Error).self) { try await here.pass(at: world.later()) }
+            both = [replaced, revision(try #require(here.folder.body(path)))]
+            #expect(both.count == 2 && noted() == both)
+        }
+        for _ in 1...2 { try await here.pass(at: world.later()) }
+        let named = try #require(try here.named(path))
+        #expect(named == here.folder.body(path).map(revision) && !both.contains(named) && noted() == [named])
+    }
+
     /// A download left a writing out, and the copy the bundle names has gone.
     /// What is sent then is a new file, in the place of none. So to settle that
     /// with a newer one isn't to have what the named copy said.
