@@ -211,15 +211,25 @@ file too. It may go two minutes later (`namedCopyGrace`), at the next pass after
 that, which can be half an hour off where the wait between passes has grown.
 After an hour of waiting the person is told. Lean: `namedCopyWait`.
 
-A pass owes another when it ends with work it took up and didn't carry: a
-failure, a deletion put off, a send held for a named copy, or a path that
-changed or couldn't be read during the pass. Core says so in one place
-(`LampSyncLibraryPass.Result.needsAnotherPass`), with the library's own reasons
-added, and an app adds only those that it alone can know. Both wait longer each
-time, up to half an hour. A writing held until its picture is mended, a path
-withheld and a file missing on the server owe nothing. Lean: `owesAnotherPass`.
+The older file is taken in where nothing here is newer, and left alone where
+the copy here was made from it. Nothing but a read tells when the named one has
+replaced it, so the pass owes another (`Outcome.otherThanNamed`), and each that
+finds the older one again writes nothing and refreshes nothing. One that never
+comes keeps a pass owed while Lamp is open.
 
-What this doesn't cover, where the later write is named as it always was:
+A pass owes another when it ends with work it took up and didn't carry: a
+failure, a deletion put off, a send held for a named copy, a path that changed
+or couldn't be read during the pass, or a file read that wasn't the copy named.
+Core says so in one place (`LampSyncLibraryPass.Result.needsAnotherPass`), with
+the library's own reasons added, and an app adds only those that it alone can
+know. Both wait longer each time, up to half an hour. That spaces out only the
+passes made for what is owed: on the phone a bundle that has moved, or an edit
+not sent, still brings one at each poll. A writing held until its picture is
+mended, a path withheld and a file missing on the server owe nothing, nor does a
+picture not there yet, which may never be sent. Lean: `owesAnotherPass`.
+
+What this doesn't cover. In all but the last two, the later write is named as
+it always was:
 
 - A bundle that comes during a pass. The check uses the manifest the pass
   opened with. One that names a newer copy before the pass updates the bundle
@@ -238,6 +248,13 @@ What this doesn't cover, where the later write is named as it always was:
   that ignores case the send can land where the other's file belongs.
 - A device whose records are lost, or last written by an older Lamp. It begins
   a wait again.
+- A file sent over a copy the manifest doesn't name, by a pass whose bundle
+  write then failed. What it replaced isn't the one named, so the next pass
+  doesn't name it, and no other device fetches it until it is next edited.
+- A file no folder listing reaches, such as a writing's documents. It is asked
+  for its own revision, so the older one is taken in where there is none here,
+  and then agrees with itself. The newer one is found by the next pass that
+  something else starts.
 
 **`changedSinceUpload`.** After a merged download, record the digest of
 your own export when the file accounts for every row you hold, its module

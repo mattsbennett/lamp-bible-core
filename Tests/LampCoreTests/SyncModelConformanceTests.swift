@@ -1967,7 +1967,8 @@ struct SyncModelConformanceTests {
             if f[1] == "true" { outcome.deferred = ["a"] }
             if f[2] == "true" { outcome.awaitingNamedCopy = ["a": 1] }
             if f[3] == "true" { outcome.changedDuringPass = ["a"] }
-            return String(outcome.owesAnotherPass) == f[4]
+            if f[4] == "true" { outcome.otherThanNamed = ["a"] }
+            return String(outcome.owesAnotherPass) == f[5]
         }
         try conform("fetchedSourceSince") { f in
             var ledger = LampWorkspaceFileLedger()

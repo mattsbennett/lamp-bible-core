@@ -7980,17 +7980,18 @@ theorem sendingOverALateCopyTakesItsName :
 A pass can end with work it took up and didn't carry, and nothing may show it
 later: no revision moves, and no new edit is waiting here. So the pass itself
 says that another is owed, from what it lists: failures, deletions put off, sends
-held for a named copy, and paths that changed or couldn't be read. The apps make
-it, each time after a longer wait. -/
+held for a named copy, paths that changed or couldn't be read, and files read
+that were another copy than the manifest names. The apps make it, each time
+after a longer wait. -/
 
-def owesAnotherPass (failed putOff held changed : Bool) : Bool := failed || putOff || held || changed
+def owesAnotherPass (failed putOff held changed other : Bool) : Bool := failed || putOff || held || changed || other
 
-theorem aPassThatCarriedEverythingOwesNone : owesAnotherPass false false false false = false := rfl
+theorem aPassThatCarriedEverythingOwesNone : owesAnotherPass false false false false false = false := rfl
 
-theorem workLeftOwesAnotherPass (failed putOff held changed : Bool)
-    (left : failed = true ∨ putOff = true ∨ held = true ∨ changed = true) :
-    owesAnotherPass failed putOff held changed = true := by
-  rcases left with h | h | h | h <;> simp [owesAnotherPass, h]
+theorem workLeftOwesAnotherPass (failed putOff held changed other : Bool)
+    (left : failed = true ∨ putOff = true ∨ held = true ∨ changed = true ∨ other = true) :
+    owesAnotherPass failed putOff held changed other = true := by
+  rcases left with h | h | h | h | h <;> simp [owesAnotherPass, h]
 
 /-! ### The settings bundle
 
@@ -10942,9 +10943,10 @@ def documentDecisionName : DocumentDecision → String
     for putOff in [false, true] do
       for held in [false, true] do
         for changed in [false, true] do
-          IO.println <| conformanceLine "owesAnotherPass"
-            [toString failed, toString putOff, toString held, toString changed,
-             toString (owesAnotherPass failed putOff held changed)]
+          for other in [false, true] do
+            IO.println <| conformanceLine "owesAnotherPass"
+              [toString failed, toString putOff, toString held, toString changed, toString other,
+               toString (owesAnotherPass failed putOff held changed other)]
   for present in [none, some 3, some 5, some 6] do
     for deletedAt in [none, some 5] do
       for written in [none, some 4, some 5, some 6, some 9] do

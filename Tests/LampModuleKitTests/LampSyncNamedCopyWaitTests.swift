@@ -74,6 +74,7 @@ struct LampSyncNamedCopyWaitTests {
         for minute in 0..<3 as Range<Int64> {
             let outcome = try await here.pass(at: Self.start + minute * 60_000)
             #expect(outcome.awaitingNamedCopy == (edited ? [Self.notes: Self.start] : [:]))
+            #expect(outcome.otherThanNamed == (late == .oldBytes ? [Self.notes] : []))
             #expect(outcome.failures.isEmpty && outcome.uploaded.isEmpty)
             #expect(outcome.deletedLocally.isEmpty && outcome.tombstoned.isEmpty)
             #expect(here.held() == held && here.inFolder() == inFolder)
@@ -157,6 +158,110 @@ struct LampSyncNamedCopyWaitTests {
     }
 
     enum Wait: CaseIterable { case none, begun, over }
+
+    /// Nothing here to send, and a listed file gone when it is read.
+    @Test func aDownloadThatVanishesIsOwedAPass() async throws {
+        let world = try World()
+        defer { world.remove() }
+        let there = try world.device(), here = try world.device()
+        there.edit("theirs")
+        _ = try await there.pass(at: Self.start)
+        here.copyFolder(from: there)
+        here.store.vanishing = [Self.notes]
+        let gone = try await here.pass(at: Self.start + 1)
+        #expect(gone.owesAnotherPass && gone.changedDuringPass == [Self.notes])
+        #expect(gone.installed.isEmpty && gone.failures.isEmpty && here.held() == nil)
+        let outcome = try await here.pass(at: Self.start + 2)
+        #expect(!outcome.owesAnotherPass && outcome.installed == [Self.notes] && here.held() == "theirs")
+    }
+
+    /// The older bytes come down to a device with no copy, and are left alone
+    /// where it has them. Only a read finds the named ones, so a pass is owed
+    /// until then, which writes nothing and brings nothing.
+    @Test(arguments: [false, true]) func olderBytesOweAPassUntilTheNamedOnesCome(joining: Bool) async throws {
+        let world = try World()
+        defer { world.remove() }
+        let (had, there) = try await world.withALateCopy()
+        let here = joining ? try world.device() : had
+        if joining {
+            here.copyFolder(from: had)
+            let first = try await here.pass(at: Self.start)
+            #expect(first.installed == [Self.notes] && first.otherThanNamed == [Self.notes] && first.owesAnotherPass)
+        } else {
+            here.edit("one")
+        }
+        let bundle = try here.bundle(), records = here.records, installs = here.library.installs
+        here.store.calls = []
+        for time in 1...3 as ClosedRange<Int64> {
+            let outcome = try await here.pass(at: Self.start + time)
+            #expect(outcome.otherThanNamed == [Self.notes] && outcome.owesAnotherPass)
+            #expect(outcome.installed + outcome.reconciled + outcome.alreadyInStep + outcome.changedDuringPass == [])
+            #expect(outcome.uploaded.isEmpty && outcome.failures.isEmpty && outcome.awaitingNamedCopy.isEmpty)
+        }
+        #expect(here.library.installs == installs && here.held() == "one" && here.records == records)
+        #expect(try here.bundle() == bundle)
+        #expect(!here.store.calls.contains { $0.hasPrefix("write") })
+
+        here.bring(from: there)
+        let outcome = try await here.pass(at: Self.start + 4)
+        #expect(outcome.installed == [Self.notes] && here.held() == "one theirs")
+        #expect(outcome.otherThanNamed.isEmpty && !outcome.owesAnotherPass)
+    }
+
+    /// Other bytes than those this device has are taken in, once.
+    @Test func aThirdCopyIsTakenInOnce() async throws {
+        let world = try World()
+        defer { world.remove() }
+        let (here, _) = try await world.withALateCopy()
+        here.edit("one")
+        here.put("third")
+        for installed in [[Self.notes], []] {
+            let outcome = try await here.pass(at: Self.start)
+            #expect(outcome.installed == installed && outcome.otherThanNamed == [Self.notes])
+            #expect(here.held() == "third")
+        }
+    }
+
+    /// A server gave what its listing said, or what came since.
+    @Test func aServersOtherCopyOwesNothing() async throws {
+        let world = try World()
+        defer { world.remove() }
+        let (here, _) = try await world.withALateCopy()
+        here.edit("one")
+        here.isVersioned = false
+        #expect(try await !here.pass(at: Self.start).owesAnotherPass)
+    }
+
+    /// Nothing lists a picture, and nobody may ever send this one.
+    @Test func aPictureNotSentYetOwesNothing() async throws {
+        let world = try World()
+        defer { world.remove() }
+        let here = try world.device(), picture = "WritingMedia/writing/w/sun.png"
+        try await here.name(picture, Self.revision("sun"))
+        here.store.calls = []
+        for time in 0...1 as ClosedRange<Int64> {
+            let outcome = try await here.pass(at: Self.start + time)
+            #expect(!outcome.owesAnotherPass && outcome.failures.isEmpty && outcome.installed.isEmpty)
+        }
+        #expect(here.store.calls.filter { $0 == "read \(picture)" }.count == 2)
+    }
+
+    /// The folder refused a picture over the one there, which is then gone.
+    @Test func aPictureGoneAfterItsRefusalIsOwedAPass() async throws {
+        let world = try World()
+        defer { world.remove() }
+        let here = try world.device(), picture = "WritingMedia/writing/w/sun.png"
+        here.edit("sun", at: picture)
+        here.put("sun", at: picture)
+        here.store.vanishing = [picture]
+        let gone = try await here.pass(at: Self.start)
+        try #require(here.store.vanishing.isEmpty)
+        #expect(gone.owesAnotherPass && gone.changedDuringPass == [picture])
+        #expect(gone.failures.isEmpty && gone.uploaded.isEmpty)
+        let outcome = try await here.pass(at: Self.start + 1)
+        #expect(!outcome.owesAnotherPass && outcome.alreadyInStep == [picture])
+        #expect(try here.named(picture) == Self.revision("sun"))
+    }
 
     /// One read fails for all that are merged together.
     @Test func aFileThatVanishesIsListedThoughItsGroupFails() async throws {
@@ -391,6 +496,8 @@ struct LampSyncNamedCopyWaitTests {
         }
         let outcome = try await here.pass(at: overdue + Self.grace)
         #expect(outcome.awaitingNamedCopy.isEmpty && outcome.uploaded == [Self.notes])
+        // The older copy it read is no longer there, nor another named.
+        #expect(!outcome.owesAnotherPass)
         #expect(try here.named() == here.inFolder().map(Self.revision))
         _ = try await here.pass(at: overdue + Self.grace + 1)
         #expect(here.waits == nil)
@@ -774,6 +881,7 @@ struct LampSyncNamedCopyWaitTests {
         let root: URL
         var files: [String: String] = [:]
         var asked: [Set<String>] = []
+        var installs = 0
         /// As the personal notes do. Otherwise what comes is put over it.
         var mergesInstalls = false
         /// As they do too: what an install kept of its own goes back up.
@@ -792,6 +900,7 @@ struct LampSyncNamedCopyWaitTests {
             return []
         }
         func install(_ path: String, from url: URL) async throws -> String? {
+            installs += 1
             let text = try String(contentsOf: url, encoding: .utf8)
             if mergesInstalls { _ = try await reconcile([path: url]) } else { files[path] = text }
             if keepsExports, let held = files[path], held != text {

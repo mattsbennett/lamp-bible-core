@@ -151,9 +151,9 @@ struct LampSyncConflictCopiesTests {
         #expect(folder.staged.all.isEmpty)
     }
 
-    private func saveDeck(_ id: String, in client: Client, at seconds: TimeInterval) throws {
+    private func saveDeck(_ id: String, in client: Client, at seconds: TimeInterval, title: String? = nil) throws {
         let url = try LampPresentationDeckStore(rootURL: client.library.rootURL).save(LampPresentationDeck(
-            id: id, title: id, slides: [.init(layout: .title, blocks: [.init(kind: .title, text: id)])]
+            id: id, title: title ?? id, slides: [.init(layout: .title, blocks: [.init(kind: .title, text: id)])]
         ))
         try FileManager.default.setAttributes([.modificationDate: Date(timeIntervalSince1970: seconds)], ofItemAtPath: url.path)
     }
@@ -290,6 +290,56 @@ struct LampSyncConflictCopiesTests {
         #expect(try await device.library.verseNotes().map(\.content) == ["Newer"])
         #expect(here.body(Self.notes) == theirs.body(Self.notes))
         #expect(try here.bundle().manifest.entry(at: Self.notes)?.revision == newer)
+    }
+
+    /// Nothing is edited here, and iCloud gives the older files of those a new
+    /// bundle names. A pass is owed for as long as it does, and none of them
+    /// writes anything, here or in the folder, or refreshes a screen.
+    @Test(arguments: [true, false], [false, true])
+    func olderFilesAreReadAgainWithoutATrace(macDefaults: Bool, joining: Bool) async throws {
+        let world = try World()
+        defer { world.remove() }
+        let here = try world.folder(), other = try world.client(), device = try world.client()
+        func pass(_ client: Client, in folder: Folder, at time: Int64) async throws -> Pass.Result {
+            try await run(client, in: folder, at: time, macDefaults ? .macDefaults : .client(Part()), syncsDecks: macDefaults)
+        }
+        try await at(10_000) { try await other.library.setPersonalVerseNote(reference: 1_001_001, content: "Older") }
+        try saveDeck("sunday", in: other, at: 10)
+        _ = try await pass(other, in: here, at: 11_000)
+        if !joining { for time in [12_000, 13_000] as [Int64] { _ = try await pass(device, in: here, at: time) } }
+        let theirs = try world.copy(of: here)
+        try await at(20_000) { try await other.library.setPersonalVerseNote(reference: 1_001_001, content: "Newer") }
+        try saveDeck("sunday", in: other, at: 20, title: "Newer")
+        _ = try await pass(other, in: theirs, at: 21_000)
+        try here.bring(Folder.bundlePath, from: theirs)
+
+        let deck = "Workspaces/Presentations/sunday.lampdeck"
+        let late = [Self.notes] + (macDefaults ? [deck] : []), root = device.library.rootURL
+        let deckURL = LampPresentationDeckStore(rootURL: root).decksDirectoryURL.appendingPathComponent("sunday.lampdeck")
+        func state() async throws -> [String] {
+            let note = try #require(try await device.library.verseNotes().first)
+            let dated = try? FileManager.default.attributesOfItem(atPath: deckURL.path)[.modificationDate] as? Date
+            return try [
+                String(describing: note), String(describing: dated), revision(of: #require(here.body(Folder.bundlePath))),
+                String(describing: #require(try LampSyncFileRecords.readIfPresent(fromLibraryAt: root)).sources[device.source]?.files
+                    .sorted { $0.key < $1.key }),
+            ]
+        }
+        // One that joins takes them in, and at its next pass has agreed on them.
+        if joining { for time in [29_000, 30_000] as [Int64] { _ = try await pass(device, in: here, at: time) } }
+        let before = try await state()
+        for time in [31_000, 32_000, 90_000_000] as [Int64] {
+            let result = try await pass(device, in: here, at: time), outcome = result.outcome
+            #expect(result.needsAnotherPass && outcome.otherThanNamed.sorted() == late)
+            #expect(result.broughtDown + outcome.deletedLocally + outcome.changedDuringPass + outcome.uploaded == [])
+            #expect(outcome.failures.isEmpty && result.lateCopies == nil)
+            for (now, then) in zip(try await state(), before) { #expect(now == then) }
+        }
+
+        for path in late { try here.bring(path, from: theirs) }
+        let result = try await pass(device, in: here, at: 90_001_000)
+        #expect(!result.needsAnotherPass && result.broughtDown.sorted() == late)
+        #expect(try await device.library.verseNotes().map(\.content) == ["Newer"])
     }
 
     /// Both devices edited, and only the other's bundle has come. What was
@@ -468,7 +518,7 @@ struct LampSyncConflictCopiesTests {
                 let result = try await pass(client, at: time), outcome = result.outcome
                 #expect(!result.needsAnotherPass, "\(time)")
                 #expect(outcome.uploaded + outcome.installed + outcome.reconciled == [], "\(time)")
-                #expect(outcome.failures + outcome.deferred + outcome.changedDuringPass == [], "\(time)")
+                #expect(outcome.failures + outcome.deferred + outcome.changedDuringPass + outcome.otherThanNamed == [], "\(time)")
             }
         }
     }

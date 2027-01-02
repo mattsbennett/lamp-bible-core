@@ -189,9 +189,9 @@ public struct LampSyncBundlePass {
         public var alreadyInStep: [String] = []
         /// Files changed here while the pass ran, after it planned to take
         /// the other side's copy, delete this one, or publish it, and files
-        /// to merge that were gone from the server when read. Left alone: the
-        /// next pass sees the edit and merges it, keeps the copy, or
-        /// publishes what replaced it. Not a failure.
+        /// gone from the server when read. Left alone: the next pass sees the
+        /// edit and merges it, keeps the copy, or publishes what replaced it.
+        /// Not a failure.
         public var changedDuringPass: [String] = []
         /// Files with something to send here, left because the folder hasn't
         /// the copy the manifest names, and when that wait began
@@ -201,13 +201,19 @@ public struct LampSyncBundlePass {
         /// the revision merged. An open screen may not show what it brought.
         /// The next pass merges the same again, which brings nothing more.
         public var heldMerges: [String: String] = [:]
+        /// Files read from a folder that weren't the copy the manifest names,
+        /// as iCloud can give the old bytes of one it is replacing. Taken in
+        /// all the same, and read again until the named one is there: nothing
+        /// but a read tells a file replaced in place.
+        public var otherThanNamed: [String] = []
         /// Whether the pass took up work it didn't carry, which nothing else
         /// may bring one back to: a folder's file can go and come again, and
         /// list the same. One withheld or missing owes nothing, since a pass
         /// alone doesn't mend it.
         /// (`Verification/SyncMerge.lean`: `owesAnotherPass`.)
         package var owesAnotherPass: Bool {
-            !failures.isEmpty || !deferred.isEmpty || !awaitingNamedCopy.isEmpty || !changedDuringPass.isEmpty
+            !failures.isEmpty || !deferred.isEmpty || !awaitingNamedCopy.isEmpty
+                || !changedDuringPass.isEmpty || !otherThanNamed.isEmpty
         }
         /// Diagnostics for the subset of changedDuringPass whose deletion
         /// needed an installed archive identity the gather did not record.
@@ -826,6 +832,12 @@ public struct LampSyncBundlePass {
             }
         }
         var installedThisPass = Set<LampExactID>()
+        // The copy here was made from these very bytes, and is unedited, or the
+        // plan would merge. Taken in at each look, they would be news each time.
+        func isHeldAlready(_ path: String, revision: String?) -> Bool {
+            guard let revision, held.contains(path), let record = records.record(path, in: source) else { return false }
+            return record.pendingRevision == nil && LampSyncConditionalWrite.namesSameRevision(record.installedRevision, revision)
+        }
         for path in downloads {
             guard gathered.canDownload(path, installedThisPass: installedThisPass) else { continue }
             if let media = gathered.fetchedMedia?(path),
@@ -837,8 +849,10 @@ public struct LampSyncBundlePass {
             do {
                 try await LampSyncScratchFile.with { scratch in
                     guard let downloaded = try await store.read(path: path, into: scratch) else {
-                        // Nothing there. For media that is "not uploaded yet",
-                        // and for anything else the next pass sees it again.
+                        // Nothing there. For media, which nothing lists, that
+                        // is "not uploaded yet", and may be for good. Anything
+                        // else was there when the folder was listed.
+                        if LampSyncFolderLayout.kind(of: path)?.isMedia == false { outcome.changedDuringPass.append(path) }
                         return
                     }
                     // A stale listing can offer a revision the device set aside.
@@ -850,6 +864,10 @@ public struct LampSyncBundlePass {
                     guard unchangedSincePlanned(filesByPath[path]) else {
                         outcome.changedDuringPass.append(path)
                         return
+                    }
+                    if isOtherThanNamed(path, revision: downloaded.revision, in: manifest) {
+                        outcome.otherThanNamed.append(path)
+                        if isHeldAlready(path, revision: downloaded.revision) { return }
                     }
                     let held: String?
                     do {
@@ -1284,6 +1302,9 @@ public struct LampSyncBundlePass {
             }
         }
 
+        // What was sent is the copy named from here on.
+        outcome.otherThanNamed.removeAll { written[$0] != nil }
+
         // 6. One update, carrying everything this pass did.
         let time = now()
         let adopt = plan.adopt
@@ -1560,6 +1581,7 @@ public struct LampSyncBundlePass {
         try await LampSyncScratchFile.with { scratch in
             guard let theirs = try await store.read(path: path, into: scratch) else {
                 // Gone between the refusal and now. The next pass sends it.
+                outcome.changedDuringPass.append(path)
                 return
             }
             guard try LampSyncContentRevision.digest(forFileAt: theirs.url) == digest else {
@@ -1700,6 +1722,7 @@ public struct LampSyncBundlePass {
                 continue
             }
             if let revision = file.revision { fetchedRevisions[path] = revision }
+            if isOtherThanNamed(path, revision: file.revision, in: manifest) { outcome.otherThanNamed.append(path) }
             let fetched = try? LampSyncContentRevision.digest(forFileAt: file.url)
             // Check the live archive after the fetch, before recording
             // agreement, offering it for upload or replacing it.
@@ -1891,6 +1914,15 @@ public struct LampSyncBundlePass {
     /// How much longer once it is first to go up: until the first retry, in
     /// milliseconds.
     static let namedCopyGrace = Int64(LampSyncFilePlan.firstRetryInterval * 1_000)
+
+    /// Whether a folder gave, as `revision`, another copy than the manifest
+    /// names. Told only of a copy named by a digest, and never of media.
+    private func isOtherThanNamed(_ path: String, revision: String?, in manifest: LampSyncLibraryManifest) -> Bool {
+        guard store is any LampSyncVersionedStore, LampSyncFolderLayout.kind(of: path)?.isMedia == false,
+              let revision, let entry = manifest.entry(at: path), entry.isMember, let named = entry.revision,
+              LampSyncDirectoryStore.isRevision(named) else { return false }
+        return !LampSyncConditionalWrite.namesSameRevision(revision, named)
+    }
 
     /// The files of `publishing` to leave for a later pass, because the folder
     /// hasn't the copy the manifest names, and when each one's wait began.
