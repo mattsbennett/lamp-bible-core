@@ -125,6 +125,37 @@ public enum LampPersonalFile {
         return compressed
     }
 
+    /// The tables and columns this Lamp reads a personal file's notes or
+    /// writings from, or writes: those it writes itself, a backup's date, and
+    /// an earlier name.
+    private static let known: [String: Set<String>]? = try? DatabaseQueue().write { db in
+        try db.execute(sql: metaSchema + LampPersonalNotesFile.schema + LampPersonalWritingFile.schema)
+        var known = ["module_format": Set(["format_version", "module_type", "module_id"])]
+        for table in ["module_meta", "note_entries", "devotional_entries"] {
+            known[table] = Set(try db.columns(in: table).map(\.name))
+        }
+        known["module_meta"]?.formUnion(["renamed_at", "created"])
+        known["note_entries"]?.insert("verse_refs")
+        return known
+    }
+
+    /// Whether this Lamp has a name for everything a file of notes or writings
+    /// can hold. A later Lamp's may hold more, which reading it passes over
+    /// without a word.
+    static func isKnownThroughout(_ archive: URL, fileManager: FileManager = .default) throws -> Bool {
+        guard let known else { return false }
+        return try LampLibrary.readStudyDatabase(at: archive, fileManager: fileManager) { db, _ in
+            let tables = try String.fetchAll(db, sql: "SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'")
+            for table in tables {
+                guard let columns = known[table], try db.columns(in: table).allSatisfy({ columns.contains($0.name) })
+                else { return false }
+            }
+            guard tables.contains("module_format") else { return true }
+            return try String.fetchAll(db, sql: "SELECT format_version FROM module_format")
+                .allSatisfy { $0 == LampModuleCompiler.formatVersion }
+        }
+    }
+
     /// What a file's `search_text` holds, derived from the row rather than
     /// taken from whoever sent it.
     ///

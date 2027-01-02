@@ -348,7 +348,10 @@ public enum LampSyncFilePlan {
 
     /// The listing, with the folders the store listed — a folder it has no
     /// listing for (nil, not empty) is left out — and every listed file,
-    /// including one no revision could be found for.
+    /// including one no revision could be found for, and which of them have
+    /// other copies beside them (`LampSyncRemoteEntry.hasVersions`). One of
+    /// those that no member is isn't asked for its revision, as no single copy
+    /// is the file.
     /// - Parameter skippingRevisionFor: paths whose revision is not worth
     ///   asking the server for, because this pass will not act on them. The
     ///   file is still listed and still found, so pruning sees the whole
@@ -360,10 +363,11 @@ public enum LampSyncFilePlan {
         in store: any LampSyncRemoteStore,
         manifest: LampSyncLibraryManifest,
         skippingRevisionFor isSkipped: (String, LampSyncFileKind) -> Bool = { _, _ in false }
-    ) async throws -> (listing: [String: String], folders: Set<String>, found: Set<String>) {
+    ) async throws -> (listing: [String: String], folders: Set<String>, found: Set<String>, versioned: Set<String>) {
         var listing: [String: String] = [:]
         var folders = Set<String>()
         var found = Set<String>()
+        var versioned = Set<String>()
         for directory in LampSyncFolderLayout.listedDirectories {
             guard let items = try await store.list(directory: directory + "/") else { continue }
             folders.insert(directory)
@@ -371,16 +375,17 @@ public enum LampSyncFilePlan {
                 let path = "\(directory)/\(item.name)"
                 guard let kind = LampSyncFolderLayout.kind(of: path), kind.isListed else { continue }
                 found.insert(path)
+                if item.hasVersions { versioned.insert(path) }
                 let entry = manifest.entry(at: path)
                 let recorded = entry?.isMember == true ? entry?.revision : nil
                 if let revision = item.revision ?? recorded {
                     listing[path] = revision
-                } else if !isSkipped(path, kind), let revision = try await store.revision(path: path) {
+                } else if !item.hasVersions, !isSkipped(path, kind), let revision = try await store.revision(path: path) {
                     listing[path] = revision
                 }
             }
         }
-        return (listing, folders, found)
+        return (listing, folders, found, versioned)
     }
 }
 

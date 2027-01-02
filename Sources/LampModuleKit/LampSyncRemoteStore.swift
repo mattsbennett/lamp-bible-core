@@ -80,6 +80,22 @@ public enum LampSyncScratchFile {
     }
 }
 
+/// Scratch folders that last as long as their owner needs them, and go
+/// together.
+struct LampSyncScratchFolders {
+    private var folders: [URL] = []
+
+    mutating func folder() throws -> URL {
+        let folder = try LampSyncScratchFile.folder()
+        folders.append(folder)
+        return folder
+    }
+
+    func remove() {
+        for folder in folders { try? FileManager.default.removeItem(at: folder) }
+    }
+}
+
 public struct LampSyncRemoteEntry: Sendable {
     public let path: String
     public let name: String

@@ -4381,7 +4381,7 @@ public actor LampLibrary {
 
     private func importPersonalDevotional(
         from sourceURL: URL, forSync: Bool, firstConversion: Bool
-    ) throws -> (result: WritingImportResult, offers: [String: String], incomingIDs: Set<LampExactID>) {
+    ) throws -> (result: WritingImportResult, offers: [String: String], incomingIDs: Set<LampExactID>, leftOut: Bool) {
         let devotionals = try personalDevotionalCandidates(from: sourceURL, allowingEmpty: forSync)
         let lock = try lockModuleIDs()
         defer { lock.unlock() }
@@ -4391,7 +4391,7 @@ public actor LampLibrary {
                 firstConversion: firstConversion, in: db
             )
         }
-        return (report.result, report.offers, Set(devotionals.map { LampExactID($0.id) }))
+        return (report.result, report.offers, Set(devotionals.map { LampExactID($0.id) }), report.leftOut)
     }
 
     static func offerKey(_ kind: LampPersonalItemKind, _ key: String) -> String {
@@ -4430,16 +4430,18 @@ public actor LampLibrary {
         }
     }
 
+    /// `leftOut` is as for `mergeImportedNotes`.
     private func mergeImportedWritings(
         _ devotionals: [LampDevotional], destination: String, forSync: Bool, firstConversion: Bool,
         presentAt: Int64? = nil, refusedIDs: Set<LampExactID> = [], adopting: Bool = false, in db: Database
-    ) throws -> (result: WritingImportResult, offers: [String: String]) {
+    ) throws -> (result: WritingImportResult, offers: [String: String], leftOut: Bool) {
         if forSync { try turnLedger(db) }
         // An installed copy being converted can have come from anywhere.
         let unmet = try forSync && !adopting ? LampSyncUnmetCollections(db, at: Self.syncingAt) : nil
         var answered = refusedIDs
         var heldItems: [HeldItem] = []
         var broughtIn = false
+        var leftOut = !refusedIDs.isEmpty
         let imported: [LampDevotional] = try devotionals.compactMap { devotional in
             let key = LampExactID(devotional.id)
             if forSync { answered.insert(key) }
@@ -4460,6 +4462,7 @@ public actor LampLibrary {
                     ) {
                         heldItems.append(HeldItem(key: writing.id, title: writing.title, holder: holder))
                     }
+                    leftOut = true
                     return nil
                 }
                 broughtIn = true
@@ -4507,7 +4510,7 @@ public actor LampLibrary {
                 case .stop:
                     throw LampLibraryError.importConflict("Your writing “\(local.title)”")
                 case .setAside, .keepLocal:
-                    if outcome == .setAside { try Self.stashConflict(db, devotional: devotional) }
+                    if outcome == .setAside, try Self.stashConflict(db, devotional: devotional) { leftOut = true }
                     if outcome == .keepLocal, sameContent {
                         try unmet?.takeIn(db, .devotional, local.id, writingModule: destination)
                     }
@@ -4546,7 +4549,7 @@ public actor LampLibrary {
                 try beyond.add(.devotional, key: id, second: row["last_modified"], presence: row["present_since"])
             }
         }
-        return (WritingImportResult(imported: imported, heldItems: heldItems), beyond.offers)
+        return (WritingImportResult(imported: imported, heldItems: heldItems), beyond.offers, leftOut)
     }
 
     /// One of the person's writings, by id.
@@ -5169,13 +5172,16 @@ public actor LampLibrary {
     }
 
     /// Set the incoming copy aside, whole, so a choice made days later still
-    /// has something to choose from.
-    private static func stashConflict(_ db: Database, devotional: LampDevotional) throws {
+    /// has something to choose from. True where it took the place of another
+    /// copy, in other words, that was waiting for that choice.
+    @discardableResult
+    private static func stashConflict(_ db: Database, devotional: LampDevotional) throws -> Bool {
         try stashConflict(db, kind: .devotional, itemKey: devotional.id,
                           payload: LampSyncConflictPayload.encode(devotional))
     }
 
-    private static func stashConflict(_ db: Database, note: LampVerseNote) throws {
+    @discardableResult
+    private static func stashConflict(_ db: Database, note: LampVerseNote) throws -> Bool {
         try stashConflict(db, kind: .note, itemKey: note.id,
                           payload: LampSyncConflictPayload.encode(note))
     }
@@ -5185,7 +5191,10 @@ public actor LampLibrary {
         kind: LampSyncConflict.Kind,
         itemKey: String,
         payload: String
-    ) throws {
+    ) throws -> Bool {
+        let earlier = try String.fetchOne(
+            db, sql: "SELECT payload_json FROM sync_conflicts WHERE kind = ? AND id = ?", arguments: [kind.rawValue, itemKey]
+        )
         try db.execute(sql: """
             INSERT INTO sync_conflicts (kind, id, detected, payload_json)
             VALUES (?, ?, ?, ?)
@@ -5199,6 +5208,7 @@ public actor LampLibrary {
                 payload,
             ]
         )
+        return earlier.map { !LampSyncJSONComparison.sameValue($0, payload) } ?? false
     }
 
     public func storePersonalDevotionalMedia(
@@ -6856,6 +6866,8 @@ public actor LampLibrary {
         var heldBeyondFile: Bool { !offers.isEmpty }
         /// Keep the file's IDs so sync can fetch pictures without unpacking it again.
         let incomingWritingIDs: Set<LampExactID>
+        /// As for `mergeImportedNotes`, or a row that couldn't be read.
+        let leftOut: Bool
         public let importedCount: Int
         public let skippedCount: Int
         /// Items another module owns, using the verse when a note has no title.
@@ -7120,18 +7132,19 @@ public actor LampLibrary {
             )
             imported = EditableModuleImportResult(
                 module: module, heldRecord: held, arrivedRecord: record,
-                offers: result.offers, incomingWritingIDs: [],
+                offers: result.offers, incomingWritingIDs: [], leftOut: result.leftOut || archive.malformedCount > 0,
                 importedCount: result.importedCount, skippedCount: archive.malformedCount + result.skippedCount,
                 heldItems: result.heldItems
             )
         case .writings(let writings):
-            let (result, beyond) = try mergeImportedWritings(
+            let (result, beyond, leftOut) = try mergeImportedWritings(
                 writings, destination: id, forSync: forSync, firstConversion: keepDeleted,
                 presentAt: adoption.presentAt, refusedIDs: archive.refusedWritingIDs, adopting: adopting, in: db
             )
             imported = EditableModuleImportResult(
                 module: module, heldRecord: held, arrivedRecord: record,
                 offers: beyond, incomingWritingIDs: Set(writings.map { LampExactID($0.id) }),
+                leftOut: leftOut || archive.malformedCount > 0,
                 importedCount: result.count, skippedCount: archive.malformedCount + writings.count - result.count,
                 heldItems: result.heldItems
             )
@@ -11073,12 +11086,12 @@ public actor LampLibrary {
 
     func importNotesForSyncReporting(
         from url: URL, firstConversion: Bool = false
-    ) throws -> (before: PersonalRevision, after: PersonalRevision, offers: [String: String]) {
+    ) throws -> (before: PersonalRevision, after: PersonalRevision, offers: [String: String], leftOut: Bool) {
         let before = try personalRevision(of: .note)
         let report = try importStudyReporting(
             from: url, forSync: true, publishedModuleID: nil, firstConversion: firstConversion
         )
-        return (before, try personalRevision(of: .note), report.noteOffers)
+        return (before, try personalRevision(of: .note), report.noteOffers, report.leftOut)
     }
 
     /// As for notes, only the client's first conversion may override deletions.
@@ -11093,12 +11106,12 @@ public actor LampLibrary {
         from url: URL, firstConversion: Bool = false
     ) throws -> (
         before: PersonalRevision, after: PersonalRevision, skipped: [(id: String, title: String)],
-        offers: [String: String], incomingIDs: Set<LampExactID>
+        offers: [String: String], incomingIDs: Set<LampExactID>, leftOut: Bool
     ) {
         let before = try personalRevision(of: .devotional)
         let report = try importPersonalDevotional(from: url, forSync: true, firstConversion: firstConversion)
         return (before, try personalRevision(of: .devotional), report.result.skipped,
-                report.offers, report.incomingIDs)
+                report.offers, report.incomingIDs, report.leftOut)
     }
 
     /// A highlight set as a sync pass compares it before and after taking
@@ -11195,6 +11208,7 @@ public actor LampLibrary {
     private struct StudyMerge {
         let result: LampStudyImportResult
         var noteOffers: [String: String] = [:]
+        var leftOut = false
         var setOffers: [LampExactID: [String: String]] = [:]
     }
 
@@ -11793,7 +11807,7 @@ public actor LampLibrary {
             )
             return StudyMerge(result: LampStudyImportResult(
                 moduleID: moduleID, kind: .notes, importedCount: result.importedCount, skippedCount: result.skippedCount
-            ), noteOffers: result.offers)
+            ), noteOffers: result.offers, leftOut: result.leftOut)
         }
     }
 
@@ -11802,11 +11816,16 @@ public actor LampLibrary {
         return (1...66).contains(components.book) && components.chapter > 0 ? components : nil
     }
 
+    /// `leftOut` is whether something in the file is in no copy here now: a
+    /// note that can't be kept, or one that another set aside made way for.
+    /// A note that lost to a later save, or was deleted, was answered.
     private func mergeImportedNotes(
         _ notes: [LampVerseNote], destination: String, forSync: Bool, firstConversion: Bool,
         presentAt: Int64? = nil, carriesMedia: Bool, refusedVerses: Set<Int> = [], adopting: Bool = false,
         in db: Database
-    ) throws -> (importedCount: Int, skippedCount: Int, heldItems: [HeldItem], offers: [String: String]) {
+    ) throws -> (
+        importedCount: Int, skippedCount: Int, heldItems: [HeldItem], offers: [String: String], leftOut: Bool
+    ) {
         if forSync { try turnLedger(db) }
         // An installed copy being converted can have come from anywhere.
         let unmet = try forSync && !adopting ? LampSyncUnmetCollections(db, at: Self.syncingAt) : nil
@@ -11815,12 +11834,14 @@ public actor LampLibrary {
         let importTimestamp = Int(Date().timeIntervalSince1970)
         var importedCount = 0
         var skippedCount = 0
+        var leftOut = !refusedVerses.isEmpty
         for note in notes {
             // A refused row still carries its verse. Several legacy IDs
             // can answer for one verse, so keep any earlier answer.
             let firstAnswer = forSync && answered.insert(note.reference).inserted
             guard let components = Self.importableReference(note.reference) else {
                 skippedCount += 1
+                leftOut = true
                 continue
             }
             let id = Self.noteID(moduleID: destination, reference: note.reference)
@@ -11838,6 +11859,7 @@ public actor LampLibrary {
                     let title = note.title?.nilIfBlank ?? Self.notePlace(note.reference)
                     heldItems.append(HeldItem(key: id, title: title, holder: (owner, id)))
                 }
+                leftOut = true
                 skippedCount += 1
                 continue
             }
@@ -11861,7 +11883,7 @@ public actor LampLibrary {
                         outcome, localModified: existingTimestamp, incomingModified: incomingTimestamp,
                         sameContent: pair.sameContent
                     ) { answered.remove(note.reference) }
-                    if outcome == .setAside { try Self.stashConflict(db, note: incoming) }
+                    if outcome == .setAside, try Self.stashConflict(db, note: incoming) { leftOut = true }
                     if outcome == .keepLocal, pair.sameContent { try unmet?.takeIn(db, .note, id) }
                     if deleted { try Self.recordPresence(db, .note, id) }
                     skippedCount += 1
@@ -11922,7 +11944,7 @@ public actor LampLibrary {
                 try beyond.add(.note, key: String(verse), second: row["last_modified"], presence: row["present_since"])
             }
         }
-        return (importedCount, skippedCount, heldItems, beyond.offers)
+        return (importedCount, skippedCount, heldItems, beyond.offers, leftOut)
     }
 
     private func mergeImportedHighlights(

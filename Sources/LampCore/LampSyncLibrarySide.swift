@@ -230,6 +230,25 @@ public struct LampSyncLibrarySide: LampSyncSourceLibrary {
             lock.withLock { kept.removeValue(forKey: LampExactID(path)) }
         }
 
+        /// The files last taken in with nothing left out, and the writings
+        /// that came at each path.
+        private var whole = Set<LampExactID>(), arrived: [LampExactID: Set<LampExactID>] = [:]
+
+        /// `unsent` are the writings in no file this device would send. One
+        /// that came in an earlier copy of this file counts against a later
+        /// one that lacks it.
+        func tookIn(
+            _ path: String, everything: Bool, writings: Set<LampExactID> = [], unsent: Set<LampExactID> = []
+        ) {
+            let path = LampExactID(path)
+            lock.withLock {
+                arrived[path, default: []].formUnion(writings)
+                if everything, unsent.isDisjoint(with: arrived[path] ?? []) { whole.insert(path) } else { whole.remove(path) }
+            }
+        }
+
+        func tookInEverything(at path: String) -> Bool { lock.withLock { whole.contains(LampExactID(path)) } }
+
         private var observedArchives: [LampExactID: LampFileIdentity] = [:]
 
         func observedArchive(_ path: String, identity: LampFileIdentity) {
@@ -685,6 +704,21 @@ public struct LampSyncLibrarySide: LampSyncSourceLibrary {
         gathered.takeKept(path)
     }
 
+    /// My Notes, My Writing and the editable modules held here. They merge by
+    /// item, and the answer says by value what the file lacks.
+    public func settlesCopies(of path: String) async throws -> Bool {
+        guard let kind = LampSyncFolderLayout.kind(of: path), kind == .module(.notes) || kind == .module(.devotionals)
+        else { return false }
+        if Self.mergedIntoTheLibrary(path) { return true }
+        guard let id = LampSyncFolderLayout.remoteModuleID(of: path), let module = try await library.editableModule(id: id)
+        else { return false }
+        return kind == .module(LampSyncContentKind(module.kind))
+    }
+
+    public func tookInEverything(at path: String, from url: URL) async throws -> Bool {
+        try gathered.tookInEverything(at: path) && LampPersonalFile.isKnownThroughout(named(url, as: path))
+    }
+
     /// Offer a row once per save so a peer that refuses it cannot keep
     /// us sending it. Even a willing peer can skip a restored row if it
     /// reads the file before the bundle update. If it then uploads without
@@ -845,6 +879,7 @@ public struct LampSyncLibrarySide: LampSyncSourceLibrary {
     @discardableResult
     public func install(_ path: String, from url: URL) async throws -> String? {
         gathered.keep(nil, over: path)
+        gathered.tookIn(path, everything: false)
         guard let kind = LampSyncFolderLayout.kind(of: path) else {
             throw PassError.unsupported(path)
         }
@@ -873,6 +908,7 @@ public struct LampSyncLibrarySide: LampSyncSourceLibrary {
                 ) {
                 case .mergeCollection where expected == .notes:
                     let span = try await library.importNotesForSyncReporting(from: try named(url, as: path))
+                    gathered.tookIn(path, everything: !span.leftOut)
                     try await downloadNoteMedia()
                     let exported = try await digestOfOwnExport(
                         .notes,
@@ -885,6 +921,7 @@ public struct LampSyncLibrarySide: LampSyncSourceLibrary {
                 case .mergeCollection:
                     let span = try await installWritings(path: path, from: try named(url, as: path))
                     let (file, unsent) = try await exportWritings(editableID: nil, path: path, over: .arriving(url))
+                    gathered.tookIn(path, everything: !span.leftOut, writings: span.incomingIDs, unsent: unsent)
                     return answer(
                         path, export: (file, try? LampSyncContentRevision.digest(forFileAt: file)),
                         unchanged: try await agrees(.devotional, (span.before, span.after)),
@@ -993,7 +1030,10 @@ public struct LampSyncLibrarySide: LampSyncSourceLibrary {
     @discardableResult
     private func installWritings(
         path: String, from url: URL
-    ) async throws -> (before: LampLibrary.PersonalRevision, after: LampLibrary.PersonalRevision, offers: [String: String]) {
+    ) async throws -> (
+        before: LampLibrary.PersonalRevision, after: LampLibrary.PersonalRevision, offers: [String: String],
+        incomingIDs: Set<LampExactID>, leftOut: Bool
+    ) {
         let span = try await library.importWritingsForSyncReporting(from: url)
         let retained = try await library.personalDevotionals()
             .filter { span.incomingIDs.contains(LampExactID($0.id)) }
@@ -1002,7 +1042,7 @@ public struct LampSyncLibrarySide: LampSyncSourceLibrary {
             skippingUnusableNames: true, readRemote: readRemote
         )
         reportSkipped(span.skipped, kind: .devotional, path: path)
-        return (span.before, span.after, span.offers)
+        return (span.before, span.after, span.offers, span.incomingIDs, span.leftOut)
     }
 
     private func reportSkipped(_ items: [(id: String, title: String)], kind: LampPersonalItemKind, path: String) {
@@ -1041,6 +1081,7 @@ public struct LampSyncLibrarySide: LampSyncSourceLibrary {
         var unsent = Set<LampExactID>()
         do {
             (file, unsent) = try await exportEditableModule(id: id, path: path, over: .arriving(url))
+            gathered.tookIn(path, everything: !result.leftOut, writings: result.incomingWritingIDs, unsent: unsent)
         } catch {
             try Task.checkCancellation()
             file = nil
