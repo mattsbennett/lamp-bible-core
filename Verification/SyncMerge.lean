@@ -7975,24 +7975,34 @@ theorem aWaitingPassLeavesTheNameAlone (e : ManifestEntry) (named folder sent no
 theorem sendingOverALateCopyTakesItsName :
     (recordWrite ⟨some 10, some 2, none, none⟩ (some 3) (some 1) 20).revision = some 3 := by decide
 
--- What is also kept: whether the copy named was ever here. A wait that ran out
--- keeps none either, so that alone doesn't say it was.
-def namedCopyWasHere (kept : Option (Nat × Bool)) (named : Nat) (had : Bool) : Bool :=
-  had || match kept with | some (revision, wasHere) => revision == named && wasHere | none => false
+-- Which copies of a file were here is kept apart, since a wait that ran out
+-- looks the same. They are the ones kept before, those the record had as the
+-- pass began, and those read to settle the file. They go once the record has the
+-- copy named, but not in a pass that settled the file, which the bundle hasn't
+-- named the result of yet.
+def copiesHad (past atStart read : List Nat) (recordHasNamed : Bool) : List Nat :=
+  if !recordHasNamed || !read.isEmpty then past ++ atStart ++ read else []
 
-theorem aCopyHadStaysHad (named : Nat) (had : Bool) : namedCopyWasHere (some (named, true)) named had = true := by
-  simp [namedCopyWasHere]
+-- So a copy had stays had while another is named, whichever that is.
+theorem aCopyHadStaysHad (past atStart read : List Nat) (copy : Nat) (had : copy ∈ past ∨ copy ∈ atStart) :
+    copy ∈ copiesHad past atStart read false := by
+  rcases had with h | h <;> simp [copiesHad, h]
 
--- However many passes a device makes, and however its wait ends, it never says
--- it had a copy it didn't.
-theorem aWaitThatRanOutIsNotACopyHad (named passes : Nat) :
-    (List.replicate passes false).foldl (fun was had => namedCopyWasHere (some (named, was)) named had) false = false := by
+-- And a device never says it had a copy that no record of its own and no settle
+-- gave it, however many passes it makes and however its wait ends.
+theorem aWaitThatRanOutIsNotACopyHad (copy : Nat) (passes : List (List Nat × List Nat × Bool))
+    (never : ∀ p ∈ passes, copy ∉ p.1 ∧ copy ∉ p.2.1) :
+    copy ∉ passes.foldl (fun past p => copiesHad past p.1 p.2.1 p.2.2) [] := by
+  suffices h : ∀ past, copy ∉ past → copy ∉ passes.foldl (fun past p => copiesHad past p.1 p.2.1 p.2.2) past from
+    h [] (by simp)
   induction passes with
-  | zero => rfl
-  | succ n ih => simpa [List.replicate_succ, namedCopyWasHere] using ih
-
-theorem anotherNameIsAnotherCopy (kept named : Nat) (other : kept ≠ named) :
-    namedCopyWasHere (some (kept, true)) named false = false := by simp [namedCopyWasHere, other]
+  | nil => exact fun _ h => h
+  | cons p rest ih =>
+    intro past notPast
+    have here := never p (by simp)
+    refine ih (fun q hq => never q (by simp [hq])) _ ?_
+    simp only [copiesHad]
+    split <;> simp [notPast, here.1, here.2]
 
 /-! ### The next pass
 

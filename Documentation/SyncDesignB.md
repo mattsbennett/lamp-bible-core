@@ -576,7 +576,7 @@ the file:
 4. The bundle names the result in place of the copy it named, if this device read
    that one now or had it before, and otherwise of the one at the path
    (`settleReplaces`). A wait that ran out doesn't count as having had it
-   (`namedCopyWasHere`). In place of the copy named,
+   (`copiesHad`). In place of the copy named,
    it is the later write however fast the clock that stamped the other. With
    nothing sent, the copy at the path is named only if it is still there.
 5. Once the bundle names the result, the versions read are resolved. Any that
