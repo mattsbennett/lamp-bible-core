@@ -707,16 +707,28 @@ public struct LampSyncLibrarySide: LampSyncSourceLibrary {
     /// My Notes, My Writing and the editable modules held here. They merge by
     /// item, and the answer says by value what the file lacks.
     public func settlesCopies(of path: String) async throws -> Bool {
-        guard let kind = LampSyncFolderLayout.kind(of: path), kind == .module(.notes) || kind == .module(.devotionals)
-        else { return false }
+        guard LampSyncFileCopies.mayBeSettled(path), let kind = LampSyncFolderLayout.kind(of: path) else { return false }
         if Self.mergedIntoTheLibrary(path) { return true }
         guard let id = LampSyncFolderLayout.remoteModuleID(of: path), let module = try await library.editableModule(id: id)
         else { return false }
         return kind == .module(LampSyncContentKind(module.kind))
     }
 
-    public func tookInEverything(at path: String, from url: URL) async throws -> Bool {
-        try gathered.tookInEverything(at: path) && LampPersonalFile.isKnownThroughout(named(url, as: path))
+    public func takeInCopy(_ path: String, from url: URL, agreedDigest: String?) async throws -> String? {
+        do {
+            return try await install(path, from: url, settling: true)
+        } catch let copy as LampLibrary.CopyLeftOut {
+            reportSkipped(copy.skipped, kind: LampSyncFolderLayout.kind(of: path) == .module(.notes) ? .note : .devotional, path: path)
+            return nil
+        }
+    }
+
+    public func canTakeInWhole(copyOf path: String, at url: URL) async throws -> Bool {
+        try LampPersonalFile.isKeptWhole(named(url, as: path))
+    }
+
+    public func tookInEverything(at path: String) async throws -> Bool {
+        gathered.tookInEverything(at: path)
     }
 
     /// Offer a row once per save so a peer that refuses it cannot keep
@@ -878,6 +890,10 @@ public struct LampSyncLibrarySide: LampSyncSourceLibrary {
     /// bytes received.
     @discardableResult
     public func install(_ path: String, from url: URL) async throws -> String? {
+        try await install(path, from: url, settling: false)
+    }
+
+    private func install(_ path: String, from url: URL, settling: Bool) async throws -> String? {
         gathered.keep(nil, over: path)
         gathered.tookIn(path, everything: false)
         guard let kind = LampSyncFolderLayout.kind(of: path) else {
@@ -907,7 +923,9 @@ public struct LampSyncLibrarySide: LampSyncSourceLibrary {
                     collection: collection, heldEditable: held || gathered.revision(of: id, kind: expected) != nil
                 ) {
                 case .mergeCollection where expected == .notes:
-                    let span = try await library.importNotesForSyncReporting(from: try named(url, as: path))
+                    let span = try await library.importNotesForSyncReporting(
+                        from: try named(url, as: path), settling: settling
+                    )
                     gathered.tookIn(path, everything: !span.leftOut)
                     try await downloadNoteMedia()
                     let exported = try await digestOfOwnExport(
@@ -919,7 +937,7 @@ public struct LampSyncLibrarySide: LampSyncSourceLibrary {
                         offers: span.offers
                     )
                 case .mergeCollection:
-                    let span = try await installWritings(path: path, from: try named(url, as: path))
+                    let span = try await installWritings(path: path, from: try named(url, as: path), settling: settling)
                     let (file, unsent) = try await exportWritings(editableID: nil, path: path, over: .arriving(url))
                     gathered.tookIn(path, everything: !span.leftOut, writings: span.incomingIDs, unsent: unsent)
                     return answer(
@@ -928,7 +946,7 @@ public struct LampSyncLibrarySide: LampSyncSourceLibrary {
                         offers: Self.offers(span.offers, without: unsent)
                     )
                 case .mergeModule:
-                    return try await mergeEditableModule(id: id, kind: expected, path: path, from: url)
+                    return try await mergeEditableModule(id: id, kind: expected, path: path, from: url, settling: settling)
                 case .install: break
                 }
             }
@@ -1029,12 +1047,12 @@ public struct LampSyncLibrarySide: LampSyncSourceLibrary {
     /// Returns the writings' revision either side of the import.
     @discardableResult
     private func installWritings(
-        path: String, from url: URL
+        path: String, from url: URL, settling: Bool = false
     ) async throws -> (
         before: LampLibrary.PersonalRevision, after: LampLibrary.PersonalRevision, offers: [String: String],
         incomingIDs: Set<LampExactID>, leftOut: Bool
     ) {
-        let span = try await library.importWritingsForSyncReporting(from: url)
+        let span = try await library.importWritingsForSyncReporting(from: url, settling: settling)
         let retained = try await library.personalDevotionals()
             .filter { span.incomingIDs.contains(LampExactID($0.id)) }
         try await LampSyncDevotionalMedia.downloadToLibrary(
@@ -1054,11 +1072,13 @@ public struct LampSyncLibrarySide: LampSyncSourceLibrary {
     }
 
     private func mergeEditableModule(
-        id: String, kind: LampModuleKind, path: String, from url: URL
+        id: String, kind: LampModuleKind, path: String, from url: URL, settling: Bool
     ) async throws -> String? {
         let span: LampLibrary.EditableModuleSyncSpan
         do {
-            span = try await library.mergeEditableModuleForSync(from: url, expectedID: id, expectedKind: kind)
+            span = try await library.mergeEditableModuleForSync(
+                from: url, expectedID: id, expectedKind: kind, settling: settling
+            )
         } catch LampLibraryError.moduleNotFound {
             if try await heldBack(from: [path]).contains(path) {
                 throw PassError.erasedHereDuringThePass(path, here: here)

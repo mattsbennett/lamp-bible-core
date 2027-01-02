@@ -672,7 +672,7 @@ public enum LampSyncSettingsStore {
         attempts: Int = 3,
         patience: LampSyncConditionalWrite.Patience = .standard,
         mergingVersion: ((inout LampSyncSettingsBundle, Version) throws -> Void)? = nil,
-        _ change: (inout LampSyncSettingsBundle) throws -> Void
+        _ change: (inout LampSyncSettingsBundle) async throws -> Void
     ) async throws -> Snapshot {
         for attempt in 0..<max(attempts, 1) {
             try? await Task.sleep(for: patience.retryWait(before: attempt))
@@ -682,7 +682,7 @@ public enum LampSyncSettingsStore {
             if let mergingVersion {
                 for version in versions { try mergingVersion(&bundle, version) }
             }
-            try change(&bundle)
+            try await change(&bundle)
             let decision = write(
                 current: current != nil, versions: !versions.isEmpty,
                 merges: mergingVersion != nil,

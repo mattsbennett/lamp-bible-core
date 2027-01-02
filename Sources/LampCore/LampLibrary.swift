@@ -4380,16 +4380,18 @@ public actor LampLibrary {
     }
 
     private func importPersonalDevotional(
-        from sourceURL: URL, forSync: Bool, firstConversion: Bool
+        from sourceURL: URL, forSync: Bool, firstConversion: Bool, settling: Bool = false
     ) throws -> (result: WritingImportResult, offers: [String: String], incomingIDs: Set<LampExactID>, leftOut: Bool) {
         let devotionals = try personalDevotionalCandidates(from: sourceURL, allowingEmpty: forSync)
         let lock = try lockModuleIDs()
         defer { lock.unlock() }
         let report = try openUserDatabase().write { db in
-            try mergeImportedWritings(
+            let report = try mergeImportedWritings(
                 devotionals, destination: LampPersonalModule.writing.id, forSync: forSync,
                 firstConversion: firstConversion, in: db
             )
+            if settling, report.leftOut { throw CopyLeftOut(skipped: report.result.skipped) }
+            return report
         }
         return (report.result, report.offers, Set(devotionals.map { LampExactID($0.id) }), report.leftOut)
     }
@@ -4444,12 +4446,16 @@ public actor LampLibrary {
         var leftOut = !refusedIDs.isEmpty
         let imported: [LampDevotional] = try devotionals.compactMap { devotional in
             let key = LampExactID(devotional.id)
-            if forSync { answered.insert(key) }
+            let firstAnswer = forSync && answered.insert(key).inserted
             let deleted = try forSync && Self.isDeleted(
                 db, .devotional, devotional.id,
                 itemModified: devotional.lastModified.map { Int($0.timeIntervalSince1970) }
             )
-            if deleted && !firstConversion { return nil }
+            if deleted && !firstConversion {
+                // A later save here isn't in the file for that.
+                if firstAnswer { answered.remove(key) }
+                return nil
+            }
             // Keep the writing's own time even when a hand import or
             // first conversion has to record it present again.
             func saveImported(_ writing: LampDevotional) throws -> LampDevotional? {
@@ -6927,13 +6933,13 @@ public actor LampLibrary {
     /// Read both revisions in this turn. Only a module still held when
     /// the write runs may take in an arrival, whatever its file's flag.
     func mergeEditableModuleForSync(
-        from url: URL, expectedID: String, expectedKind: LampModuleKind
+        from url: URL, expectedID: String, expectedKind: LampModuleKind, settling: Bool = false
     ) throws -> EditableModuleSyncSpan {
         let kind: LampPersonalItemKind = expectedKind == .notes ? .note : .devotional
         let before = try personalRevision(of: kind)
         let result = try takeInEditableModule(
             from: url, forSync: true, creates: false, honoursReadOnly: false,
-            expectedID: expectedID, expectedKind: expectedKind
+            expectedID: expectedID, expectedKind: expectedKind, settling: settling
         )
         return EditableModuleSyncSpan(before: before, after: try personalRevision(of: kind), result: result)
     }
@@ -6943,7 +6949,7 @@ public actor LampLibrary {
     private func takeInEditableModule(
         from url: URL, forSync: Bool, creates: Bool, honoursReadOnly: Bool,
         expectedID: String?, expectedKind: LampModuleKind?, restoring: Bool = false, firstConversion: Bool = false,
-        records: LampSyncFileRecords? = nil, removedHere: [String: Int64] = [:]
+        settling: Bool = false, records: LampSyncFileRecords? = nil, removedHere: [String: Int64] = [:]
     ) throws -> EditableModuleImportResult {
         let identity = records.flatMap { _ in try? LampFileIdentity(regularFileAt: url) }
         let digest = try identity.map { _ in try LampSyncContentRevision.digest(forFileAt: url) }
@@ -6972,6 +6978,7 @@ public actor LampLibrary {
                 archive, in: db, installed: installed, creates: creates, forSync: forSync,
                 firstConversion: firstConversion, agreedDigest: agreedDigest
             )
+            if settling, result.leftOut { throw CopyLeftOut(skipped: result.skipped) }
             // For a new module every surviving item is an insert. Roll back
             // the record and its revisions together if none made it through.
             if restoring, result.heldRecord == nil, result.importedCount == 0 {
@@ -11085,11 +11092,11 @@ public actor LampLibrary {
     }
 
     func importNotesForSyncReporting(
-        from url: URL, firstConversion: Bool = false
+        from url: URL, firstConversion: Bool = false, settling: Bool = false
     ) throws -> (before: PersonalRevision, after: PersonalRevision, offers: [String: String], leftOut: Bool) {
         let before = try personalRevision(of: .note)
         let report = try importStudyReporting(
-            from: url, forSync: true, publishedModuleID: nil, firstConversion: firstConversion
+            from: url, forSync: true, publishedModuleID: nil, firstConversion: firstConversion, settling: settling
         )
         return (before, try personalRevision(of: .note), report.noteOffers, report.leftOut)
     }
@@ -11103,13 +11110,15 @@ public actor LampLibrary {
     }
 
     func importWritingsForSyncReporting(
-        from url: URL, firstConversion: Bool = false
+        from url: URL, firstConversion: Bool = false, settling: Bool = false
     ) throws -> (
         before: PersonalRevision, after: PersonalRevision, skipped: [(id: String, title: String)],
         offers: [String: String], incomingIDs: Set<LampExactID>, leftOut: Bool
     ) {
         let before = try personalRevision(of: .devotional)
-        let report = try importPersonalDevotional(from: url, forSync: true, firstConversion: firstConversion)
+        let report = try importPersonalDevotional(
+            from: url, forSync: true, firstConversion: firstConversion, settling: settling
+        )
         return (before, try personalRevision(of: .devotional), report.result.skipped,
                 report.offers, report.incomingIDs, report.leftOut)
     }
@@ -11214,7 +11223,7 @@ public actor LampLibrary {
 
     private func importStudyReporting(
         from sourceURL: URL, forSync: Bool, publishedModuleID: String?, firstConversion: Bool,
-        expectedKind: LampModuleKind? = nil
+        expectedKind: LampModuleKind? = nil, settling: Bool = false
     ) throws -> StudyMerge {
         let fileExtension = sourceURL.pathExtension.lowercased()
         guard fileExtension == "json" || fileExtension == "lamp" else {
@@ -11228,7 +11237,7 @@ public actor LampLibrary {
                 at: sourceURL,
                 fallbackModuleID: sourceURL.deletingPathExtension().lastPathComponent,
                 publishedModuleID: publishedModuleID, forSync: forSync, firstConversion: firstConversion,
-                expectedKind: expectedKind
+                expectedKind: expectedKind, settling: settling
             )
         }
 
@@ -11258,7 +11267,7 @@ public actor LampLibrary {
             at: moduleURL,
             fallbackModuleID: moduleID,
             publishedModuleID: publishedModuleID, forSync: forSync, firstConversion: firstConversion,
-            expectedKind: expectedKind
+            expectedKind: expectedKind, settling: settling
         )
     }
 
@@ -11617,7 +11626,7 @@ public actor LampLibrary {
         fallbackModuleID: String,
         publishedModuleID: String?,
         forSync: Bool, firstConversion: Bool,
-        expectedKind: LampModuleKind?
+        expectedKind: LampModuleKind?, settling: Bool
     ) throws -> StudyMerge {
         func check(_ kind: LampModuleKind) throws {
             guard let expectedKind, kind != expectedKind else { return }
@@ -11630,7 +11639,7 @@ public actor LampLibrary {
                 let (notes, carriesMedia) = try archivedNotes(db, databaseURL: databaseURL, moduleID: moduleID)
                 return try mergeImportedNotes(
                     notes, moduleID: moduleID, forSync: forSync,
-                    firstConversion: firstConversion, carriesMedia: carriesMedia
+                    firstConversion: firstConversion, carriesMedia: carriesMedia, settling: settling
                 )
             }
             if declaredKind == .highlights
@@ -11798,13 +11807,14 @@ public actor LampLibrary {
         _ notes: [LampVerseNote],
         moduleID: String,
         forSync: Bool, firstConversion: Bool,
-        carriesMedia: Bool
+        carriesMedia: Bool, settling: Bool
     ) throws -> StudyMerge {
         try openUserDatabase().write { db in
             let result = try mergeImportedNotes(
                 notes, destination: LampPersonalModule.notes.id, forSync: forSync,
                 firstConversion: firstConversion, carriesMedia: carriesMedia, in: db
             )
+            if settling, result.leftOut { throw CopyLeftOut(skipped: result.heldItems.map { ($0.key, $0.title) }) }
             return StudyMerge(result: LampStudyImportResult(
                 moduleID: moduleID, kind: .notes, importedCount: result.importedCount, skippedCount: result.skippedCount
             ), noteOffers: result.offers, leftOut: result.leftOut)
@@ -11814,6 +11824,14 @@ public actor LampLibrary {
     private static func importableReference(_ reference: Int) -> (book: Int, chapter: Int, verse: Int)? {
         let components = LampBibleReferenceFormatter.components(of: reference)
         return (1...66).contains(components.book) && components.chapter > 0 ? components : nil
+    }
+
+    /// Something in a copy can't be kept, and its version would be thrown away
+    /// (`settling`). So its import is undone, whole. It may have put aside an
+    /// earlier copy, which can be in no file by then, where this one still is.
+    /// `skipped` are the items another module holds.
+    struct CopyLeftOut: Error {
+        let skipped: [(id: String, title: String)]
     }
 
     /// `leftOut` is whether something in the file is in no copy here now: a
@@ -11848,6 +11866,8 @@ public actor LampLibrary {
             let incomingTimestamp = Int(note.lastModified.timeIntervalSince1970)
             let deleted = try forSync && Self.isDeleted(db, .note, id, itemModified: incomingTimestamp)
             if deleted && !firstConversion {
+                // A later save here isn't in the file for that.
+                if firstAnswer { answered.remove(note.reference) }
                 skippedCount += 1
                 continue
             }
@@ -13670,11 +13690,12 @@ public actor LampLibrary {
         );
         """
 
+    static func noteReferences(fromJSON json: String?) -> [Int] {
+        json.flatMap { try? JSONDecoder().decode([Int].self, from: Data($0.utf8)) } ?? []
+    }
+
     private func makeVerseNote(_ row: Row) -> LampVerseNote {
-        let referencesJSON: String? = row["verse_refs_json"]
-        let references = referencesJSON
-            .flatMap { $0.data(using: .utf8) }
-            .flatMap { try? JSONDecoder().decode([Int].self, from: $0) } ?? []
+        let references = Self.noteReferences(fromJSON: row["verse_refs_json"])
         let modifiedTimestamp: Int? = row["last_modified"]
         let footnotesJSON: String? = row["footnotes_json"]
         // As for a writing's row below: an older install can lack these.

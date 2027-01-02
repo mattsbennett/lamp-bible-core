@@ -139,10 +139,15 @@ public enum LampPersonalFile {
         return known
     }
 
-    /// Whether this Lamp has a name for everything a file of notes or writings
-    /// can hold. A later Lamp's may hold more, which reading it passes over
-    /// without a word.
-    static func isKnownThroughout(_ archive: URL, fileManager: FileManager = .default) throws -> Bool {
+    /// Whether taking a file of notes or writings in keeps all it says, asked
+    /// before any of it is. Reading passes over some things without a word: a
+    /// table or column of a later Lamp's, and the parts of a footnote, summary
+    /// or passage it has no place for. And an item with no save time is stored
+    /// as saved now, which beats any real one.
+    ///
+    /// The ids no Lamp shows (`related_ids`, `series_id` and the like) aren't
+    /// asked about. No library keeps them.
+    static func isKeptWhole(_ archive: URL, fileManager: FileManager = .default) throws -> Bool {
         guard let known else { return false }
         return try LampLibrary.readStudyDatabase(at: archive, fileManager: fileManager) { db, _ in
             let tables = try String.fetchAll(db, sql: "SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'")
@@ -150,11 +155,93 @@ public enum LampPersonalFile {
                 guard let columns = known[table], try db.columns(in: table).allSatisfy({ columns.contains($0.name) })
                 else { return false }
             }
-            guard tables.contains("module_format") else { return true }
-            return try String.fetchAll(db, sql: "SELECT format_version FROM module_format")
-                .allSatisfy { $0 == LampModuleCompiler.formatVersion }
+            if tables.contains("module_format") {
+                guard try String.fetchAll(db, sql: "SELECT format_version FROM module_format")
+                    .allSatisfy({ $0 == LampModuleCompiler.formatVersion }) else { return false }
+            }
+            for table in ["note_entries", "devotional_entries"] where tables.contains(table) {
+                let rows = try Row.fetchCursor(db, sql: "SELECT * FROM \(table)")
+                while let row = try rows.next() {
+                    guard table == "note_entries" ? noteIsKeptWhole(row) : writingIsKeptWhole(row) else { return false }
+                }
+            }
+            return true
         }
     }
+
+    private static func text(_ row: Row, _ column: String) -> String? {
+        row.hasColumn(column) ? String.fromDatabaseValue(row[column]) : nil
+    }
+
+    private static func isDated(_ row: Row) -> Bool {
+        row.hasColumn("last_modified") && Int64.fromDatabaseValue(row["last_modified"]).map { $0 > 0 } == true
+    }
+
+    private static func noteIsKeptWhole(_ row: Row) -> Bool {
+        let references = text(row, row.hasColumn("verse_refs_json") ? "verse_refs_json" : "verse_refs")
+        return isDated(row) && text(row, "content") != nil
+            && saysTheSame(references, as: LampLibrary.noteReferences(fromJSON: references))
+            && footnotesAreKept(text(row, "footnotes_json"))
+    }
+
+    private static func footnotesAreKept(_ json: String?) -> Bool {
+        guard let all = words(json) else { return false }
+        // One with nothing written in it is dropped, and was nothing.
+        let written = (all as? [Any])?.filter { entry in
+            (entry as? [String: Any]).map { !Set($0.keys).isSubset(of: ["id", "type", "kind"]) } ?? true
+        } ?? all
+        let kept = LampLibrary.verseFootnotes(from: json).map { footnote in
+            ["id": footnote.id, "content": footnote.content].merging(footnote.kind.map { ["type": $0] } ?? [:]) { _, new in new }
+        }
+        return same(words(written), words(kept))
+    }
+
+    private static func writingIsKeptWhole(_ row: Row) -> Bool {
+        guard isDated(row), let id = text(row, "id"), let title = text(row, "title"), let content = text(row, "content_json")
+        else { return false }
+        let summary = text(row, "summary_json"), footnotes = text(row, "footnotes_json")
+        let scriptures = text(row, "key_scriptures_json")
+        let writing = LampPersonalWritingFile.writing(from: .init(
+            id: id, moduleID: "", title: title, keyScripturesJSON: scriptures, summaryJSON: summary, contentJSON: content,
+            footnotesJSON: footnotes, created: 0
+        ))
+        return saysTheSame(summary, as: writing.summary) && saysTheSame(footnotes, as: writing.footnotes)
+            && saysTheSame(scriptures, as: LampPersonalWritingFile.scriptureValues(writing.keyScriptures))
+    }
+
+    /// Whether what was read from a JSON column says all the column does.
+    /// Space around a text, and a part left empty, say nothing.
+    private static func saysTheSame(_ json: String?, as read: Any?) -> Bool {
+        words(json).map { same($0, words(read ?? NSNull())) } ?? false
+    }
+
+    /// A JSON column's value without the parts that say nothing: an empty
+    /// array where none does. Nil for a text that isn't JSON.
+    private static func words(_ json: String?) -> Any? {
+        guard let json, !json.allSatisfy(\.isWhitespace) else { return [Any]() }
+        return (try? JSONSerialization.jsonObject(with: Data(json.utf8), options: [.fragmentsAllowed])).map(words(_:))
+    }
+
+    private static func words(_ value: Any) -> Any {
+        func said(_ value: Any) -> Any? {
+            switch value {
+            case is NSNull: return nil
+            case let text as String:
+                let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
+                return text.isEmpty ? nil : text
+            case let values as [Any]:
+                let values = values.compactMap(said)
+                return values.isEmpty ? nil : values
+            case let object as [String: Any]:
+                let object = object.compactMapValues(said)
+                return object.isEmpty ? nil : object
+            default: return value
+            }
+        }
+        return said(value) ?? [Any]()
+    }
+
+    private static func same(_ one: Any, _ other: Any) -> Bool { NSArray(object: one).isEqual(to: [other]) }
 
     /// What a file's `search_text` holds, derived from the row rather than
     /// taken from whoever sent it.

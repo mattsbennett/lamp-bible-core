@@ -454,7 +454,9 @@ extension LampSyncFilePlan {
     /// takes the revision this client recorded, or "present" for one it has
     /// no record of. On a folder, then, a probe sees files dropped in and
     /// taken away, but not one replaced in place, which waits for the next
-    /// pass.
+    /// pass. It also sees a file iCloud keeps other copies of, where a pass
+    /// can settle them (`LampSyncFileCopies`): as "versions", which is no
+    /// revision, and so is work until they are gone.
     public static func listing(
         in store: any LampSyncRemoteStore,
         recorded: [String: String]
@@ -464,7 +466,8 @@ extension LampSyncFilePlan {
             for item in try await store.list(directory: directory + "/") ?? [] where !item.isDirectory {
                 let path = "\(directory)/\(item.name)"
                 guard LampSyncFolderLayout.kind(of: path)?.isListed == true else { continue }
-                listing[path] = item.revision ?? recorded[path] ?? "present"
+                listing[path] = item.hasVersions && LampSyncFileCopies.mayBeSettled(path)
+                    ? "versions" : item.revision ?? recorded[path] ?? "present"
             }
         }
         return listing

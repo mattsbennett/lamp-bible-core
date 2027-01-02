@@ -739,11 +739,12 @@ struct LampSyncNamedCopyWaitTests {
         var records = LampSyncFileRecords()
         records.recordUpload(Self.notes, in: "s", digest: "d", revision: nil)
         let before = try JSONEncoder().encode(records)
-        #expect(!String(decoding: before, as: UTF8.self).contains("namedCopies"))
+        #expect(!String(decoding: before, as: UTF8.self).contains("namedCopies") && !String(decoding: before, as: UTF8.self).contains("copiesHad"))
         #expect(try JSONDecoder().decode(LampSyncFileRecords.self, from: before) == records)
         records.sources["s"]?.namedCopies = [
             Self.notes: .init(revision: Self.revision("b"), since: 5, overdueSince: 6), "Notes/had.lamp": .init(revision: "\"c\"", since: nil)
         ]
+        records.sources["s"]?.copiesHad = [Self.notes: [Self.revision("a")]]
         let after = try JSONEncoder().encode(records)
         #expect(try JSONDecoder().decode(LampSyncFileRecords.self, from: after) == records)
         #expect(records.formatVersion == 1)

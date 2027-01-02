@@ -370,13 +370,7 @@ public enum LampPersonalWritingFile {
     private static func row(
         for writing: LampDevotional, moduleID: String, normalized: (content: String, mediaJSON: String?)
     ) throws -> Row {
-        let scriptureValues = writing.keyScriptures.map { scripture -> [String: Any] in
-            var value: [String: Any] = ["sv": scripture.startReference]
-            if let endReference = scripture.endReference { value["ev"] = endReference }
-            if let text = scripture.text { value["label"] = text }
-            return value
-        }
-        return Row(
+        Row(
             id: writing.id,
             moduleID: moduleID,
             title: writing.title,
@@ -388,7 +382,7 @@ public enum LampPersonalWritingFile {
             seriesID: writing.seriesName,
             seriesName: writing.seriesName,
             seriesOrder: writing.seriesOrder,
-            keyScripturesJSON: try LampPersonalFile.jsonFragment(scriptureValues),
+            keyScripturesJSON: try LampPersonalFile.jsonFragment(scriptureValues(writing.keyScriptures)),
             summaryJSON: try LampPersonalFile.jsonFragment(writing.summary),
             contentJSON: normalized.content,
             footnotesJSON: try LampPersonalFile.jsonFragment(writing.footnotes),
@@ -400,6 +394,15 @@ public enum LampPersonalWritingFile {
             isReadOnly: 0,
             mediaJSON: normalized.mediaJSON
         )
+    }
+
+    static func scriptureValues(_ scriptures: [LampScriptureLink]) -> [[String: Any]] {
+        scriptures.map { scripture in
+            var value: [String: Any] = ["sv": scripture.startReference]
+            if let endReference = scripture.endReference { value["ev"] = endReference }
+            if let text = scripture.text { value["label"] = text }
+            return value
+        }
     }
 
     /// A row of the file as a writing: the inverse of `row(for:)`, and how

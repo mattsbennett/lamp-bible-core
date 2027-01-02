@@ -68,11 +68,13 @@ public struct LampSyncFileRecords: Codable, Equatable, Sendable {
         /// Whether this is a record of having taken or sent the copy a folder
         /// has at `revision`. A digest is enough, as a folder's revisions are.
         func has(_ revision: String) -> Bool {
-            LampSyncConditionalWrite.namesSameRevision(installedRevision, revision)
-                || LampSyncConditionalWrite.namesSameRevision(pendingRevision, revision)
-                || ([uploadedDigest].compactMap(\.self) + (unanswered ?? [])).contains {
-                    LampSyncConditionalWrite.namesSameRevision(LampSyncDirectoryStore.revision(forDigest: $0), revision)
-                }
+            revisions.contains { LampSyncConditionalWrite.namesSameRevision($0, revision) }
+        }
+
+        /// The copies this says were taken or sent.
+        var revisions: [String] {
+            [installedRevision, pendingRevision].compactMap(\.self)
+                + ([uploadedDigest].compactMap(\.self) + (unanswered ?? [])).map(LampSyncDirectoryStore.revision(forDigest:))
         }
 
         /// What another copy stated says nothing of this one.
@@ -121,6 +123,17 @@ public struct LampSyncFileRecords: Codable, Equatable, Sendable {
         /// (`NamedCopy`). Absent for none, and dropped by an older Lamp, after
         /// which a wait starts again.
         package var namedCopies: [String: NamedCopy]?
+        /// The copies this device has taken or sent of a file, and its record
+        /// may no longer say. `namedCopies` can't tell, as a wait also runs
+        /// out. Kept until the record has the copy the manifest names, whatever
+        /// that names meanwhile: with two lists joined, it can be an older one
+        /// again. Absent for none, and dropped by an older Lamp.
+        package var copiesHad: [String: [String]]?
+
+        /// Whether the copy of the file at `revision` was one of them.
+        package func had(_ revision: String, at path: String) -> Bool {
+            copiesHad?[path]?.contains { LampSyncConditionalWrite.namesSameRevision($0, revision) } == true
+        }
 
         public init() {}
 
@@ -173,7 +186,6 @@ public struct LampSyncFileRecords: Codable, Equatable, Sendable {
         /// When, with the wait's day gone, something was first to be sent over
         /// an older copy all the same. It is held a little longer from then.
         package var overdueSince: Int64?
-
         package init(revision: String, since: Int64?, overdueSince: Int64? = nil) {
             (self.revision, self.since, self.overdueSince) = (revision, since, overdueSince)
         }
