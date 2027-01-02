@@ -113,6 +113,7 @@ struct SyncModelConformanceTests {
         "filePlanAction", "recordIsShared", "confirmNamed", "fetchModulePicture", "installedModuleSavedAt", "prefersLocalInstall", "deleteTarget", "deckFileAction", "deckConflict", "deckSave", "listedRevision", "ownWriteIsUnnamed", "fetchedAgain", "recordsAdeletion",
         "reviewWording", "reviewRouting", "reviewFate",
         "deletionNotCarriedOut", "settingsUpdate", "bundlePathHolds", "directoryWrite", "directoryResolve",
+        "settleStep", "settleTakes", "isTheDeletedCopy", "besideMayBeTheNamed", "settleReplaces",
         "directoryDelete", "emptyBundlePath", "versionMerges", "settingsWrite", "copiesStep", "copyMerge", "versionMerge",
         "preferenceStamp", "bundleRead", "earlierLibrary", "mayClaim", "archiveKeeper", "entryFate",
         "macMigrationStep", "writeOutcome", "passTrace",
@@ -3066,6 +3067,41 @@ struct SyncModelConformanceTests {
                 placeholderVisible: f[2] == "true", withdrawn: f[3] == "true"
             )
             return "\(outcome)" == f.last
+        }
+    }
+
+    @Test func otherCopiesOfAFile() throws {
+        func revision(_ n: String) -> String {
+            LampSyncDirectoryStore.revision(forDigest: String(repeating: n, count: 64))
+        }
+        func optional(_ field: String) -> String? { field == "-" ? nil : revision(field) }
+        try conform("settleStep") { f in
+            let step = LampSyncFileCopies.step(
+                tookInEverything: f[0] == "true", holdsMore: f[1] == "true", answered: f[2] == "true"
+            )
+            return "\(step)" == f[3]
+        }
+        try conform("settleTakes") { f in
+            LampSyncFileCopies.takes(
+                revision(f[0]), current: revision(f[1]), deleted: optional(f[2]), named: optional(f[3])
+            ) == (f[4] == "true")
+        }
+        try conform("isTheDeletedCopy") { f in
+            LampSyncFileCopies.isTheDeleted(revision(f[0]), deleted: optional(f[1]), named: optional(f[2])) == (f[3] == "true")
+        }
+        // A server's revision isn't a digest, and no folder could show it.
+        try conform("besideMayBeTheNamed") { f in
+            let isDigest = f[2] == "true"
+            return LampSyncFileCopies.mayBeTheNamed(
+                listed: isDigest ? optional(f[0]) : f[0] == "-" ? nil : quoted(f[0]),
+                named: isDigest ? revision(f[1]) : quoted(f[1]), isHeldHere: f[3] == "true"
+            ) == (f[4] == "true")
+        }
+        try conform("settleReplaces") { f in
+            let read = f[2] == "-" ? [] : f[2].split(separator: "+").map { revision(String($0)) }
+            return LampSyncFileCopies.replaces(
+                named: optional(f[0]), current: optional(f[1]), read: Set(read), had: f[3] == "true"
+            ) == optional(f[4])
         }
     }
 

@@ -7975,6 +7975,25 @@ theorem aWaitingPassLeavesTheNameAlone (e : ManifestEntry) (named folder sent no
 theorem sendingOverALateCopyTakesItsName :
     (recordWrite ⟨some 10, some 2, none, none⟩ (some 3) (some 1) 20).revision = some 3 := by decide
 
+-- What is also kept: whether the copy named was ever here. A wait that ran out
+-- keeps none either, so that alone doesn't say it was.
+def namedCopyWasHere (kept : Option (Nat × Bool)) (named : Nat) (had : Bool) : Bool :=
+  had || match kept with | some (revision, wasHere) => revision == named && wasHere | none => false
+
+theorem aCopyHadStaysHad (named : Nat) (had : Bool) : namedCopyWasHere (some (named, true)) named had = true := by
+  simp [namedCopyWasHere]
+
+-- However many passes a device makes, and however its wait ends, it never says
+-- it had a copy it didn't.
+theorem aWaitThatRanOutIsNotACopyHad (named passes : Nat) :
+    (List.replicate passes false).foldl (fun was had => namedCopyWasHere (some (named, was)) named had) false = false := by
+  induction passes with
+  | zero => rfl
+  | succ n ih => simpa [List.replicate_succ, namedCopyWasHere] using ih
+
+theorem anotherNameIsAnotherCopy (kept named : Nat) (other : kept ≠ named) :
+    namedCopyWasHere (some (kept, true)) named false = false := by simp [namedCopyWasHere, other]
+
 /-! ### The next pass
 
 A pass can end with work it took up and didn't carry, and nothing may show it
@@ -8160,6 +8179,565 @@ theorem aDeleteNeverRemovesAnotherCopy (r v : Nat) (placeholder unresolved : Boo
   · split
     · simp
     · simp [h]
+
+/-! ### A content file with other copies
+
+Two devices can write one file at once. iCloud keeps one at its path and the
+other as a version of it, or in a new folder renames one to sit beside it. For
+notes, writing and the editable modules of either, a pass takes in each other
+copy as the download it would have been, and the copy at the path last
+(`LampSyncFileCopies`). It then writes only what that copy lacks.
+
+Resolving a version throws it away, so that waits until every copy went in.
+What a later save or a deletion answered went in. So did words set aside here
+for the person to choose between. -/
+
+inductive SettleStep where
+  | send | resolve | leave
+  deriving DecidableEq, Repr
+
+-- Of each copy read: whether all of it went in, and after it, whether the
+-- library holds more than it has, or says it answers for everything here. With
+-- neither, something changed here meanwhile, or couldn't be told.
+def settleStep (tookInEverything holdsMore answered : Bool) : SettleStep :=
+  if !tookInEverything then .leave
+  else if holdsMore then .send
+  else if answered then .resolve
+  else .leave
+
+theorem aSettleThatLacksNothingWritesNothing (tookInEverything answered : Bool) :
+    settleStep tookInEverything false answered ≠ .send := by
+  cases tookInEverything <;> cases answered <;> decide
+
+theorem whatACopyLacksIsNeverResolvedAway (tookInEverything answered : Bool) :
+    settleStep tookInEverything true answered ≠ .resolve := by
+  cases tookInEverything <;> cases answered <;> decide
+
+-- The copy a deletion of this file was of, which would bring back what was
+-- deleted. Not where it is the one named as the member, written again with the
+-- same bytes since.
+def isTheDeletedCopy (revision : Nat) (deleted named : Option Nat) : Bool :=
+  deleted == some revision && named != some revision
+
+-- Whether a version is taken in before it is resolved. Not one the copy at the
+-- path repeats, nor the deleted copy.
+def settleTakes (version current : Nat) (deleted named : Option Nat) : Bool :=
+  version != current && !isTheDeletedCopy version deleted named
+
+theorem theNamedCopyIsAlwaysTakenIn (version current : Nat) (deleted : Option Nat) (other : version ≠ current) :
+    settleTakes version current deleted (some version) = true := by
+  simp [settleTakes, isTheDeletedCopy, other]
+
+-- A copy read: its revision, and what was said of it where it was taken in.
+structure CopyRead where
+  revision : Nat
+  tookInEverything : Bool
+  holdsMore : Bool
+  answered : Bool
+
+def CopyRead.step (c : CopyRead) : SettleStep := settleStep c.tookInEverything c.holdsMore c.answered
+
+-- The whole settle. Any copy that leaves it stops it, and the last one, at the
+-- path, says what is done. Where that is the deleted copy it isn't taken in
+-- either. It is only written over, if there is another copy to put there.
+def settle (versions : List CopyRead) (current : CopyRead) (deleted named : Option Nat) : SettleStep :=
+  if versions.all fun v => !settleTakes v.revision current.revision deleted named || v.step != .leave then
+    if isTheDeletedCopy current.revision deleted named then
+      if versions.any fun v => settleTakes v.revision current.revision deleted named then .send else .leave
+    else current.step
+  else .leave
+
+theorem whatIsNotLeftWasTakenIn (c : CopyRead) (h : c.step ≠ .leave) : c.tookInEverything = true := by
+  unfold CopyRead.step settleStep at h
+  cases took : c.tookInEverything <;> simp_all
+
+-- Written or not, a settle throws away no copy but one taken in whole, one the
+-- copy at the path repeats, or the deleted copy where no member is named at it.
+theorem nothingIsResolvedUnlessTakenIn (versions : List CopyRead) (current : CopyRead) (deleted named : Option Nat)
+    (goesOn : settle versions current deleted named ≠ .leave) :
+    (current.tookInEverything = true ∨ isTheDeletedCopy current.revision deleted named = true)
+      ∧ ∀ v ∈ versions, v.tookInEverything = true ∨ v.revision = current.revision
+        ∨ (deleted = some v.revision ∧ named ≠ some v.revision) := by
+  unfold settle at goesOn
+  split at goesOn
+  · next every =>
+    refine ⟨?_, fun v hv => ?_⟩
+    · cases gone : isTheDeletedCopy current.revision deleted named with
+      | true => exact Or.inr rfl
+      | false => exact Or.inl (whatIsNotLeftWasTakenIn _ (by simpa [gone] using goesOn))
+    have h := List.all_eq_true.mp every v hv
+    cases takes : settleTakes v.revision current.revision deleted named with
+    | true => exact Or.inl (whatIsNotLeftWasTakenIn v (by simpa [takes] using h))
+    | false =>
+      refine Or.inr ?_
+      by_cases same : v.revision = current.revision
+      · exact Or.inl same
+      · exact Or.inr (by simpa [settleTakes, isTheDeletedCopy, same] using takes)
+  · exact absurd rfl goesOn
+
+-- So the deleted copy never stays as the file.
+theorem theDeletedCopyIsNeverTheAnswer (versions : List CopyRead) (current : CopyRead) (deleted named : Option Nat)
+    (gone : isTheDeletedCopy current.revision deleted named = true) :
+    settle versions current deleted named ≠ .resolve := by
+  simp only [settle, gone, ite_true]
+  split
+  · split <;> simp
+  · simp
+
+-- Whether a file in the member's folder can hold the bytes the manifest names
+-- for it. Its name proves nothing. `listed` is the revision in hand for it
+-- without a read, and the bytes read have to have it too. One held here under
+-- its own name is a file of its own.
+def besideMayBeTheNamed (listed : Option Nat) (named : Nat) (namesADigest heldHere : Bool) : Bool :=
+  !heldHere && namesADigest && listed == some named
+
+theorem otherBytesAreNeverTheNamed (listed : Option Nat) (named : Nat) (namesADigest heldHere : Bool)
+    (other : listed ≠ some named) : besideMayBeTheNamed listed named namesADigest heldHere = false := by
+  simp [besideMayBeTheNamed, other]
+
+theorem aFileOfItsOwnIsNeverACopy (listed : Option Nat) (named : Nat) (namesADigest : Bool) :
+    besideMayBeTheNamed listed named namesADigest true = false := by simp [besideMayBeTheNamed]
+
+-- What the result takes the place of in the manifest: the copy named, where it
+-- was read or this device `had` it before, or else the copy at the path. Either
+-- way the library holds what the named copy had, and the result has all the
+-- library holds (`theNamePassesToACopyWithAllItHad`).
+def settleReplaces (named current : Option Nat) (read : List Nat) (had : Bool) : Option Nat :=
+  match named with
+  | some n => if had || read.contains n then some n else current
+  | none => current
+
+-- So however fast the clock that named it, the result is the later one.
+theorem aSettledFileTakesTheNameItKnows (e : ManifestEntry) (n p sent time : Nat) (current : Option Nat)
+    (read : List Nat) (had : Bool) (names : e.revision = some n) (since : e.presentSince = some p)
+    (known : had = true ∨ n ∈ read) :
+    (recordWrite e (some sent) (settleReplaces e.revision current read had) time).revision = some sent
+      ∧ ∃ q, (recordWrite e (some sent) (settleReplaces e.revision current read had) time).presentSince = some q
+        ∧ p < q := by
+  have replaces : settleReplaces e.revision current read had = e.revision := by
+    rcases known with h | h <;> simp [settleReplaces, names, h]
+  rw [replaces]
+  exact ⟨by simp [recordWrite], successorWriteIsStampedLater e (some sent) time p since⟩
+
+-- One this device never had keeps its name against a settle with an earlier
+-- clock.
+theorem aNameNotKnownIsNotTaken (e : ManifestEntry) (n p sent time c : Nat) (read : List Nat)
+    (names : e.revision = some n) (since : e.presentSince = some p) (unread : n ∉ read) (other : c ≠ n)
+    (earlier : time < p) :
+    recordWrite e (some sent) (settleReplaces e.revision (some c) read false) time = e := by
+  obtain ⟨present, revision, deletedAt, deletedRevision⟩ := e
+  subst names since
+  have stays : laterStamp (some p, some n) (some time, some sent) = (some p, some n) := by
+    have : ¬ stampLE (some p, some n) (some time, some sent) := by simp [stampLE, optKey]; omega
+    simp [laterStamp, this]
+  simp [settleReplaces, unread, recordWrite, Ne.symm other, ManifestEntry.written, ManifestEntry.deleted,
+    ManifestEntry.withStamps, stays]
+
+/-! A settle that sends writes over the path, then the bundle names the result,
+and only then are the versions resolved. One with nothing to send leaves out the
+first. A pass can be stopped after any of these, and is whenever the bundle has
+other copies of its own by then. What was sent can have gone over the very copy
+the manifest names, which is then nowhere. -/
+
+structure CopiesLeft where
+  path : Nat
+  versions : List Nat
+  beside : List Nat
+  entry : ManifestEntry
+
+def CopiesLeft.read (f : CopiesLeft) : List Nat := f.path :: f.versions ++ f.beside
+
+def nameIsAtThePath (f : CopiesLeft) : Bool := entryIsMember f.entry && f.entry.revision == some f.path
+
+-- Whether a device settles it and can name the result: a member with other
+-- copies, whose named copy it reads now or `had` before.
+def canBeSettled (f : CopiesLeft) (had : Bool) : Bool :=
+  entryIsMember f.entry && match f.entry.revision with
+    | some n => (!f.versions.isEmpty || f.beside.contains n) && (had || f.read.contains n)
+    | none => false
+
+-- With nothing sent, it is the copy at the path that is named, if it is still
+-- there. One that moved is left for the next pass.
+def nameSettled (f : CopiesLeft) (had : Bool) (sent : Option Nat) (time : Nat) : ManifestEntry :=
+  let replaced := settleReplaces f.entry.revision (some f.path) f.read had
+  match sent, replaced with
+  | some r, _ => recordWrite f.entry (some r) replaced time
+  | none, some r => if r = f.path then f.entry else nameOwnWrite f.entry f.path r time
+  | none, none => f.entry
+
+def afterSend (f : CopiesLeft) (sent : Option Nat) : CopiesLeft := { f with path := sent.getD f.path }
+def afterNaming (f : CopiesLeft) (had : Bool) (sent : Option Nat) (time : Nat) : CopiesLeft :=
+  { afterSend f sent with entry := nameSettled f had sent time }
+def afterResolve (f : CopiesLeft) (had : Bool) (sent : Option Nat) (time : Nat) : CopiesLeft :=
+  { afterNaming f had sent time with versions := [] }
+
+theorem recordWriteOverTheNamedStaysMember (e : ManifestEntry) (rev : Option Nat) (time : Nat)
+    (member : entryIsMember e = true) : entryIsMember (recordWrite e rev e.revision time) = true := by
+  obtain ⟨present, revision, deletedAt, deletedRevision⟩ := e
+  cases present <;> cases deletedAt <;> simp_all [entryIsMember, recordWrite] <;> omega
+
+theorem aSettleNamesWhatIsAtThePath (f : CopiesLeft) (had : Bool) (sent : Option Nat) (time : Nat)
+    (can : canBeSettled f had = true) :
+    nameIsAtThePath (afterNaming f had sent time) = true ∧ nameIsAtThePath (afterResolve f had sent time) = true := by
+  suffices h : entryIsMember (nameSettled f had sent time) = true
+      ∧ (nameSettled f had sent time).revision = some (sent.getD f.path) by
+    simp [nameIsAtThePath, afterNaming, afterResolve, afterSend, h.1, h.2]
+  simp only [canBeSettled, Bool.and_eq_true] at can
+  obtain ⟨member, found⟩ := can
+  cases names : f.entry.revision with
+  | none => simp [names] at found
+  | some n =>
+    have replaced : settleReplaces f.entry.revision (some f.path) f.read had = some n := by
+      simp only [names, Bool.and_eq_true] at found
+      simp only [settleReplaces, names, found.2, ite_true]
+    have stays := fun rev => recordWriteOverTheNamedStaysMember f.entry rev time member
+    rw [names] at stays
+    unfold nameSettled
+    rw [replaced]
+    cases sent with
+    | some r => exact ⟨stays _, by simp [recordWrite, names]⟩
+    | none =>
+      by_cases same : n = f.path
+      · simp [same, member, ← names.trans (congrArg some same)]
+      · simpa [same, nameOwnWrite, member, names] using And.intro (stays (some f.path)) (by simp [recordWrite, names])
+
+-- Stopped after the send, it is left to any device that had the copy named. The
+-- one that stopped did, as it read it or had it before, and so did the one that
+-- wrote it. Stopped later, the name is at the path.
+theorem aStoppedSettleIsNeverStranded (f : CopiesLeft) (had : Bool) (sent : Option Nat) (time : Nat)
+    (can : canBeSettled f had = true) :
+    canBeSettled (afterSend f sent) true = true ∧ nameIsAtThePath (afterNaming f had sent time) = true
+      ∧ nameIsAtThePath (afterResolve f had sent time) = true := by
+  refine ⟨?_, aSettleNamesWhatIsAtThePath f had sent time can⟩
+  simp only [canBeSettled, Bool.and_eq_true] at can ⊢
+  refine ⟨can.1, ?_⟩
+  have found := can.2
+  cases names : f.entry.revision with
+  | none => simp [names] at found
+  | some n =>
+    simp only [names, Bool.and_eq_true] at found
+    simp only [afterSend, names, Bool.true_or, Bool.and_true]
+    exact found.1
+
+-- So however often passes stop after a send, and whoever made them, one such
+-- device settles the file alone.
+def afterStoppedSends (f : CopiesLeft) (sends : List (Option Nat)) : CopiesLeft := sends.foldl afterSend f
+
+theorem aDeviceThatHadTheNamedCopySettlesAlone (f : CopiesLeft) (had : Bool) (sends : List (Option Nat))
+    (sent : Option Nat) (time : Nat) (can : canBeSettled f had = true) :
+    let done := afterResolve (afterStoppedSends f sends) true sent time
+    nameIsAtThePath done = true ∧ done.versions = [] := by
+  have still : ∀ f had, canBeSettled f had = true → canBeSettled (afterStoppedSends f sends) true = true := by
+    induction sends with
+    | nil =>
+      intro f had can
+      have := (aStoppedSettleIsNeverStranded f had none time can).1
+      simpa [afterSend, afterStoppedSends] using this
+    | cons s rest ih =>
+      intro f had can
+      exact ih (afterSend f s) true (aStoppedSettleIsNeverStranded f had s time can).1
+  exact ⟨(aSettleNamesWhatIsAtThePath _ true sent time (still f had can)).2, rfl⟩
+
+-- And then every device with another copy fetches the file.
+theorem theOthersThenFollow (done : CopiesLeft) (old : Nat) (saved stored : Option Nat)
+    (named : nameIsAtThePath done = true) (other : old ≠ done.path) :
+    (changeAction .listed (some ⟨false, some old, saved⟩)
+      (listedRevision none done.entry.revision stored).1).download = true := by
+  simp only [nameIsAtThePath, Bool.and_eq_true, beq_iff_eq] at named
+  have differs : (some old != some done.path) = true := by simpa using other
+  rw [named.2]
+  simp [changeAction, listedRevision, differs]
+
+-- A union at the path, another as its version, and a name that is nowhere: no
+-- device can name the result but one that had the copy named.
+theorem aNameThatIsNowhereWaitsForADeviceThatHadIt :
+    let f : CopiesLeft := ⟨3, [4], [], ⟨some 10, some 2, none, none⟩⟩
+    canBeSettled f false = false ∧ canBeSettled f true = true := by decide
+
+-- Resolved with the send, no copies are left to settle and the name is nowhere,
+-- so not even such a device can.
+theorem resolvingWithTheSendStrandsTheName :
+    let f : CopiesLeft := ⟨1, [2], [], ⟨some 10, some 2, none, none⟩⟩
+    let stopped := { afterSend f (some 3) with versions := [] }
+    canBeSettled f false = true ∧ nameIsAtThePath stopped = false ∧ canBeSettled stopped true = false := by decide
+
+/-! Devices that settle one file at once. Content is, per item, a version, and
+the later stays, as where whole passes interleave. In a round every device
+takes in all the copies, and then writes or doesn't. Of the files written iCloud
+puts one at the path, whichever it likes, and keeps those with other bytes as
+versions. Devices encode the same content in bytes of their own, so a file is
+its content and who wrote it.
+
+`says` is how a device tells that it holds more than the copy at the path has.
+Here every copy goes in whole, and every device sees the same ones. -/
+
+namespace Settling
+
+open Interleaving (Content join Covers)
+
+structure Copy where
+  content : Content
+  writer : Nat
+
+structure State where
+  current : Copy
+  others : List Copy
+  library : Nat → Content
+
+def State.copies (s : State) : List Copy := s.current :: s.others
+
+def union (contents : List Content) : Content := contents.foldr join fun _ => 0
+
+def takenIn (s : State) (device : Nat) : Content := union (s.library device :: s.copies.map (·.content))
+
+abbrev Says := Nat → Copy → Content → Bool
+
+def writes (says : Says) (devices : List Nat) (s : State) : List Copy :=
+  (devices.filter fun d =>
+    settleStep true (says d s.current (takenIn s d)) (!says d s.current (takenIn s d)) == .send).map
+    fun d => ⟨takenIn s d, d⟩
+
+structure Round (says : Says) (devices : List Nat) (s after : State) : Prop where
+  libraries : ∀ d ∈ devices, after.library d = takenIn s d
+  quiet : writes says devices s = [] → after.current = s.current ∧ after.others = []
+  lands : writes says devices s ≠ [] → ∀ c, c ∈ after.copies ↔ c ∈ writes says devices s
+
+theorem aRoundCanAlwaysBeMade (says : Says) (devices : List Nat) (s : State) : ∃ after, Round says devices s after := by
+  cases h : writes says devices s with
+  | nil => exact ⟨⟨s.current, [], takenIn s⟩, fun _ _ => rfl, fun _ => ⟨rfl, rfl⟩, fun n => absurd h n⟩
+  | cons c rest =>
+    exact ⟨⟨c, rest, takenIn s⟩, fun _ _ => rfl, fun n => by simp [h] at n, fun _ x => by simp [State.copies, h]⟩
+
+-- By value, as an install answers: it holds more exactly where the copy
+-- doesn't cover it.
+def Truthful (says : Says) : Prop := ∀ d copy content, says d copy content = false ↔ Covers copy.content content
+
+theorem covers_antisymm (a b : Content) (ab : Covers a b) (ba : Covers b a) : a = b :=
+  funext fun i => Nat.le_antisymm (ba i) (ab i)
+
+theorem union_covers (contents : List Content) (c : Content) (h : c ∈ contents) : Covers (union contents) c := by
+  induction contents with
+  | nil => cases h
+  | cons a rest ih =>
+    rcases List.mem_cons.mp h with rfl | h
+    · exact Interleaving.join_covers_left _ _
+    · exact Interleaving.covers_trans _ _ _ (Interleaving.join_covers_right _ _) (ih h)
+
+theorem union_least (contents : List Content) (big : Content) (h : ∀ c ∈ contents, Covers big c) :
+    Covers big (union contents) := by
+  induction contents with
+  | nil => exact fun _ => Nat.zero_le _
+  | cons a rest ih =>
+    intro i
+    have one := h a (List.mem_cons_self ..) i
+    have others := ih (fun c hc => h c (List.mem_cons_of_mem _ hc)) i
+    exact Nat.max_le.mpr ⟨one, others⟩
+
+theorem takenIn_covers_library (s : State) (d : Nat) : Covers (takenIn s d) (s.library d) :=
+  union_covers _ _ (List.mem_cons_self ..)
+
+theorem takenIn_covers_copy (s : State) (d : Nat) (c : Copy) (h : c ∈ s.copies) : Covers (takenIn s d) c.content :=
+  union_covers _ _ (List.mem_cons_of_mem _ (List.mem_map_of_mem h))
+
+theorem takenIn_least (s : State) (d : Nat) (big : Content) (library : Covers big (s.library d))
+    (copies : ∀ c ∈ s.copies, Covers big c.content) : Covers big (takenIn s d) := by
+  refine union_least _ _ fun c hc => ?_
+  rcases List.mem_cons.mp hc with rfl | hc
+  · exact library
+  · obtain ⟨copy, hm, rfl⟩ := List.mem_map.mp hc
+    exact copies copy hm
+
+theorem mem_writes (says : Says) (devices : List Nat) (s : State) (c : Copy) :
+    c ∈ writes says devices s ↔ ∃ d ∈ devices, says d s.current (takenIn s d) = true ∧ c = ⟨takenIn s d, d⟩ := by
+  simp only [writes, List.mem_map, List.mem_filter]
+  constructor
+  · rintro ⟨d, ⟨hd, hs⟩, rfl⟩
+    refine ⟨d, hd, ?_, rfl⟩
+    cases h : says d s.current (takenIn s d) <;> simp_all [settleStep]
+  · rintro ⟨d, hd, hs, rfl⟩
+    exact ⟨d, ⟨hd, by simp [settleStep, hs]⟩, rfl⟩
+
+-- A round throws nothing away: every copy there was is in each one left.
+theorem aRoundLosesNothing (says : Says) (truthful : Truthful says) (devices : List Nat) (s after : State)
+    (someone : devices ≠ []) (round : Round says devices s after) :
+    ∀ old ∈ s.copies, ∀ new ∈ after.copies, Covers new.content old.content := by
+  intro old hold new hnew
+  by_cases none : writes says devices s = []
+  · obtain ⟨d, hd⟩ := List.exists_mem_of_ne_nil _ someone
+    obtain ⟨same, alone⟩ := round.quiet none
+    have : new = s.current := by simpa [State.copies, same, alone] using hnew
+    subst this
+    have answered : says d s.current (takenIn s d) = false := by
+      cases h : says d s.current (takenIn s d)
+      · rfl
+      · have := (mem_writes says devices s _).mpr ⟨d, hd, h, rfl⟩
+        simp [none] at this
+    exact Interleaving.covers_trans _ _ _ ((truthful _ _ _).mp answered) (takenIn_covers_copy s d old hold)
+  · obtain ⟨d, _, _, rfl⟩ := (mem_writes says devices s new).mp ((round.lands none new).mp hnew)
+    exact takenIn_covers_copy s d old hold
+
+-- Why a device that had the named copy can give its name to the result: its
+-- library holds all that copy had, and the result has all the library holds,
+-- sent from here or answering for everything here.
+theorem theNamePassesToACopyWithAllItHad (named library result : Content) (had : Covers library named)
+    (answers : Covers result library) : Covers result named :=
+  Interleaving.covers_trans _ _ _ answers had
+
+-- Every device, and every copy, holds `all`.
+structure Settled (devices : List Nat) (s : State) (all : Content) : Prop where
+  copies : ∀ c ∈ s.copies, c.content = all
+  libraries : ∀ d ∈ devices, s.library d = all
+
+theorem settled_takenIn (devices : List Nat) (s : State) (all : Content) (h : Settled devices s all) (d : Nat)
+    (hd : d ∈ devices) : takenIn s d = all := by
+  refine covers_antisymm _ _ ?_ ?_
+  · exact h.libraries d hd ▸ takenIn_covers_library s d
+  · refine takenIn_least s d all (h.libraries d hd ▸ Interleaving.covers_refl _) fun c hc => ?_
+    exact h.copies c hc ▸ Interleaving.covers_refl _
+
+-- Then nobody writes, now or later, and no other copy is left.
+theorem aSettledFolderStaysQuiet (says : Says) (truthful : Truthful says) (devices : List Nat) (s : State)
+    (all : Content) (h : Settled devices s all) :
+    writes says devices s = [] ∧ ∀ after, Round says devices s after →
+      Settled devices after all ∧ after.current = s.current ∧ after.others = [] := by
+  have quiet : writes says devices s = [] := by
+    refine List.eq_nil_iff_forall_not_mem.mpr fun c hc => ?_
+    obtain ⟨d, hd, more, _⟩ := (mem_writes says devices s c).mp hc
+    have : says d s.current (takenIn s d) = false := (truthful _ _ _).mpr (by
+      rw [settled_takenIn devices s all h d hd, h.copies s.current (List.mem_cons_self ..)]
+      exact Interleaving.covers_refl _)
+    simp [this] at more
+  refine ⟨quiet, fun after round => ?_⟩
+  obtain ⟨same, alone⟩ := round.quiet quiet
+  refine ⟨⟨fun c hc => ?_, fun d hd => ?_⟩, same, alone⟩
+  · have : c = s.current := by simpa [State.copies, same, alone] using hc
+    exact this ▸ h.copies _ (List.mem_cons_self ..)
+  · rw [round.libraries d hd, settled_takenIn devices s all h d hd]
+
+-- All that any device or any copy held.
+def everything (devices : List Nat) (s : State) : Content :=
+  union (devices.map s.library ++ s.copies.map (·.content))
+
+theorem everything_covers_takenIn (devices : List Nat) (s : State) (d : Nat) (hd : d ∈ devices) :
+    Covers (everything devices s) (takenIn s d) :=
+  takenIn_least s d _ (union_covers _ _ (List.mem_append_left _ (List.mem_map_of_mem hd)))
+    fun _ hc => union_covers _ _ (List.mem_append_right _ (List.mem_map_of_mem (f := (·.content)) hc))
+
+-- Where each library already holds everything, a round leaves it settled.
+theorem oneMoreRoundSettles (says : Says) (truthful : Truthful says) (devices : List Nat) (someone : devices ≠ [])
+    (s after : State) (all : Content) (holds : ∀ d ∈ devices, takenIn s d = all) (round : Round says devices s after) :
+    Settled devices after all := by
+  refine ⟨fun c hc => ?_, fun d hd => by rw [round.libraries d hd, holds d hd]⟩
+  by_cases none : writes says devices s = []
+  · obtain ⟨d, hd⟩ := List.exists_mem_of_ne_nil _ someone
+    obtain ⟨same, alone⟩ := round.quiet none
+    have : c = s.current := by simpa [State.copies, same, alone] using hc
+    subst this
+    have answered : says d s.current (takenIn s d) = false := by
+      cases h : says d s.current (takenIn s d)
+      · rfl
+      · have := (mem_writes says devices s _).mpr ⟨d, hd, h, rfl⟩
+        simp [none] at this
+    have covers := (truthful _ _ _).mp answered
+    rw [holds d hd] at covers
+    exact covers_antisymm _ _ covers (holds d hd ▸ takenIn_covers_copy s d s.current (List.mem_cons_self ..))
+  · obtain ⟨d, hd, _, rfl⟩ := (mem_writes says devices s c).mp ((round.lands none c).mp hc)
+    exact holds d hd
+
+-- Saves made at once are each in a copy, so one round has them all, and the
+-- next writes nothing.
+theorem savesMadeAtOnceTakeOneRound (says : Says) (truthful : Truthful says) (devices : List Nat)
+    (someone : devices ≠ []) (s after : State) (sent : ∀ d ∈ devices, ∃ c ∈ s.copies, c.content = s.library d)
+    (round : Round says devices s after) :
+    Settled devices after (everything devices s) ∧ writes says devices after = [] := by
+  have settled := oneMoreRoundSettles says truthful devices someone s after (everything devices s) (fun d hd => by
+    refine covers_antisymm _ _ (union_least _ _ fun c hc => ?_) (everything_covers_takenIn devices s d hd)
+    rcases List.mem_append.mp hc with hc | hc
+    · obtain ⟨other, ho, rfl⟩ := List.mem_map.mp hc
+      obtain ⟨copy, hm, same⟩ := sent other ho
+      exact same ▸ takenIn_covers_copy s d copy hm
+    · obtain ⟨copy, hm, rfl⟩ := List.mem_map.mp hc
+      exact takenIn_covers_copy s d copy hm) round
+  exact ⟨settled, (aSettledFolderStaysQuiet says truthful devices after _ settled).1⟩
+
+-- With more in a library than any copy has, as an edit not yet sent, it takes
+-- a second. However many devices settle, and whichever file iCloud puts at the
+-- path, they all end with everything, and then stop writing.
+theorem settlingAtOnceEnds (says : Says) (truthful : Truthful says) (devices : List Nat) (someone : devices ≠ [])
+    (s one two : State) (first : Round says devices s one) (second : Round says devices one two) :
+    Settled devices two (everything devices s) ∧ writes says devices two = [] := by
+  have settled := oneMoreRoundSettles says truthful devices someone one two (everything devices s) (fun d hd => by
+    have mine : Covers (takenIn one d) (takenIn s d) := first.libraries d hd ▸ takenIn_covers_library one d
+    have theirs : ∀ e ∈ devices, Covers (takenIn one d) (takenIn s e) := by
+      intro e he
+      by_cases more : says e s.current (takenIn s e) = true
+      · have wrote := (mem_writes says devices s _).mpr ⟨e, he, more, rfl⟩
+        have landed := (first.lands (List.ne_nil_of_mem wrote) _).mpr wrote
+        exact takenIn_covers_copy one d _ landed
+      · have covers := (truthful _ _ _).mp (Bool.eq_false_iff.mpr more)
+        exact Interleaving.covers_trans _ _ _ mine (Interleaving.covers_trans _ _ _
+          (takenIn_covers_copy s d s.current (List.mem_cons_self ..)) covers)
+    refine covers_antisymm _ _ (union_least _ _ fun c hc => ?_)
+      (takenIn_least one d _ (first.libraries d hd ▸ everything_covers_takenIn devices s d hd) fun c hc => ?_)
+    · rcases List.mem_append.mp hc with hc | hc
+      · obtain ⟨e, he, rfl⟩ := List.mem_map.mp hc
+        exact Interleaving.covers_trans _ _ _ (theirs e he) (takenIn_covers_library s e)
+      · obtain ⟨copy, hm, rfl⟩ := List.mem_map.mp hc
+        exact Interleaving.covers_trans _ _ _ mine (takenIn_covers_copy s d copy hm)
+    · by_cases none : writes says devices s = []
+      · obtain ⟨same, alone⟩ := first.quiet none
+        have : c = s.current := by simpa [State.copies, same, alone] using hc
+        exact this ▸ union_covers _ _ (List.mem_append_right _
+          (List.mem_map_of_mem (f := fun c : Copy => c.content) (List.mem_cons_self ..)))
+      · obtain ⟨e, he, _, rfl⟩ := (mem_writes says devices s c).mp ((first.lands none c).mp hc)
+        exact everything_covers_takenIn devices s e he) second
+  exact ⟨settled, (aSettledFolderStaysQuiet says truthful devices two _ settled).1⟩
+
+theorem twoWritersLeaveAVersion (says : Says) (devices : List Nat) (s after : State) (d e : Nat) (apart : d ≠ e)
+    (hd : d ∈ devices) (he : e ∈ devices) (dWrites : says d s.current (takenIn s d) = true)
+    (eWrites : says e s.current (takenIn s e) = true) (round : Round says devices s after) : after.others ≠ [] := by
+  intro alone
+  have wroteD := (mem_writes says devices s _).mpr ⟨d, hd, dWrites, rfl⟩
+  have wroteE := (mem_writes says devices s _).mpr ⟨e, he, eWrites, rfl⟩
+  have lands := round.lands (List.ne_nil_of_mem wroteD)
+  have atD := (lands _).mpr wroteD
+  have atE := (lands _).mpr wroteE
+  simp only [State.copies, alone, List.mem_singleton] at atD atE
+  exact apart (congrArg Copy.writer (atD.trans atE.symm))
+
+-- Resolving by writing the file again, whatever it has: two devices leave each
+-- other a version every round, for ever.
+theorem resolvingByRewritingNeverEnds (s after : State) (round : Round (fun _ _ _ => true) [0, 1] s after) :
+    after.others ≠ [] :=
+  twoWritersLeaveAVersion _ _ s after 0 1 (by decide) (by decide) (by decide) rfl rfl round
+
+-- Writing wherever this device's file would have other bytes. Whoever wrote the
+-- copy at the path is quiet, and of three devices the other two never are. Two
+-- leave no version so, and don't show it (`ofTwoOnlyOneWrites`).
+def byBytes : Says := fun device copy _ => copy.writer != device
+
+theorem writingWhereBytesDifferNeverEnds (s after : State) (round : Round byBytes [0, 1, 2] s after) :
+    after.others ≠ [] := by
+  by_cases zero : s.current.writer = 0
+  · exact twoWritersLeaveAVersion _ _ s after 1 2 (by decide) (by decide) (by decide)
+      (by simp [byBytes, zero]) (by simp [byBytes, zero]) round
+  · by_cases one : s.current.writer = 1
+    · exact twoWritersLeaveAVersion _ _ s after 0 2 (by decide) (by decide) (by decide)
+        (by simp [byBytes, one]) (by simp [byBytes, one]) round
+    · exact twoWritersLeaveAVersion _ _ s after 0 1 (by decide) (by decide) (by decide)
+        (by simp [byBytes, zero]) (by simp [byBytes, one]) round
+
+-- Of two, only one writes.
+theorem ofTwoOnlyOneWrites (s after : State) (round : Round byBytes [0, 1] s after) (wrote : s.current.writer = 0) :
+    ∀ c ∈ after.copies, c.writer = 1 := by
+  intro c hc
+  have writes1 := (mem_writes byBytes [0, 1] s _).mpr ⟨1, by decide, by simp [byBytes, wrote], rfl⟩
+  obtain ⟨d, hd, more, rfl⟩ := (mem_writes byBytes [0, 1] s c).mp ((round.lands (List.ne_nil_of_mem writes1) c).mp hc)
+  rcases List.mem_cons.mp hd with rfl | hd
+  · simp [byBytes, wrote] at more
+  · simpa using hd
+
+end Settling
 
 /-! ### Copies written at once
 
@@ -11148,6 +11726,9 @@ def directoryOutcomeName : DirectoryOutcome → String
   | .proceed => "proceed" | .refuse => "refuse" | .unresolved => "unresolved"
   | .nothingThere => "nothingThere"
 
+def settleStepName : SettleStep → String
+  | .send => "send" | .resolve => "resolve" | .leave => "leave"
+
 #eval show IO Unit from do
   for c in [WriteCondition.unconditional, .ifAbsent, .ifRevision 1] do
     for current in [none, some 1, some 2] do
@@ -11167,6 +11748,34 @@ def directoryOutcomeName : DirectoryOutcome → String
           IO.println <| conformanceLine "directoryResolve"
             [toString kept, optNat current, toString placeholder, toString withdrawn,
              directoryOutcomeName (directoryResolve kept current placeholder withdrawn)]
+  for tookInEverything in [true, false] do
+    for holdsMore in [true, false] do
+      for answered in [true, false] do
+        IO.println <| conformanceLine "settleStep"
+          [toString tookInEverything, toString holdsMore, toString answered,
+           settleStepName (settleStep tookInEverything holdsMore answered)]
+  for current in [1, 2] do
+    for deleted in [none, some 1, some 2] do
+      for named in [none, some 1, some 2] do
+        IO.println <| conformanceLine "settleTakes"
+          [toString 1, toString current, optNat deleted, optNat named, toString (settleTakes 1 current deleted named)]
+  for deleted in [none, some 1, some 2] do
+    for named in [none, some 1, some 2] do
+      IO.println <| conformanceLine "isTheDeletedCopy"
+        [toString 1, optNat deleted, optNat named, toString (isTheDeletedCopy 1 deleted named)]
+  for listed in [none, some 1, some 2] do
+    for namesADigest in [true, false] do
+      for heldHere in [true, false] do
+        IO.println <| conformanceLine "besideMayBeTheNamed"
+          [optNat listed, toString 1, toString namesADigest, toString heldHere,
+           toString (besideMayBeTheNamed listed 1 namesADigest heldHere)]
+  for named in [none, some 1] do
+    for current in [none, some 1, some 2] do
+      for read in [[], [1], [2], [1, 2]] do
+        for had in [true, false] do
+          IO.println <| conformanceLine "settleReplaces"
+            [optNat named, optNat current, digestList read, toString had,
+             optNat (settleReplaces named current read had)]
 
 def settingsWriteName : SettingsWrite → String
   | .needsMerge => "needsMerge" | .resolve => "resolve" | .create => "create"

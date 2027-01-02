@@ -31,7 +31,7 @@ the code it describes:
   any error or warning.
 - **The model and Swift answer alike.** The model's last section prints a table
   for each decision that has a Swift counterpart: its inputs and the model's
-  answer, 33,115 cases across 141 decisions. `SyncModelConformanceTests` asks the
+  answer, 43,814 cases across 170 decisions. `SyncModelConformanceTests` asks the
   shipped Swift decision every one of those questions. A decision changed on one
   side and not the other fails the suite and names the case that differs. So
   does a table with no Swift check, or a check with no table.
@@ -472,8 +472,8 @@ file (`unresolvedVersionsStopTheFile`), bytes merged from a version that has
 gone are never written (`aWithdrawnVersionIsNeverWritten`), versions resolved
 with nothing written ask what the write would have
 (`aResolveAsksWhatAWriteAsks`), and a reap never removes a copy other
-than the one named (`aDeleteNeverRemovesAnotherCopy`). The settings bundle is
-the one file whose versions are merged. The store accepts format 4 and
+than the one named (`aDeleteNeverRemovesAnotherCopy`). The settings bundle's
+versions are merged in a write of their own. The store accepts format 4 and
 moves format 3 before merging (`anArchiveVersionIsNeverMerged`). Versions
 require a merge (`aVersionIsMergedOrStops`). The write resolves every
 merged version even when the bundle is unchanged
@@ -518,6 +518,32 @@ supersede a locally checked write (`stableICloudReadDoesNotProtectLaterWrite`).
 Every iCloud write goes through `LampSyncDirectoryStore`'s coordinated check;
 the phone's reads stop on a conflict the OS reports
 (`reportedICloudVersionConflictStopsRead`).
+
+A pass settles the other copies of a notes or writing file. It takes each in as a
+download, the copy at the path last, and writes only what that one lacks
+(`settleStep`, `aSettleThatLacksNothingWritesNothing`). A version it throws away
+was taken in whole, or has the same bytes as the copy at the path, or is the
+deleted copy and not the one named as the member (`nothingIsResolvedUnlessTakenIn`).
+The deleted copy at the path is written over (`theDeletedCopyIsNeverTheAnswer`).
+Another file is a copy by its bytes alone (`besideMayBeTheNamed`,
+`otherBytesAreNeverTheNamed`). The result takes the place of the copy the manifest
+names where this device read that now or had it before, however fast the clock that
+named it (`aSettledFileTakesTheNameItKnows`), and otherwise competes with it as any
+write does (`aNameNotKnownIsNotTaken`). The library holds all that copy had, and the
+result all the library holds (`theNamePassesToACopyWithAllItHad`). A wait that ran
+out is no copy had (`aWaitThatRanOutIsNotACopyHad`).
+
+The versions go last, once the bundle names the result. A pass stopped after its
+send can leave the copy named nowhere. Then any one device that had it, as the one
+that wrote it did, settles the file alone however many passes stopped so
+(`aStoppedSettleIsNeverStranded`, `aDeviceThatHadTheNamedCopySettlesAlone`), and the
+others fetch the result (`theOthersThenFollow`). No other device can
+(`aNameThatIsNowhereWaitsForADeviceThatHadIt`). Resolved with the send, the versions
+would be gone and nothing left to settle (`resolvingWithTheSendStrandsTheName`).
+
+That a copy went in whole is what the library answers, and tests hold it. Words in
+two copies saved in the same second count as taken in once they are set aside for
+the person.
 
 ### Editable modules
 
@@ -1121,6 +1147,28 @@ a join, and so outside this model: an equal-time disagreement over a record,
 which each device keeps its own copy of until someone chooses, and a settings
 merge with no baseline, which may bring back an unseen deletion once.
 
+### Devices settling one file at once
+
+`Settling` has any number of devices take in the same copies of one file and then
+write, in rounds. iCloud puts whichever file it likes at the path and keeps the
+others written as versions. Here it is proved, not checked to a bound:
+
+- **They end with everything, and stop writing** (`settlingAtOnceEnds`): after two
+  rounds every library and every copy holds all that any of them held, and nobody
+  writes again (`aSettledFolderStaysQuiet`). Where each save was already in one of
+  the copies, one round does it (`savesMadeAtOnceTakeOneRound`).
+- **No round throws anything away** (`aRoundLosesNothing`): whatever was in a copy
+  is in every one left.
+- **Two rules that look alike never end.** Sending the file again to resolve the
+  versions leaves two devices a new version every round
+  (`resolvingByRewritingNeverEnds`). Sending it wherever the bytes differ does so
+  with three (`writingWhereBytesDifferNeverEnds`). With two it leaves none
+  (`ofTwoOnlyOneWrites`), so a test needs three.
+
+Assumed: an install says by value whether the library holds more than the copy,
+every copy goes in whole, and every device sees the same copies. A tie that waits
+for a person is outside it, as above.
+
 ### The per-file pass
 
 The section "Devices running the per-file pass" runs the plan and the bundle
@@ -1248,6 +1296,7 @@ and writes a literal leading U+FEFF behind one so it survives reopening.
 | Moving an earlier library | `LampSyncSettingsStore.earlierLibrary`, `migratePhoneLibrary`, `LampSyncLibraryMigration`, `LampSyncArchiveRemote.read`, `LampSyncFolderPublisher.capture` | `earlierLibrary`, `archiveKeeper`, `entryFate` and `macMigrationStep` (conformance), `onlyAnEmptyLibraryIsNew`, `anEntryThePhoneNeverWritesSettlesIt`, `everySettingAndLedgerIsCarried`, `onlyBookkeepingIsDropped`, `theMigrationWritesOnlyOverTheArchiveItImported`, `aMigratedLibraryIsLeftAlone` | Reading the old files is format conversion, tested against captured fixtures |
 | Writes and revisions | `LampSyncConditionalWrite`, `LampWebDAVStorage`, `LampSyncRemoteDirectories`, `LampSyncContentRevision` | `conditionalWrite`, `landing` (conformance), `landingIsSound`, `settleByBytes`, `confirmWrite`, `writeOutcome` (conformance), `namesSameRevision` (conformance), `collectionConfirmed`, `combinedETagsCannotAuthorizeWrite`, `forbiddenWebDAVHeadIsNotAbsence` | The server must honour strong ETag preconditions; transport behaviour is Swift-tested |
 | Folder provider | `LampSyncDirectoryStore`, `LampSyncSettingsBundle.merge(version:)`, `LampSharedPreferenceLedger` | `directoryWrite`, `directoryDelete`, `directoryResolve`, `versionMerges` and `versionMerge` (conformance), `directoryWriteIsTheCoordinatedCheck`, `unresolvedVersionsStopTheFile`, `aWithdrawnVersionIsNeverWritten`, `aVersionIsMergedOrStops`, `versionMergeIgnoresWhichCopyIsCurrent`, `aLaterEditSurvivesEitherWay` | No server-side precondition against a later remote upload; file coordination and `NSFileVersion` are the OS's |
+| A content file's other copies | `LampSyncFileCopies`, `LampSyncBundlePass`, `LampSyncLibrarySide` | `settleStep`, `settleTakes`, `besideMayBeTheNamed` and `settleReplaces` (conformance), `nothingIsResolvedUnlessTakenIn`, `aDeviceThatHadTheNamedCopySettlesAlone`, `settlingAtOnceEnds` | Whether a copy went in whole is the library's answer, held by Swift tests; which copies iCloud keeps, and where, is the OS's |
 | Shared preferences | `LampSharedPreferenceLedger`, `LampSyncPreferenceState` | `choosePreference`, `preferenceMerge` (conformance), `disputedPreferenceKeepsTheServersValue`, `firstMeetingKeepsTheServersValue`, `failedPreferencePublishKeepsEveryBase`, `publishedPreferenceUpdatesItsSource`, `publishedPreferenceKeepsAnotherSource` | UserDefaults persistence and each app's local preference mapping |
 | Phone settings merge | `LampSyncSettingsPlanner`, `LampSyncThreeWaySet`, `LampSyncThreeWayValue` | `mergeMembership`, `chooseWholeValue`, `chooseReading`, `baselessReading` (conformance), `chooseWithoutBase` | SQLite serialisation of the settings database |
 | Mac settings journal | macOS `LampSyncSettingsCommit`, `LampSyncBundleSettings` | `stageMacSettings`, `aSettingChangedDuringThePassIsNeverReverted`, `recoverMacSettings`, `pendingMacSettingsReplayCompletesPull`, `distinctMacSettingsEditBlocksReplay`, `mixedMacSettingsReplayToWholePlan` | Property-list write, UserDefaults flush and journal removal surviving interruption |
